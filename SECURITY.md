@@ -57,7 +57,8 @@ What the code on the default branch does, so that a report can say what it chang
   stay visible to the provider. Only the symmetric algorithms (`aes-gcm-sym`, `tink-aes-gcm`) are quantum-resistant:
   `aes-gcm` wraps each file key with RSA-2048 and `age-v1` with X25519, which a large quantum computer can break. A file of
   another algorithm is refused before any key is asked for, and a decrypt is staged, so a corrupt or truncated download
-  does not replace the previous file.
+  does not replace the previous file. A profile that ran encrypted refuses to start when config.toml no longer turns
+  encryption on (a hand edit, a restored older config); only `profile set <p> xtra_encryption false` turns it off.
 - **Where the bearer token goes.** OneDrive requests that carry the token are refused unless the URL has the scheme,
   host and port of the Graph endpoint, so a paging or delta link taken from a response body cannot send the token to
   another host. The pre-signed download URL is fetched without the token.

@@ -30,7 +30,10 @@ internal fun Main.wrapWithXtra(
     provider: CloudProvider,
     tokenPath: Path,
 ): CloudProvider {
-    if (rp == null || rp.xtra_encryption != true) return provider
+    if (rp == null || rp.xtra_encryption != true) {
+        refuseIfXtraEncryptionDropped(tokenPath.fileName.toString(), rp, tokenPath)
+        return provider
+    }
     val name = ProfileSettings.effectiveXtraAlgorithm(rp)
     val algorithm = XtraAlgorithm.named(name) ?: run {
         val known = XtraAlgorithm.entries.joinToString(", ") { it.configName }
@@ -48,6 +51,7 @@ internal fun Main.wrapWithXtra(
             listOf("Error: $line", "Create it first: ${algorithm.initCommand}"),
         )
     }
+    XtraEncryptionMarker.set(tokenPath)
     val strategy =
         when (algorithm) {
             XtraAlgorithm.AES_GCM_SYM -> AesGcmStrategy.symmetric(lazy { XtraSymmetricKeyStore(keyPath).also { it.load(xtraPassphrase()) } })
