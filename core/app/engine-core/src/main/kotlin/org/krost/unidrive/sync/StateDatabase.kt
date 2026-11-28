@@ -144,6 +144,9 @@ class StateDatabase(
     // Per method: how long its calls waited for the instance monitor and how long they held it (see [locked]).
     internal val holds = MonitorHolds()
 
+    // gkrost/unidrive-cli#1085: the client handles of unfinished uploads, kept in memory and written in batches.
+    internal val uploadHandleBook = UploadHandleBook(this)
+
     // The prepared statements of the hot calls, by SQL text. Guarded by the monitor, like the connection they belong to.
     private val statements = StatementCache(STATEMENT_CACHE_LIMIT)
 
@@ -411,6 +414,7 @@ class StateDatabase(
 
     fun close() {
         locked("close") {
+            uploadHandleBook.flush() // gkrost/unidrive-cli#1085: a stop leaves every handle record on file
             // The readers first: the writer is then the last connection, and its checkpoint can empty the WAL.
             closeReaders()
             statements.clear()
@@ -2388,25 +2392,18 @@ class StateDatabase(
     /**
      * gkrost/unidrive-cli#437: the upload of [pathRaw] runs for the client handle [handleId]. Kept until the handle's upload
      * ends ([forgetUploadHandle]); a daemon that stops or dies before that leaves it, and the replay at the next start reports
-     * the upload's events under it. A newer submission for the path replaces the record.
+     * the upload's events under it. A newer submission for the path replaces the record. Kept in memory and written in
+     * batches, off the writer monitor (gkrost/unidrive-cli#1085, [UploadHandleBook]: what a crash costs).
      */
     fun recordUploadHandle(
         pathRaw: String,
         handleId: String,
-    ) {
-        locked("recordUploadHandle") {
-            beginWrite()
-            conn.prepareStatement("INSERT OR REPLACE INTO upload_handles (path, handle_id) VALUES (?, ?)").use { stmt ->
-                stmt.setString(1, PathNormalizer.nfc(pathRaw))
-                stmt.setString(2, handleId)
-                stmt.executeUpdate()
-            }
-        }
-    }
+    ) = uploadHandleBook.record(PathNormalizer.nfc(pathRaw), handleId)
 
     /** gkrost/unidrive-cli#437: the client handle the unfinished upload of [pathRaw] ran for ([recordUploadHandle]), or null. */
     fun uploadHandleOf(pathRaw: String): String? =
         locked("uploadHandleOf") {
+            uploadHandleBook.flush()
             conn.prepareStatement("SELECT handle_id FROM upload_handles WHERE path=?").use { stmt ->
                 stmt.setString(1, PathNormalizer.nfc(pathRaw))
                 stmt.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
@@ -2416,33 +2413,21 @@ class StateDatabase(
     /** gkrost/unidrive-cli#437: every recorded client handle of an unfinished upload, by path. */
     fun uploadHandles(): Map<String, String> =
         locked("uploadHandles") {
+            uploadHandleBook.flush()
             conn.prepareStatement("SELECT path, handle_id FROM upload_handles").use { stmt ->
-                stmt.executeQuery().use { rs ->
-                    buildMap {
-                        while (rs.next()) put(rs.getString(1), rs.getString(2))
-                    }
-                }
+                stmt.executeQuery().use { rs -> buildMap { while (rs.next()) put(rs.getString(1), rs.getString(2)) } }
             }
         }
 
     /**
      * gkrost/unidrive-cli#437: the upload of [handleId] for [pathRaw] has ended (landed, failed for good or cancelled by its
      * client): its record goes. Scoped by path as well: two connections can hold the same handle id for different paths, and a
-     * record a newer submission wrote under another id stays.
+     * record a newer submission wrote under another id stays. Queued like [recordUploadHandle].
      */
     fun forgetUploadHandle(
         pathRaw: String,
         handleId: String,
-    ) {
-        locked("forgetUploadHandle") {
-            beginWrite()
-            conn.prepareStatement("DELETE FROM upload_handles WHERE path=? AND handle_id=?").use { stmt ->
-                stmt.setString(1, PathNormalizer.nfc(pathRaw))
-                stmt.setString(2, handleId)
-                stmt.executeUpdate()
-            }
-        }
-    }
+    ) = uploadHandleBook.forget(PathNormalizer.nfc(pathRaw), handleId)
 
     /**
      * gkrost/unidrive-cli#437: drops the records of paths that have no alive row any more (deleted or renamed away while no
@@ -2450,6 +2435,7 @@ class StateDatabase(
      */
     fun pruneUploadHandles(): Int =
         locked("pruneUploadHandles") {
+            uploadHandleBook.flush()
             beginWrite()
             conn
                 .prepareStatement(

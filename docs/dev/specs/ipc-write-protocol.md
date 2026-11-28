@@ -637,6 +637,16 @@ upload ends (lands, fails for good, or is cancelled by the client). A daemon tha
 its next start under the same handle id, so its `uploading` and `completed` events, and this verb once it ends, carry the
 client's own id. A replay with no recorded handle (a state.db from an older engine, a newer submission that replaced the record)
 uses the engine's own ids (`engine-replay-<n>`, `engine-dirty-<n>`); the co-daemon's `recovery-<n>` handles keep their ids.
+The record is kept in memory and written in batches, off the writer lock the user's creates and opens wait on
+(gkrost/unidrive-cli#1085): 250 ms after the `open_write` or the upload's end (plus any wait for that lock), at a daemon stop,
+and before the start-up replay reads it. A stop therefore keeps every record, as before. A crash (the process killed, the
+machine losing power) loses the changes of its last 250 ms (and of a wait for the lock) at most: before #1085 every record was
+on file when `open_write` answered. A record lost that way makes the replay of that upload use the engine's own id, as for a
+state.db without the record; the upload itself is replayed all the same (it is owed by its row, not by the record), so nothing
+is lost or uploaded twice, and a client that asks `hydration.handle_status` gets `unknown` and falls back on its own backstop.
+An end lost that way leaves the record of an upload that landed; the next `open_write` of the path replaces it and the start's
+prune removes it once the row is gone, as for an end that could not be written before. A refusal (`upload_refused`) is still on
+file when the call that records it returns.
 
 The verb is read class (the stream's events are read scope too). An engine that answers it lists `hydration.handle_status` in the
 `daemon.status` `capabilities`. Pinned by `hydration.handle_status.ndjson` and the capability list of `daemon.status.ndjson`.
