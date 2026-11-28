@@ -214,6 +214,8 @@ class OneDriveDownloadResumeTest {
 
             val bytes = service.downloadFile(itemId, destination)
 
+            // The published file is the partial renamed, so it keeps the closed permissions: open it again to read it here.
+            if (posixPermissions) Files.setPosixFilePermissions(destination, setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
             assertEquals(content.size.toLong(), bytes)
             assertContentEquals(content, Files.readAllBytes(destination), "the resumed result is whole and checked, not restarted from zero")
             assertEquals(2, contentRequests.size, "one broken attempt and one resume; a failed check would have restarted from zero: $contentRequests")
