@@ -97,7 +97,7 @@ class SafeguardTrippedTest : DeleteSafeguardFixture() {
     fun the_kind_tokens_are_the_config_keys_of_the_caps() {
         // The wire names are a contract with IPC clients: renaming one breaks a client that keys on it.
         assertEquals(
-            listOf("max_delete_percentage", "max_delete_absolute", "max_delete_per_subtree_percent"),
+            listOf("max_delete_percentage", "max_delete_absolute", "max_delete_per_subtree_percent", "max_delete_majority"),
             Kind.entries.map { it.token },
         )
         assertEquals("safeguard_tripped", SafeguardTripped.TOKEN)

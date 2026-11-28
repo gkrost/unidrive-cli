@@ -18,6 +18,10 @@
         "max_delete_percentage": { "type": "integer", "minimum": 0, "maximum": 100 },
         "max_delete_absolute": { "type": "integer", "minimum": 0 },
         "max_delete_per_subtree_percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "max_delete_majority": {
+          "description": "Refuse a sync that would delete more than half of the tracked entries, at any size (two deletes at least, so a one-file tree may delete its file). Default true. Off with false, or with max_delete_percentage = 0. A max_delete_percentage above 50 does not loosen it. --force-delete overrides it for one run.",
+          "type": "boolean"
+        },
         "sync_direction": { "type": "string", "enum": ["bidirectional", "upload", "download"] },
         "client_location": { "type": "string" },
         "client_network": { "type": "string" },

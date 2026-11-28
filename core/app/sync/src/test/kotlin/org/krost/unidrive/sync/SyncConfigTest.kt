@@ -588,6 +588,14 @@ class SyncConfigTest {
     }
 
     @Test
+    fun `max_delete_majority defaults to true and parses false`() {
+        assertEquals(true, SyncConfig.defaults().maxDeleteMajority)
+        val configFile = tmpDir.resolve("config.toml")
+        Files.writeString(configFile, "[general]\nmax_delete_majority = false\n")
+        assertEquals(false, SyncConfig.load(configFile).maxDeleteMajority)
+    }
+
+    @Test
     fun `max_delete_percentage 0 disables safeguard`() {
         val toml =
             """

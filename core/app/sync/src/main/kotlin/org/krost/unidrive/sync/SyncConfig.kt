@@ -328,15 +328,11 @@ data class RawGeneral(
     val log_file: String? = null,
     val max_bandwidth_kbps: Int? = null,
     val max_delete_percentage: Int? = null,
-    // UD-265: two-axis reframing of the deletion safeguard. The existing
-    // max_delete_percentage stays as-is (back-compat); these add an absolute
-    // cap that defends against wide-blast on large inventories where any
-    // sane percentage is still a catastrophe, and a per-subtree percentage
-    // that catches "delete 100 % of one top-level" runs which are tiny
-    // fractions of the whole drive (the 2026-05-16 incident shape: 405
-    // deletes = 0.14 % of 280k entries, well under the old 50 % brake).
+    // UD-265: an absolute cap (wide blast on a large drive: 405 deletes = 0.14 % of 280k entries, the 2026-05-16 incident)
+    // and a per-subtree percentage beside max_delete_percentage; #1029: the majority rule (> half of the tracked rows).
     val max_delete_absolute: Int? = null,
     val max_delete_per_subtree_percent: Int? = null,
+    val max_delete_majority: Boolean? = null,
     val sync_direction: String? = null,
     val client_location: String? = null,
     val client_network: String? = null,
@@ -586,6 +582,7 @@ data class SyncConfig(
     // local-rm batches).
     val maxDeleteAbsolute: Int = 50,
     val maxDeletePerSubtreePercent: Int = 80,
+    val maxDeleteMajority: Boolean = true,
     val syncDirection: SyncDirection = SyncDirection.BIDIRECTIONAL,
     val clientLocation: String? = null,
     val clientNetwork: String? = null,
@@ -1219,6 +1216,7 @@ data class SyncConfig(
                 maxDeletePercentage = (general.max_delete_percentage ?: 50).coerceIn(0, 100),
                 maxDeleteAbsolute = (general.max_delete_absolute ?: 50).coerceAtLeast(0),
                 maxDeletePerSubtreePercent = (general.max_delete_per_subtree_percent ?: 80).coerceIn(0, 100),
+                maxDeleteMajority = general.max_delete_majority ?: true,
                 syncDirection = (profile?.sync_direction ?: general.sync_direction)?.let { parseDirection(it) } ?: SyncDirection.BIDIRECTIONAL,
                 clientLocation = general.client_location,
                 clientNetwork = general.client_network,

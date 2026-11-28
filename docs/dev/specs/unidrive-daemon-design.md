@@ -576,6 +576,14 @@ The verb stays registered on the daemon's `IpcServer` with the same `scheduleAft
 
 This is intentional: a single subscription mechanism, multiple event sources. When phase-2 (sync-as-daemon-client) lands, the daemon will emit both refresh AND sync events on the same subscriber stream; `sync.subscribe` semantics don't need to change again.
 
+**The deletion-safeguard warning** (gkrost/unidrive-cli#267, #1029). When a sync pass's planned deletes trip a safeguard and the pass does not stop (`sync --watch` defers the deletes, `deferred:true`; a dry run only reports them, `deferred:false`), each `sync.subscribe` subscriber is pushed the `warning` event with the operator's English `message`, the stable `token` `safeguard_tripped` and the trip's numbers (`events/warning-safeguard-majority.ndjson` in the contract corpus):
+
+```json
+{"event":"warning","profile":"personal","message":"Deletion safeguard: 2 of 3 files (66%) would be deleted, more than half of the tracked files (max_delete_majority). sync_root='/home/u/OneDrive'. Use --force-delete to override. Deferring deletes this cycle (daemon mode).","token":"safeguard_tripped","safeguard":{"kind":"max_delete_majority","planned":2,"total":3,"threshold":50,"deferred":true},"timestamp":"2026-11-28T12:00:00Z"}
+```
+
+`safeguard.kind` is the config key of the cap that tripped: `max_delete_percentage` (more than `threshold` % of the `total` tracked entries, once over 10 deletes), `max_delete_absolute` (more than `threshold` deletes; no `total`), `max_delete_per_subtree_percent` (more than `threshold` % of the `total` entries under the top-level folder `subtree`; `/` is the group of the files at the root) and `max_delete_majority` (#1029: more than half of the `total` tracked entries at any size, two deletes at least; `threshold` is always 50; not sent when `max_delete_percentage` tripped on the same pass). A client keys on `kind` and the numbers, never on the English, and treats a `kind` it does not know as a safeguard all the same: one pass can send several of these events, one per kind that tripped.
+
 ### 4.5 Mode-mutex amendment
 
 The `.lock.pid` sidecar wire format stays `<pid> <mode>\n`. The legal `<mode>` values become:

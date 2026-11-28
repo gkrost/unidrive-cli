@@ -8,6 +8,14 @@
 # sync_direction = "bidirectional"     # bidirectional | upload | download
 # exclude_patterns = ["/dev/git/**"]   # ignored in both directions
 #
+# Deletion safeguards: a one-shot sync that trips one stops before deleting anything (--force-delete overrides);
+# `sync --watch` defers the deletes and goes on. 0 turns a cap off.
+# max_delete_percentage = 50           # more than this % of the tracked entries, once over 10 deletes
+# max_delete_absolute = 50             # more than this many deletes
+# max_delete_per_subtree_percent = 80  # more than this % of one top-level folder (5 entries at least; root files are one group)
+# max_delete_majority = true           # more than half of the tracked entries, at any size (2 deletes at least);
+#                                      # false, or max_delete_percentage = 0, turns it off
+#
 # exclude_patterns (here and per profile; both lists apply) are matched against a path below the sync root, written
 # with "/" ("Docs/a.txt"). A leading "/" is optional and changes nothing. The syntax is unidrive's own, not the
 # JDK's or git's:

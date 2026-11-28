@@ -570,9 +570,9 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                 syncDirection = effectiveDirection,
                 propagateDeletes = propagateDeletes,
                 maxDeletePercentage = config.maxDeletePercentage,
-                // UD-265: two-axis reframing — absolute count + per-subtree percentage.
                 maxDeleteAbsolute = config.maxDeleteAbsolute,
                 maxDeletePerSubtreePercent = config.maxDeletePerSubtreePercent,
+                maxDeleteMajority = config.maxDeleteMajority,
                 verifyIntegrity = config.verifyIntegrity,
                 providerId = profile.type,
                 // Cache namespace keyed per-account (profile.name), not per-type:

@@ -61,6 +61,19 @@ class DeleteSafeguardTextTest : DeleteSafeguardFixture() {
             )
         }
 
+    // #1029: the majority rule's own text; the three above stay byte for byte as they were.
+    @Test
+    fun the_majority_safeguard_aborts_with_its_exact_text() =
+        runTest {
+            trackedKeeping(listOf("/a.txt", "/b.txt", "/c.txt"), kept = 1)
+            val ex = assertFailsWith<IllegalStateException> { engine(maxDeletePercentage = 50).syncOnce() }
+            assertEquals(
+                "Deletion safeguard: 2 of 3 files (66%) would be deleted, more than half of the tracked files " +
+                    "(max_delete_majority). sync_root='$syncRoot'. Use --force-delete to override.",
+                ex.message,
+            )
+        }
+
     @Test
     fun a_dry_run_trip_warns_with_the_same_exact_text() =
         runTest {

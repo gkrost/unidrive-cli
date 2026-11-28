@@ -86,6 +86,8 @@ open class SyncEngine(
     // all three. 0 disables the corresponding check.
     maxDeleteAbsolute: Int = 50,
     maxDeletePerSubtreePercent: Int = 80,
+    // #1029: trip when more than half of the tracked rows would be deleted (config max_delete_majority).
+    maxDeleteMajority: Boolean = true,
     private val verifyIntegrity: Boolean = false,
     private val providerId: String = "",
     private val useTrash: Boolean = true,
@@ -214,7 +216,7 @@ open class SyncEngine(
 ) : MountHost,
     EnumerationEntryPoint {
     private val log = LoggerFactory.getLogger(SyncEngine::class.java)
-    private val deleteSafeguards = DeleteSafeguards(maxDeletePercentage, maxDeleteAbsolute, maxDeletePerSubtreePercent)
+    private val deleteSafeguards = DeleteSafeguards(maxDeletePercentage, maxDeleteAbsolute, maxDeletePerSubtreePercent, maxDeleteMajority)
 
     // gkrost/unidrive-cli#394: what the current pass did per phase (the `file_summary` line) and the failed attempts per upload path.
     private val fileTally = FileEventTally()
