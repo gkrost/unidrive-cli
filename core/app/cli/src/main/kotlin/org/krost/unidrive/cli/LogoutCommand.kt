@@ -411,7 +411,10 @@ private fun logoutStoppedProfile(
         removed += deleteStateFiles(target.profileDir)
         stateKept = false
     }
-    logSignOut("logout", target.name, target.profileDir, stateKept, "cli")
+    logSignOut(
+        target.profileDir,
+        SignOutFacts("logout", target.name, stateKept, credentialsRemoved = removedCredentials.isNotEmpty(), forcePending = forcePending, via = "cli"),
+    )
     val json =
         buildJsonObject {
             put("ok", true)
@@ -502,17 +505,48 @@ private fun JsonObject.optBoolean(key: String): Boolean? =
 private val signOutLog = org.slf4j.LoggerFactory.getLogger("org.krost.unidrive.cli.SignOut")
 
 /**
+ * Who asked for a sign-out, as the daemon knows it from the handshake of the connection the verb came in on: the client's
+ * name (`hello.client`) and the scope its token granted. A name or scope is null when the connection does not have one
+ * (a server without authentication, a connection that is gone). Only for the log line.
+ */
+internal class SignOutCaller(val client: String?, val scope: String?)
+
+/** What the INFO line of a sign-out says; [caller] is null for a sign-out that has no connection (the CLI signing out a stopped profile). */
+internal class SignOutFacts(
+    val verb: String,
+    val profile: String,
+    val stateKept: Boolean,
+    val credentialsRemoved: Boolean,
+    val forcePending: Boolean,
+    val via: String,
+    val caller: SignOutCaller? = null,
+)
+
+/**
  * The one INFO line of a successful sign-out: what ran, for which profile, whether the state and the account name are
- * still there afterwards (read from [profileDir], not assumed), and whether the daemon or the CLI did it. No secrets.
+ * still there afterwards (read from [profileDir], not assumed), whether the daemon or the CLI did it, whether the
+ * pending-uploads check was overridden (`force_pending`), whether any credential file was removed, and, for the daemon,
+ * the client name and scope of the connection that asked (`none` where there is no connection). No secrets: the client
+ * name is the one the handshake carried, printable ASCII of at most 64 characters.
  * The profile name is logged, as in every line's MDC.
  */
 internal fun logSignOut(
-    verb: String,
-    profile: String,
     profileDir: Path,
-    stateKept: Boolean,
-    via: String,
+    facts: SignOutFacts,
 ) {
     val nameKept = Files.exists(profileDir.resolve(AccountName.FILE_NAME))
-    signOutLog.info("sign-out: verb={} profile={} state_kept={} account_name_kept={} via={}", verb, profile, stateKept, nameKept, via)
+    signOutLog.info(
+        "sign-out: verb={} profile={} state_kept={} account_name_kept={} via={} force_pending={} credentials_removed={} client={} scope={}",
+        facts.verb,
+        facts.profile,
+        facts.stateKept,
+        nameKept,
+        facts.via,
+        facts.forcePending,
+        facts.credentialsRemoved,
+        facts.caller?.client ?: NO_CALLER,
+        facts.caller?.scope ?: NO_CALLER,
+    )
 }
+
+private const val NO_CALLER = "none"

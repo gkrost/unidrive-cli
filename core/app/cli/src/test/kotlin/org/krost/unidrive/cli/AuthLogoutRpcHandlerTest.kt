@@ -225,6 +225,60 @@ class AuthLogoutRpcHandlerTest {
         assertFalse("ada@example.test" in line || "secret" in line, line)
     }
 
+    /** The INFO lines a block writes about a sign-out, from every logger: the line belongs to the SignOut logger, whichever class writes it. */
+    private fun signOutLines(run: () -> Unit): List<String> {
+        val logs = ListAppender<ILoggingEvent>().also { it.start() }
+        val root = org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME) as Logger
+        val before = root.level
+        root.level = Level.TRACE
+        root.addAppender(logs)
+        try {
+            run()
+        } finally {
+            root.detachAppender(logs)
+            root.level = before
+        }
+        return logs.list.filter { it.level == Level.INFO && it.formattedMessage.startsWith("sign-out:") }.map { it.formattedMessage }
+    }
+
+    private fun callAs(request: String, caller: SignOutCaller): JsonObject = runBlocking { reply(handler().handle(request, caller)) }
+
+    // Three sign-outs within two minutes once could not be told apart in the logs: who sent them, and with what.
+    @Test
+    fun `the INFO line says who asked, force_pending and that credential files went`() {
+        Files.writeString(dir.resolve("credentials.json"), """{"secret":"x"}""")
+
+        val lines = signOutLines { callAs("""{"verb":"auth.logout","force":true}""", SignOutCaller(client = "unidrive-win", scope = "full")) }
+
+        assertEquals(1, lines.size, lines.toString())
+        val line = lines.single()
+        assertTrue("force_pending=true" in line, line)
+        assertTrue("credentials_removed=true" in line, line)
+        assertTrue("client=unidrive-win" in line, line)
+        assertTrue("scope=full" in line, line)
+        assertTrue("profile=${dir.fileName}" in line, line)
+        assertFalse("secret" in line, line)
+    }
+
+    @Test
+    fun `the INFO line of a sign-out that found no credential file says so, and none for a caller it cannot see`() {
+        val lines = signOutLines { call("""{"verb":"auth.logout"}""") }
+
+        val line = lines.single()
+        assertTrue("force_pending=false" in line, line)
+        assertTrue("credentials_removed=false" in line, line)
+        assertTrue("client=none" in line && "scope=none" in line, line)
+    }
+
+    @Test
+    fun `a refused sign-out writes no sign-out line`() {
+        seedPending("/docs/new.txt" to false)
+
+        val lines = signOutLines { callAs("""{"verb":"auth.logout"}""", SignOutCaller(client = "unidrive-cli", scope = "full")) }
+
+        assertEquals(emptyList(), lines)
+    }
+
     // archive#1052: a provider without a revoke call used to answer revoked:true because logout() returned.
     @Test
     fun `a provider without a revoke call is not reported as revoked`() {

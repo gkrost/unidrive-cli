@@ -995,7 +995,7 @@ class DaemonRuntime(
                                 },
                         oneAtATime = authOneAtATime,
                     )
-                server.registerHandler(AuthLogoutRpcHandler.VERB) { _, json -> logoutHandler.handle(json) }
+                server.registerHandler(AuthLogoutRpcHandler.VERB) { connectionId, json -> logoutHandler.handle(json, SignOutCaller(server.clientOf(connectionId), server.scopeOf(connectionId))) }
 
                 // auth.begin / auth.complete / auth.login (§4.11, archive#813): sign the account in again while the daemon keeps
                 // running. The daemon runs the CLI's own sign-in step, which stores the credentials once the provider accepted

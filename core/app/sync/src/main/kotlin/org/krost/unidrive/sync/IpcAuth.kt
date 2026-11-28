@@ -106,6 +106,10 @@ class IpcAuth(
         var scope: Scope? = null
             private set
 
+        /** The client name of the accepted handshake (`hello.client`); null before it, and for a handshake that was refused. For logs only. */
+        var client: String? = null
+            private set
+
         /** True when the connection is still unauthenticated after the timeout; the server then closes it. */
         fun timedOut(): Boolean = scope == null && nanoTime() - openedAt >= unauthenticatedTimeoutMs * 1_000_000L
 
@@ -164,6 +168,7 @@ class IpcAuth(
             val expected = clientProof(key, hello.scope.wire, profileName, hello.clientNonce, hello.serverNonce)
             if (!constantTimeEquals(expected, proof)) return fail("the proof does not match the ${hello.scope.wire} token")
             scope = hello.scope
+            client = hello.client
             log.debug("IPC: client '{}' authenticated, scope {}", hello.client, hello.scope.wire)
             val serverProof = serverProof(key, hello.scope.wire, profileName, hello.clientNonce, hello.serverNonce, expected)
             return Reply("""{"ok":true,"scope":"${hello.scope.wire}","protocol_version":$PROTOCOL_VERSION,"proof":"$serverProof"}""")
