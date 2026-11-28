@@ -76,7 +76,7 @@ class TelemetryWritersIdleTest {
                 .readAllEvents(jfr)
                 .filter { it.eventType.name == "jdk.ThreadPark" }
                 .map { it.thread?.javaName.orEmpty() }
-                .filter { it == "telemetry-writer-idle" || it == "request-metrics-idle" }
+                .filter { it == "telemetry-writer" || it == "request-metrics" }
 
         assertEquals(emptyList(), wakeups, "a park that ended is a wake-up; the writers' parks are still running")
     }
