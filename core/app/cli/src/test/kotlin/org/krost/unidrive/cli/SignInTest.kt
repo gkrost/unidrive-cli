@@ -5,14 +5,17 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
-import org.krost.unidrive.AuthRequiredException
 import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.NotSignedInException
 import org.krost.unidrive.SignInConsole
+import org.krost.unidrive.internxt.InternxtConfig
+import org.krost.unidrive.internxt.InternxtProvider
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.testing.RecordingSignInConsole
+import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
+import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -77,12 +80,32 @@ class SignInTest {
     }
 
     @Test
-    fun an_expired_internxt_session_signs_in_through_the_console() {
-        val provider = Provider(AuthRequiredException("auth_required: expired"))
+    fun an_expired_internxt_session_logs_the_credential_state_and_prompts() {
+        val dir = TestScratch.directory("cli-internxt-expired")
+        try {
+            Files.writeString(
+                dir.resolve("credentials.json"),
+                """{"jwt":"e30.eyJleHAiOjF9.sig","mnemonic":"m","rootFolderId":"r","email":"e"}""",
+            )
+            val provider = InternxtProvider(InternxtConfig(credentialProtector = null, tokenPath = dir))
+            val console = RecordingSignInConsole()
 
-        runBlocking { provider.authenticateOrSignIn(RecordingSignInConsole()) }
+            // Stop at the email prompt before any network calls.
+            val error = assertFailsWith<AuthenticationException> { runBlocking { provider.authenticateOrSignIn(console) } }
 
-        assertEquals(1, provider.signIns.size)
+            assertEquals("No input provided", error.message)
+            assertEquals(listOf("line:Internxt email: "), console.events)
+            assertEquals(
+                listOf(
+                    "DEBUG Auth: internxt has no usable stored sign-in " +
+                        "(auth_required: Internxt credentials are expired for profile '${dir.fileName}'. " +
+                        "Sign in again: unidrive -p ${dir.fileName} auth); signing in",
+                ),
+                logLines(),
+            )
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
     }
 
     @Test

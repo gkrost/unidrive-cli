@@ -21,8 +21,11 @@ suspend fun CloudProvider.authenticateAndLog() {
  * [CloudProvider.signIn] with the post-auth line of [authenticateAndLog]: the review of gkrost/unidrive-cli#1070 found that
  * a CLI sign-in wrote none, because the CLI calls [CloudProvider.signIn] only after [authenticateAndLog] has thrown.
  */
-suspend fun CloudProvider.signInAndLog(console: SignInConsole) {
-    signIn(console)
+suspend fun CloudProvider.signInAndLog(console: SignInConsole) = signInAndLog { signIn(console) }
+
+/** Runs a provider-specific sign-in flow with the same post-auth line as [CloudProvider.signIn]. */
+suspend fun CloudProvider.signInAndLog(signIn: suspend () -> Unit) {
+    signIn()
     logAuthOutcome("sign-in")
 }
 

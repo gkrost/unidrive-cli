@@ -331,18 +331,17 @@ open class AuthService(
     }
 
     /**
-     * archive#865: the refusal of a sign-in nobody answers: the credentials are missing or expired, and [console] is
-     * either null or a console with no interactive terminal (a hidden window, a closed stdin). Null is the
-     * non-interactive [InternxtProvider.authenticate] (gkrost/unidrive-cli#267): a daemon start or `status`, which
-     * never signs in, also on a terminal, so the line says that instead of blaming a terminal that may be there.
+     * Reports why stored credentials cannot be used. A non-interactive [console] also explains why an attempted
+     * sign-in cannot prompt (archive#865). With no console, the caller may still choose to sign in afterward.
      */
     fun signInRequired(console: SignInConsole?): AuthRequiredException {
         val profile = config.tokenPath.fileName.toString()
         val state = if (credentials != null) "expired" else "missing"
-        val why = if (console == null) "this command does not sign in" else "there is no interactive terminal to sign in on"
+        val terminalRequired =
+            if (console?.isInteractive == false) " and there is no interactive terminal to sign in on" else ""
         return AuthRequiredException(
             "${AuthRequiredException.REASON}: Internxt credentials are $state for profile " +
-                "'$profile' and $why. " +
+                "'$profile'$terminalRequired. " +
                 "Sign in again: unidrive -p $profile auth",
         )
     }
