@@ -131,19 +131,15 @@ class InternxtProvider(
     // the pass runs while that upload may be rewriting its sidecar, a moment it can fail to read.
     private val inFlightUploadHashes: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    // Internxt notifications (socket.io). Only a process that consumes remote-change
-    // hints (onRemoteChangeHint, today `sync --watch`) opens the socket: a one-shot
-    // `status` / `ls` / `sync` has no use for it and must not reach the endpoint.
-    // Started by whichever comes second, authenticate() success (we need a JWT for
-    // the handshake) or onRemoteChangeHint(); disposed in close() / logout().
-    // Readable in the module so a test can see whether a client was built.
+    // Internxt notifications (socket.io). Only a process that consumes remote-change hints (onRemoteChangeHint) opens
+    // the socket: a one-shot `status` / `ls` / `sync` must not reach the endpoint. Started by whichever comes second,
+    // authenticate() success (we need a JWT) or onRemoteChangeHint(); disposed in close() / logout(). Module-visible for tests.
     @Volatile
     internal var notificationsClient: NotificationsClient? = null
         private set
 
-    // INTERNXT_NOTIFICATIONS=off: say so once per provider, not on every authenticate().
     @Volatile
-    private var notificationsOffLogged = false
+    private var notificationsOffLogged = false // INTERNXT_NOTIFICATIONS=off: logged once per provider
 
     @Volatile
     private var remoteChangeCallback: () -> Unit = {}
@@ -164,8 +160,7 @@ class InternxtProvider(
         }
 
     // Guards the publish-and-connect of a started client against close()'s detach. Held only for non-suspending
-    // work (a field store and connect(), which hands the socket to socket.io's own thread), never across a
-    // suspension point, so a plain monitor is enough and close() can take it.
+    // work, never across a suspension point, so a plain monitor is enough and close() can take it.
     private val notificationsGuard = Any()
 
     // Set by close(), never cleared: a start that was still in flight when the provider closed must not connect.
@@ -366,8 +361,7 @@ class InternxtProvider(
 
     /**
      * The credentials a sign-in through the daemon stored, read in place; never the console prompt of [signIn].
-     * The notifications socket was opened with the credentials that were replaced, so it is opened again with the new
-     * ones (or stays closed when nothing is stored).
+     * The notifications socket is opened again with them (or stays closed when nothing is stored).
      */
     override suspend fun reloadCredentials() {
         authService.initialize()
@@ -382,15 +376,13 @@ class InternxtProvider(
         notificationsStartLock.withLock { detachNotificationsClient()?.disconnect() }
     }
 
-    // The client taken out of [notificationsClient] under [notificationsGuard], as close() takes it: a sign-out, a
-    // credential reload or a forget that overlaps close() (which does not take the start lock, #532) never hands the same
-    // client to both, and the field is never written outside the guard.
+    // The client taken out of [notificationsClient] under [notificationsGuard], as close() takes it: an overlap with
+    // close() (which does not take the start lock, #532) never hands the same client to both.
     private fun detachNotificationsClient(): NotificationsClient? =
         synchronized(notificationsGuard) { notificationsClient.also { notificationsClient = null } }
 
     override suspend fun logout() {
-        // Under the start lock, like reloadCredentials and forgetCredentials: a sign-in re-running the
-        // notifications client must not race the teardown, and the disconnect must not race a start.
+        // Under the start lock, like reloadCredentials and forgetCredentials: the disconnect must not race a start.
         notificationsStartLock.withLock { detachNotificationsClient()?.disconnect() }
         clearCachedSeed()
         // archive#1054: the staged ciphertext of the account's files and their resume state do not outlive the sign-in.
@@ -404,10 +396,8 @@ class InternxtProvider(
     override fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot = api.requestStatus()
 
     override fun close() {
-        // close() cannot suspend, so it does not take [notificationsStartLock] (#532: it used to spin on it for up to
-        // 500 ms and then tear down regardless). The gate makes the lock unnecessary here: the detach and a start's
-        // publish-and-connect both run under [notificationsGuard], so close() either finds the published client and
-        // disconnects it, or shuts the gate first and the start drops its client unconnected. disconnect() is idempotent.
+        // close() cannot suspend, so it skips [notificationsStartLock] (#532): under [notificationsGuard] it either finds
+        // the published client and disconnects it, or shuts the gate first and the start drops its client unconnected.
         val detached =
             synchronized(notificationsGuard) {
                 notificationsClosed = true
@@ -451,6 +441,16 @@ class InternxtProvider(
         }
     }
 
+    @Volatile private var remoteChannelPaused = false // #1083: no socket while the daemon is paused
+
+    override suspend fun onRemoteChangePaused(paused: Boolean) {
+        remoteChannelPaused = paused
+        when {
+            paused -> notificationsStartLock.withLock { detachNotificationsClient()?.disconnect() }
+            remoteHintsWanted && authService.isAuthenticated -> ensureNotificationsClient()
+        }
+    }
+
     override suspend fun onRemoteChangeHint(callback: () -> Unit) {
         remoteChangeCallback = callback
         remoteHintsWanted = true
@@ -474,7 +474,7 @@ class InternxtProvider(
     }
 
     private suspend fun startNotificationsClientLocked() {
-        if (notificationsClient != null) return
+        if (notificationsClient != null || remoteChannelPaused) return
         val creds =
             try {
                 authService.getValidCredentials()

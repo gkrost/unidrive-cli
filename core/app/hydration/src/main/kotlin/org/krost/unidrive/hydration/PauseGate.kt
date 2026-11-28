@@ -71,6 +71,7 @@ class PauseGate(
         val previous = state.value
         val next = State(reason, previous?.sinceMs ?: clockMs(), auto, untilMs)
         state.value = next
+        if (previous == null) pauseListeners.forEach { it() }
         return when {
             previous == null -> Change.STARTED
             previous == next -> Change.UNCHANGED
@@ -85,6 +86,13 @@ class PauseGate(
         state.value = null
         if (wasPaused) resumeListeners.forEach { it() }
         return wasPaused
+    }
+
+    private val pauseListeners = CopyOnWriteArrayList<() -> Unit>()
+
+    /** Runs [listener] each time a running daemon is paused (not on an update of a pause). It must not block: it runs inside [pause]. */
+    fun onPause(listener: () -> Unit) {
+        pauseListeners += listener
     }
 
     private val resumeListeners = CopyOnWriteArrayList<() -> Unit>()

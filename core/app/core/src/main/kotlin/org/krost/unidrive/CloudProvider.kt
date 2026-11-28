@@ -534,6 +534,13 @@ interface CloudProvider {
     suspend fun onRemoteChangeHint(callback: () -> Unit) { /* default: no-op */ }
 
     /**
+     * The daemon is paused ([paused] true) or resumed: a provider with a push channel closes it for the pause (a
+     * channel that reconnects while nothing syncs is network and thread churn for nothing) and reopens it on resume.
+     * Default: no-op.
+     */
+    suspend fun onRemoteChangePaused(paused: Boolean) { /* default: no-op */ }
+
+    /**
      * The state of the push channel behind [onRemoteChangeHint], for `daemon.status` `notifications`. Null (the
      * default) means the provider reports none: the daemon shows `unsupported`. A provider that has a channel answers
      * a reading even while the channel is not open (`off`). Never carries the channel's endpoint: it is a credential.

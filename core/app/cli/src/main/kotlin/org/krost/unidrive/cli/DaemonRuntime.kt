@@ -724,7 +724,7 @@ class DaemonRuntime(
                 }
                 // archive#111: a provider with a push channel (Internxt's notifications, Dropbox's longpoll) wakes the poll when
                 // something changed in the cloud. Mount-only and only while the poll is on; a mirror daemon registers nothing.
-                if (poller != null && pollIntervalMs > 0) wakePollerOnRemoteChangeHint(provider, poller)
+                if (poller != null && pollIntervalMs > 0) wakePollerOnRemoteChangeHint(provider, poller, pause, serveScope)
                 // gkrost/unidrive-cli#202: the rows from before the content-id column learn their ids, once per profile, in the
                 // background (a provider that names no content returns at once). Mount-only: only the mount's lists carry the id.
                 if (mountMode) {
@@ -1131,9 +1131,12 @@ class DaemonRuntime(
     private suspend fun wakePollerOnRemoteChangeHint(
         provider: CloudProvider,
         poller: EnumeratePoller,
+        pause: PauseGate,
+        scope: kotlinx.coroutines.CoroutineScope,
     ) {
         try {
             provider.onRemoteChangeHint { poller.wake() }
+            RemoteChangeChannelPause.attach(provider, pause, scope) // #1083
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
