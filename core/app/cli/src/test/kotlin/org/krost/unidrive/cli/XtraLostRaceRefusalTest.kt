@@ -3,6 +3,7 @@ package org.krost.unidrive.cli
 import org.krost.unidrive.io.XTRA_PASSPHRASE_ENV
 import org.krost.unidrive.testing.TestScratch
 import org.krost.unidrive.xtra.XtraAgeKeyStore
+import org.krost.unidrive.xtra.XtraKeyManager
 import org.krost.unidrive.xtra.XtraSymmetricKeyStore
 import org.krost.unidrive.xtra.XtraTinkKeyStore
 import picocli.CommandLine
@@ -21,7 +22,8 @@ import kotlin.test.assertTrue
  * asks for the X-tra passphrase, which is after the verb's own existence check: `init-age`, `import-age` and `init-tink`
  * meet the key file the other run installed (the store's create-new refusal), `export-age` meets a file that landed at
  * its destination. `export-key` asks for no passphrase; a dangling link at the destination is what its existence check
- * misses (`Files.exists` follows the link).
+ * misses (`Files.exists` follows the link). `change-passphrase` (#1065) meets a key file another run replaced after the verb
+ * loaded the key, simulated at its new-passphrase prompt.
  */
 class XtraLostRaceRefusalTest {
     private val pass = "lost-race-pass-1234"
@@ -63,6 +65,35 @@ class XtraLostRaceRefusalTest {
             }
         }
         val code = CommandLine(main).execute("-c", dir.toString(), *args)
+        System.out.flush()
+        System.err.flush()
+        System.setOut(originalOut)
+        System.setErr(originalErr)
+        return code
+    }
+
+    /** Runs `xtra change-passphrase --algorithm [algorithm]` on a scripted console; [otherRun] runs after the key's load. */
+    private fun changePassphrase(
+        algorithm: String,
+        otherRun: () -> Unit,
+    ): Int {
+        out.reset()
+        err.reset()
+        System.setOut(PrintStream(out, true, Charsets.UTF_8))
+        System.setErr(PrintStream(err, true, Charsets.UTF_8))
+        val cmd = CommandLine(Main())
+        cmd.subcommands.getValue("xtra").subcommands.getValue("change-passphrase")
+            .getCommand<XtraChangePassphraseCommand>().consoleSource = {
+            object : WizardConsole {
+                override fun readLine(): String? = null
+
+                override fun readPassword(prompt: String): CharArray {
+                    if (prompt.startsWith("New passphrase")) otherRun()
+                    return (if (prompt.startsWith("Current")) pass else "changed-pass-5678").toCharArray()
+                }
+            }
+        }
+        val code = cmd.execute("-c", dir.toString(), "xtra", "change-passphrase", "--algorithm", algorithm)
         System.out.flush()
         System.err.flush()
         System.setOut(originalOut)
@@ -148,5 +179,35 @@ class XtraLostRaceRefusalTest {
         assertTrue(errText().contains("already exists"), errText())
         assertTrue(Files.isSymbolicLink(dest), "the link is left as it was")
         assertFalse(Files.exists(nowhere), "nothing was written through the link")
+    }
+
+    @Test
+    fun `change-passphrase aes-gcm-sym whose key file another run replaced after the load prints its refusal and exits 1`() {
+        val keyPath = dir.resolve(XtraAlgorithm.AES_GCM_SYM.keyFileName)
+        XtraSymmetricKeyStore(keyPath).generate(pass.toCharArray())
+        var winner = ByteArray(0)
+        val code = changePassphrase("aes-gcm-sym") {
+            Files.delete(keyPath)
+            XtraSymmetricKeyStore(keyPath).generate(pass.toCharArray())
+            winner = Files.readAllBytes(keyPath)
+        }
+
+        assertOwnRefusal(code)
+        assertTrue(winner.contentEquals(Files.readAllBytes(keyPath)), "the other run's key stands")
+    }
+
+    @Test
+    fun `change-passphrase aes-gcm whose key file another run replaced after the load prints its refusal and exits 1`() {
+        val keyPath = dir.resolve(XtraAlgorithm.AES_GCM.keyFileName)
+        XtraKeyManager(keyPath).generate(pass.toCharArray())
+        var winner = ByteArray(0)
+        val code = changePassphrase("aes-gcm") {
+            Files.delete(keyPath)
+            XtraKeyManager(keyPath).generate(pass.toCharArray())
+            winner = Files.readAllBytes(keyPath)
+        }
+
+        assertOwnRefusal(code)
+        assertTrue(winner.contentEquals(Files.readAllBytes(keyPath)), "the other run's key stands")
     }
 }

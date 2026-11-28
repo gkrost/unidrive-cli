@@ -380,12 +380,15 @@ class XtraChangePassphraseCommand : Callable<Int> {
     @Option(names = ["--algorithm"], description = ["aes-gcm-sym or aes-gcm (default: aes-gcm where xtra.key exists, else aes-gcm-sym)"])
     var algorithmName: String? = null
 
+    // Test seam: the console the passphrases are read from; a test drives the verb with a scripted one.
+    internal var consoleSource: () -> WizardConsole? = { System.console()?.asWizardConsole() }
+
     override fun call(): Int {
         val configDir = xtraCmd.parent.configBaseDir()
         val algorithm = keyVerbAlgorithm(algorithmName, XtraAlgorithm.keyVerbDefault(configDir)) ?: return 1
         val keyPath = configDir.resolve(algorithm.keyFileName)
         if (!Files.exists(keyPath)) { System.err.println("No key found at $keyPath. Run '${algorithm.initCommand}' first."); return 1 }
-        val console = System.console() ?: run { System.err.println("No console available"); return 1 }
+        val console = consoleSource() ?: run { System.err.println("No console available"); return 1 }
         val current = console.readPassword("Current passphrase: ") ?: return 1
         val rewrap: (CharArray) -> Unit =
             when (algorithm) {
@@ -399,7 +402,11 @@ class XtraChangePassphraseCommand : Callable<Int> {
         // Re-wraps the same key under the new passphrase; a fresh generate would orphan every file already
         // encrypted with the old key.
         val newForVault = newPass.copyOf()
-        rewrap(newPass)
+        // A key file another run replaced since the load is the store's refusal (#1065), answered as a lost race.
+        if (!refusesLostRace { rewrap(newPass) }) {
+            newForVault.fill('\u0000')
+            return 1
+        }
         println("Passphrase changed successfully.")
         XtraAlgorithm.sharedPassphraseReminders(keyPath.parent, algorithm).forEach(::println)
         return try {
@@ -592,8 +599,9 @@ class XtraChangePassphraseTinkCommand : Callable<Int> {
 }
 
 /**
- * Runs a key store's install; false after printing the refusal when another run's key file stands (the create-new
- * install's [IllegalStateException]), as `xtra init` answers it (#1066).
+ * Runs a key store's install or re-wrap; false after printing the refusal when another run's key file stands (the
+ * create-new install's [IllegalStateException], #1066) or replaced the loaded one (the re-wrap's, #1065), as `xtra init`
+ * answers it.
  */
 private inline fun refusesLostRace(install: () -> Unit): Boolean =
     try {
