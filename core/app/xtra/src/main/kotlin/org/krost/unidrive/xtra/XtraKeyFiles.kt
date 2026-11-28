@@ -18,36 +18,50 @@ import java.util.concurrent.ConcurrentHashMap
  * racing for one key file leave exactly one key, the first to land, and the other refuses ([IllegalStateException]) before
  * its key encrypted anything. A replace would let the second silently overwrite the first, and every file the first key
  * already sealed would become unreadable.
- *
- * The bytes go first to an owner-only staged sibling (written, synced and checked by [verify] through
- * [OwnerOnlyAtomicWrite]), which is then hard-linked to [keyPath]: creating a link fails when the target exists, on
- * POSIX and on NTFS alike, so the existence check and the install are one step. A file system without hard links
- * (FAT, some shares) falls back to a move that refuses an existing target; on Windows that move is atomic too.
  */
 internal fun createKeyFileExclusively(
     keyPath: Path,
     bytes: ByteArray,
     verify: (Path) -> Unit,
 ) {
-    Files.createDirectories(keyPath.toAbsolutePath().parent)
-    val staged = keyPath.resolveSibling("${keyPath.fileName}.new-${UUID.randomUUID()}")
     try {
-        OwnerOnlyAtomicWrite.replace(staged, bytes, verify = verify)
-        try {
-            Files.createLink(keyPath, staged)
-        } catch (e: FileAlreadyExistsException) {
-            throw e
-        } catch (_: UnsupportedOperationException) {
-            Files.move(staged, keyPath)
-        } catch (_: FileSystemException) {
-            Files.move(staged, keyPath)
-        }
+        createOwnerOnlyExclusively(keyPath, bytes, verify)
     } catch (e: FileAlreadyExistsException) {
         throw IllegalStateException(
             "An X-tra key file already exists at $keyPath (another run created it first); this run's key was discarded " +
                 "before it encrypted anything, and the existing key is unchanged.",
             e,
         )
+    }
+}
+
+/**
+ * Writes [bytes] to [target] only if nothing is there (a dangling link included), or throws [FileAlreadyExistsException]
+ * and leaves what is there: the key files' install and the CLI's key exports, which must never replace a file (#1066).
+ *
+ * The bytes go first to an owner-only staged sibling (written, synced and checked by [verify] through
+ * [OwnerOnlyAtomicWrite]), which is then hard-linked to [target]: creating a link fails when the target exists, on
+ * POSIX and on NTFS alike, so the existence check and the install are one step. A file system without hard links
+ * (FAT, some shares) falls back to a move that refuses an existing target; on Windows that move is atomic too.
+ */
+fun createOwnerOnlyExclusively(
+    target: Path,
+    bytes: ByteArray,
+    verify: (Path) -> Unit = {},
+) {
+    Files.createDirectories(target.toAbsolutePath().parent)
+    val staged = target.resolveSibling("${target.fileName}.new-${UUID.randomUUID()}")
+    try {
+        OwnerOnlyAtomicWrite.replace(staged, bytes, verify = verify)
+        try {
+            Files.createLink(target, staged)
+        } catch (e: FileAlreadyExistsException) {
+            throw e
+        } catch (_: UnsupportedOperationException) {
+            Files.move(staged, target)
+        } catch (_: FileSystemException) {
+            Files.move(staged, target)
+        }
     } finally {
         Files.deleteIfExists(staged)
     }
@@ -78,6 +92,11 @@ internal fun <T> withKeyFileLock(
 }
 
 private val keyFileMonitors = ConcurrentHashMap<Path, Any>()
+
+/** The refusal of a change-passphrase whose loaded key no longer is the one in [keyPath] (#1065). */
+internal fun keyFileChangedSinceLoad(keyPath: Path): String =
+    "The X-tra key file at $keyPath changed since this run loaded it (another run replaced it); the passphrase was not " +
+        "changed and the key now there is unchanged. Run the change again."
 
 private fun createLockFile(lockPath: Path) {
     if (Files.exists(lockPath)) return

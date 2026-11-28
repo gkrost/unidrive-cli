@@ -44,6 +44,9 @@ class XtraKeyManager(private val keyPath: Path) {
     private var privateKey: java.security.PrivateKey? = null
     private var publicKey: java.security.PublicKey? = null
 
+    /** The key file's bytes the loaded key came from: a change re-wraps the key only over the same file (#1065). */
+    private var loadedFile: ByteArray? = null
+
     val isLoaded: Boolean
         get() = privateKey != null && publicKey != null
 
@@ -61,7 +64,7 @@ class XtraKeyManager(private val keyPath: Path) {
         keyGen.initialize(RSA_KEY_SIZE, SecureRandom())
         val pair = keyGen.generateKeyPair()
 
-        writeKeyFile(passphrase, pair.private.encoded, createNew = true)
+        loadedFile = writeKeyFile(passphrase, pair.private.encoded, createNew = true)
         privateKey = pair.private
         publicKey = publicOf(pair.private)
     }
@@ -81,13 +84,20 @@ class XtraKeyManager(private val keyPath: Path) {
         val priv = kf.generatePrivate(PKCS8EncodedKeySpec(pkcs8Bytes))
         privateKey = priv
         publicKey = publicOf(priv)
+        loadedFile = blob
     }
 
-    /** Re-encrypts the loaded key under [newPassphrase]; the key pair itself is unchanged. */
+    /**
+     * Re-encrypts the loaded key under [newPassphrase]; the key pair itself is unchanged. Under the imports' lock the file
+     * must still be the one the key was loaded from (#1065): a key imported since stays, and the change is refused.
+     */
     fun changePassphrase(newPassphrase: CharArray) {
         val priv = checkNotNull(privateKey) { "Key not loaded — call load() first" }
         require(newPassphrase.size >= MIN_PASSPHRASE_LENGTH) { "Passphrase must be at least $MIN_PASSPHRASE_LENGTH characters" }
-        writeKeyFile(newPassphrase, priv.encoded)
+        withKeyFileLock(keyPath) {
+            check(Files.readAllBytes(keyPath).contentEquals(loadedFile)) { keyFileChangedSinceLoad(keyPath) }
+            loadedFile = writeKeyFile(newPassphrase, priv.encoded)
+        }
     }
 
     fun wrapKey(fileKey: ByteArray): ByteArray {
@@ -140,7 +150,7 @@ class XtraKeyManager(private val keyPath: Path) {
         return KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(rsaPriv.modulus, rsaPriv.publicExponent))
     }
 
-    private fun writeKeyFile(passphrase: CharArray, pkcs8Bytes: ByteArray, createNew: Boolean = false) {
+    private fun writeKeyFile(passphrase: CharArray, pkcs8Bytes: ByteArray, createNew: Boolean = false): ByteArray {
         val salt = randomBytes(SALT_LENGTH)
         val iv = randomBytes(IV_LENGTH)
         val key = deriveKey(passphrase, salt)
@@ -157,11 +167,9 @@ class XtraKeyManager(private val keyPath: Path) {
                 "The new key file is not what was written or does not decrypt; the old one was kept."
             }
         }
-        if (createNew) {
-            createKeyFileExclusively(keyPath, salt + iv + encrypted, verify)
-        } else {
-            OwnerOnlyAtomicWrite.replace(keyPath, salt + iv + encrypted, verify = verify)
-        }
+        val blob = salt + iv + encrypted
+        if (createNew) createKeyFileExclusively(keyPath, blob, verify) else OwnerOnlyAtomicWrite.replace(keyPath, blob, verify = verify)
+        return blob
     }
 
     private fun deriveKey(

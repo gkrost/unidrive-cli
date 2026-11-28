@@ -46,6 +46,9 @@ class XtraSymmetricKeyStore(
 ) {
     private var masterKey: ByteArray? = null
 
+    /** The key file's bytes the master key came from: a change re-seals it only over the same file (#1065). */
+    private var loadedFile: ByteArray? = null
+
     /** The key file's path, for messages that name it. */
     val path: Path
         get() = keyPath
@@ -64,24 +67,32 @@ class XtraSymmetricKeyStore(
         requirePassphrase(passphrase)
         check(!exists()) { "X-tra symmetric key file already exists, refusing to replace it: $keyPath" }
         val key = ByteArray(MASTER_KEY_LENGTH).also { SecureRandom().nextBytes(it) }
-        writeKeyFile(keyPath, passphrase, key, createNew = true)
+        loadedFile = writeKeyFile(keyPath, passphrase, key, createNew = true)
         masterKey = key
     }
 
     /** Opens the key file; a wrong passphrase or a changed file fails here (`AEADBadTagException`). */
     fun load(passphrase: CharArray) {
-        masterKey = openKeyFile(Files.readAllBytes(keyPath), passphrase, keyPath.toString())
+        val blob = Files.readAllBytes(keyPath)
+        masterKey = openKeyFile(blob, passphrase, keyPath.toString())
+        loadedFile = blob
     }
 
     /** Whether [passphrase] opens the key file. */
     fun opens(passphrase: CharArray): Boolean =
         runCatching { openKeyFile(Files.readAllBytes(keyPath), passphrase, keyPath.toString()).fill(0) }.isSuccess
 
-    /** Re-seals the loaded master key under [newPassphrase]; the master key (what decrypts the files) is unchanged. */
+    /**
+     * Re-seals the loaded master key under [newPassphrase]; the master key (what decrypts the files) is unchanged. Under
+     * the imports' lock the file must still be the one the key was loaded from (#1065): a key imported since stays.
+     */
     fun changePassphrase(newPassphrase: CharArray) {
         val key = checkNotNull(masterKey) { "Key not loaded — call load() first" }
         requirePassphrase(newPassphrase)
-        writeKeyFile(keyPath, newPassphrase, key)
+        withKeyFileLock(keyPath) {
+            check(Files.readAllBytes(keyPath).contentEquals(loadedFile)) { keyFileChangedSinceLoad(keyPath) }
+            loadedFile = writeKeyFile(keyPath, newPassphrase, key)
+        }
     }
 
     /** The header slot for [fileKey]: `nonce ‖ AES-256-GCM(master key, file key) ‖ tag`. */
@@ -209,7 +220,7 @@ private fun writeKeyFile(
     passphrase: CharArray,
     masterKey: ByteArray,
     createNew: Boolean = false,
-) {
+): ByteArray {
     val blob = sealKeyFile(passphrase, masterKey)
     Files.createDirectories(keyPath.parent)
     val verify = { tmp: Path ->
@@ -221,6 +232,7 @@ private fun writeKeyFile(
         }
     }
     if (createNew) createKeyFileExclusively(keyPath, blob, verify) else OwnerOnlyAtomicWrite.replace(keyPath, blob, verify = verify)
+    return blob
 }
 
 private fun deriveKek(
