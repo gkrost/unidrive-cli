@@ -67,6 +67,30 @@ class CliProgressReporterTest {
     // suffix must be IEC binary (KiB/MiB/GiB). Prior labelling as KB/MB/GB implied
     // decimal-SI and under-reported by ~7% against raw Graph / Internxt numbers.
     @Test
+    fun `identical_consecutive_scan_lines_print_once`() {
+        val reporter = CliProgressReporter(clock = { 0L })
+
+        reporter.onScanProgress("remote", 1)
+        reporter.onScanProgress("remote", 1)
+        reporter.onScanProgress("remote", 1)
+
+        val lines = captured.toString(Charsets.UTF_8).lines().filter { it.contains("1 items") }
+        assertEquals(1, lines.size, "Identical consecutive lines must print once; got: $lines")
+    }
+
+    @Test
+    fun `changed_scan_count_prints_a_new_line`() {
+        val reporter = CliProgressReporter(clock = { 0L })
+
+        reporter.onScanProgress("remote", 1)
+        reporter.onScanProgress("remote", 1)
+        reporter.onScanProgress("remote", 2)
+
+        val out = captured.toString(Charsets.UTF_8)
+        assertTrue(out.contains("1 items") && out.contains("2 items"), "Changed count must print; got: $out")
+    }
+
+    @Test
     fun `formatSize renders single-byte values with B suffix`() {
         assertEquals("0 B", CliProgressReporter.formatSize(0L))
         assertEquals("512 B", CliProgressReporter.formatSize(512L))

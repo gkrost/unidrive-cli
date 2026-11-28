@@ -353,7 +353,12 @@ class CliProgressReporter(
     // truncation kept the terminal "tidy" but ate the per-action history and clipped long
     // paths. Each call now lands a full untruncated line - tail -f-style. Throttling for
     // chatty paths (transfer progress) lives at the call site (see [onTransferProgress]).
+    // #1030: a line identical to the previous one adds nothing; print it once.
+    private var lastInlineLine: String? = null
+
     private fun printInline(msg: String) {
+        if (msg == lastInlineLine) return
+        lastInlineLine = msg
         println(msg)
     }
 

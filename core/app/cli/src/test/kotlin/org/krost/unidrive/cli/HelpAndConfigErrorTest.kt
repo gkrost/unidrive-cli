@@ -59,6 +59,14 @@ class HelpAndConfigErrorTest {
     }
 
     @Test
+    fun `propagate_deletes_help_names_the_upload_only_requirement`() {
+        val opt =
+            CommandLine(Main()).subcommands["sync"]!!.commandSpec.findOption("--propagate-deletes")
+        val text = opt.description().joinToString(" ")
+        assertTrue(text.contains("REQUIRES --upload-only"), "Help must state the requirement; got: $text")
+    }
+
+    @Test
     fun `--help on leaf subcommand exits zero with no Unknown option error`() {
         // picocli's built-in help handler returns 0 and prints to stdout. It does NOT
         // call System.exit, so we can run it in-process safely.

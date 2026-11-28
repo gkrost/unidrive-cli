@@ -177,7 +177,8 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
     @Option(
         names = ["--propagate-deletes"],
         description = [
-            "UD-737: with --upload-only, also propagate local-side deletions to remote.",
+            "UD-737: also propagate local-side deletions to remote. REQUIRES --upload-only",
+            "(refused without it).",
             "Default for --upload-only is to skip del-remote entirely (push-additive semantics).",
         ],
     )
