@@ -69,3 +69,8 @@ listed.
 3. A restore into a folder where the name is taken: is it a 409, and what is the body?
 4. A restore of an item that is not in the trash, or was permanently deleted: what is the status?
 5. A file that was trashed on its own inside a folder that was trashed afterwards: is it still listed separately?
+
+## State (2026-11-28)
+
+- The `internxt_test` profile is signed in on sg5: mirror mode, sync root `~/unidrive-internxt-test`, credentials in `~/.config/unidrive/internxt_test`. Never use the real Internxt profile.
+- Next step: write a gated live discovery test (`UNIDRIVE_INTEGRATION_TESTS=true`, profile `internxt_test`) in the internxt module's tests. Use `InternxtConfig(tokenPath = defaultTokenPath("internxt_test"))`, which has the default protector, and `provider.api`, which already has `moveFile` / `moveFolder` (`PATCH .../{uuid}` with `destinationFolder`), `trashItems` and `trashPage`. Run items 1-5 above in a `/ud-664-<stamp>` sub-tree and remove it afterwards.
