@@ -86,7 +86,7 @@ class LogOwnershipTest {
             context.getLogger("t").info("after")
             context.stop()
             assertEquals(null, root.getAppender(LogOwnership.SHARED_APPENDER))
-            assertEquals("before\n", Files.readString(dir.resolve("unidrive.2026-11-22.log")))
+            assertEquals("before" + System.lineSeparator(), Files.readString(dir.resolve("unidrive.2026-11-22.log")))
             assertTrue(Files.readString(dir.resolve("unidrive-p.log")).contains("after"))
         } finally {
             dir.toFile().deleteRecursively()
