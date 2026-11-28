@@ -18,8 +18,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * gkrost/unidrive-cli#267: what `unidrive auth --device-code` prints is byte for byte what it printed before the sign-in's
- * console moved out of the provider. The expected text is a literal on purpose.
+ * gkrost/unidrive-cli#267: the device-code sign-in shows its text through the console it is handed, line by line, and
+ * prints nothing itself. The byte pin of what `unidrive auth --device-code` prints on a terminal is in `:app:cli`
+ * (`DeviceCodeSignInTextTest`), next to the terminal console.
  */
 class OneDriveSignInTextTest {
     private lateinit var profileDir: Path
@@ -58,27 +59,6 @@ class OneDriveSignInTextTest {
                 )
             }
         }
-
-    @Test
-    fun the_device_code_sign_in_prints_the_same_text() {
-        val config = OneDriveConfig(tokenPath = profileDir)
-        val manager = TokenManager(config, OAuthService(config, HttpClient(authEngine)), identityOf = { "id-ada" })
-        val originalOut = System.out
-        val out = ByteArrayOutputStream()
-        System.setOut(PrintStream(out, true, Charsets.UTF_8))
-        try {
-            runBlocking { manager.authenticateWithDeviceCode(org.krost.unidrive.TerminalSignInConsole) }
-        } finally {
-            System.setOut(originalOut)
-        }
-        val nl = System.lineSeparator()
-        assertEquals(
-            "To sign in, enter the code USR-1.$nl$nl" +
-                "Waiting for authentication...$nl" +
-                "Authentication successful!$nl",
-            out.toString(Charsets.UTF_8),
-        )
-    }
 
     @Test
     fun the_device_code_sign_in_shows_its_text_through_the_console_only() {

@@ -27,7 +27,7 @@ class AuthCommand : Runnable {
         try {
             runBlocking(Priority.Foreground) {
                 if (deviceCode && provider is OneDriveProvider) {
-                    provider.authenticateWithDeviceCode(org.krost.unidrive.TerminalSignInConsole)
+                    provider.authenticateWithDeviceCode(TerminalSignInConsole)
                 } else {
                     if (deviceCode && provider !is OneDriveProvider) {
                         println("Note: Device code flow is only available for OneDrive. Using browser flow.")

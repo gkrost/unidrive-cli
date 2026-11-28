@@ -331,16 +331,18 @@ open class AuthService(
     }
 
     /**
-     * archive#865: the refusal of a sign-in nobody can answer: the credentials are missing or expired and there is no
-     * interactive terminal (a daemon or mount start, a hidden window, a closed stdin). gkrost/unidrive-cli#267: also
-     * what the non-interactive [InternxtProvider.authenticate] throws, so a daemon start reads the same line as before.
+     * archive#865: the refusal of a sign-in nobody answers: the credentials are missing or expired, and [console] is
+     * either null or a console with no interactive terminal (a hidden window, a closed stdin). Null is the
+     * non-interactive [InternxtProvider.authenticate] (gkrost/unidrive-cli#267): a daemon start or `status`, which
+     * never signs in, also on a terminal, so the line says that instead of blaming a terminal that may be there.
      */
-    fun signInRequired(): AuthRequiredException {
+    fun signInRequired(console: SignInConsole?): AuthRequiredException {
         val profile = config.tokenPath.fileName.toString()
         val state = if (credentials != null) "expired" else "missing"
+        val why = if (console == null) "this command does not sign in" else "there is no interactive terminal to sign in on"
         return AuthRequiredException(
             "${AuthRequiredException.REASON}: Internxt credentials are $state for profile " +
-                "'$profile' and there is no interactive terminal to sign in on. " +
+                "'$profile' and $why. " +
                 "Sign in again: unidrive -p $profile auth",
         )
     }
@@ -352,7 +354,7 @@ open class AuthService(
     suspend fun signedIn(console: SignInConsole?) {
         initialize()
         if (isAuthenticated && !isJwtExpired()) return
-        authenticateInteractive(console ?: throw signInRequired())
+        authenticateInteractive(console ?: throw signInRequired(console = null))
     }
 
     /**
@@ -364,7 +366,7 @@ open class AuthService(
      * a front-end signs in via `auth login`, which takes the credentials without a console.
      */
     suspend fun authenticateInteractive(console: SignInConsole): InternxtCredentials {
-        if (!console.isInteractive) throw signInRequired()
+        if (!console.isInteractive) throw signInRequired(console)
         val email = console.line("Internxt email: ")
         if (email.isBlank()) throw AuthenticationException("No email provided")
 

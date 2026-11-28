@@ -3,7 +3,13 @@ package org.krost.unidrive
 /**
  * gkrost/unidrive-cli#267: everything an interactive sign-in shows, opens or asks, owned by the client. A provider never
  * prints, reads a console or launches a browser itself: [CloudProvider.signIn] does it all through the console its caller
- * hands in. The CLI hands in [TerminalSignInConsole]; a test hands in a fake.
+ * hands in. The CLI hands in its terminal console (`:app:cli`, with the browser opener: the ADR core-app-contract puts
+ * browser launch on the client); a test hands in a fake.
+ *
+ * Why next to [ProviderFactory.beginInteractiveAuth] and not through it: that two-step handshake is the console-free
+ * sign-in (`auth begin` / `auth complete`, the Windows client) and only OneDrive's device code and Dropbox's pasted code
+ * have one. The terminal's sign-ins do not fit two calls: OneDrive's browser sign-in holds a loopback redirect for the
+ * whole wait, and Internxt's email, password and two-factor prompts (with retries) have no begin/complete at all.
  */
 interface SignInConsole {
     /** False when nobody can answer [readLine] or [readSecret] (no interactive terminal): a flow that needs them refuses. */
@@ -23,21 +29,4 @@ interface SignInConsole {
 
     /** A secret typed after [prompt] without echo, or null when there is no input. The caller zeroes it. */
     fun readSecret(prompt: String): CharArray?
-}
-
-/** The [SignInConsole] of a human on a terminal: stdout, stderr, the platform's browser opener and [System.console]. */
-object TerminalSignInConsole : SignInConsole {
-    // archive#865: a real interactive terminal on stdin, not merely a Console handle. JDK 22+ hands out a Console even
-    // when the streams are redirected (its isTerminal() then answers false).
-    override val isInteractive: Boolean get() = System.console()?.isTerminal == true
-
-    override fun show(line: String) = println(line)
-
-    override fun warn(line: String) = System.err.println(line)
-
-    override fun openBrowser(url: String) = org.krost.unidrive.io.openBrowser(url)
-
-    override fun readLine(prompt: String): String? = System.console()?.readLine(prompt)
-
-    override fun readSecret(prompt: String): CharArray? = System.console()?.readPassword(prompt)
 }

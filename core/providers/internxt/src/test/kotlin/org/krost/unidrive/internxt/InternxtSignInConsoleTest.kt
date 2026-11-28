@@ -48,4 +48,16 @@ class InternxtSignInConsoleTest {
         )
         assertEquals(emptyList(), console.events)
     }
+
+    @Test
+    fun authenticate_with_nothing_stored_says_it_does_not_sign_in_instead_of_blaming_the_terminal() {
+        // The refusal of a command that never signs in (a daemon start, `status`), also on a terminal: the review of #1070.
+        val e = assertFailsWith<AuthRequiredException> { runBlocking { provider().authenticate() } }
+
+        assertEquals(
+            "auth_required: Internxt credentials are missing for profile '${dir.fileName}' and this command does not " +
+                "sign in. Sign in again: unidrive -p ${dir.fileName} auth",
+            e.message,
+        )
+    }
 }
