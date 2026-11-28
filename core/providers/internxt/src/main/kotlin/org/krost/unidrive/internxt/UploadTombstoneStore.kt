@@ -63,7 +63,7 @@ internal class UploadTombstoneStore(
         maxAgeMs: Long,
         inFlightPathHashes: Set<String> = emptySet(),
         intervalMs: Long = InternxtConfig.TOMBSTONE_GC_INTERVAL_MS,
-        nowMs: () -> Long = System::currentTimeMillis,
+        nowMs: () -> Long = { System.nanoTime() / 1_000_000L }, // monotonic: a wall-clock step back must not stall sweeps
     ) {
         val now = nowMs()
         val last = lastSweepAtMs.get()
@@ -186,11 +186,10 @@ internal class UploadTombstoneStore(
 
     /**
      * Sweep tombstones whose underlying `local_path` no longer exists OR
-     * whose `tombstone_written_at_millis` is older than [maxAgeMs]. Called
-     * inline at the top of each `upload()` so an account with a few stale
-     * tombstones from old kills doesn't accumulate them indefinitely.
-     * Bounded by the directory listing size — typical accounts will see
-     * single-digit entries here.
+     * whose `tombstone_written_at_millis` is older than [maxAgeMs]. `upload()`
+     * reaches it through [gcIfDue] (once per interval, single-flight), so
+     * stale tombstones from old kills don't accumulate. One pass reads every
+     * sidecar once: O(entries).
      *
      * The pass deletes only what it has proof to delete: the sidecar of
      * [inFlightPathHashes] (the uploads this process is running) is skipped,
