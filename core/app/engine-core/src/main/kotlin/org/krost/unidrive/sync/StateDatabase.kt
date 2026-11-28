@@ -494,6 +494,15 @@ class StateDatabase(
         body: (Connection) -> T,
     ): T = locked(method) { batch { body(conn) } }
 
+    // gkrost/unidrive-cli#1085, [UploadHandleBook.flush]: [withWriter], returning null when the database is not open (nothing
+    // run), true when the transaction was the call's own (committed), false when [body] joined one of this thread's ([batch], [beginBatch]).
+    internal fun writeUploadHandles(body: (Connection) -> Unit): Boolean? =
+        locked("flushUploadHandles") {
+            if (_conn?.isClosed != false) return@locked null
+            beginWrite()
+            conn.autoCommit.also { batch { body(conn) } }
+        }
+
     private var snapshotShutdownHook: Thread? = null
 
     fun resetAll() {

@@ -20,7 +20,9 @@ import kotlin.test.assertTrue
  * gkrost/unidrive-cli#1085: the client handle records of unfinished uploads are kept in memory and written in batches
  * ([UploadHandleBook]), so a burst of them no longer queues the user's creates and opens on the writer monitor. One test
  * per invariant: (a) the burst does not wait for the monitor, (b) a crash keeps what the next start's replay needs,
- * (c) a refusal mark is still written at once. Real database files; the crash is the first handle never being closed,
+ * (c) a refusal mark is still written at once; and (review of #1109) a change leaves memory only once a transaction of its
+ * flush's own committed it, a change after the close is dropped, and the window a crash loses is pinned. Real database
+ * files; the crash is the first handle never being closed,
  * the next start's view a second connection to the file.
  */
 class UploadHandleBookTest {
@@ -105,6 +107,53 @@ class UploadHandleBookTest {
         assertEquals("1|0|Internxt refused the upload (400)", refusalOnFile("/refused.txt"))
     }
 
+    @Test
+    fun `changes flushed into a caller's transaction that rolls back are written again by the next flush`() {
+        db.recordUploadHandle("/batch.txt", "h1")
+        // A read inside the caller's batch flushes into the batch's transaction, which then fails and rolls back.
+        runCatching { db.batch { assertEquals("h1", db.uploadHandleOf("/batch.txt")); error("the caller's batch fails") } }
+        db.recordUploadHandle("/manual.txt", "h2")
+        db.beginBatch()
+        assertEquals("h2", db.uploadHandleOf("/manual.txt"))
+        db.rollbackBatch()
+
+        // Before the fix the flushes inside the batches drained the queue: both records were gone with the rollbacks.
+        assertEquals(mapOf("/batch.txt" to "h1", "/manual.txt" to "h2"), db.uploadHandles())
+        assertEquals(mapOf("/batch.txt" to "h1", "/manual.txt" to "h2"), handlesOnFile())
+    }
+
+    @Test
+    fun `a flush whose write fails keeps its changes for the next flush`() {
+        // The write fails midway: after the change was taken, at its statement's execution.
+        db.withWriter("test") { c -> c.createStatement().use { it.executeUpdate(REFUSE_INSERTS) } }
+        db.recordUploadHandle("/owed.txt", "h1")
+        db.uploadHandleBook.flush()
+        assertEquals(1, db.uploadHandleBook.pendingCount())
+
+        db.withWriter("test") { c -> c.createStatement().use { it.executeUpdate("DROP TRIGGER refuse_inserts") } }
+        db.uploadHandleBook.flush()
+        assertEquals(mapOf("/owed.txt" to "h1"), handlesOnFile())
+        assertEquals(0, db.uploadHandleBook.pendingCount())
+    }
+
+    @Test
+    fun `a change made after the close is dropped, not kept for every later flush`() {
+        db.close()
+        db.recordUploadHandle("/late.txt", "h1")
+        db.uploadHandleBook.flush()
+        assertEquals(0, db.uploadHandleBook.pendingCount())
+    }
+
+    @Test
+    fun `a change is not on file before its flush, the window a crash loses`() {
+        val book = UploadHandleBook(db, flushDelayMs = TimeUnit.MINUTES.toMillis(10))
+        book.record("/owed.txt", "h1")
+        Thread.sleep(UploadHandleBook.FLUSH_DELAY_MS * 2)
+        assertEquals(emptyMap(), handlesOnFile()) // a crash now loses the record: the replay reports under the engine's id
+        book.flush()
+        assertEquals(mapOf("/owed.txt" to "h1"), handlesOnFile())
+    }
+
     private fun entry(path: String) =
         SyncEntry(
             path = path,
@@ -122,5 +171,7 @@ class UploadHandleBookTest {
 
     private companion object {
         const val BURST = 500
+        const val REFUSE_INSERTS =
+            "CREATE TRIGGER refuse_inserts BEFORE INSERT ON upload_handles BEGIN SELECT RAISE(ABORT, 'refused'); END"
     }
 }

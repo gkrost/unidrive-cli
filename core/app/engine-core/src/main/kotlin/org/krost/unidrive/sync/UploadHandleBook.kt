@@ -23,7 +23,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * without the record. The upload itself is replayed all the same: it is owed by its row, never by this record, so nothing is
  * lost or uploaded twice. A forget lost that way leaves the ended upload's record, which the next record of the path replaces
  * and the prune at a start removes once the row is gone: what a forget that failed left before. A batch that cannot be written
- * is logged and dropped, as a single record that could not be written was.
+ * is logged and kept for the next flush (see [flush]).
+ *
+ * One flusher thread serves the timed flushes of every database of the process: a timed flush that waits for one database's
+ * monitor (a long batch) delays those of the others by as long. Their reads, prunes and closes still flush their own queues.
  */
 internal class UploadHandleBook(
     private val db: StateDatabase,
@@ -48,7 +51,7 @@ internal class UploadHandleBook(
         handleId: String,
     ) = enqueue(Change(path, handleId, record = false))
 
-    // A change added while a flush is scheduled is taken by it: the flush clears [scheduled] before it drains the queue.
+    // A change added while a flush is scheduled is taken by it: the flush clears [scheduled] before it takes its snapshot.
     private fun enqueue(change: Change) {
         queue.add(change)
         if (scheduled.compareAndSet(false, true)) flusher.schedule(::flushScheduled, flushDelayMs, TimeUnit.MILLISECONDS)
@@ -59,29 +62,44 @@ internal class UploadHandleBook(
         flush()
     }
 
-    /** Writes every queued change in one transaction. The queue is drained under the monitor, so a close never races it. */
+    /**
+     * Writes every queued change in one transaction. A change leaves the queue only once a transaction of the flush's own has
+     * committed it: a write that fails, or one that joined a transaction of the caller's ([StateDatabase.batch],
+     * [StateDatabase.beginBatch]) that may still roll back, keeps it, and the next flush writes it again. Writing changes again
+     * is harmless: the queue is written in order, and the same records and forgets written again in the same order leave the
+     * table as they left it. A database that is not open (any more) drops the queue: a change made after the close.
+     */
     fun flush() {
         if (queue.isEmpty()) return
-        try {
-            db.withWriter("flushUploadHandles") { c ->
-                c.prepareStatement(RECORD_SQL).use { put ->
-                    c.prepareStatement(FORGET_SQL).use { del ->
-                        while (true) {
-                            val change = queue.poll() ?: break
-                            val stmt = if (change.record) put else del
-                            stmt.setString(1, change.path)
-                            stmt.setString(2, change.handleId)
-                            stmt.executeUpdate()
+        var written: List<Change> = emptyList()
+        val committed =
+            try {
+                db.writeUploadHandles { c ->
+                    written = queue.toList() // under the monitor: no other flush runs between this snapshot and its commit
+                    c.prepareStatement(RECORD_SQL).use { put ->
+                        c.prepareStatement(FORGET_SQL).use { del ->
+                            for (change in written) {
+                                val stmt = if (change.record) put else del
+                                stmt.setString(1, change.path)
+                                stmt.setString(2, change.handleId)
+                                stmt.executeUpdate()
+                            }
                         }
                     }
                 }
+            } catch (e: java.sql.SQLException) {
+                log.warn("records of client upload handles not written, kept for the next flush: {}", e.message)
+                return
             }
-        } catch (e: java.sql.SQLException) {
-            log.warn("records of client upload handles not written: {}", e.message)
-        } catch (e: IllegalStateException) { // the database is not open (any more)
-            log.warn("records of client upload handles not written: {}", e.message)
+        when (committed) {
+            null -> queue.clear()
+            true -> written.forEach { queue.remove(it) } // by identity: a change queued since the snapshot stays
+            false -> Unit
         }
     }
+
+    // Test seam: how many changes wait in memory.
+    internal fun pendingCount(): Int = queue.size
 
     companion object {
         /** How long a change waits in memory at most before it is written (a crash loses at most this much). */
