@@ -1387,12 +1387,9 @@ class InternxtProvider(
         val (plainName, ext) = splitLeaf(fileName)
         val parentPath = "/" + segments.dropLast(1).joinToString("/")
 
-        // Inline GC sweep for stale tombstones (missing-local or > RESUME_TTL_MS
-        // old). Bounded by the directory listing size — typical accounts see
-        // single-digit entries. Runs once per upload() call regardless of which
-        // path is being uploaded; the in-flight hashes keep it off the tombstones
-        // of the uploads this provider is running right now.
-        withContext(Dispatchers.IO) { tombstoneStore.gc(InternxtConfig.RESUME_TTL_MS, inFlightUploadHashes) }
+        // GC sweep for stale tombstones (missing-local or > RESUME_TTL_MS old), gated to once per
+        // interval (#1079); the in-flight hashes keep it off the tombstones of the uploads running now.
+        withContext(Dispatchers.IO) { tombstoneStore.gcIfDue(InternxtConfig.RESUME_TTL_MS, inFlightUploadHashes) }
 
         val pathHashStr = UploadTombstoneStore.pathHash(localPath.toAbsolutePath().toString())
         val tempFile = tombstoneStore.ciphertextPath(pathHashStr)

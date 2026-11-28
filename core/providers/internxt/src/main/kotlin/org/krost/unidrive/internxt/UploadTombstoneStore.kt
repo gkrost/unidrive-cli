@@ -43,6 +43,40 @@ internal class UploadTombstoneStore(
     // without controlling the rename (which OwnerOnlyAtomicWrite owns now). Production never sets it.
     @Volatile
     internal var writeFailure: (UploadTombstone) -> java.io.IOException? = { null }
+
+    // Test seams (gkrost/unidrive-cli#1079): how many sweeps ran, and which sidecar a sweep read.
+    internal val sweepCount = java.util.concurrent.atomic.AtomicInteger()
+
+    @Volatile
+    internal var sidecarReadObserver: (String) -> Unit = {}
+
+    private val sweeping = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val lastSweepAtMs = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
+
+    /**
+     * [gc] gated for the per-upload call site (gkrost/unidrive-cli#1079): the first call sweeps, later ones only
+     * once [intervalMs] has passed since the last sweep started, and never two at once — a caller that finds a
+     * sweep running or not yet due returns at once. Every sidecar is read O(n) per sweep, so one per upload made
+     * a queue pass O(n^2).
+     */
+    fun gcIfDue(
+        maxAgeMs: Long,
+        inFlightPathHashes: Set<String> = emptySet(),
+        intervalMs: Long = InternxtConfig.TOMBSTONE_GC_INTERVAL_MS,
+        nowMs: () -> Long = System::currentTimeMillis,
+    ) {
+        val now = nowMs()
+        val last = lastSweepAtMs.get()
+        if (last != Long.MIN_VALUE && now - last < intervalMs) return
+        if (!sweeping.compareAndSet(false, true)) return
+        try {
+            lastSweepAtMs.set(now)
+            sweepCount.incrementAndGet()
+            gc(maxAgeMs, inFlightPathHashes)
+        } finally {
+            sweeping.set(false)
+        }
+    }
     /**
      * Read the tombstone at [pathHash] if present. Returns null when the
      * sidecar is absent, malformed, unreadable right now, or its schema
@@ -70,6 +104,7 @@ internal class UploadTombstoneStore(
         if (!Files.exists(jsonPath)) return TombstoneRead.Absent
         val raw =
             try {
+                sidecarReadObserver(pathHash)
                 Files.readString(jsonPath)
             } catch (e: java.io.IOException) {
                 return TombstoneRead.Unreadable(e)
