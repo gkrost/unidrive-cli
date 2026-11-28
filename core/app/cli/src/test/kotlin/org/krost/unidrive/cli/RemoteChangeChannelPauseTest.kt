@@ -1,10 +1,10 @@
 package org.krost.unidrive.cli
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.CoroutineScope
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.hydration.PauseGate
 import java.lang.reflect.Proxy
@@ -38,6 +38,32 @@ class RemoteChangeChannelPauseTest {
                 withTimeout(5_000) { done.await() }
 
                 assertEquals(listOf(true, false, true), told.toList())
+            } finally {
+                scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+            }
+        }
+
+    @Test
+    fun `a pause that landed before attach closes the channel`() =
+        runBlocking {
+            val told = CopyOnWriteArrayList<Boolean>()
+            val done = CompletableDeferred<Unit>()
+            val provider =
+                Proxy.newProxyInstance(javaClass.classLoader, arrayOf(CloudProvider::class.java)) { _, method, args ->
+                    if (method.name == "onRemoteChangePaused") {
+                        told += args[0] as Boolean
+                        done.complete(Unit)
+                    }
+                    null
+                } as CloudProvider
+            val gate = PauseGate()
+            gate.pause("user", auto = false)
+            val scope = CoroutineScope(Dispatchers.Default)
+            try {
+                RemoteChangeChannelPause.attach(provider, gate, scope)
+                withTimeout(5_000) { done.await() }
+
+                assertEquals(listOf(true), told.toList())
             } finally {
                 scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
             }

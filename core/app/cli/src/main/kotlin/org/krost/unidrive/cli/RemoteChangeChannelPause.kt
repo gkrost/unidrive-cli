@@ -37,5 +37,7 @@ internal object RemoteChangeChannelPause {
         }
         pause.onPause { changes.trySend(true) }
         pause.onResume { changes.trySend(false) }
+        // A pause that landed before the listeners were registered would otherwise leave the channel open.
+        if (pause.isPaused) changes.trySend(true)
     }
 }
