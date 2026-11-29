@@ -547,6 +547,12 @@ interface CloudProvider {
      */
     fun remoteChangeChannelStatus(): RemoteChangeChannelStatus? = null
 
+    /**
+     * Whether the daemon may stretch its remote poll to a safety interval while [remoteChangeChannelStatus] is connected
+     * (gkrost/unidrive-cli#1082). Default false: a channel that is only best effort leaves the poll at its interval.
+     */
+    fun remoteChangeChannelReplacesPoll(): Boolean = false
+
     fun close() {}
 
     /**

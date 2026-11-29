@@ -52,7 +52,8 @@ import java.util.concurrent.TimeUnit
  * body whose write was committed and whose answer was lost (see below). What the factory does instead retries only where the
  * request provably or harmlessly did not take effect:
  * - Before a request that cannot be sent again (any method but GET and HEAD) goes out on an HTTP/1.1 connection that has been
- *   idle for [PROBE_AFTER_IDLE_NANOS] or more, a network interceptor probes it (a 1 ms read, the check OkHttp itself makes). A
+ *   idle for [PROBE_AFTER_IDLE_NANOS] (10 s, as long as OkHttp itself waits; at 50 ms the probe ran, and timed out, before nearly every
+ *   request of a burst: 10,484 times in one, gkrost/unidrive-cli#1087) or more, a network interceptor probes it (a 1 ms read, the check OkHttp itself makes). A
  *   connection found closed is dropped, together with every other idle one (the server closes them together), and the request
  *   is sent again on a fresh connection: nothing of it was written, so this is safe for a PUT with a body too. A read is not
  *   probed: the next bullet recovers it, and the probe is not free (on Windows the 1 ms read waits for the next timer tick: 2
@@ -64,21 +65,28 @@ import java.util.concurrent.TimeUnit
  */
 public fun unidriveHttpClient(
     tls: ClientTls? = null,
+    staleProbeAfterIdleMs: Long? = null,
     configure: HttpClientConfig<*>.() -> Unit,
-): HttpClient = buildUnidriveHttpClient(tls, configure = configure)
+): HttpClient =
+    buildUnidriveHttpClient(
+        tls,
+        probeAfterIdleNanos = staleProbeAfterIdleMs?.times(1_000_000L) ?: PROBE_AFTER_IDLE_NANOS,
+        configure = configure,
+    )
 
-/** Seams of the tests: the name lookup, and a count of the probes that read a connection (see [probeFindsItClosed]). */
+/** Seams of the tests: the name lookup, a count of the probes that read a connection, and how long a connection idles before one (see [probeFindsItClosed]). */
 internal fun buildUnidriveHttpClient(
     tls: ClientTls? = null,
     lookup: Dns? = null,
     onProbe: (() -> Unit)? = null,
+    probeAfterIdleNanos: Long = PROBE_AFTER_IDLE_NANOS,
     configure: HttpClientConfig<*>.() -> Unit,
 ): HttpClient {
     val pool = ConnectionPool(MAX_IDLE_CONNECTIONS, IDLE_CONNECTION_SECONDS, TimeUnit.SECONDS)
     val lastUse = Collections.synchronizedMap(WeakHashMap<Connection, Long>())
     val dispatcher =
         Dispatcher(
-            ThreadPoolExecutor(0, Int.MAX_VALUE, 60, TimeUnit.SECONDS, SynchronousQueue()) { runnable ->
+            ThreadPoolExecutor(0, Int.MAX_VALUE, DISPATCHER_THREAD_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS, SynchronousQueue()) { runnable ->
                 Thread(runnable, "unidrive-http").apply { isDaemon = true }
             },
         ).apply {
@@ -133,7 +141,7 @@ internal fun buildUnidriveHttpClient(
                 addNetworkInterceptor { chain ->
                     val connection = chain.connection()
                     if (connection != null && chain.request().method !in READ_METHODS) {
-                        if (connection.probeFindsItClosed(lastUse[connection], onProbe = onProbe)) {
+                        if (connection.probeFindsItClosed(lastUse[connection], onProbe = onProbe, probeAfterIdleNanos = probeAfterIdleNanos)) {
                             pool.evictAll()
                             runCatching { connection.socket().close() }
                             throw StaleConnectionException()
@@ -206,20 +214,26 @@ internal fun Connection.probeFindsItClosed(
     lastUseNanos: Long?,
     nowNanos: Long = System.nanoTime(),
     onProbe: (() -> Unit)? = null,
+    probeAfterIdleNanos: Long = PROBE_AFTER_IDLE_NANOS,
 ): Boolean {
     if (protocol() != Protocol.HTTP_1_1 || lastUseNanos == null) return false
-    if (nowNanos - lastUseNanos < PROBE_AFTER_IDLE_NANOS) return false
+    if (nowNanos - lastUseNanos < probeAfterIdleNanos) return false
     onProbe?.invoke()
     return socket().isClosedByPeer()
 }
 
-internal const val PROBE_AFTER_IDLE_NANOS = 50_000_000L
+internal const val PROBE_AFTER_IDLE_NANOS = 10_000_000_000L
 private const val MAX_IDLE_CONNECTIONS = 16
 
 /**
- * How long a connection may sit idle in the pool: 15 s. A choice below what is documented, not a measurement per vendor.
+ * How long a connection may sit idle in the pool: 75 s. That is longer than one poll interval (the default `daemon_poll_seconds`
+ * is 60, and the poller's jitter adds up to 10%: 66 s), so the connection a poll used is still pooled when the next one starts and
+ * a daemon at idle opens no TLS connection per poll (gkrost/unidrive-cli#1082: 15 s here meant a handshake per minute). It stays
+ * below the 90 s after which Front Door is reported to close an idle client connection, so the server rarely closes it first.
+ * A poll interval above 75 s still pays a handshake per poll; the safety poll while a push channel is up (10 min) does too, and
+ * keeping a connection warm for that long would only hold a socket the server closes.
  * What the vendors say (none of the four documents a keep-alive limit for the API it serves in the 5 to 30 s
- * range this setting lives in):
+ * range this setting used to live in; none documents one above 60 s either):
  * - Internxt answers through Cloudflare, which documents 400 s for a client connection and 900 s towards the origin
  *   (developers.cloudflare.com/fundamentals/reference/connection-limits).
  * - Microsoft Graph and the Entra token endpoint: Microsoft documents none. Front Door, a front end of Azure services, is
@@ -227,9 +241,17 @@ private const val MAX_IDLE_CONNECTIONS = 16
  * - Amazon S3 documents none either; an AWS re:Post question reports 3 to 5 s on a real bucket (a user's observation, no
  *   figure from AWS). S3-compatible services (Scaleway, MinIO) set their own limits and are not documented to share one.
  * - Dropbox documents no keep-alive limit; its forum answers speak only of a one hour limit on a download.
- * So a server may close a connection in less than 15 s and the pool cannot know: that case is the stale-connection recovery
- * above, which is why the setting is not the protection, only a way to make that case rare. A shorter value would cost a
- * handshake for every request that follows a pause of more than that, a longer one buys nothing on S3.
+ * So a server may close a connection in less than 75 s (S3 reportedly does in 3 to 5) and the pool cannot know unless a provider
+ * says so: S3's factory lowers the probe to 2 s (`unidriveHttpClient`'s `staleProbeAfterIdleMs`), which covers that window;
+ * for every other server the case is the stale-connection recovery above, which is why the setting is not the protection, only
+ * a way to make that case rare. A shorter value costs a handshake for every request that follows a pause of more than that; a
+ * longer one buys nothing on S3.
  */
-internal const val IDLE_CONNECTION_SECONDS = 15L
+internal const val IDLE_CONNECTION_SECONDS = 75L
 private const val MAX_CALLS = 64
+
+/**
+ * How long an idle `unidrive-http` thread lives: twice [IDLE_CONNECTION_SECONDS]. At 60 s, the poll interval, a thread died just
+ * before the next poll needed it and a new one was started for every poll (28 an hour, gkrost/unidrive-cli#1087).
+ */
+internal const val DISPATCHER_THREAD_KEEP_ALIVE_SECONDS = 150L

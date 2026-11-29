@@ -78,7 +78,7 @@ class ResumeSessionStore<T : Any>(
      */
     @Synchronized
     fun replace(map: Map<String, T>) {
-        Files.createDirectories(storeDir)
+        ensureDirectory(storeDir)
         // The profile folder is owner-only (see above); a share that cannot restrict a file still gets the sessions.
         OwnerOnlyAtomicWrite.replace(
             storeFile,

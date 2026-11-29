@@ -173,6 +173,9 @@ class OneDriveProvider(
                 rotations = channelCounters.rotations.get(),
             )
 
+    // gkrost/unidrive-cli#1082: Graph's socket.io channel is the notification the daemon stretches its poll on.
+    override fun remoteChangeChannelReplacesPoll(): Boolean = true
+
     private fun openChangeChannel() {
         if (!config.remoteNotifications) return
         synchronized(channelLock) {
