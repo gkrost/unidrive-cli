@@ -69,7 +69,7 @@ internal suspend fun restoreInternxtTrashItem(
 }
 
 // The folder's meta for the path of the restored item; a folder that cannot be read leaves the path unnamed.
-@Suppress("TooGenericExceptionCaught") // any failure only costs the path; the restore has landed
+@Suppress("TooGenericExceptionCaught", "SwallowedException") // any failure only costs the path; the restore has landed
 private suspend fun folderOrNull(
     api: InternxtApiService,
     uuid: String,

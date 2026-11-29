@@ -842,6 +842,16 @@ WRITE class, both profile modes (#615). One share link for one remote path, what
 
 The link's own properties are the engine's defaults for now (24 h expiry, no password — the same defaults as `CloudProvider.share`); a client that needs to choose them sends more fields, added to the wire additively. Refusal tokens: `missing_path` (no `path`, not a string, or empty), `unsupported` (the provider does not declare `Capability.Share`; the verb registers for every provider so a share-less daemon names itself instead of answering `unknown_verb`), `provider_error` (the provider threw; the message is redacted like `refresh.run`'s). The provider call runs on the IO dispatcher; a provider failure answers that one request and the daemon keeps serving. `daemon.status` lists the capability `share.create` only while the provider declares `Capability.Share` — that is a client's gate for showing its share entry for a mount. A daemon older than this verb answers `unknown_verb`, and its `daemon.status` lists no `share.create`.
 
+### 4.14 `trash.restore`
+
+WRITE class, both profile modes (gkrost/unidrive-cli#664). Puts one item of the provider's own trash back in the folder it was trashed from, what `unidrive trash restore --remote <id>` does, served by the daemon's live provider. Never anywhere else: a folder that is trashed or gone is a refusal, not a guessed place.
+
+| verb | request body | reply |
+|---|---|---|
+| `trash.restore` | `"id"` (string, the trash item's id as `trash list --remote` prints it; on Internxt the item's own remote id) | `{"ok":true,"result":"restored","path":"/…"}` (`path` null when the provider cannot name it) or `{"ok":false,"error":token}` |
+
+Refusal tokens: `missing_id` (no `id`, not a string, or empty), `not_in_trash` (the trash does not hold the item now: never did, restored already, or deleted for good), `parent_gone` (the folder it was trashed from is trashed itself or gone; the engine checks the listing first and the provider maps its own answer), `name_taken` (a live item of that name is in that folder), `unsupported` (the provider does not declare `Capability.RemoteTrashRestore`), `provider_error` (the provider threw; the message is redacted). After a restore a mount daemon enumerates, so the restored rows land in the state, and then pushes `view.invalidated` for the restored path and its folder (`full` when the provider could not name the path); a mirror daemon learns the restore at its next reconcile. `daemon.status` lists the capability `trash.restore` only where the provider declares `Capability.RemoteTrashRestore`. A daemon older than contract level 21 answers `unknown_verb`.
+
 ## 5. Invariants and failure modes
 
 ### 5.1 Invariants

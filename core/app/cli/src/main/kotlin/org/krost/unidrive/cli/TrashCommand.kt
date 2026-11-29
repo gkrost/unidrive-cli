@@ -193,25 +193,29 @@ class TrashRestoreCommand : Callable<Int> {
         provider: CloudProvider,
         items: List<TrashItem>,
     ): TrashItem {
-        val parentPath = path.trimEnd('/').substringBeforeLast('/').ifEmpty { "/" }
-        val name = path.trimEnd('/').substringAfterLast('/')
-        val parentId =
-            try {
-                provider.getMetadata(parentPath).id
-            } catch (e: ProviderException) {
-                if (unreachableCause(e) != null) throw e
-                throw LifecycleError("not_in_trash", "no trash item was trashed from '$path': its folder is not live; restore that first, or name the item by id")
-            }
-        val found = items.filter { it.name == name && it.originalParentId == parentId }
-        return when (found.size) {
-            1 -> found[0]
-            0 -> throw LifecycleError("not_in_trash", "no trash item was trashed from '$path'; see `trash list --remote`")
-            else -> throw LifecycleError(
-                "ambiguous_name",
-                "${found.size} trash items were trashed from '$path' (${found.joinToString(", ") { it.id }}); restore one by id",
-            )
+        val trimmed = path.trimEnd('/')
+        val parentId = liveFolderId(provider, trimmed.substringBeforeLast('/').ifEmpty { "/" })
+        val name = trimmed.substringAfterLast('/')
+        val found = items.filter { parentId != null && it.name == name && it.originalParentId == parentId }
+        if (found.size == 1) return found[0]
+        throw when {
+            parentId == null -> LifecycleError("not_in_trash", "no trash item was trashed from '$path': its folder is not live; restore that first, or name the item by id")
+            found.isEmpty() -> LifecycleError("not_in_trash", "no trash item was trashed from '$path'; see `trash list --remote`")
+            else -> LifecycleError("ambiguous_name", "${found.size} trash items were trashed from '$path' (${found.joinToString(", ") { it.id }}); restore one by id")
         }
     }
+
+    // The id of the live folder at [folder], null when there is none; an unreachable provider is not "no folder".
+    private suspend fun liveFolderId(
+        provider: CloudProvider,
+        folder: String,
+    ): String? =
+        try {
+            provider.getMetadata(folder).id
+        } catch (e: ProviderException) {
+            if (unreachableCause(e) != null) throw e
+            null
+        }
 
     private fun requireConsent(question: String) {
         if (yes) return

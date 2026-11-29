@@ -559,6 +559,8 @@ class DaemonRuntimeTest {
                     """{"verb":"auth.check"}""",
                     // share.create is answered (ok or a typed error), never unknown_verb: the stub provider cannot share, so it answers unsupported.
                     """{"verb":"share.create","path":"/startup/share.txt"}""",
+                    // gkrost/unidrive-cli#664: the stub provider cannot restore from a trash, so it answers unsupported.
+                    """{"verb":"trash.restore","id":"startup-trash-id"}""",
                     // issue#796: the vault verbs are registered on every daemon; this runtime has no
                     // vault.enc, so both answer vault_absent (still a reply).
                     """{"verb":"vault.unlock","passphrase":"x"}""",

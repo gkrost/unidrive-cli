@@ -114,7 +114,7 @@ Bodies are quoted with ids masked.
 ## State (2026-11-29)
 
 - Live discovery done (above). Built from it: `CloudProvider.restoreTrash` / `restoreTrashItem` (app/core
-  `TrashRestore.kt`), `Capability.RemoteTrashRestore`, the Internxt move (`InternxtTrashRestore.kt`), `trash restore
+  `TrashRestoreOutcome.kt`), `Capability.RemoteTrashRestore`, the Internxt move (`InternxtTrashRestore.kt`), `trash restore
   --remote <id|original path>` and the IPC verb `trash.restore` with its `daemon.status` capability (contract level 21).
 - Not covered live: a trashed item at the top of the drive (the listing is said to omit `parent` there). Such a row is
   refused `parent_gone` rather than restored to the drive root on a guess.

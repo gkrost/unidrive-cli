@@ -64,6 +64,7 @@ class InternxtTrashRestoreLiveTest {
     }
 
     @Test
+    @Suppress("CyclomaticComplexMethod") // one script of five cases, run once by hand; split, it would only scatter the record
     fun `discover how a restore from the trash is answered`() {
         if (!enabled()) return
         check(PROFILE == "internxt_test" && tokenPath.fileName.toString() == "internxt_test") { "refusing: not the internxt_test profile" }
