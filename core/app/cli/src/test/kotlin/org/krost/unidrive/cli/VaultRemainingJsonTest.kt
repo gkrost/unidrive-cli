@@ -17,6 +17,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import org.krost.unidrive.auth.CredentialProtectors
+import org.krost.unidrive.sync.ConfigSecrets
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.Vault
 import picocli.CommandLine
@@ -113,7 +115,7 @@ class VaultRemainingJsonTest {
         assertEquals(JsonPrimitive(false), stdout()["vault_deleted"])
         // issue#786: written protected where an at-rest protector exists, plaintext where none does.
         val onDisk = Files.readString(dir.resolve("config.toml"))
-        if (org.krost.unidrive.auth.CredentialProtectors.atRestDefaultOrNull() == null) {
+        if (CredentialProtectors.atRestDefaultOrNull() == null) {
             assertTrue(onDisk.contains("work-secret"))
         } else {
             assertFalse(onDisk.contains("work-secret"))
@@ -121,7 +123,7 @@ class VaultRemainingJsonTest {
         val configPath = dir.resolve("config.toml")
         assertEquals(
             "work-secret",
-            org.krost.unidrive.sync.ConfigSecrets.decode(SyncConfig.parseRaw(onDisk).providers.getValue("work"), "work", configPath)!!.password,
+            ConfigSecrets.decode(SyncConfig.parseRaw(onDisk).providers.getValue("work"), "work", configPath)!!.password,
         )
         assertEquals(setOf("gone"), vault.read(pass.toCharArray()).keys)
     }
