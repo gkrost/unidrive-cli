@@ -226,7 +226,7 @@ class CliProgressReporter(
         val pct = if (totalBytes > 0) (bytesTransferred * 100 / totalBytes) else 0
         val transferred = formatSize(bytesTransferred)
         val total = formatSize(totalBytes)
-        printInline("  $transferred / $total  ($pct%)")
+        printInline("  $transferred / $total  ($pct%)", "transfer:$path:$bytesTransferred")
     }
 
     override fun onSyncComplete(
@@ -268,6 +268,7 @@ class CliProgressReporter(
     }
 
     override fun onWarning(message: String) {
+        lastInlineKey = null
         System.err.println("  WARN: ${UrlRedaction.redact(message)}")
     }
 
