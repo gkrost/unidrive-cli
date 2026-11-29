@@ -794,4 +794,71 @@ class HistoryRpcHandlerTest {
         assertEquals("source_changed", again.getValue("error").jsonPrimitive.content, "the same outcome replays")
         assertEquals(1, engine.calls.size, "the engine is not asked again")
     }
+
+    // gkrost/unidrive-cli#1111: 12 paths failed, the even ones then succeeded.
+    private fun seedSupersededRows() {
+        repeat(12) { record("/p$it", result = TransferResult.FAILED) }
+        for (i in 0 until 12 step 2) record("/p$i", result = TransferResult.SUCCESS)
+        assertTrue(history!!.flush())
+    }
+
+    private suspend fun pagedPaths(
+        h: HistoryRpcHandler,
+        limit: Int,
+        filters: String,
+        order: String = "",
+    ): List<String> {
+        val seen = mutableListOf<String>()
+        var cursor: String? = null
+        do {
+            val cursorMember = if (cursor == null) "" else ""","cursor":"$cursor""""
+            val page = obj(h.list("""{"verb":"history.list","limit":$limit,"filters":$filters$order$cursorMember}"""))
+            assertTrue(page.getValue("ok").jsonPrimitive.boolean, page.toString())
+            seen += pathsOf(page)
+            cursor = (page.getValue("next_cursor") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        } while (cursor != null)
+        return seen
+    }
+
+    @Test
+    fun `filters superseded false lists the newest row of each path and pages to the same set`() = runBlocking {
+        val h = open()
+        h.start(scope) { _, _ -> true }
+        seedSupersededRows()
+
+        val filters = """{"result":["failed"],"superseded":false}"""
+        val big = pathsOf(obj(h.list("""{"verb":"history.list","limit":500,"filters":$filters}""")))
+        assertEquals((1 until 12 step 2).map { "/p$it" }.reversed(), big, "the failed rows no success follows")
+        assertEquals(big, pagedPaths(h, 2, filters), "paging over several pages gives the one-page set")
+        val ordered = ""","order":{"field":"path","direction":"asc"}"""
+        assertEquals(big.sorted(), pagedPaths(h, 2, filters, ordered), "the ordered cursor carries on under the member")
+        assertEquals(12, pathsOf(obj(h.list("""{"verb":"history.list","limit":500,"filters":{"result":"failed"}}"""))).size, "absent member is today's behaviour")
+    }
+
+    @Test
+    fun `an ordered cursor is bound to the superseded member and a non-boolean value is refused`() = runBlocking {
+        val h = open()
+        h.start(scope) { _, _ -> true }
+        seedSupersededRows()
+
+        val order = """"order":{"field":"path","direction":"asc"}"""
+        val first = obj(h.list("""{"verb":"history.list","limit":2,"filters":{"superseded":false},$order}"""))
+        val cursor = first.getValue("next_cursor").jsonPrimitive.content
+        assertEquals(
+            "invalid_cursor",
+            obj(h.list("""{"verb":"history.list","limit":2,"filters":{"superseded":true},$order,"cursor":"$cursor"}""")).getValue("error").jsonPrimitive.content,
+        )
+        assertEquals(
+            "invalid_cursor",
+            obj(h.list("""{"verb":"history.list","limit":2,$order,"cursor":"$cursor"}""")).getValue("error").jsonPrimitive.content,
+        )
+        for (bad in listOf(""""false"""", "0", "1", "[]", "{}")) {
+            assertEquals(
+                "invalid_superseded",
+                obj(h.list("""{"verb":"history.list","filters":{"superseded":$bad}}""")).getValue("error").jsonPrimitive.content,
+                bad,
+            )
+        }
+        assertTrue(obj(h.list("""{"verb":"history.list","filters":{"superseded":null}}""")).getValue("ok").jsonPrimitive.boolean, "null is no filter")
+    }
 }

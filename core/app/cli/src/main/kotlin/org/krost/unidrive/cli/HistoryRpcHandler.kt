@@ -193,7 +193,7 @@ internal class HistoryRpcHandler(
                             JsonPrimitive(
                                 if (applied != null && !applied.isDefault) {
                                     HistoryOrderCursor
-                                .of(last, applied, HistoryOrderCursor.filterHash(request.query.directions, request.query.results, request.query.pathPrefix, request.query.fromMs, request.query.toMs))
+                                .of(last, applied, HistoryOrderCursor.filterHash(request.query.directions, request.query.results, request.query.pathPrefix, request.query.fromMs, request.query.toMs, request.query.superseded))
                                 .encode()
                                 } else {
                                     HistoryCursor.of(last).encode()

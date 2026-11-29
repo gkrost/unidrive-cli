@@ -470,6 +470,9 @@ internal class TelemetryStore private constructor(
         /** The instant a transfer sorts by: when it finished, or, while it has not, when it was queued. */
         const val SORT_TIME = "COALESCE(finished_at, queued_at)"
 
+        /** [SORT_TIME] of a row of [alias], for a query that names the table twice. */
+        fun sortTime(alias: String): String = "COALESCE($alias.finished_at, $alias.queued_at)"
+
         /**
          * The SQL form of the `result` order's fixed rank (§4.8): the same mapping [HistoryOrder.rankOf] makes,
          * spelled for the query. The rank is part of the v1 contract; a new result value gets a new rank only
