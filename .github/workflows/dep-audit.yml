@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           cat dep-audit.md >> "$GITHUB_STEP_SUMMARY"
-          number=$(gh issue list --state open --search 'Dependency audit in:title' --json number,title \
+          number=$(gh issue list --state open --limit 100 --json number,title \
             --jq '[.[] | select(.title == "Dependency audit")][0].number // empty')
           if [ -n "$number" ]; then
             gh issue edit "$number" --body-file dep-audit.md

@@ -72,7 +72,13 @@ def newest_after(cur, versions):
     """The newest version above `cur`. A pre-release is only offered while `cur` is itself a pre-release."""
     ck = vkey(cur)
     cand = [v for v in versions if (is_pre(cur) or not is_pre(v)) and vkey(v) > ck]
-    return max(cand, key=vkey) if cand else None
+    # Of one version's flavours (-jre, -android) the one this dependency uses wins.
+    return max(cand, key=lambda v: (vkey(v), flavour(v) == flavour(cur))) if cand else None
+
+
+def flavour(v):
+    """What is left of a version without its digits: `-jre`, `-android`, or the dots of a plain one."""
+    return re.sub(r"\d+", "", v)
 
 
 def level(cur, latest):
@@ -227,9 +233,13 @@ def transitive_rows(metadata_text, direct_ga):
     return [r for r in rows if r["latest"]], len(deps), errors
 
 
-def check_wrapper(text):
+def check_wrapper(text, errors):
     m = re.search(r"gradle-([\d.]+)-bin\.zip", text)
-    latest = json.loads(http_get("https://services.gradle.org/versions/current"))["version"]
+    try:
+        latest = json.loads(http_get("https://services.gradle.org/versions/current"))["version"]
+    except (OSError, ValueError, KeyError) as e:
+        errors.append(f"Gradle wrapper: latest unknown ({e})")
+        latest = None
     return m.group(1), latest
 
 
@@ -257,13 +267,17 @@ def check_actions(texts):
     return rows, errors
 
 
-def java_versions(texts):
+def java_versions(texts, errors):
     used = set()
     for text in texts:
         for rx in JAVA_RES:
             used.update(int(x) for x in rx.findall(text))
-    d = json.loads(http_get("https://api.adoptium.net/v3/info/available_releases"))
-    return sorted(used), d["most_recent_lts"], d["most_recent_feature_release"]
+    try:
+        d = json.loads(http_get("https://api.adoptium.net/v3/info/available_releases"))
+        return sorted(used), d["most_recent_lts"], d["most_recent_feature_release"]
+    except (OSError, ValueError, KeyError) as e:
+        errors.append(f"JDK: latest unknown ({e})")
+        return sorted(used), None, None
 
 
 # ---------------------------------------------------------------- Cargo side
@@ -373,7 +387,7 @@ def table(rows, cols):
 
 def render(data, today):
     out = [f"# Dependency audit, {today}", ""]
-    upd = sorted(_group(data["maven"]) + data["actions"] + data.get("crates", []),
+    upd = sorted(_group([r for r in data["maven"] if r["latest"]]) + data["actions"] + data.get("crates", []),
                  key=lambda r: (LEVEL_ORDER[r["level"]], r["name"]))
     stale = [dict(name=f"{r['g']}:{r['a']}", last=r["last"], days=(today - r["last"]).days)
              for r in data["maven"] if r.get("last") and (today - r["last"]).days > STALE_DAYS]
@@ -390,8 +404,10 @@ def render(data, today):
 
     wr = data["wrapper"]
     out += ["## Toolchain", "",
-            f"- Gradle wrapper {wr[0]}" + (f" -> **{wr[1]}**" if vkey(wr[1]) > vkey(wr[0]) else " (current)"),
-            f"- JDK in use: {', '.join(map(str, data['java'][0]))}; latest LTS {data['java'][1]}, latest feature release {data['java'][2]}"]
+            f"- Gradle wrapper {wr[0]}" + (" (latest unknown)" if wr[1] is None
+                                            else f" -> **{wr[1]}**" if vkey(wr[1]) > vkey(wr[0]) else " (current)"),
+            f"- JDK in use: {', '.join(map(str, data['java'][0]))}; " + ("latest unknown" if data["java"][1] is None
+            else f"latest LTS {data['java'][1]}, latest feature release {data['java'][2]}")]
     if data.get("rust"):
         local, stable = data["rust"]
         out.append(f"- rustc {local}" + (f" -> **{stable}** stable" if vkey(stable) > vkey(local) else " (current)"))
@@ -456,12 +472,12 @@ def main(argv=None):
 
     print(f"checking {len(deps)} Gradle coordinates ...", file=sys.stderr)
     maven, errors = check_maven(deps)
-    data = dict(maven=[r for r in maven if r["latest"]], errors=errors)
+    data = dict(maven=maven, errors=errors)  # every row: the stale list needs the current ones too
     actions, e = check_actions(workflows)
     data["actions"] = [dict(r, where=".github") for r in actions]
     errors += e
-    data["wrapper"] = check_wrapper((core / "gradle/wrapper/gradle-wrapper.properties").read_text())
-    data["java"] = java_versions(workflows + list(kts.values()))
+    data["wrapper"] = check_wrapper((core / "gradle/wrapper/gradle-wrapper.properties").read_text(), errors)
+    data["java"] = java_versions(workflows + list(kts.values()), errors)
 
     if args.transitive:
         print("checking the resolved set ...", file=sys.stderr)

@@ -38,6 +38,11 @@ class VersionOrderTest(unittest.TestCase):
     def test_guava_flavour_suffix_is_not_a_pre_release(self):
         self.assertEqual("33.9.0-jre", audit.newest_after("33.8.0-jre", ["33.8.0-jre", "33.9.0-jre"]))
 
+    def test_of_one_version_s_flavours_the_dependency_s_own_flavour_wins(self):
+        versions = ["33.8.0-jre", "33.9.0-android", "33.9.0-jre"]
+        self.assertEqual("33.9.0-jre", audit.newest_after("33.8.0-jre", versions))
+        self.assertEqual("33.9.0-android", audit.newest_after("33.8.0-android", ["33.9.0-jre", "33.9.0-android"]))
+
     def test_levels(self):
         self.assertEqual("major", audit.level("1.9.9", "2.0.0"))
         self.assertEqual("minor", audit.level("2.0.5", "2.1.0"))
@@ -109,6 +114,37 @@ class RenderTest(unittest.TestCase):
         self.assertIn("**moved**", report)
         self.assertIn("9.9.3", report)
         self.assertIn("x: timed out", report)
+
+    def _data(self, maven, wrapper=("9.9.2", "9.9.3"), java=([25, 27], 25, 27)):
+        return dict(maven=maven, actions=[], errors=[], wrapper=wrapper, java=java, successors=[])
+
+    def test_a_current_dependency_with_no_release_for_a_year_is_stale_and_not_an_update(self):
+        today = dt.date(2026, 11, 29)
+        row = dict(g="io.socket", a="socket.io-client", cur="2.1.2", latest=None, level=None, ref=None,
+                   where="libs.versions.toml", last=today - dt.timedelta(days=400))
+        report = audit.render(self._data([row]), today)
+        self.assertIn("io.socket:socket.io-client", report.split("## Stale")[1].split("##")[0])
+        self.assertNotIn("socket.io-client", report.split("## Updates")[1].split("## Toolchain")[0])
+
+    def test_an_unknown_latest_wrapper_and_jdk_say_so_instead_of_current(self):
+        report = audit.render(self._data([], wrapper=("9.9.2", None), java=([25], None, None)), dt.date(2026, 11, 29))
+        toolchain = report.split("## Toolchain")[1].split("##")[0]
+        self.assertIn("latest unknown", toolchain)
+        self.assertNotIn("(current)", toolchain)
+
+
+class GuardTest(unittest.TestCase):
+    def test_an_outage_of_the_wrapper_or_jdk_lookup_is_an_error_not_a_crash(self):
+        def down(*_a, **_k):
+            raise OSError("unreachable")
+        real, audit.http_get = audit.http_get, down
+        try:
+            errors = []
+            self.assertEqual(("9.9.2", None), audit.check_wrapper("distributionUrl=gradle-9.9.2-bin.zip", errors))
+            self.assertEqual(([25], None, None), audit.java_versions(["JavaLanguageVersion.of(25)"], errors))
+            self.assertEqual(2, len(errors))
+        finally:
+            audit.http_get = real
 
 
 if __name__ == "__main__":
