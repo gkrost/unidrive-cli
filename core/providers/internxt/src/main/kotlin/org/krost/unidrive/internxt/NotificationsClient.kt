@@ -55,6 +55,14 @@ import java.util.concurrent.atomic.AtomicReference
  * so; restarting the process tries again. Transport errors (offline at boot,
  * timeout, refused, 5xx) are not permanent and keep socket.io's backoff.
  *
+ * ## Backing off an unreachable endpoint
+ *
+ * socket.io alone retries every <= 60 s for ever, which on a refused endpoint is an hour-long churn of
+ * threads for nothing (gkrost/unidrive-cli#1083). After [PARK_AFTER_ATTEMPTS] failed attempts in a row the
+ * client closes the socket and probes once with a new one after a wait that starts at
+ * [REFRESH_MIN_INTERVAL_MS] and doubles with each failed probe up to [REFRESH_MAX_INTERVAL_MS]; a connect
+ * resets it. Auth rejections keep their own refresh window and are never parked.
+ *
  * ## Logging
  *
  * One WARN per outage (the first `connect_error`, with the first error and its
@@ -91,6 +99,8 @@ internal class NotificationsClient(
     private var retryScheduled = false
     private var refreshIntervalMs = REFRESH_MIN_INTERVAL_MS
     private var nextRefreshAtMs = 0L
+    private var parkDelayMs = REFRESH_MIN_INTERVAL_MS
+    @Volatile private var currentToken = ""
 
     /**
      * Connect to the notifications endpoint with the supplied JWT. Idempotent
@@ -108,6 +118,7 @@ internal class NotificationsClient(
             return
         }
         try {
+            currentToken = token
             val socket = buildSocket(token)
             socketRef.set(socket)
             socket.connect()
@@ -176,6 +187,7 @@ internal class NotificationsClient(
                 refreshedSinceConnect = false
                 refreshIntervalMs = REFRESH_MIN_INTERVAL_MS
                 nextRefreshAtMs = 0L
+                parkDelayMs = REFRESH_MIN_INTERVAL_MS
                 summary
             }
         // Every (re)connect fires one wake hint — events that arrived
@@ -217,8 +229,8 @@ internal class NotificationsClient(
         }
         if (firstOfOutage) {
             log.warn(
-                "Internxt notifications unreachable, polling only; reconnecting in the background with backoff up to {} s: {}",
-                SocketIoNotificationsSocketFactory.RECONNECT_MAX_DELAY_MS / 1000,
+                "Internxt notifications unreachable, polling only; reconnecting in the background with backoff up to {} min: {}",
+                REFRESH_MAX_INTERVAL_MS / 60_000,
                 description,
             )
         } else {
@@ -228,6 +240,46 @@ internal class NotificationsClient(
             // A namespace-level rejection arrives as a packet payload, not an exception;
             // socket.io destroys the socket on it and never retries by itself.
             requestRefresh(socket, socketIsDead = error !is Throwable)
+        } else if (attempt >= PARK_AFTER_ATTEMPTS) {
+            park(socket)
+        }
+    }
+
+    /** Stop socket.io's own retry loop and probe again later with a new socket (see "Backing off an unreachable endpoint"). */
+    private fun park(socket: NotificationsSocket) {
+        val waitMs =
+            synchronized(lock) {
+                parkDelayMs.also { parkDelayMs = minOf(it * 2, REFRESH_MAX_INTERVAL_MS) }
+            }
+        log.debug("Internxt notifications WS parked for {} s", waitMs / 1000)
+        socket.close()
+        scheduler.schedule(waitMs, logContext.wrap { probe(socket) })
+    }
+
+    private fun probe(parked: NotificationsSocket) {
+        if (!running.get() || socketRef.get() !== parked) return
+        try {
+            val probing = buildSocket(currentToken)
+            synchronized(lock) {
+                if (!running.get() || socketRef.get() !== parked) {
+                    probing.close()
+                    return
+                }
+                // Stored ahead of connect(): the socket's own onConnected checks the reference.
+                socketRef.set(probing)
+                try {
+                    probing.connect()
+                } catch (e: Exception) {
+                    socketRef.set(parked)
+                    probing.close()
+                    throw e
+                }
+            }
+        } catch (e: Exception) {
+            log.warn("Internxt notifications WS probe failed to start ({}); probing again in 15 min", e.javaClass.simpleName)
+            if (running.get() && socketRef.get() === parked) {
+                scheduler.schedule(REFRESH_MAX_INTERVAL_MS, logContext.wrap { probe(parked) })
+            }
         }
     }
 
@@ -309,6 +361,7 @@ internal class NotificationsClient(
             val freshToken = runBlocking { tokenSupplier(true) }
             if (!running.get() || socketRef.get() !== stale) return // disconnected or superseded meanwhile
             val rebuilt = buildSocket(freshToken)
+            currentToken = freshToken
             // The store, the stale release and the connect are one step under [lock], so they cannot
             // interleave with disconnect()'s swap-and-close: a disconnect that wins the race leaves
             // this rebuild nothing to store (it closes the spare it built), and a disconnect that
@@ -363,6 +416,9 @@ internal class NotificationsClient(
 
         /** Ceiling of the doubling wait between forced refreshes. */
         internal const val REFRESH_MAX_INTERVAL_MS = 15L * 60_000L
+
+        /** Failed attempts in a row after which socket.io's retry loop is replaced by the parked probes. */
+        internal const val PARK_AFTER_ATTEMPTS = 5
 
         // What an authentication rejection looks like. OkHttp reports a refused websocket
         // upgrade as "Expected HTTP 101 response but was '401 Unauthorized'"; a socket.io

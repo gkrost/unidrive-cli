@@ -155,7 +155,7 @@ class NotificationsClientBackoffTest {
         val h = Harness()
         h.client.connect("token-0")
 
-        repeat(25) {
+        repeat(NotificationsClient.PARK_AFTER_ATTEMPTS - 1) {
             h.advanceSeconds(10)
             h.socket.emit("connect_error", transportError())
         }
@@ -167,10 +167,10 @@ class NotificationsClientBackoffTest {
         assertEquals(1, warns.size, "exactly one WARN per outage, got: ${warns.map { it.formattedMessage }}")
         val warn = warns.single().formattedMessage
         assertTrue(warn.contains("Internxt notifications unreachable, polling only"), warn)
-        assertTrue(warn.contains("backoff up to 60 s"), warn)
+        assertTrue(warn.contains("backoff up to 15 min"), warn)
         assertTrue(warn.contains("EngineIOException: websocket error"), "the first error must be in the WARN: $warn")
         assertTrue(warn.contains("ConnectException: Failed to connect to notifications.internxt.com"), "its cause too: $warn")
-        assertEquals(24, messages().count { it.contains("connect_error (attempt") }, "the other 24 go to DEBUG")
+        assertEquals(3, messages().count { it.contains("connect_error (attempt") }, "the other 3 go to DEBUG")
         assertTrue(events(Level.INFO).isEmpty(), "no INFO without a connect: ${messages()}")
         assertFalse(messages().any { it.contains("after token refresh") }, "no refresh happened, so no such INFO")
     }
