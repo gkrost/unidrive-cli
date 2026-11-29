@@ -100,7 +100,7 @@ internal class NotificationsClient(
     private var refreshIntervalMs = REFRESH_MIN_INTERVAL_MS
     private var nextRefreshAtMs = 0L
     private var parkDelayMs = REFRESH_MIN_INTERVAL_MS
-    private var currentToken = ""
+    @Volatile private var currentToken = ""
 
     /**
      * Connect to the notifications endpoint with the supplied JWT. Idempotent
@@ -265,11 +265,21 @@ internal class NotificationsClient(
                     probing.close()
                     return
                 }
+                // Stored ahead of connect(): the socket's own onConnected checks the reference.
                 socketRef.set(probing)
-                probing.connect()
+                try {
+                    probing.connect()
+                } catch (e: Exception) {
+                    socketRef.set(parked)
+                    probing.close()
+                    throw e
+                }
             }
         } catch (e: Exception) {
-            log.debug("Internxt notifications probe failed to start", e)
+            log.warn("Internxt notifications WS probe failed to start ({}); probing again in 15 min", e.javaClass.simpleName)
+            if (running.get() && socketRef.get() === parked) {
+                scheduler.schedule(REFRESH_MAX_INTERVAL_MS, logContext.wrap { probe(parked) })
+            }
         }
     }
 

@@ -15,6 +15,7 @@ import kotlin.test.assertTrue
 class NotificationsClientParkTest {
     private class FakeSocket(
         val token: String,
+        private val failConnect: Boolean = false,
     ) : NotificationsSocket {
         private val listeners = mutableMapOf<String, MutableList<(List<Any?>) -> Unit>>()
         var connectCalls = 0
@@ -29,6 +30,7 @@ class NotificationsClientParkTest {
 
         override fun connect() {
             connectCalls++
+            check(!failConnect) { "connect failed" }
         }
 
         override fun close() {
@@ -41,8 +43,13 @@ class NotificationsClientParkTest {
         ) = listeners[event].orEmpty().toList().forEach { it(args.toList()) }
     }
 
-    private class Harness {
+    /** [failCreateAt] / [failConnectAt]: the 1-based `create` call that throws, or whose socket throws on `connect`. */
+    private class Harness(
+        failCreateAt: Int = 0,
+        failConnectAt: Int = 0,
+    ) {
         val sockets = mutableListOf<FakeSocket>()
+        var creates = 0
         val delayed = mutableListOf<Pair<Long, Runnable>>()
         var shutdowns = 0
         val client =
@@ -50,7 +57,10 @@ class NotificationsClientParkTest {
                 notificationsUrl = "https://example.invalid",
                 tokenSupplier = { "fresh" },
                 onRemoteChange = {},
-                socketFactory = { _, token -> FakeSocket(token).also { sockets += it } },
+                socketFactory = { _, token ->
+                    check(++creates != failCreateAt) { "create failed" }
+                    FakeSocket(token, failConnect = creates == failConnectAt).also { sockets += it }
+                },
                 scheduler =
                     object : NotificationsScheduler {
                         override fun execute(task: Runnable) = task.run()
@@ -153,5 +163,33 @@ class NotificationsClientParkTest {
         assertTrue(h.delayed.isEmpty(), "no parked probe was scheduled")
         assertEquals(2, h.sockets.size, "one rebuild with the refreshed token (the refresh window), nothing else")
         assertFalse(h.socket.closed)
+    }
+
+    @Test
+    fun `a probe whose socket cannot be built is tried again after the longest wait`() {
+        val h = Harness(failCreateAt = 2)
+        h.client.connect("token-0")
+        h.refuse(NotificationsClient.PARK_AFTER_ATTEMPTS)
+
+        h.runProbe()
+        assertEquals(1, h.sockets.size, "the probe threw before it had a socket")
+
+        assertEquals(NotificationsClient.REFRESH_MAX_INTERVAL_MS, h.runProbe())
+        assertEquals(2, h.sockets.size)
+        assertEquals(1, h.socket.connectCalls, "the next probe built a socket and connected it")
+    }
+
+    @Test
+    fun `a probe whose connect throws closes that socket and is tried again after the longest wait`() {
+        val h = Harness(failConnectAt = 2)
+        h.client.connect("token-0")
+        h.refuse(NotificationsClient.PARK_AFTER_ATTEMPTS)
+
+        h.runProbe()
+        assertTrue(h.sockets[1].closed, "the socket that never connected is released")
+
+        assertEquals(NotificationsClient.REFRESH_MAX_INTERVAL_MS, h.runProbe())
+        assertEquals(3, h.sockets.size)
+        assertEquals(1, h.socket.connectCalls, "the next probe built a socket and connected it")
     }
 }
