@@ -331,6 +331,9 @@ class IpcServer(
      */
     fun scopeOf(connectionId: String): String? = authSessions[connectionId]?.scope?.wire
 
+    /** The client name the connection's handshake gave, for a log line that says who asked; null where [scopeOf] is. */
+    fun clientOf(connectionId: String): String? = authSessions[connectionId]?.client
+
     /**
      * gkrost/unidrive-cli#460: the requests each verb's handler has been given since this server was made, sorted by
      * verb; a verb not asked yet is absent. A reading taken now: it never blocks, and it holds no path or id.

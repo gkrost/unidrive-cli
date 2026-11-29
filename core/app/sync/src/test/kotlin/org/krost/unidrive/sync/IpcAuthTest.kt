@@ -152,6 +152,32 @@ class IpcAuthTest {
             assertNull(session.send("""{"verb":"daemon.shutdown"}"""), "an authenticated full connection passes to the handler")
         }
 
+    // A handler that logs who asked (auth.logout) reads the client name of the connection's handshake.
+    @Test
+    fun `the session keeps the client name of its handshake once the proof is accepted, and not before`() =
+        runTest {
+            val session = auth().newSession()
+            assertNull(session.client)
+
+            session.send(hello(client = "unidrive-cli"))
+            assertNull(session.client, "a hello alone proves nothing")
+
+            session.send(proof(IpcAuth.clientProof(vectorToken, "full", "p1", vectorClientNonce, vectorServerNonce)))
+            assertEquals("unidrive-cli", session.client)
+        }
+
+    @Test
+    fun `a refused proof leaves the session without a client name`() =
+        runTest {
+            val session = auth().newSession()
+            session.send(hello(client = "unidrive-cli"))
+
+            session.send(proof("not-the-proof"))
+
+            assertNull(session.client)
+            assertNull(session.scope)
+        }
+
     @Test
     fun `the read scope authenticates with its own vector`() =
         runTest {

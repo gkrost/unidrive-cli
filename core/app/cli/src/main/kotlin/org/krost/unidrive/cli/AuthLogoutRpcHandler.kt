@@ -34,6 +34,10 @@ import java.nio.file.Path
  *   local credentials went; archive#1052) or `not_signed_in` (no valid credential to revoke).
  *
  * Admin class: a `read` connection gets `forbidden` ([IpcAuth] default).
+ *
+ * A successful sign-out writes one INFO line ([logSignOut]) that says who asked: the client name and the scope of the
+ * connection the verb came in on ([SignOutCaller], from its handshake), whether `force` was set, and whether any
+ * credential file was removed. A refused sign-out writes none.
  */
 internal class AuthLogoutRpcHandler(
     private val profileDir: Path,
@@ -53,10 +57,10 @@ internal class AuthLogoutRpcHandler(
 ) {
     private val log = LoggerFactory.getLogger(AuthLogoutRpcHandler::class.java)
 
-    suspend fun handle(jsonRequest: String): String =
+    suspend fun handle(jsonRequest: String, caller: SignOutCaller? = null): String =
         ndjsonLine(oneAtATime.withLock {
             try {
-                handleLocked(jsonRequest)
+                handleLocked(jsonRequest, caller)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) { // whatever the cleanup throws is answered as internal_error
@@ -65,7 +69,7 @@ internal class AuthLogoutRpcHandler(
             }
         })
 
-    private suspend fun handleLocked(jsonRequest: String): String {
+    private suspend fun handleLocked(jsonRequest: String, caller: SignOutCaller?): String {
         val body = jsonRequest.asJsonObjectOrNull()
         val force =
             when (val element = body?.get("force")) {
@@ -113,7 +117,10 @@ internal class AuthLogoutRpcHandler(
         for (name in StoragePermissions.SIGN_OUT_FILES) {
             if (Files.deleteIfExists(profileDir.resolve(name))) credentialsRemoved = true
         }
-        logSignOut(VERB, profileDir.fileName.toString(), profileDir, stateKept = true, via = "daemon")
+        logSignOut(
+            profileDir,
+            SignOutFacts(VERB, profileDir.fileName.toString(), stateKept = true, credentialsRemoved = credentialsRemoved, forcePending = force, via = "daemon", caller = caller),
+        )
         return """{"ok":true,"revoked":${revocation.revokedJson()},"revocation":"${revocation.token}","credentials_removed":$credentialsRemoved}"""
     }
 
