@@ -1187,7 +1187,7 @@ class HydrationImpl(
             _events.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
             log.info("upload of {} not attempted: the provider refused this content before ({})", path, reason)
             // gkrost/unidrive-cli#134: the same refusal offered again is the row it already has, not a new one.
-            tx?.finishRefused(reason, errorClass = "refused_earlier", message = reason, attempted = false)
+            tx?.finishRefused(reason, errorClass = "refused_earlier", message = reason, attempted = false, spaceReason = (err as? HydrationError.SpaceDeferred)?.message)
             return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
         }
         var lastError: HydrationError = HydrationError.Generic("upload failed")
@@ -1400,7 +1400,7 @@ class HydrationImpl(
         _events.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
         log.warn("upload of {} refused by the provider, not retrying ({}): {}", path, err.message, e.message ?: "upload refused")
         tombstoneIfGone(err, path)
-        tx?.finishRefused(reason, errorClass = e.javaClass.simpleName, message = e.message)
+        tx?.finishRefused(reason, errorClass = e.javaClass.simpleName, message = e.message, spaceReason = (err as? HydrationError.SpaceDeferred)?.message)
         return HydrationEvent.Completed(
             path = path,
             handleId = handleId,

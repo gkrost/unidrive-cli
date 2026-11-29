@@ -439,6 +439,8 @@ internal class HistoryRpcHandler(
                 row.operation?.let { put("operation", JsonPrimitive(it)) }
                 // A coalesced row's count and sample paths (gkrost/unidrive-cli#954): data as reported, present only when reported.
                 row.reportCount?.let { put("count", JsonPrimitive(it)) }
+                // The token of a space refusal (gkrost/unidrive-cli#1091): present only on a row that one ended.
+                row.spaceReason?.let { put("space_reason", JsonPrimitive(it)) }
                 row.reportFirstPaths?.let { paths -> put("first_paths", JsonArray(paths.map { JsonPrimitive(it) })) }
             }
 
