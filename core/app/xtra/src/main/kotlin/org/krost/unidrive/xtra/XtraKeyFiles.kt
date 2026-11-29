@@ -8,6 +8,7 @@ import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
@@ -42,7 +43,7 @@ internal fun createKeyFileExclusively(
  * The bytes go first to an owner-only staged sibling (written, synced and checked by [verify] through
  * [OwnerOnlyAtomicWrite]), which is then hard-linked to [target]: creating a link fails when the target exists, on
  * POSIX and on NTFS alike, so the existence check and the install are one step. A file system without hard links
- * (FAT, some shares) falls back to a move that refuses an existing target; on Windows that move is atomic too.
+ * (FAT, exFAT, some shares) falls back to [publishByMove].
  */
 fun createOwnerOnlyExclusively(
     target: Path,
@@ -58,13 +59,28 @@ fun createOwnerOnlyExclusively(
         } catch (e: FileAlreadyExistsException) {
             throw e
         } catch (_: UnsupportedOperationException) {
-            Files.move(staged, target)
+            publishByMove(staged, target)
         } catch (_: FileSystemException) {
-            Files.move(staged, target)
+            publishByMove(staged, target)
         }
     } finally {
         Files.deleteIfExists(staged)
     }
+}
+
+/**
+ * Publishes [staged] at [target] where hard links are not available: a create-new placeholder takes the name (it fails
+ * with [FileAlreadyExistsException] on anything there, a dangling link included), and the staged file then replaces that
+ * placeholder in one rename, so a file landing at [target] meanwhile is refused instead of replaced. The rename keeps the
+ * staged file itself, so the published file has the staged file's owner-only permissions; the placeholder is empty. A
+ * crash between the two steps leaves an empty file at [target], which the next export or install refuses by name.
+ */
+internal fun publishByMove(
+    staged: Path,
+    target: Path,
+) {
+    Files.createFile(target)
+    Files.move(staged, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
 }
 
 /**

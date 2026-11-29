@@ -1,5 +1,6 @@
 package org.krost.unidrive.cli
 
+import org.junit.Assume.assumeTrue
 import org.krost.unidrive.io.XTRA_PASSPHRASE_ENV
 import org.krost.unidrive.testing.TestScratch
 import org.krost.unidrive.xtra.XtraAgeKeyStore
@@ -166,12 +167,27 @@ class XtraLostRaceRefusalTest {
     }
 
     @Test
+    fun `export-key onto an ordinary file refuses and leaves the file`() {
+        XtraSymmetricKeyStore(dir.resolve("xtra-sym.key")).generate(pass.toCharArray())
+        val backup = TestScratch.directory("xtra-lost-race-file")
+        val dest = backup.resolve("xtra-sym.key")
+        Files.writeString(dest, "an earlier backup")
+
+        val code = run("xtra", "export-key", "--output", backup.toString())
+
+        assertEquals(1, code, errText())
+        assertTrue(errText().contains("already exists"), errText())
+        assertEquals("an earlier backup", Files.readString(dest))
+    }
+
+    @Test
     fun `export-key onto a dangling link refuses and leaves the link`() {
         XtraSymmetricKeyStore(dir.resolve("xtra-sym.key")).generate(pass.toCharArray())
         val backup = TestScratch.directory("xtra-lost-race-link")
         val dest = backup.resolve("xtra-sym.key")
         val nowhere = backup.resolve("nowhere")
-        Files.createSymbolicLink(dest, nowhere)
+        val made = runCatching { Files.createSymbolicLink(dest, nowhere) }
+        assumeTrue("symbolic links are not available here", made.isSuccess)
 
         val code = run("xtra", "export-key", "--output", backup.toString())
 
