@@ -237,6 +237,8 @@ class SqliteTrackingSet(
             )
             // The same for an older build that records another remote version (a new etag) and leaves remote_version alone: a
             // replace guarded by the stale token would be refused although nothing changed, so the token is forgotten instead.
+            // It assumes this build never writes a new etag with an unchanged version: true for OneDrive, whose eTag moves with
+            // the content. If it ever did, the token would be dropped and that one replace would go out unguarded.
             stmt.executeUpdate(
                 """
                 CREATE TRIGGER IF NOT EXISTS tracking_remote_version_follows_etag
