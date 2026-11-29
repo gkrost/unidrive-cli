@@ -11,6 +11,7 @@ data class DeleteGuards(
     val maxDeletePercentage: Int = 50,
     val maxDeleteAbsolute: Int = 50,
     val maxDeletePerSubtreePercent: Int = 80,
+    val maxDeleteMajority: Boolean = true,
     val ignoreTopLevelGuard: Boolean = true,
     val bulkReapGuard: Boolean = false,
 )
@@ -24,6 +25,7 @@ fun deleteGuardsFor(
         maxDeletePercentage = config.maxDeletePercentage,
         maxDeleteAbsolute = config.maxDeleteAbsolute,
         maxDeletePerSubtreePercent = config.maxDeletePerSubtreePercent,
+        maxDeleteMajority = config.maxDeleteMajority,
         ignoreTopLevelGuard = resolveIgnoreTopLevelGuard(flag = false, config = config, profileName = profileName),
         bulkReapGuard = config.bulkReapGuard(profileName),
     )

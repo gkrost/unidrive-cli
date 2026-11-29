@@ -71,6 +71,7 @@ class PauseGate(
         val previous = state.value
         val next = State(reason, previous?.sinceMs ?: clockMs(), auto, untilMs)
         state.value = next
+        if (previous == null) pauseListeners.forEach { it() }
         return when {
             previous == null -> Change.STARTED
             previous == next -> Change.UNCHANGED
@@ -85,6 +86,13 @@ class PauseGate(
         state.value = null
         if (wasPaused) resumeListeners.forEach { it() }
         return wasPaused
+    }
+
+    private val pauseListeners = CopyOnWriteArrayList<() -> Unit>()
+
+    /** Runs [listener] each time a running daemon is paused (not on an update of a pause). It must not block: it runs inside [pause]. */
+    fun onPause(listener: () -> Unit) {
+        pauseListeners += listener
     }
 
     private val resumeListeners = CopyOnWriteArrayList<() -> Unit>()
@@ -230,6 +238,12 @@ class PauseGate(
     companion object {
         /** A transfer that needs less than this much longer is left to finish when a pause begins. */
         const val FINISH_UNDER_MS: Long = 10_000
+
+        /**
+         * #1073: the reason the account-level hold of a full remote drive pauses with. A free machine word like the
+         * reasons `daemon.pause` takes; the client words it itself.
+         */
+        const val QUOTA_HOLD_REASON = "quota"
 
         private const val NANOS_PER_MS = 1_000_000.0
     }

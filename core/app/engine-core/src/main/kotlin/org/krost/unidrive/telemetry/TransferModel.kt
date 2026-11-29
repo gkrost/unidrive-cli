@@ -88,6 +88,8 @@ data class TransferRow(
     val reportCount: Int? = null,
     /** A sample of up to [MAX_REPORT_FIRST_PATHS] of those items' paths, stored as reported (not sanitised); null when not reported. */
     val reportFirstPaths: List<String>? = null,
+    /** The token of the space refusal that ended the row (gkrost/unidrive-cli#1091: `remote_space` or `local_space`); null for any other row. */
+    val spaceReason: String? = null,
 )
 
 /** The most paths a `history.report` row carries in `first_paths` (gkrost/unidrive-cli#954). */

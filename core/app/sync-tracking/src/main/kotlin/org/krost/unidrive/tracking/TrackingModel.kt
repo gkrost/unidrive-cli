@@ -1,5 +1,8 @@
 package org.krost.unidrive.tracking
 
+import org.krost.unidrive.CloudItem
+import org.krost.unidrive.ProviderException
+import org.krost.unidrive.RemoteConflictException
 import java.time.Instant
 
 /**
@@ -77,7 +80,39 @@ data class TrackingRecord(
     val lastSynced: Instant,
     /** The mtime of the bytes [localHash] was taken of (#745 finding 9: a scan reuses the hash while size and mtime hold). */
     val localMtime: Instant? = null,
-)
+    /**
+     * gkrost/unidrive-cli#507: the provider's write token of the version [remoteEtag] describes ([CloudItem.version]; OneDrive:
+     * the Graph eTag), as the last scan or transfer saw it. Null = the provider has none, or the row predates the column.
+     */
+    val remoteVersion: String? = null,
+) {
+    /**
+     * gkrost/unidrive-cli#507: the `ifMatchETag` a replace or delete of this row's item carries. A provider with write tokens
+     * of its own ([providerReportsVersions]; OneDrive) takes only that token, never the content hash: the scan-time
+     * [remoteVersion], so a version saved in the cloud after the scan is refused instead of overwritten. A row without
+     * one (written before the column) sends nothing, as before: the provider then fetches the current token itself.
+     * Any other provider gets [remoteEtag], its token. The rule of `SyncEntry.ifMatchFor`, the mirror's and the mount's.
+     */
+    fun writeGuard(providerReportsVersions: Boolean): String? = if (providerReportsVersions) remoteVersion else remoteEtag
+
+    /**
+     * gkrost/unidrive-cli#507: this row with the version the scan saw for the bytes it records ([remote] names the same item
+     * and content hash; a metadata change moves OneDrive's eTag, not its hash). The replace this pass may plan is then
+     * guarded by the scan-time version, not by an older one that would be refused although the bytes are the same.
+     */
+    internal fun withScanVersion(remote: RemoteObservation): TrackingRecord {
+        val seen = remote.version ?: return this
+        val sameItem = remote.exists && remote.remoteFileId == remoteFileId
+        val sameBytes = remoteEtag != null && remote.etag == remoteEtag
+        return if (sameItem && sameBytes && seen != remoteVersion) copy(remoteVersion = seen) else this
+    }
+}
+
+/**
+ * A provider refused a conditional write because its token is stale: the typed conflict, or the provider's own HTTP 412
+ * (OneDrive's delete, and its replace of a shared item). The SPI allows either (see `CloudProviderConformanceTest`).
+ */
+internal fun ProviderException.isStaleTokenRefusal(): Boolean = this is RemoteConflictException || httpStatus == 412
 
 /**
  * Live observation of a local path. `null` means "doesn't exist locally".
@@ -112,7 +147,13 @@ data class RemoteObservation(
     val size: Long?,
     val hash: String?,
     val serverMtime: Instant?,
+    /** gkrost/unidrive-cli#507: the item's write token ([CloudItem.version]), recorded as [TrackingRecord.remoteVersion]. */
+    val version: String? = null,
 )
+
+/** The observation of this item; [exists] false for a tombstone. The content hash is the change marker (`etag`). */
+internal fun CloudItem.observed(exists: Boolean = !deleted): RemoteObservation =
+    RemoteObservation(exists, id, etag = hash, size = size, hash = hash, serverMtime = modified, version = version)
 
 /**
  * Opt-in adoption strategy for hashless remote providers (e.g. Internxt,

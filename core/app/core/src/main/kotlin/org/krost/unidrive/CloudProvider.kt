@@ -43,7 +43,20 @@ interface CloudProvider {
      */
     fun capabilities(): Set<Capability>
 
+    /**
+     * Authenticates with the credentials stored for this profile, never interactively (gkrost/unidrive-cli#267): no
+     * browser, no console, no device code. Throws [NotSignedInException] or [AuthRequiredException] (Internxt: missing or
+     * expired, the line a daemon start has always logged) when no usable sign-in is stored. A client with a human to ask
+     * then calls [signIn].
+     */
     suspend fun authenticate()
+
+    /**
+     * The interactive sign-in, for a client with a human to ask: everything it shows, opens or asks goes through
+     * [console]. On return the instance is authenticated as after [authenticate]. The default is [authenticate]: a
+     * provider whose stored configuration is the credential (S3 keys, a local root) has nothing to ask.
+     */
+    suspend fun signIn(console: SignInConsole) = authenticate()
 
     /**
      * The stable id of the user the current credentials belong to (one identity call, no sign-in), or null when this
@@ -73,15 +86,15 @@ interface CloudProvider {
      * it once a sign-in through it (`auth.login`, `auth.complete`) has written new credentials, so the same provider
      * instance, and every transfer that goes through it from then on, uses them without a restart.
      *
-     * The default refuses: [authenticate] is allowed to fall back to an interactive sign-in when nothing is stored
-     * (a browser, a console prompt), and a daemon has nobody to answer a prompt. Every provider overrides this with
+     * The default refuses: a reload must never reach a sign-in ([signIn]: a browser, a console prompt), and a daemon
+     * has nobody to answer a prompt. Every provider overrides this with
      * its own explicit decision — reading the stored credentials in place, or [authenticate] again where that is
      * provably non-interactive (S3: the keys are the credential; localfs: the root is). The provider conformance
      * suite holds every adapter to it.
      */
     suspend fun reloadCredentials() {
         throw UnsupportedOperationException(
-            "$id must override reloadCredentials: the default never runs authenticate() (it can prompt for a sign-in), " +
+            "$id must override reloadCredentials: the default never runs signIn() (it can prompt for a sign-in), " +
                 "it states its own reload decision instead",
         )
     }
@@ -179,6 +192,7 @@ interface CloudProvider {
      * blind-overwriting the other editor's change. It likewise precedes `onProgress` so
      * trailing-lambda call sites are unaffected. Providers without conditional-write semantics
      * (path-based or filesystem overwrite) ignore it; null means "no guard" (e.g. a NEW upload).
+     * Which of these a provider is, it declares in [conditionalWrite] (`upload`), and the conformance suite holds it to that.
      */
     suspend fun upload(
         localPath: Path,
@@ -204,7 +218,7 @@ interface CloudProvider {
      * the item being current (OneDrive sends it as an `If-Match` header). A concurrent edit
      * between plan and apply flips the server-side eTag and the delete fails (412) instead of
      * destroying a version the engine never saw. Providers without conditional-delete semantics
-     * ignore it; null preserves the legacy unconditional delete.
+     * ignore it; null preserves the legacy unconditional delete. The provider declares which in [conditionalWrite] (`delete`).
      */
     suspend fun delete(remotePath: String, ifMatchETag: String? = null)
 
@@ -378,9 +392,11 @@ interface CloudProvider {
     /**
      * True when the drive can hold two live items with the same name in one folder (Internxt does). An item that an
      * incremental [delta] reports at a path the engine tracks for another item is then a duplicate, kept beside it under
-     * a decorated local name, not a replacement of it. Providers whose names are unique per folder leave the default.
+     * a decorated local name, not a replacement of it. The default is the safe side, twins possible (#268): an adapter that
+     * declares nothing gets the id-addressed defaults' refusal instead of a path fallback that may hit the other twin. A
+     * provider whose names are unique per folder declares false.
      */
-    val allowsDuplicateNames: Boolean get() = false
+    val allowsDuplicateNames: Boolean get() = true
 
     /**
      * Whether the drive tells names apart by case. The engine folds case for identity where this folds or the local file
@@ -518,11 +534,24 @@ interface CloudProvider {
     suspend fun onRemoteChangeHint(callback: () -> Unit) { /* default: no-op */ }
 
     /**
+     * The daemon is paused ([paused] true) or resumed: a provider with a push channel closes it for the pause (a
+     * channel that reconnects while nothing syncs is network and thread churn for nothing) and reopens it on resume.
+     * Default: no-op.
+     */
+    suspend fun onRemoteChangePaused(paused: Boolean) { /* default: no-op */ }
+
+    /**
      * The state of the push channel behind [onRemoteChangeHint], for `daemon.status` `notifications`. Null (the
      * default) means the provider reports none: the daemon shows `unsupported`. A provider that has a channel answers
      * a reading even while the channel is not open (`off`). Never carries the channel's endpoint: it is a credential.
      */
     fun remoteChangeChannelStatus(): RemoteChangeChannelStatus? = null
+
+    /**
+     * Whether the daemon may stretch its remote poll to a safety interval while [remoteChangeChannelStatus] is connected
+     * (gkrost/unidrive-cli#1082). Default false: a channel that is only best effort leaves the poll at its interval.
+     */
+    fun remoteChangeChannelReplacesPoll(): Boolean = false
 
     fun close() {}
 
@@ -565,6 +594,15 @@ interface CloudProvider {
      * per profile. False (the default): the provider names none, and nothing is listed for it.
      */
     val reportsContentIds: Boolean get() = false
+
+    /**
+     * #268 (#47 item 4): whether [upload] and [delete] check the `ifMatchETag` they are handed, and how: atomically on the
+     * server, emulated by a read before the write, or not at all. The default is [ConditionalWrite.NONE], the safe side: a
+     * provider that declares nothing is taken to guard nothing, so no caller counts on a token the provider may drop. A
+     * provider whose writes do check the token overrides this, and the conformance suite holds the declaration to what the
+     * writes do with a stale token.
+     */
+    val conditionalWrite: ConditionalWrite get() = ConditionalWrite.NONE
 
     /**
      * gkrost/unidrive-cli#414: hands the provider what an earlier answer said about the stored object of the item [remoteId]

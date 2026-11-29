@@ -39,7 +39,7 @@ class IpcServer(
     // A connection that sent no request for this long is closed (0 = never); see idleExpired.
     private val idleTimeoutMs: Long = readIdleTimeoutFromEnv(),
     // Monotonic milliseconds for the idle timeout; injectable so tests move time instead of waiting.
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val clock: () -> Long = MONOTONIC_MS,
     // How long a refused connection is kept open for its peer's request (see refuse); a test widens it so that a slow
     // runner cannot make the peer's request arrive after the server stopped waiting for it.
     private val refusalLingerMs: Long = REFUSAL_LINGER_MS,
@@ -51,6 +51,23 @@ class IpcServer(
     // gkrost/unidrive-cli#794). Not a constructor parameter: the tests set it before start(), like the wait above.
     internal var socketWatchIntervalMs: Long = SOCKET_WATCH_INTERVAL_MS
     internal val socketProbeSuccesses: Int get() = socketWatcher?.probeSuccesses ?: 0
+    internal val socketChecks: Int get() = socketWatcher?.checks ?: 0
+
+    // gkrost/unidrive-cli#1081: how often the watcher connects to its own socket to prove the file is the one it bound (0 = every round).
+    internal var socketProbeIntervalMs: Long = SOCKET_PROBE_INTERVAL_MS
+
+    // gkrost/unidrive-cli#23: how long after its line arrived a still-running request's connection is watched for the peer going
+    // away. Not a constructor parameter: the tests set it before start(), like the two knobs above.
+    internal var peerWatchAfterMs: Long = IpcReadSelector.DEFAULT_PEER_WATCH_AFTER_MS
+
+    /** How many peer watches were started (a request that ran past the peer-watch time). */
+    internal val peerWatchesStarted: Int get() = peerWatch?.started?.get() ?: 0
+
+    /** How many connections still hold a peer-watch arm: zero once every connection has ended. For tests. */
+    internal val armedChannels: Int get() = readSelector?.armedChannels ?: 0
+
+    /** Milliseconds the nearest idle reader sleeps for, or null. For tests. */
+    internal fun idleWaitMs(): Long? = readSelector?.nearestDeadlineMs()
 
     // gkrost/unidrive-cli#926 S2: what the watcher takes for the socket file's identity; a test stands in for a file system that reuses an inode.
     internal var socketFileIdentity: (Path) -> Any? = IpcSocketWatcher::fileIdentity
@@ -123,6 +140,10 @@ class IpcServer(
     // Wakes the connection readers when their socket has data (archive#687); set by start(), cleared by close().
     @Volatile
     private var readSelector: IpcReadSelector? = null
+
+    // Watches the connection of a request that runs on (#23); made with the selector.
+    @Volatile
+    private var peerWatch: IpcPeerWatch? = null
 
     // archive#419: set once start() has bound the socket, so close() removes only files this server owns.
     @Volatile
@@ -331,6 +352,9 @@ class IpcServer(
      */
     fun scopeOf(connectionId: String): String? = authSessions[connectionId]?.scope?.wire
 
+    /** The client name the connection's handshake gave, for a log line that says who asked; null where [scopeOf] is. */
+    fun clientOf(connectionId: String): String? = authSessions[connectionId]?.client
+
     /**
      * gkrost/unidrive-cli#460: the requests each verb's handler has been given since this server was made, sorted by
      * verb; a verb not asked yet is absent. A reading taken now: it never blocks, and it holds no path or id.
@@ -376,8 +400,8 @@ class IpcServer(
         if (!restricted.restricted) log.warn("IPC: could not restrict the permissions of {}: {}", socketPath, restricted)
         serverChannel = server
 
-        val selector = IpcReadSelector()
-        readSelector = selector
+        val selector = IpcReadSelector(peerWatchAfterMs)
+        readSelector = selector.also { peerWatch = IpcPeerWatch(it, MAX_REQUEST_BYTES) { id -> closeListeners.forEach { l -> l(id) } } }
 
         val transport: kotlinx.coroutines.CoroutineDispatcher = transportDispatcher ?: newTransportDispatcher()
         log.info(
@@ -426,7 +450,7 @@ class IpcServer(
                                             break
                                         }
                                         // Sleep until the socket has data (archive#687); the timeout only re-runs the checks above.
-                                        selector.awaitReadable(sc, recheckDelayMs(connId, entry))
+                                        selector.awaitReadable(sc, recheckDelayMs(connId, entry), armsPeerWatch = true)
                                         continue
                                     }
                                     buf.flip()
@@ -476,7 +500,7 @@ class IpcServer(
                             } finally {
                                 clients.remove(entry)
                                 authSessions.remove(connId)
-                                runCatching { sc.close() }
+                                runCatching { sc.close() }.also { selector.forget(sc) } // its arm and due time go with the connection
                                 log.debug("IPC: reader exited, client removed id={} (total={})", connId, clients.size)
                                 closeListeners.forEach { it(connId) }
                             }
@@ -489,7 +513,7 @@ class IpcServer(
                 }
             }
         acceptJob = launchAcceptLoop(server)
-        val watcher = IpcSocketWatcher(socketPath, socketWatchIntervalMs, { closing }, socketFileIdentity, probe) { installListener(it) { next -> launchAcceptLoop(next) } }
+        val watcher = IpcSocketWatcher(socketPath, socketWatchIntervalMs, { closing }, socketFileIdentity, probe, socketProbeIntervalMs) { installListener(it) { next -> launchAcceptLoop(next) } }
         socketWatcher = watcher
         if (socketWatchIntervalMs > 0) socketWatchJob = scope.launch(transport) { watcher.run() }
 
@@ -716,7 +740,12 @@ class IpcServer(
         val verb = parseVerb(line)
         // IPC authentication (IpcAuth): before the handler lookup, the connection's session answers the
         // handshake itself and refuses what the connection may not call (yet); null = go on as before.
-        val gate = auth?.gate(authSessions[connId], verb, line)
+        val session = authSessions[connId]
+        val fresh = session?.scope == null
+        val gate =
+            auth?.gate(session, verb, line)?.let { // #926 item 2: a read-scope handshake over the read limit leaves the reserved slots free
+                if (fresh && IpcClientSlots.overReadLimit(session?.scope, authSessions.values, maxClients)) IpcClientSlots.READ_REFUSAL else it
+            }
         val handler = verb?.let { handlers[it] }
         // Only a request that reaches its handler (the gate let it through) makes the connection idle-exempt.
         if (gate == null && handler != null && verb in idleExemptVerbs) clients.firstOrNull { it.channel === client }?.idleExempt = true
@@ -734,10 +763,9 @@ class IpcServer(
                 """{"ok":false,"error":"unknown_verb"}"""
             }
             else -> try {
-                watchingPeer(client, connId, readAhead, verb in cancelOnPeerGoneVerbs) {
-                    // gkrost/unidrive-cli#74: a verb is user-started, so it runs on the user lane and may take the reserved slot.
-                    kotlinx.coroutines.withContext(handlerDispatcher + org.krost.unidrive.http.Priority.Foreground) { handler(connId, line) }
-                }
+                // gkrost/unidrive-cli#74: a verb is user-started, so it runs on the user lane and may take the reserved slot.
+                val run: suspend () -> String = { kotlinx.coroutines.withContext(handlerDispatcher + org.krost.unidrive.http.Priority.Foreground) { handler(connId, line) } }
+                peerWatch?.around(client, connId, readAhead, verb in cancelOnPeerGoneVerbs, run) ?: run()
             } catch (_: IpcPeerGoneException) {
                 // gkrost/unidrive-cli#760: nobody waits for this reply; the closed channel ends the reader, which frees the slot.
                 log.debug("IPC: request '{}' of id={} cancelled, its client went away", verb, connId)
@@ -778,68 +806,6 @@ class IpcServer(
         }
     }
 
-    // gkrost/unidrive-cli#23: runs a handler while watching its connection. The reader waits for the handler, so without this
-    // a client that goes away during a long request (a download) is noticed only when the request ends. A handler that
-    // has run for PEER_WATCH_AFTER_MS gets a watch that reads on: the bytes go to [readAhead], dispatched after the handler
-    // in their order; an end of stream (or a reset) fires the close listeners at once, which end that connection's waits.
-    // The reader fires them again when it ends; every listener is idempotent.
-    private suspend fun <T> watchingPeer(
-        client: SocketChannel,
-        connId: String,
-        readAhead: java.io.ByteArrayOutputStream,
-        cancelOnPeerGone: Boolean,
-        handler: suspend () -> T,
-    ): T {
-        val selector = readSelector ?: return handler()
-        val peerGone = java.util.concurrent.atomic.AtomicBoolean(false)
-        return coroutineScope {
-            val work = async { handler() }
-            val watch =
-                launch {
-                    delay(PEER_WATCH_AFTER_MS)
-                    if (watchPeer(client, connId, readAhead, selector) && cancelOnPeerGone) {
-                        peerGone.set(true)
-                        work.cancel()
-                    }
-                }
-            try {
-                work.await()
-            } catch (e: CancellationException) {
-                if (peerGone.get()) throw IpcPeerGoneException(connId, e)
-                throw e
-            } finally {
-                watch.cancelAndJoin()
-            }
-        }
-    }
-
-    private suspend fun watchPeer(
-        client: SocketChannel,
-        connId: String,
-        readAhead: java.io.ByteArrayOutputStream,
-        selector: IpcReadSelector,
-    ): Boolean {
-        val buf = ByteBuffer.allocate(PEER_WATCH_CHUNK)
-        try {
-            // A peer that sends more than one request's worth meanwhile is left in the socket for the reader.
-            while (readAhead.size() < MAX_REQUEST_BYTES) {
-                buf.clear()
-                val n = client.read(buf)
-                when {
-                    n < 0 -> break
-                    n == 0 -> selector.awaitReadable(client)
-                    else -> readAhead.write(buf.array(), 0, n)
-                }
-            }
-            if (readAhead.size() >= MAX_REQUEST_BYTES) return false
-        } catch (e: IOException) {
-            log.debug("IPC: connection id={} failed while a request ran: {}", connId, e.message)
-        }
-        log.debug("IPC: client id={} went away while a request ran", connId)
-        closeListeners.forEach { it(connId) }
-        return true
-    }
-
     // Closed for being idle: no request line for idleTimeoutMs (0 = never), and neither a sync
     // subscriber nor a connection that used an idle-exempt verb. Time spent waiting for a reply does
     // not count: the reader only checks between requests.
@@ -876,24 +842,22 @@ class IpcServer(
         readSelector?.wake(sc)
     }
 
-    // How long the reader may sleep before it re-runs its timeout checks, or null when none applies
-    // (data, a close or a cancellation then wake it). The handshake timeout has no accessor for its
-    // remaining time, so an unauthenticated connection is rechecked often; the idle timeout is
-    // rechecked at most every IDLE_RECHECK_MS (the clock is injectable, so the remaining time alone
-    // is not a safe sleep).
+    // How long the reader may sleep before it re-runs its timeout checks, or null when none applies (data, a close or a
+    // cancellation then wake it): the time the handshake or the idle timeout has left, no more (gkrost/unidrive-cli#1081).
     private fun recheckDelayMs(
         connId: String,
         entry: ClientEntry,
-    ): Long? {
-        val handshake = if (authSessions[connId]?.let { it.scope == null } == true) HANDSHAKE_RECHECK_MS else null
-        val idle =
-            when {
-                idleTimeoutMs <= 0 || permanentlyIdleExempt(entry) -> null
-                idleHolds.any { it(entry.id) } -> IDLE_RECHECK_MS // a hold (a subscription, a handle) can end between requests
-                else -> (idleTimeoutMs - (clock() - entry.lastRequestAtMs)).coerceIn(1L, IDLE_RECHECK_MS)
-            }
-        return if (handshake != null && idle != null) minOf(handshake, idle) else handshake ?: idle
-    }
+    ): Long? =
+        IpcIdleRecheck.delayMs(
+            authSessions[connId]?.handshakeRemainingMs(),
+            IpcIdleRecheck.idleDelayMs(
+                idleTimeoutMs,
+                clock() - entry.lastRequestAtMs,
+                permanentlyIdleExempt(entry),
+                { idleHolds.any { it(entry.id) } },
+                clock !== MONOTONIC_MS,
+            ),
+        )
 
     // A connection over maxClients: best effort, one line that says why, then close. A fresh
     // connection's send buffer is empty, so the line goes out at once; the short deadline only
@@ -991,11 +955,11 @@ class IpcServer(
         private const val TRANSPORT_POOL_SIZE = 4
         internal const val TRANSPORT_SHUTDOWN_WAIT_MS = 5_000L
 
-        // gkrost/unidrive-cli#23: a request that runs this long has its connection watched for the client going away.
-        private const val PEER_WATCH_AFTER_MS = 100L
-        private const val PEER_WATCH_CHUNK = 4096
-        private const val IDLE_RECHECK_MS = 1_000L
-        private const val HANDSHAKE_RECHECK_MS = 250L
+        // The idle clock the server runs on: monotonic milliseconds. A server given another one (a test) is rechecked more often.
+        private val MONOTONIC_MS: () -> Long = { System.nanoTime() / 1_000_000L }
+
+        // gkrost/unidrive-cli#1081: how often the watcher proves, by a connect to itself, that its socket file is the one it bound.
+        const val SOCKET_PROBE_INTERVAL_MS = 30_000L
 
         /** [s] as one JSON string literal, quotes included: the one NDJSON escaper, [ndjsonString]; see there. */
         fun jsonString(s: String): String = ndjsonString(s)
@@ -1133,9 +1097,6 @@ class IpcServer(
         internal fun diskNameDirectory(): Path = IpcSocketPaths.diskNameDirectory()
     }
 }
-
-// gkrost/unidrive-cli#760: a request of a cancel-on-peer-gone verb was cancelled because its client went away.
-private class IpcPeerGoneException(connId: String, cause: Throwable) : IOException("client $connId went away", cause)
 
 // The index of the first '\n' byte at or after [from], or -1 (archive#1054 S2).
 private fun ByteArray.indexOfNewline(from: Int): Int {

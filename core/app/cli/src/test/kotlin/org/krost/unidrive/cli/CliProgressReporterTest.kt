@@ -63,6 +63,70 @@ class CliProgressReporterTest {
         assertFalse(output.contains("3 up"), "transfers keep their headline counts; got: $output")
     }
 
+    @Test
+    fun `identical_consecutive_scan_lines_print_once`() {
+        val reporter = CliProgressReporter(clock = { 0L })
+
+        reporter.onScanProgress("remote", 1)
+        reporter.onScanProgress("remote", 1)
+        reporter.onScanProgress("remote", 1)
+
+        val lines = captured.toString(Charsets.UTF_8).lines().filter { it.contains("1 items") }
+        assertEquals(1, lines.size, "Identical consecutive lines must print once; got: $lines")
+    }
+
+    @Test
+    fun `changed_scan_count_prints_a_new_line`() {
+        val reporter = CliProgressReporter(clock = { 0L })
+
+        reporter.onScanProgress("remote", 1)
+        reporter.onScanProgress("remote", 1)
+        reporter.onScanProgress("remote", 2)
+
+        val out = captured.toString(Charsets.UTF_8)
+        assertTrue(out.contains("1 items") && out.contains("2 items"), "Changed count must print; got: $out")
+    }
+
+    @Test
+    fun `stuck_scan_count_prints_once_while_the_clock_advances`() {
+        var now = 0L
+        val reporter = CliProgressReporter(clock = { now })
+
+        reporter.onScanProgress("remote", 0)
+        reporter.onScanProgress("remote", 1)
+        now = 1_000L
+        reporter.onScanProgress("remote", 1)
+        now = 2_000L
+        reporter.onScanProgress("remote", 1)
+
+        val lines = captured.toString(Charsets.UTF_8).lines().filter { it.contains("1 items") }
+        assertEquals(1, lines.size, "A stuck count must not reprint as elapsed ticks; got: $lines")
+    }
+
+    @Test
+    fun `two_same_size_transfers_both_print_their_final_line`() {
+        // No onActionProgress: actionStartTime stays 0, far more than 5 s past.
+        val reporter = CliProgressReporter()
+
+        reporter.onTransferProgress("/a.bin", 2048L, 2048L)
+        reporter.onTransferProgress("/b.bin", 2048L, 2048L)
+
+        val lines = captured.toString(Charsets.UTF_8).lines().filter { it.contains("2 KiB / 2 KiB") }
+        assertEquals(2, lines.size, "Each path's final line must print; got: $lines")
+    }
+
+    @Test
+    fun `stuck_scan_count_prints_again_after_a_warning`() {
+        val reporter = CliProgressReporter(clock = { 0L })
+
+        reporter.onScanProgress("remote", 1)
+        reporter.onWarning("something")
+        reporter.onScanProgress("remote", 1)
+
+        val lines = captured.toString(Charsets.UTF_8).lines().filter { it.contains("1 items") }
+        assertEquals(2, lines.size, "A warning between two identical lines must let the second print; got: $lines")
+    }
+
     // UD-238: the formatter's math is binary (divisors 2^10 / 2^20 / 2^30), so the
     // suffix must be IEC binary (KiB/MiB/GiB). Prior labelling as KB/MB/GB implied
     // decimal-SI and under-reported by ~7% against raw Graph / Internxt numbers.

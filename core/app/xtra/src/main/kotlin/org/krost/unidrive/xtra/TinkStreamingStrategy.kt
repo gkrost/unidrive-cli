@@ -61,6 +61,9 @@ class TinkStreamingStrategy(
     // Tink answers a foreign keyset with the same "No matching key" message as a damaged header, which the
     // provider turns into a permanent content refusal. Checked here, a wrong or replaced keyset is a key problem
     // of this installation instead — the file itself is fine and decrypts once the right keyset is back.
+    //
+    // The slot's key id is read before anything is authenticated, so someone who edits it gets "wrong keyset"
+    // rather than "tampered". Accepted by owner decision (#1096 item 8): keep the keyset answer.
     override fun unwrapFileKey(wrapped: ByteArray): ByteArray {
         // The keyset loads first, magic or not: a key file the passphrase does not open fails its own GCM tag, and
         // inside the decrypt that AEADBadTagException would be refused as damaged content (#1037).

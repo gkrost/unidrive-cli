@@ -105,7 +105,7 @@ class MountEngine private constructor(
 ) : EnumerationEntryPoint {
     private val provider: CloudProvider = wiring.provider
     private val db: StateDatabase = wiring.db
-    private val guard: RemoteOperationGuard = wiring.guard
+    internal val guard: RemoteOperationGuard = wiring.guard
     private val options: MountWiring.Options = wiring.options
 
     // UD-113: the host's audit log of mutations, or null.
@@ -2320,7 +2320,7 @@ class MountEngine private constructor(
     // gkrost/unidrive-cli#392: a provider that hashed the plaintext while it wrote the staged file (Internxt, as it decrypts)
     // reports that hash in the receipt, and it stands in for a second read of the cache copy, as the sent hash does for an
     // upload (withSentHash). It is taken only while the copy has the size and the mtime of the file the provider staged (the
-    // same test as SyncEngine.stagedLocalHash, gkrost/unidrive-cli#410: a same-size write leaves the size alone, so the size
+    // same test as the sync module's stagedLocalHash, gkrost/unidrive-cli#410: a same-size write leaves the size alone, so the size
     // alone proves nothing); a receipt without a staged mtime, any other copy, and a receipt without a hash are read and hashed
     // as before. The stat guard of Transfers.withLocalHash then drops either hash if the copy changed meanwhile.
     internal fun withDownloadedHash(

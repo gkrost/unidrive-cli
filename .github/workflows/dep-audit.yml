@@ -1,0 +1,49 @@
+name: dep-audit
+
+# Monthly report on what Dependabot cannot see: a renamed group id, a project that has gone quiet, the JDK, and
+# successor projects (scripts/dev/dep-audit.py, rules in scripts/dev/dep-audit-successors.toml). Advisory: it
+# never fails a build, it keeps one open issue titled "Dependency audit" up to date. Run it any time from the Actions tab.
+on:
+  schedule:
+    - cron: '0 6 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dep-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: dependency audit (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Unit tests
+        run: python3 -I -m unittest discover -s scripts/dev -p 'test_dep_audit.py' -v
+
+      - name: Audit
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -I scripts/dev/dep-audit.py --transitive --out dep-audit.md
+
+      - name: Report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cat dep-audit.md >> "$GITHUB_STEP_SUMMARY"
+          number=$(gh issue list --state open --limit 100 --json number,title \
+            --jq '[.[] | select(.title == "Dependency audit")][0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file dep-audit.md
+          else
+            gh issue create --title "Dependency audit" --body-file dep-audit.md
+          fi

@@ -35,7 +35,7 @@ class RequestMetricsRecorder internal constructor(
     closeWaitMs: Long = BatchingWriter.DEFAULT_WAIT_MS,
 ) : BatchingWriter<RequestAttempt>(
     profile = profile,
-    threadName = "request-metrics-$profile",
+    threadName = "request-metrics",
     queueCapacity = config.queueCapacity,
     batchSize = config.batchSize,
     closeWaitMs = closeWaitMs,

@@ -154,8 +154,9 @@ class AesGcmStrategy private constructor(
         }
 
     // The IV doubles as the nonce template: bytes 4..10 the big-endian segment index, byte 11 the last-segment
-    // flag. The first 4 bytes stay the random per-file prefix, so no two files share a nonce and no two segments
-    // of one file do.
+    // flag. The first 4 bytes are a random per-file prefix: only 32 random bits, so prefixes can collide across
+    // files (birthday bound, about 2^16 files per key before a collision becomes likely). Segments of one file
+    // never share a nonce: the index and flag bytes differ.
     private fun nonce(
         iv: ByteArray,
         index: Long,

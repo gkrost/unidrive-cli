@@ -640,6 +640,11 @@ class ProfileSetCommand : Callable<Int> {
         } catch (e: IOException) {
             throw ProfileCommandError("write_failed", "config.toml could not be written: ${e.javaClass.simpleName}")
         }
+        // #1041: the deliberate way on or off, so the profile's marker follows it (a hand edit of config.toml does not).
+        if (key == ProfileSettings.XTRA_ENCRYPTION) {
+            val profileDir = configPath.parent.resolve(name)
+            if (reread.xtra_encryption == true) XtraEncryptionMarker.set(profileDir) else XtraEncryptionMarker.clear(profileDir)
+        }
 
         val restart = spec.needsDaemonRestart
         buildJsonObject {

@@ -86,6 +86,8 @@ open class SyncEngine(
     // all three. 0 disables the corresponding check.
     maxDeleteAbsolute: Int = 50,
     maxDeletePerSubtreePercent: Int = 80,
+    // #1029: trip when more than half of the tracked rows would be deleted (config max_delete_majority).
+    maxDeleteMajority: Boolean = true,
     private val verifyIntegrity: Boolean = false,
     private val providerId: String = "",
     private val useTrash: Boolean = true,
@@ -214,7 +216,7 @@ open class SyncEngine(
 ) : MountHost,
     EnumerationEntryPoint {
     private val log = LoggerFactory.getLogger(SyncEngine::class.java)
-    private val deleteSafeguards = DeleteSafeguards(maxDeletePercentage, maxDeleteAbsolute, maxDeletePerSubtreePercent)
+    private val deleteSafeguards = DeleteSafeguards(maxDeletePercentage, maxDeleteAbsolute, maxDeletePerSubtreePercent, maxDeleteMajority)
 
     // gkrost/unidrive-cli#394: what the current pass did per phase (the `file_summary` line) and the failed attempts per upload path.
     private val fileTally = FileEventTally()
@@ -986,38 +988,27 @@ open class SyncEngine(
             )
         }
 
-        // UD-256: scope-persistence guard against the 2026-05-16
-        // delete-the-cloud-by-bidirectional-on-partial-local pattern.
-        //
-        // A profile that has ever been operated with `--sync-path` accumulates
-        // a persisted `effective_scope` (sync_state key, TAB-separated list of
-        // normalised paths). On every run:
-        //  - If `syncPaths` is non-empty this run: UNION them into the persisted scope
-        //    (whether the scope was previously empty or not). The run proceeds
-        //    with the runtime scope filter as before.
-        //  - If `syncPaths` is empty and the persisted scope is non-empty and the
-        //    run is bidirectional-apply: REFUSE unless --full-tree was passed.
-        //    The reconciler would otherwise treat every cloud path outside the
+        // UD-256: scope-persistence guard against the 2026-05-16 delete-the-cloud-by-bidirectional-on-partial-local
+        // pattern. A profile that has ever been operated with `--sync-path` accumulates a persisted `effective_scope`
+        // (sync_state key, TAB-separated list of normalised paths). On every run:
+        //  - If `syncPaths` is non-empty this run: UNION them into the persisted scope (whether the scope was
+        //    previously empty or not). The run proceeds with the runtime scope filter as before.
+        //  - If `syncPaths` is empty and the persisted scope is non-empty and the run is bidirectional-apply: REFUSE
+        //    unless --full-tree was passed. The reconciler would otherwise treat every cloud path outside the
         //    persisted scope as "user-deleted-locally" and propagate DELETE.
-        //  - If `--full-tree` was passed: clear the persisted scope (the user
-        //    is consciously taking the profile out of scoped mode) and proceed.
-        //  - Dry-run is allowed-with-warning, not refused, so the operator can
-        //    inspect what a `--full-tree` would do without an unrecoverable
-        //    commitment.
-        //  - Upload-only and download-only are not refused — UD-737 already
-        //    blocks delete propagation in those modes, so the catastrophe
-        //    pattern can't trigger from the directions alone.
-        //
-        // UD-256 / PR archive#45 review (Codex P1): **never mutate effective_scope
-        // in dry-run.** Dry-run is contractually side-effect-free (see
-        // UD-738's in-memory-shadow handling of `--reset --dry-run`). Earlier
-        // versions of this block wrote to sync_state unconditionally — so a
-        // `--full-tree --dry-run` preview would permanently clear the guard,
-        // and a subsequent bare bidirectional apply on the same partial local
-        // tree would no longer be refused. Same hazard applied to
-        // `--sync-path X --dry-run`: previewing a scope addition silently
-        // committed it. Both writes are now gated on `!dryRun`. The refusal
-        // / warning branches are pure reads and stay structured as before.
+        //  - If `--full-tree` was passed: clear the persisted scope (the user is consciously taking the profile out
+        //    of scoped mode) and proceed.
+        //  - Dry-run is allowed-with-warning, not refused, so the operator can inspect what a `--full-tree` would do
+        //    without an unrecoverable commitment.
+        //  - Upload-only and download-only are not refused — UD-737 already blocks delete propagation in those
+        //    modes, so the catastrophe pattern can't trigger from the directions alone.
+        // UD-256 / PR archive#45 review (Codex P1): **never mutate effective_scope in dry-run.** Dry-run is
+        // contractually side-effect-free (see UD-738's in-memory-shadow handling of `--reset --dry-run`). Earlier
+        // versions of this block wrote to sync_state unconditionally — so a `--full-tree --dry-run` preview would
+        // permanently clear the guard, and a subsequent bare bidirectional apply on the same partial local tree
+        // would no longer be refused. Same hazard applied to `--sync-path X --dry-run`: previewing a scope addition
+        // silently committed it. Both writes are now gated on `!dryRun`. The refusal / warning branches are pure
+        // reads and stay structured as before.
         // archive#395: a per-run --sync-path outside the standing scope is tracked for this run only; the next
         // run without the flag untracks those rows again (the local files stay). Intentional, so say it.
         if (standingScope.isNotEmpty()) {
@@ -1102,37 +1093,23 @@ open class SyncEngine(
             versionManager?.pruneByAge(versionRetentionDays)
         }
 
-        // UD-297: empty-local + populated-DB sanity check. Catches the
-        // wrong-sync_root case (user pointed at an empty directory while
-        // the state DB knows about thousands of remote entries) before
-        // the reconciler turns it into a wall of del-remote actions.
-        // Fires in dry-run too — that's where the user is most likely
-        // to notice and the system has the least to lose by being loud.
-        //
-        // Gate on the HYDRATED entry count, not the total. A state.db
-        // populated by previous failed gather passes (Internxt "dance"
-        // pattern: many delta walks, no successful downloads) is full of
-        // unhydrated rows that represent cloud-side items the user still
-        // needs to download — refusing to run there blocks the UD-225
-        // recovery loop from doing its job. The original concern (mass
-        // DeleteRemote when sync_root is mis-pointed) only applies when
-        // hydrated entries are missing locally; the Reconciler rewrites
-        // unhydrated-FILE DELETED localChanges into DownloadContent via
-        // its UD-225a recovery downgrade, and drops DeleteRemote actions
-        // for unhydrated-FOLDER rows in a post-detectMoves filter, so
-        // the only way DeleteRemote reaches the apply phase is via
-        // hydrated rows.
-        // Live repro 2026-05-20: 171 386 file rows all is_hydrated=0,
-        // sync_root empty, old guard refused with a misleading
-        // "--force-delete" hint that would have catastrophically wiped
-        // the cloud side.
-        //
-        // archive#137: --download-only is exempt. In download-only mode the
-        // destructive local→remote-delete direction is already gated by
-        // the direction filter, so the mis-pointed-sync_root mass-delete
-        // risk does NOT apply. A download-only user who intentionally
-        // wiped local and wants the cloud copy back (a legitimate
-        // rehydrate) must not be blocked here.
+        // UD-297: empty-local + populated-DB sanity check. Catches the wrong-sync_root case (user pointed at an empty
+        // directory while the state DB knows about thousands of remote entries) before the reconciler turns it into a
+        // wall of del-remote actions. Fires in dry-run too — that's where the user is most likely to notice and the
+        // system has the least to lose by being loud.
+        // Gate on the HYDRATED entry count, not the total. A state.db populated by previous failed gather passes
+        // (Internxt "dance" pattern: many delta walks, no successful downloads) is full of unhydrated rows that
+        // represent cloud-side items the user still needs to download — refusing to run there blocks the UD-225
+        // recovery loop from doing its job. The original concern (mass DeleteRemote when sync_root is mis-pointed)
+        // only applies when hydrated entries are missing locally; the Reconciler rewrites unhydrated-FILE DELETED
+        // localChanges into DownloadContent via its UD-225a recovery downgrade, and drops DeleteRemote actions for
+        // unhydrated-FOLDER rows in a post-detectMoves filter, so the only way DeleteRemote reaches the apply phase
+        // is via hydrated rows. Live repro 2026-05-20: 171 386 file rows all is_hydrated=0, sync_root empty, old
+        // guard refused with a misleading "--force-delete" hint that would have catastrophically wiped the cloud side.
+        // archive#137: --download-only is exempt. In download-only mode the destructive local→remote-delete direction
+        // is already gated by the direction filter, so the mis-pointed-sync_root mass-delete risk does NOT apply. A
+        // download-only user who intentionally wiped local and wants the cloud copy back (a legitimate rehydrate)
+        // must not be blocked here.
         val hydratedEntryCount = db.getHydratedEntryCount()
         val localDeletesAllowed = !forceDelete && syncDirection != SyncDirection.DOWNLOAD
         if (localDeletesAllowed && hydratedEntryCount > 10 && isSyncRootEffectivelyEmpty()) {
@@ -1492,34 +1469,27 @@ open class SyncEngine(
             return
         }
 
-        // UD-298: legacy whole-inventory percentage check. Still in place for
-        // back-compat — preserves the same threshold name and behaviour that
-        // operators have come to rely on. Evaluates in dry-run as a warning
-        // (UD-298 reframe) and throws otherwise.
-        //
+        // UD-298: legacy whole-inventory percentage check. Still in place for back-compat — preserves the same
+        // threshold name and behaviour that operators have come to rely on. Evaluates in dry-run as a warning (UD-298
+        // reframe) and throws otherwise.
         // UD-265: two additional axes on top of the legacy check.
-        //   1) maxDeleteAbsolute (default 50): trips on any run planning > N
-        //      deletes, regardless of inventory size. Catches "wide blast"
-        //      runs on large drives where 0.14 % of 280k entries (the
-        //      2026-05-16 incident: 405 deletes) is still a catastrophe.
-        //   2) maxDeletePerSubtreePercent (default 80): trips when any single
-        //      top-level cloud folder affected by deletes has > N% of its
-        //      tracked entries marked for deletion. Catches "delete 100 % of
-        //      /Documents/CyberLink/" runs that are tiny fractions of the
-        //      whole drive but catastrophic within their subtree.
-        //
-        // Any single axis tripping aborts apply / warns in dry-run.
-        // forceDelete bypasses all three. 0 disables the corresponding axis.
-        //
-        // archive#108: under a long-running daemon (`sync --watch`), a tripped safeguard
-        // must NOT abort the whole cycle. The throw is caught by the watch loop,
-        // which then retries the same failing cycle forever (exponential backoff)
-        // and never makes progress on uploads/downloads either — the daemon
-        // "stays failed". So in daemon mode (BOOT/WATCH_POLL) we DEFER the deletes
-        // (drop them this cycle, below) + warn + continue; one-shot `unidrive sync`
-        // (MANUAL) keeps the hard throw so an operator sees it and can re-run with
-        // --force-delete. A transient cause (e.g. an incomplete Internxt
-        // enumeration) clears on a later cycle; a genuine bulk delete simply waits
+        //   1) maxDeleteAbsolute (default 50): trips on any run planning > N deletes, regardless of inventory size.
+        //      Catches "wide blast" runs on large drives where 0.14 % of 280k entries (the 2026-05-16 incident: 405
+        //      deletes) is still a catastrophe.
+        //   2) maxDeletePerSubtreePercent (default 80): trips when any single top-level cloud folder affected by
+        //      deletes has > N% of its tracked entries marked for deletion. Catches "delete 100 % of
+        //      /Documents/CyberLink/" runs that are tiny fractions of the whole drive but catastrophic within their
+        //      subtree.
+        //   3) maxDeleteMajority (default on): more than half of the tracked rows would be deleted, two deletes at
+        //      least (#1029).
+        // Any single axis tripping aborts apply / warns in dry-run. forceDelete bypasses all four. 0 disables the
+        // corresponding axis.
+        // archive#108: under a long-running daemon (`sync --watch`), a tripped safeguard must NOT abort the whole
+        // cycle. The throw is caught by the watch loop, which then retries the same failing cycle forever (exponential
+        // backoff) and never makes progress on uploads/downloads either — the daemon "stays failed". So in daemon mode
+        // (BOOT/WATCH_POLL) we DEFER the deletes (drop them this cycle, below) + warn + continue; one-shot `unidrive
+        // sync` (MANUAL) keeps the hard throw so an operator sees it and can re-run with --force-delete. A transient
+        // cause (e.g. an incomplete Internxt enumeration) clears on a later cycle; a genuine bulk delete simply waits
         // for explicit operator confirmation.
         var deferDeletes = false
         if (!forceDelete) {
@@ -3357,7 +3327,7 @@ open class SyncEngine(
         val prevHash = row?.remoteHash
         // gkrost/unidrive-cli#57: a modify is based on the version the row records (or [replaces]): the provider refuses it when
         // the cloud item has changed since (Dropbox writes against its rev, S3 sends If-Match, Internxt compares its token).
-        val ifMatch = if (action.remoteId == null) null else writeGuard(replaces?.let { it.version ?: it.hash } ?: row?.writeToken)
+        val ifMatch = if (action.remoteId == null) null else writeGuard(replaces, row)
         val sent = statBeforeUpload(localPath)
         // gkrost/unidrive-cli#394: the file's trail through the upload; the retries are this process's earlier failed attempts.
         val uploadStartNs = System.nanoTime()
@@ -3452,27 +3422,8 @@ open class SyncEngine(
         // #567: the hash of the sent bytes (hashless providers) is a read of the file, and the row a durable commit: neither
         // on the event loop. The call returns once the row is committed, as the plain upsert did.
         transferRows.upsertEntry(
-            SyncEntry(
-                path = action.path,
-                // archive#115: persist the canonical remote path so the next sync's
-                // delta (keyed at the canonical) matches this row by effective
-                // remote path — no re-upload, no spurious MoveLocal.
-                remotePath = action.remoteTarget,
-                remoteId = result.id,
-                remoteHash = result.hash,
-                remoteVersion = result.version,
-                remoteSize = result.size,
-                remoteModified = result.modified,
-                localMtime = mtime,
-                localSize = size,
-                isFolder = false,
-                isPinned = false,
-                isHydrated = true,
-                lastSynced = Instant.now(),
-                // gkrost/unidrive-cli#414: the upload answer is one of the two answers the download hint comes from;
-                // with it on the row, a download of this file after a restart skips the metadata call.
-                storedObject = result.storedObject,
-            ).let { withSentHash(it, localPath, sent, result.sentSha256) }, // archive#396: hashless providers get the SHA-256 of the bytes just sent
+            row?.takeIf { result.keptBoth }?.let { keptBesideCopy(action.path, it, result, mtime, size) }
+                ?: uploadedEntry(action, result, mtime, size).let { withSentHash(it, localPath, sent, result.sentSha256) }, // archive#396: hashless providers get the SHA-256 of the bytes just sent
         )
         FileEvents.event(
             FileEvents.Phase.UPLOAD_CONFIRMED,
@@ -3492,10 +3443,59 @@ open class SyncEngine(
         )
     }
 
-    // gkrost/unidrive-cli#57: the token a mirror write hands the provider as ifMatchETag. A provider with versions of its own
-    // (OneDrive) guards a replace itself, with the item's current eTag at upload time, and answers a refusal by keeping both on
-    // its side (CloudItem.keptBoth), which the mirror does not apply: it gets no token, as before.
-    private fun writeGuard(token: String?): String? = token?.takeUnless { provider.reportsItemVersions }
+    // gkrost/unidrive-cli#57/#507: the token a modify hands the provider as ifMatchETag, the rule of SyncEntry.ifMatchFor: the version
+    // the plan saw ([replaces], else the row's); a content hash only for a provider without versions of its own, whose hash is its
+    // token. OneDrive's eTag is sent, so a version saved in the cloud after the scan is refused (kept both) instead of overwritten.
+    private fun writeGuard(
+        replaces: CloudItem?,
+        row: SyncEntry?,
+    ): String? =
+        if (replaces != null && (replaces.version != null || replaces.hash != null)) {
+            replaces.version ?: replaces.hash?.takeUnless { provider.reportsItemVersions }
+        } else {
+            row?.ifMatchFor(row.writeToken, provider.reportsItemVersions)
+        }
+
+    private fun uploadedEntry(
+        action: SyncAction.Upload,
+        result: CloudItem,
+        mtime: Long,
+        size: Long,
+    ) = SyncEntry(
+        path = action.path,
+        // archive#115: persist the canonical remote path so the next sync's
+        // delta (keyed at the canonical) matches this row by effective
+        // remote path — no re-upload, no spurious MoveLocal.
+        remotePath = action.remoteTarget,
+        remoteId = result.id,
+        remoteHash = result.hash,
+        remoteVersion = result.version,
+        remoteSize = result.size,
+        remoteModified = result.modified,
+        localMtime = mtime,
+        localSize = size,
+        isFolder = false,
+        isPinned = false,
+        isHydrated = true,
+        lastSynced = Instant.now(),
+        // gkrost/unidrive-cli#414: the upload answer is one of the two answers the download hint comes from;
+        // with it on the row, a download of this file after a restart skips the metadata call.
+        storedObject = result.storedObject,
+    )
+
+    // #507: the provider refused the replace and kept both (OneDrive): the newer cloud version stays at the path, and the local bytes
+    // landed as result.path. The row keeps the version it records with the sent stats, so the next pass downloads the newer
+    // version here and the copy beside it; recording the copy's identity here would attribute it to this path.
+    private fun keptBesideCopy(
+        path: String,
+        row: SyncEntry,
+        result: CloudItem,
+        mtime: Long,
+        size: Long,
+    ): SyncEntry {
+        log.warn("Upload of {} refused: the cloud item changed since the plan; the provider kept both as {}", path, result.path)
+        return row.copy(localMtime = mtime, localSize = size, localHash = null, lastSynced = Instant.now())
+    }
 
     /**
      * gkrost/unidrive-cli#57: the provider refused a guarded write: the item changed in the cloud after the plan (a modify), or a
@@ -4661,23 +4661,6 @@ open class SyncEngine(
                     versions.pruneByCount(path, maxVersions)
                 }
             }
-        }
-    }
-
-    // A provider that hashes its plaintext while writing can return the staged file's stats. Check
-    // the installed destination against those stats before restoring the remote mtime; an edit
-    // after atomic placement then drops the hash instead of becoming the downloaded baseline.
-    private fun stagedLocalHash(
-        destination: Path,
-        receipt: DownloadReceipt,
-    ): String? {
-        val hash = receipt.plaintextSha256 ?: return null
-        val size = receipt.stagedSize ?: return null
-        val mtime = receipt.stagedMtimeMillis ?: return null
-        return try {
-            if (Files.size(destination) == size && Files.getLastModifiedTime(destination).toMillis() == mtime) hash else null
-        } catch (_: java.io.IOException) {
-            null
         }
     }
 

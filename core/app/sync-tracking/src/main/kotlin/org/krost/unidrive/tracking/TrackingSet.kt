@@ -217,7 +217,10 @@ class SqliteTrackingSet(
             )
             // #745 finding 9: an additive, nullable column (an older build ignores it), added to a db that predates it. A daemon and
             // a CLI command may open a db that predates it at once: the one whose ALTER loses finds the column there and goes on.
-            if (!hasColumn(c, "tracking_entries", "local_mtime")) addLocalMtimeColumn(c, stmt)
+            if (!hasColumn(c, "tracking_entries", "local_mtime")) addColumn(c, stmt, "local_mtime")
+            // gkrost/unidrive-cli#507: the scan-time write token, additive and nullable like local_mtime. A row from before it reads
+            // null: its replace is sent as before (unguarded on OneDrive), never with a token it does not have.
+            if (!hasColumn(c, "tracking_entries", "remote_version")) addColumn(c, stmt, "remote_version")
             // An older build rewrites local_hash/local_size and leaves local_mtime alone, which would pair a new hash with an old
             // mtime and let the hash be reused for content it was not computed from. The trigger lives in the db, so it runs
             // under the older build too: a hash or size changed without its mtime forgets the mtime (the next scan hashes).
@@ -229,6 +232,20 @@ class SqliteTrackingSet(
                  AND (NEW.local_hash IS NOT OLD.local_hash OR NEW.local_size IS NOT OLD.local_size)
                 BEGIN
                     UPDATE tracking_entries SET local_mtime = NULL WHERE path = NEW.path;
+                END
+                """,
+            )
+            // The same for an older build that records another remote version (a new etag) and leaves remote_version alone: a
+            // replace guarded by the stale token would be refused although nothing changed, so the token is forgotten instead.
+            // It assumes this build never writes a new etag with an unchanged version: true for OneDrive, whose eTag moves with
+            // the content. If it ever did, the token would be dropped and that one replace would go out unguarded.
+            stmt.executeUpdate(
+                """
+                CREATE TRIGGER IF NOT EXISTS tracking_remote_version_follows_etag
+                AFTER UPDATE OF remote_etag ON tracking_entries
+                WHEN NEW.remote_version IS OLD.remote_version AND NEW.remote_etag IS NOT OLD.remote_etag
+                BEGIN
+                    UPDATE tracking_entries SET remote_version = NULL WHERE path = NEW.path;
                 END
                 """,
             )
@@ -264,14 +281,15 @@ class SqliteTrackingSet(
         }
     }
 
-    private fun addLocalMtimeColumn(
+    private fun addColumn(
         c: Connection,
         stmt: java.sql.Statement,
+        column: String,
     ) {
         try {
-            stmt.executeUpdate("ALTER TABLE tracking_entries ADD COLUMN local_mtime TEXT")
+            stmt.executeUpdate("ALTER TABLE tracking_entries ADD COLUMN $column TEXT")
         } catch (e: java.sql.SQLException) {
-            if (!hasColumn(c, "tracking_entries", "local_mtime")) throw e
+            if (!hasColumn(c, "tracking_entries", column)) throw e
         }
     }
 
@@ -291,7 +309,7 @@ class SqliteTrackingSet(
         val c = conn ?: error("not initialized")
         c.prepareStatement(
             "SELECT path, provider_id, remote_file_id, state, local_hash, local_size, " +
-                "remote_etag, remote_size, last_synced, local_mtime FROM tracking_entries WHERE path = ?",
+                "remote_etag, remote_size, last_synced, local_mtime, remote_version FROM tracking_entries WHERE path = ?",
         ).use { ps ->
             ps.setString(1, path)
             ps.executeQuery().use { rs ->
@@ -307,6 +325,7 @@ class SqliteTrackingSet(
                     remoteSize = rs.getObject("remote_size")?.let { (it as Number).toLong() },
                     lastSynced = Instant.parse(rs.getString("last_synced")),
                     localMtime = rs.getString("local_mtime")?.let(Instant::parse),
+                    remoteVersion = rs.getString("remote_version"),
                 )
             }
         }
@@ -319,8 +338,8 @@ class SqliteTrackingSet(
             """
             INSERT INTO tracking_entries
                 (path, provider_id, remote_file_id, state, local_hash, local_size,
-                 remote_etag, remote_size, last_synced, local_mtime)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 remote_etag, remote_size, last_synced, local_mtime, remote_version)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(path) DO UPDATE SET
                 provider_id    = excluded.provider_id,
                 remote_file_id = excluded.remote_file_id,
@@ -330,7 +349,8 @@ class SqliteTrackingSet(
                 remote_etag    = excluded.remote_etag,
                 remote_size    = excluded.remote_size,
                 last_synced    = excluded.last_synced,
-                local_mtime    = excluded.local_mtime
+                local_mtime    = excluded.local_mtime,
+                remote_version = excluded.remote_version
             """,
         ).use { ps ->
             ps.setString(1, record.path)
@@ -343,6 +363,7 @@ class SqliteTrackingSet(
             if (record.remoteSize != null) ps.setLong(8, record.remoteSize) else ps.setNull(8, java.sql.Types.INTEGER)
             ps.setString(9, record.lastSynced.toString())
             ps.setString(10, record.localMtime?.toString())
+            ps.setString(11, record.remoteVersion)
             ps.executeUpdate()
         }
     }
@@ -375,6 +396,7 @@ class SqliteTrackingSet(
                 remoteSize = remote.size,
                 lastSynced = at,
                 localMtime = local.mtime,
+                remoteVersion = remote.version,
             ),
         )
     }

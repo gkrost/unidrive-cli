@@ -139,6 +139,19 @@ class InternxtEmptyFileTest {
             }
         }
 
+    // gkrost/unidrive-cli#1079: the call site in upload() goes through the gate, not straight to gc().
+    @Test
+    fun `a burst of provider uploads runs one tombstone sweep`() =
+        runTest {
+            val provider = newProvider()
+            try {
+                repeat(5) { provider.upload(emptyLocal("e$it.txt"), "/e$it.txt", existingRemoteId = null, onProgress = null) }
+                assertEquals(1, provider.tombstoneStore.sweepCount.get(), "five uploads, one sweep")
+            } finally {
+                provider.close()
+            }
+        }
+
     @Test
     fun `replacing a file with empty content sends size 0 and no fileId`() =
         runTest {

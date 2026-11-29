@@ -178,6 +178,10 @@ class IgnoreTree(
         ).let { Chain(it, IgnoreMatcher(it)) }
     private val nodes = ConcurrentHashMap<String, DirNode>()
     private val statEpoch = AtomicLong(0)
+
+    // gkrost/unidrive-cli#1080: counts the moments a verdict may have changed (a rule file read anew with other rules,
+    // or invalidated), so a reader of verdicts can tell "same rules as before" without asking every path again.
+    private val rulesGeneration = AtomicLong(0)
     private val chainEpoch = AtomicLong(0)
     private val useClock = AtomicLong(0)
     private val trimming = AtomicBoolean(false)
@@ -236,6 +240,14 @@ class IgnoreTree(
         return wrap(chain.matcher.explainEntry(path, isDir))
     }
 
+    /** Changes whenever a verdict may differ from the one before; see [refreshCached]. */
+    val generation: Long get() = rulesGeneration.get()
+
+    /** Probes the rule files of every directory in memory that a scan started since ([revalidate]) has not yet probed. */
+    fun refreshCached() {
+        for (dir in nodes.keys) chain(dir)
+    }
+
     /** Starts a new scan: every rule file's stamp is checked again at its next use. */
     fun revalidate() {
         statEpoch.incrementAndGet()
@@ -249,12 +261,14 @@ class IgnoreTree(
             node.forceReload = true
             node.reloadGen++
         }
+        rulesGeneration.incrementAndGet()
         chainEpoch.incrementAndGet()
     }
 
     /** Forgets every rule file read so far. */
     fun invalidateAll() {
         nodes.clear()
+        rulesGeneration.incrementAndGet()
         chainEpoch.incrementAndGet()
     }
 
@@ -440,6 +454,7 @@ class IgnoreTree(
         node.probes = seen
         node.layers = layers
         node.heldBack = held
+        rulesGeneration.incrementAndGet()
         return true
     }
 

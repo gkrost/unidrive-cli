@@ -58,6 +58,8 @@ class GraphApiService(
     internal val baseUrl: String = "${OneDriveConfig.GRAPH_BASE_URL}/${OneDriveConfig.GRAPH_VERSION}",
     // Tests hand in a cache on their own clock and bounds; production uses the defaults.
     private val downloadUrls: DownloadUrlCache = DownloadUrlCache(System::currentTimeMillis),
+    // Tests hand in the clock behind delta_last_seen; production uses the wall clock.
+    deltaSeenNow: () -> java.time.Instant = java.time.Instant::now,
     // [rejectedToken] names the token the refused request carried on a forced refresh (#215), so the
     // token manager can take a stored token that already differs from it as fresh instead of rotating again.
     private val tokenProvider: suspend (forceRefresh: Boolean, rejectedToken: String?) -> String,
@@ -81,15 +83,13 @@ class GraphApiService(
     private val sessionStore = UploadSessionStore(config.tokenPath)
     internal val uploadReservations = UploadReservationStore(config.tokenPath)
 
-    private val deltaSafetyFile: Path get() = config.tokenPath.resolve("delta_last_seen")
+    // gkrost/unidrive-cli#1082: read once, written when the stamp (to the hour) moves; a poll no longer rewrites it every minute.
+    private val deltaSeen = DeltaSeenClock(config.tokenPath.resolve("delta_last_seen"), deltaSeenNow)
     private val cursorAgeWarned = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun checkDeltaCursorAge() {
         if (cursorAgeWarned.get()) return
-        val prior =
-            runCatching { Files.readString(deltaSafetyFile).trim() }
-                .mapCatching { java.time.Instant.parse(it) }
-                .getOrNull() ?: return
+        val prior = deltaSeen.lastSeen() ?: return
         val ageDays = java.time.Duration.between(prior, java.time.Instant.now()).toDays()
         if (ageDays >= DELTA_SAFE_WINDOW_DAYS && cursorAgeWarned.compareAndSet(false, true)) {
             log.warn(
@@ -106,10 +106,7 @@ class GraphApiService(
     }
 
     private fun recordDeltaSeen() {
-        runCatching {
-            Files.createDirectories(config.tokenPath)
-            Files.writeString(deltaSafetyFile, java.time.Instant.now().toString())
-        }
+        deltaSeen.record()
     }
 
     private fun encodePath(path: String): String =
@@ -398,7 +395,8 @@ class GraphApiService(
         readOnly: Boolean = false,
     ): DeltaResult {
         val url = link ?: if (fromLatest) "$baseUrl/me/drive/root/delta?token=latest" else deltaFullEnumerationUrl(baseUrl)
-        log.debug("Delta cursor: {}", link?.takeLast(40) ?: if (fromLatest) "(token=latest bootstrap)" else "(initial)")
+        // Never a part of the link: its query string is the cursor, and the URL redaction does not know it (#1087).
+        log.debug("Delta pass: {}", if (link != null) "(resume from the stored cursor)" else if (fromLatest) "(token=latest bootstrap)" else "(initial)")
         if (link != null) checkDeltaCursorAge()
 
         var attempt = 0
@@ -426,7 +424,7 @@ class GraphApiService(
             } catch (e: kotlinx.serialization.SerializationException) {
                 attempt++
                 if (attempt >= maxAttempts) {
-                    log.warn("Graph delta parse failed after {} attempts at {}: {}", attempt, url.takeLast(60), e.message)
+                    log.warn("Graph delta parse failed after {} attempts at {}: {}", attempt, url.substringBefore('?').takeLast(60), e.message)
                     throw e
                 }
                 val backoff = 2000L * (1L shl (attempt - 1)) // 2s, 4s
@@ -741,19 +739,19 @@ class GraphApiService(
             null
         }
 
-    suspend fun uploadSimple(
+    internal suspend fun uploadSimple(
         remotePath: String,
-        content: ByteArray,
+        size: Long,
+        setRequestBody: HttpRequestBuilder.() -> Unit,
         fileSystemInfo: FileSystemInfo? = null,
         conflictBehavior: String = "replace",
         ifMatchETag: String? = null,
         // The existing item to replace in place, when the upload is an update addressed by id (see [SharedItemId]).
         itemId: String? = null,
     ): DriveItem {
-        log.debug("Upload (simple): {} ({} bytes, conflictBehavior={})", remotePath, content.size, conflictBehavior)
-        val cleanPath = remotePath.removePrefix("/")
-        val encoded = encodePath(cleanPath)
-        val uploadTimeoutMs = UploadTimeoutPolicy.computeRequestTimeoutMs(content.size.toLong())
+        log.debug("Upload (simple): {} ({} bytes, conflictBehavior={})", remotePath, size, conflictBehavior)
+        val encoded = encodePath(remotePath.removePrefix("/"))
+        val uploadTimeoutMs = UploadTimeoutPolicy.computeRequestTimeoutMs(size)
 
         // conflictBehavior pins the simple-PUT and upload-session paths to the same overwrite
         // policy so it doesn't shift based on file size crossing the 4-MiB threshold. The
@@ -780,7 +778,7 @@ class GraphApiService(
                 // overwriting the other editor's change. Caller passes null to opt out (a NEW file,
                 // or a call site without an eTag in hand). Mirrors the upload-session If-Match guard.
                 if (ifMatchETag != null) header(HttpHeaders.IfMatch, ifMatchETag)
-                setBody(content)
+                setRequestBody()
             }
 
         requireSuccess(response, "Upload")
@@ -1624,7 +1622,7 @@ class GraphApiService(
                 )
             when {
                 response.status == HttpStatusCode.Unauthorized && !refreshed -> {
-                    log.info("Got 401 on {} — forcing token refresh and retrying once", endpoint.takeLast(60))
+                    log.info("Got 401 on {} — forcing token refresh and retrying once", endpoint.substringBefore('?').takeLast(60))
                     RetryOutcome.RetryAuth
                 }
                 shouldBackoff(response, throttleAttempts, totalThrottleWaitMs) -> {
@@ -1632,7 +1630,7 @@ class GraphApiService(
                     log.warn(
                         "Got {} on {} — throttled, waiting {}ms (attempt {}/{})",
                         response.status.value,
-                        endpoint.takeLast(60),
+                        endpoint.substringBefore('?').takeLast(60),
                         waitMs,
                         throttleAttempts + 1,
                         MAX_THROTTLE_ATTEMPTS,

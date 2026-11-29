@@ -30,10 +30,17 @@ internal class IpcSocketWatcher(
     private val isClosing: () -> Boolean,
     private val fileIdentity: (Path) -> Any?,
     private val probe: IpcSocketProbe,
+    probeIntervalMs: Long,
     private val install: (ServerSocketChannel) -> Boolean,
 ) {
+    // gkrost/unidrive-cli#1081: the connect to the own socket is made at most every probeIntervalMs (0 = every round); the file itself is looked at every round.
+    private val probeIntervalNs = probeIntervalMs * NANOS_PER_MS
+    private var lastProbeNs = System.nanoTime()
+
     companion object {
         /** `unix:dev` and `unix:ino` of [path] (not following a link); null where the file system has no `unix` view (Windows). */
+        private const val NANOS_PER_MS = 1_000_000L
+
         fun fileIdentity(path: Path): Any? =
             runCatching {
                 listOf(Files.getAttribute(path, "unix:dev", LinkOption.NOFOLLOW_LINKS), Files.getAttribute(path, "unix:ino", LinkOption.NOFOLLOW_LINKS))
@@ -49,6 +56,11 @@ internal class IpcSocketWatcher(
 
     val probeSuccesses: Int get() = probe.successes
 
+    /** How many rounds the watcher has run. */
+    @Volatile
+    var checks: Int = 0
+        private set
+
     // The profile name a hashed socket's sidecar holds, kept to write it again with the file.
     private val meta: String? = runCatching { Files.readString(IpcSocketFiles.metaPathFor(socketPath)) }.getOrNull()
 
@@ -59,6 +71,7 @@ internal class IpcSocketWatcher(
         var reported = false
         while (currentCoroutineContext().isActive) {
             delay(intervalMs)
+            checks++
             if (isClosing() || isOurs()) {
                 if (reported && !isClosing()) {
                     log.info("IPC: the socket file {} is there again", socketPath)
@@ -93,8 +106,13 @@ internal class IpcSocketWatcher(
     private suspend fun isOurs(): Boolean {
         if (!Files.exists(socketPath, LinkOption.NOFOLLOW_LINKS)) return false
         if (bound != null && fileIdentity(socketPath) != bound) return false
-        // A file system can reuse the inode. Require the connect to reach our listener when a probe can be made.
-        return probe.leadsHere() != false
+        // A file system can reuse the inode (and Windows has no identity): a connect must reach our listener, from time to time.
+        if (probeIntervalNs > 0 && System.nanoTime() - lastProbeNs < probeIntervalNs) return true
+        // gkrost/unidrive-cli#1081: only a probe that passed starts the interval. One that failed must run again on the next
+        // round — when the rebind after it fails too, the retry cadence stays the watcher's interval, not the probe interval.
+        if (probe.leadsHere() == false) return false
+        lastProbeNs = System.nanoTime()
+        return true
     }
 
     /** Binds [socketPath] again with a new listener and hands it to [install]; false when the server was closed first. */

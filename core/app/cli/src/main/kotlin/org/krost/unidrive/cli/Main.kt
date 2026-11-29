@@ -102,7 +102,10 @@ open class Main : Runnable {
 
     // internal: the daemon-vault start resolution (issue#796) lives beside this class, in DaemonVaultStart.kt.
     internal val baseConfigDir: Path
-        get() = SyncConfig.defaultConfigDir(explicitOverride = configDir?.let { Paths.get(it) })
+        get() = configDirCache.get(configDir)
+
+    // gkrost/unidrive-cli#1087: resolved once per --config-dir value; every credential check used to ask the environment and the disk.
+    internal val configDirCache = ConfigDirCache { SyncConfig.defaultConfigDir(explicitOverride = it) }
 
     // @Volatile: the daemon reuses this instance across threads, so a cached value must publish safely.
     @Volatile
@@ -308,7 +311,7 @@ open class Main : Runnable {
             }
         val data =
             try {
-                vault.read(passphrase).also { installCredentialSeal(it) }
+                vault.readTruncatedAsFailed(passphrase).also { installCredentialSeal(it) }
             } catch (e: javax.crypto.AEADBadTagException) {
                 refuse("vault_wrong_passphrase", "Wrong vault passphrase.", listOf("Error: Wrong vault passphrase."))
             } catch (e: java.security.GeneralSecurityException) {

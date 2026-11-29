@@ -80,7 +80,7 @@ class CliProgressReporter(
                     currentCount = count,
                 )
             val etaSuffix = if (etaSecs != null && etaSecs > 0) " · ETA ${formatTime(etaSecs)}" else ""
-            printInline("Scanning ${phaseLabel(phase)}... $countStr items · $elapsedStr$etaSuffix")
+            printInline("Scanning ${phaseLabel(phase)}... $countStr items · $elapsedStr$etaSuffix", "scan:$phase:$count")
         }
     }
 
@@ -103,7 +103,7 @@ class CliProgressReporter(
         val processedStr = formatCount(processed)
         val totalStr = formatCount(total)
         val elapsedStr = formatTime(elapsedSecs)
-        printInline("Reconciling... $processedStr / $totalStr items · $elapsedStr")
+        printInline("Reconciling... $processedStr / $totalStr items · $elapsedStr", "reconcile:$processed/$total")
     }
 
     private fun phaseLabel(phase: String): String =
@@ -226,7 +226,7 @@ class CliProgressReporter(
         val pct = if (totalBytes > 0) (bytesTransferred * 100 / totalBytes) else 0
         val transferred = formatSize(bytesTransferred)
         val total = formatSize(totalBytes)
-        printInline("  $transferred / $total  ($pct%)")
+        printInline("  $transferred / $total  ($pct%)", "transfer:$path:$bytesTransferred")
     }
 
     override fun onSyncComplete(
@@ -268,6 +268,7 @@ class CliProgressReporter(
     }
 
     override fun onWarning(message: String) {
+        lastInlineKey = null
         System.err.println("  WARN: ${UrlRedaction.redact(message)}")
     }
 
@@ -353,7 +354,16 @@ class CliProgressReporter(
     // truncation kept the terminal "tidy" but ate the per-action history and clipped long
     // paths. Each call now lands a full untruncated line - tail -f-style. Throttling for
     // chatty paths (transfer progress) lives at the call site (see [onTransferProgress]).
-    private fun printInline(msg: String) {
+    // #1030: a repeat of the previous line adds nothing; print it once. Progress lines carry a
+    // phase+count [key] so a stuck count stays quiet although its elapsed time keeps ticking.
+    @Volatile private var lastInlineKey: String? = null
+
+    private fun printInline(
+        msg: String,
+        key: String = msg,
+    ) {
+        if (key == lastInlineKey) return
+        lastInlineKey = key
         println(msg)
     }
 

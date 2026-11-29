@@ -147,13 +147,38 @@ class LogoutCommandTest {
         signOutLogger.detachAppender(logs)
         assertEquals(
             listOf(
-                "sign-out: verb=logout profile=work state_kept=true account_name_kept=true via=cli",
-                "sign-out: verb=logout profile=work state_kept=false account_name_kept=false via=cli",
+                "sign-out: verb=logout profile=work state_kept=true account_name_kept=true via=cli force_pending=false credentials_removed=false client=none scope=none conn=none",
+                "sign-out: verb=logout profile=work state_kept=false account_name_kept=false via=cli force_pending=false credentials_removed=false client=none scope=none conn=none",
             ),
             logs.list.map { it.formattedMessage },
         )
         assertFalse(Files.exists(owner), "deleting the state deletes whose state it was")
         assertFalse(Files.exists(profileDir.resolve(org.krost.unidrive.AccountName.FILE_NAME)), "a sign-out that deletes the state removes the name")
+    }
+
+    // The stopped-profile path writes the same line as the daemon's, with force_pending and whether credential files went; there is no connection to name.
+    @Test
+    fun `the INFO line of a stopped profile's sign-out says force_pending and that the credential files went`() {
+        val root = Files.createDirectory(configDir.resolve("root"))
+        writeLocalfsConfig(root)
+        val profileDir = Files.createDirectory(configDir.resolve("work"))
+        val token = Files.writeString(profileDir.resolve("token.json"), """{"secret":"x"}""")
+        val logs = ListAppender<ILoggingEvent>().also { it.start() }
+        val signOutLogger = org.slf4j.LoggerFactory.getLogger("org.krost.unidrive.cli.SignOut") as Logger
+        signOutLogger.level = Level.INFO
+        signOutLogger.addAppender(logs)
+
+        try {
+            assertEquals(0, CommandLine(Main()).execute("-c", configDir.toString(), "-p", "work", "logout", "--force-pending"))
+        } finally {
+            signOutLogger.detachAppender(logs)
+        }
+
+        assertFalse(Files.exists(token))
+        val line = logs.list.map { it.formattedMessage }.single()
+        assertTrue("via=cli" in line && "force_pending=true" in line && "credentials_removed=true" in line, line)
+        assertTrue("client=none" in line && "scope=none" in line && "conn=none" in line, line)
+        assertFalse("secret" in line, line)
     }
 
     // An account (authType other than None) that cannot be built is not signed out: its credentials stay,

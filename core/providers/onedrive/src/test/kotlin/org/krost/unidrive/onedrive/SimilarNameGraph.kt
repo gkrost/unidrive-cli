@@ -11,6 +11,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import io.ktor.client.engine.mock.respond
+import io.ktor.utils.io.toByteArray
+import kotlinx.coroutines.async
 import java.net.URLDecoder
 
 /**
@@ -268,7 +270,7 @@ class SimilarNameGraph(
             forcedConflicts--
             return nameExists()
         }
-        val bytes = (request.body as? io.ktor.http.content.OutgoingContent.ByteArrayContent)?.bytes() ?: ByteArray(0)
+        val bytes = bodyBytes(request.body)
         return when (val p = place(parent, name, behavior)) {
             is Place.Refuse -> if (p.similar) similarName() else nameExists()
             is Place.Replace -> {
@@ -283,6 +285,28 @@ class SimilarNameGraph(
             }
         }
     }
+
+    // #1084: a simple upload streams the file (a WriteChannelContent); a small in-memory body is a ByteArrayContent.
+    private fun bodyBytes(body: io.ktor.http.content.OutgoingContent): ByteArray =
+        when (body) {
+            is io.ktor.http.content.OutgoingContent.ByteArrayContent -> body.bytes()
+            is io.ktor.http.content.OutgoingContent.WriteChannelContent ->
+                kotlinx.coroutines.runBlocking {
+                    val channel = io.ktor.utils.io.ByteChannel(autoFlush = true)
+                    val job =
+                        async(kotlinx.coroutines.Dispatchers.IO) {
+                            try {
+                                body.writeTo(channel)
+                            } finally {
+                                channel.flushAndClose()
+                            }
+                        }
+                    val bytes = channel.toByteArray()
+                    job.await()
+                    bytes
+                }
+            else -> ByteArray(0)
+        }
 
     private fun MockRequestHandleScope.createSession(request: HttpRequestData, path: String): HttpResponseData {
         val parent = resolveParent("/$path") ?: return itemNotFound()

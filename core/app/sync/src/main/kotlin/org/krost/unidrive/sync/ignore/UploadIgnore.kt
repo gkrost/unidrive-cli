@@ -65,6 +65,13 @@ class UploadIgnore(
         lastRevalidate.set(clock())
     }
 
+    /** Probes the rule files due for it, then answers a number that changes whenever a verdict may have changed. */
+    override fun generation(): Long {
+        maybeRevalidate()
+        tree.refreshCached()
+        return tree.generation
+    }
+
     /** The directories held back now (re-probed when a rule file may have changed since), as logical paths. */
     fun heldBack(): List<HeldBackDir> {
         maybeRevalidate()

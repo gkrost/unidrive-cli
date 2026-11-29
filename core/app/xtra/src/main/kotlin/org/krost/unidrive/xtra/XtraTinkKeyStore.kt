@@ -71,7 +71,8 @@ class XtraTinkKeyStore(
 
     /**
      * Re-wraps the same keyset under [newPassphrase]; the keyset itself (what decrypts the content) is unchanged. All
-     * X-tra key files share one passphrase, so a rotation re-wraps each of them — this is the Tink file's share.
+     * X-tra key files share one passphrase, so a rotation re-wraps each of them — this is the Tink file's share. The load
+     * and the write are one step under the imports' lock (#1065), so a keyset installed in between is not overwritten.
      */
     fun changePassphrase(
         currentPassphrase: CharArray,
@@ -80,11 +81,13 @@ class XtraTinkKeyStore(
         require(newPassphrase.size >= XtraKeyManager.MIN_PASSPHRASE_LENGTH) {
             "Passphrase must be at least ${XtraKeyManager.MIN_PASSPHRASE_LENGTH} characters"
         }
-        val serialized = TinkProtoKeysetFormat.serializeKeyset(load(currentPassphrase), InsecureSecretKeyAccess.get())
-        try {
-            writeKeyFile(newPassphrase, serialized)
-        } finally {
-            serialized.fill(0)
+        withKeyFileLock(keyPath) {
+            val serialized = TinkProtoKeysetFormat.serializeKeyset(load(currentPassphrase), InsecureSecretKeyAccess.get())
+            try {
+                writeKeyFile(newPassphrase, serialized)
+            } finally {
+                serialized.fill(0)
+            }
         }
     }
 

@@ -43,6 +43,47 @@ internal class UploadTombstoneStore(
     // without controlling the rename (which OwnerOnlyAtomicWrite owns now). Production never sets it.
     @Volatile
     internal var writeFailure: (UploadTombstone) -> java.io.IOException? = { null }
+
+    // Test seams (gkrost/unidrive-cli#1079): how many sweeps ran, and which sidecar a sweep read.
+    internal val sweepCount = java.util.concurrent.atomic.AtomicInteger()
+
+    @Volatile
+    internal var sidecarReadObserver: (String) -> Unit = {}
+
+    // Test seam (gkrost/unidrive-cli#1079): runs just before a caller claims the sweep flag.
+    @Volatile
+    internal var beforeSweepClaim: () -> Unit = {}
+
+    private val sweeping = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val lastSweepAtMs = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
+
+    /**
+     * [gc] gated for the per-upload call site (gkrost/unidrive-cli#1079): the first call sweeps, later ones only
+     * once [intervalMs] has passed since the last sweep started, and never two at once — a caller that finds a
+     * sweep running or not yet due returns at once. Every sidecar is read O(n) per sweep, so one per upload made
+     * a queue pass O(n^2).
+     */
+    fun gcIfDue(
+        maxAgeMs: Long,
+        inFlightPathHashes: Set<String> = emptySet(),
+        intervalMs: Long = InternxtConfig.TOMBSTONE_GC_INTERVAL_MS,
+        nowMs: () -> Long = { System.nanoTime() / 1_000_000L }, // monotonic: a wall-clock step back must not stall sweeps
+    ) {
+        beforeSweepClaim()
+        if (!sweeping.compareAndSet(false, true)) return
+        try {
+            // Read the clock and the last start only while holding the flag, so a caller that claims it after
+            // another's sweep finished sees that sweep's start and does not scan again (#1079 review).
+            val now = nowMs()
+            val last = lastSweepAtMs.get()
+            if (last != Long.MIN_VALUE && now - last < intervalMs) return
+            lastSweepAtMs.set(now)
+            sweepCount.incrementAndGet()
+            gc(maxAgeMs, inFlightPathHashes)
+        } finally {
+            sweeping.set(false)
+        }
+    }
     /**
      * Read the tombstone at [pathHash] if present. Returns null when the
      * sidecar is absent, malformed, unreadable right now, or its schema
@@ -70,6 +111,7 @@ internal class UploadTombstoneStore(
         if (!Files.exists(jsonPath)) return TombstoneRead.Absent
         val raw =
             try {
+                sidecarReadObserver(pathHash)
                 Files.readString(jsonPath)
             } catch (e: java.io.IOException) {
                 return TombstoneRead.Unreadable(e)
@@ -151,11 +193,10 @@ internal class UploadTombstoneStore(
 
     /**
      * Sweep tombstones whose underlying `local_path` no longer exists OR
-     * whose `tombstone_written_at_millis` is older than [maxAgeMs]. Called
-     * inline at the top of each `upload()` so an account with a few stale
-     * tombstones from old kills doesn't accumulate them indefinitely.
-     * Bounded by the directory listing size — typical accounts will see
-     * single-digit entries here.
+     * whose `tombstone_written_at_millis` is older than [maxAgeMs]. `upload()`
+     * reaches it through [gcIfDue] (once per interval, single-flight), so
+     * stale tombstones from old kills don't accumulate. One pass reads every
+     * sidecar once: O(entries).
      *
      * The pass deletes only what it has proof to delete: the sidecar of
      * [inFlightPathHashes] (the uploads this process is running) is skipped,

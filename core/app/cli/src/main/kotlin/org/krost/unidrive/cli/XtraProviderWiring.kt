@@ -14,6 +14,7 @@ import org.krost.unidrive.xtra.XtraPlaintextListings
 import org.krost.unidrive.xtra.XtraKeyManager
 import org.krost.unidrive.xtra.XtraSymmetricKeyStore
 import org.krost.unidrive.xtra.XtraTinkKeyStore
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -30,7 +31,10 @@ internal fun Main.wrapWithXtra(
     provider: CloudProvider,
     tokenPath: Path,
 ): CloudProvider {
-    if (rp == null || rp.xtra_encryption != true) return provider
+    if (rp == null || rp.xtra_encryption != true) {
+        refuseIfXtraEncryptionDropped(tokenPath.fileName.toString(), rp, tokenPath)
+        return provider
+    }
     val name = ProfileSettings.effectiveXtraAlgorithm(rp)
     val algorithm = XtraAlgorithm.named(name) ?: run {
         val known = XtraAlgorithm.entries.joinToString(", ") { it.configName }
@@ -47,6 +51,13 @@ internal fun Main.wrapWithXtra(
             "$line Create it first: ${algorithm.initCommand}",
             listOf("Error: $line", "Create it first: ${algorithm.initCommand}"),
         )
+    }
+    try {
+        XtraEncryptionMarker.set(tokenPath)
+    } catch (e: IOException) {
+        val line = "the X-tra marker ${tokenPath.resolve(XtraEncryptionMarker.FILE_NAME)} could not be written (${e.javaClass.simpleName}); " +
+            "refusing to start, so a later config.toml without xtra_encryption is still caught."
+        refuse("xtra_marker_write_failed", line, listOf("Error: $line"))
     }
     val strategy =
         when (algorithm) {

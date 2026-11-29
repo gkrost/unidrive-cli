@@ -52,6 +52,8 @@ import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcAuthClient
 import org.krost.unidrive.sync.IpcEndpoint
 import org.krost.unidrive.sync.IpcServer
+import org.krost.unidrive.sync.IpcProgressReporter
+import org.krost.unidrive.sync.SafeguardTripped
 import org.krost.unidrive.sync.PresencePolicy
 import org.krost.unidrive.telemetry.TransferDirection
 import org.krost.unidrive.telemetry.TransferHistory
@@ -1019,6 +1021,48 @@ class IpcContractCorpusTest {
     }
 
     /**
+     * gkrost/unidrive-cli#1029: `events/warning-safeguard-majority.ndjson`, the line a `sync.subscribe` subscriber is pushed when a
+     * pass defers its deletes because more than half of the tracked entries would go: the `warning` event with the new kind
+     * token `max_delete_majority`. A client (the Windows one too) keys on that token; renaming it breaks them.
+     */
+    @Test
+    fun safeguard_majority_warning_matches_corpus_over_live_socket() = runBlocking {
+        val dir = TestScratch.directory("ipc-contract-safeguard")
+        val socketPath = dir.resolve("s.sock")
+        val server = IpcServer(socketPath)
+        val subscribed = CompletableDeferred<Unit>()
+        server.registerHandler("sync.subscribe") { connId, _ ->
+            server.scheduleAfterReply(connId) {
+                server.registerSyncSubscriber(connId)
+                subscribed.complete(Unit)
+            }
+            """{"ok":true}"""
+        }
+        val serveJob = kotlinx.coroutines.SupervisorJob()
+        server.start(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + serveJob))
+        try {
+            SocketChannel.open(UnixDomainSocketAddress.of(socketPath)).use { channel ->
+                channel.configureBlocking(false)
+                channel.write(ByteBuffer.wrap(("""{"verb":"sync.subscribe"}""" + "\n").toByteArray()))
+                val pending = StringBuilder()
+                assertEquals("""{"ok":true}""", readLine(channel, pending, timeoutMs = 5_000))
+                kotlinx.coroutines.withTimeout(5_000) { subscribed.await() }
+                val trip = SafeguardTripped(SafeguardTripped.Kind.DELETE_MAJORITY, 2, 3, 50, null, "/home/u/OneDrive")
+                IpcProgressReporter(server, "personal").onSafeguard(trip, deferred = true)
+                assertJsonMatches(
+                    expected = Json.parseToJsonElement(loadEventLine("warning-safeguard-majority")),
+                    actual = Json.parseToJsonElement(readLine(channel, pending, timeoutMs = 5_000)),
+                    at = "events/warning-safeguard-majority",
+                )
+            }
+        } finally {
+            server.close()
+            serveJob.cancel()
+            runCatching { dir.toFile().deleteRecursively() }
+        }
+    }
+
+    /**
      * gkrost/unidrive-cli#23: `events/downloading.ndjson` (an open_read's download, correlated by its handle) and
      * `events/downloading-hydrate.ndjson` (a hydrate's, without handle_id): the progress lines a subscriber is pushed while a
      * download runs.
@@ -1341,9 +1385,22 @@ class IpcContractCorpusTest {
      * its attempts (`failed`, no next try), one whose retry is under way (`running`, no next try) and a download (no limit).
      */
     @Test
-    fun history_rows_of_retrying_uploads_match_corpus_over_live_socket() = runBlocking {
-        val pairs = loadSession("history-retry")
-        val tempDir = TestScratch.directory("ipc-contract-history-retry")
+    fun history_rows_of_retrying_uploads_match_corpus_over_live_socket() = historySessionMatchesCorpus("history-retry", ::seedHistoryRetryCorpus)
+
+    /**
+     * `sessions/history-space.ndjson` (gkrost/unidrive-cli#1091, docs/dev/specs/unidrive-daemon-design.md section 4.8): an upload refused
+     * for the account's storage carries `space_reason` `remote_space`, one refused for the staging volume `local_space`, and a failed
+     * upload of another cause has no `space_reason` member.
+     */
+    @Test
+    fun history_rows_of_space_refusals_match_corpus_over_live_socket() = historySessionMatchesCorpus("history-space", ::seedHistorySpaceCorpus)
+
+    private fun historySessionMatchesCorpus(
+        session: String,
+        seed: (Path) -> Unit,
+    ) = runBlocking {
+        val pairs = loadSession(session)
+        val tempDir = TestScratch.directory("ipc-contract-$session")
         val socketPath = tempDir.resolve("daemon.sock")
         val runtime = DaemonRuntime(
             profileMode = ProfileMode.MOUNT,
@@ -1356,7 +1413,7 @@ class IpcContractCorpusTest {
             providerHasQuota = false,
         )
         runtime.openHistory = { profile, file ->
-            TransferHistory.open(profile, file, clock = { 1_700_000_100_000L }).also { seedHistoryRetryCorpus(file) }
+            TransferHistory.open(profile, file, clock = { 1_700_000_100_000L }).also { seed(file) }
         }
         val daemonJob = launch { runtime.start() }
         try {
@@ -1369,7 +1426,7 @@ class IpcContractCorpusTest {
                     assertJsonMatches(
                         expected = Json.parseToJsonElement(expectedReply),
                         actual = Json.parseToJsonElement(readFirstLine(channel, timeoutMs = 5_000)),
-                        at = "history-retry: reply to $request",
+                        at = "$session: reply to $request",
                     )
                 } finally {
                     channel.close()
@@ -1573,7 +1630,20 @@ class IpcContractCorpusTest {
         val attempts: Int?,
         val maxAttempts: Int? = null,
         val nextTryAtMs: Long? = null,
+        val spaceReason: String? = null,
     )
+
+    // The three failed uploads `sessions/history-space.ndjson` is written against: refused for the account's storage, for the
+    // staging volume, and for a cause that is not space.
+    private fun seedHistorySpaceCorpus(file: Path) =
+        seedHistory(
+            file,
+            listOf(
+                HistorySeed(21, "upload", "/docs/cloud-full.bin", 1_700_000_090_000, 1_700_000_090_100, 1_700_000_099_000, 100, 8_900, 2_048, null, "failed", "UploadDeferredForSpaceException", "Max space used", 1, 3, spaceReason = "remote_space"),
+                HistorySeed(22, "upload", "/docs/disk-short.bin", 1_700_000_080_000, 1_700_000_080_100, 1_700_000_089_000, 100, 8_900, 2_048, null, "failed", "UploadDeferredForSpaceException", "not enough local space to stage", 1, 3, spaceReason = "local_space"),
+                HistorySeed(23, "upload", "/docs/other.bin", 1_700_000_070_000, 1_700_000_070_100, 1_700_000_079_000, 100, 8_900, 2_048, null, "failed", "SocketTimeoutException", "timed out", 3, 3),
+            ),
+        )
 
     // The four transfers `history.list.ndjson` is written against.
     private fun seedHistoryCorpus(file: Path) =
@@ -1608,8 +1678,8 @@ class IpcContractCorpusTest {
             c.createStatement().use { it.execute("PRAGMA busy_timeout = 5000") }
             c.prepareStatement(
                 "INSERT INTO transfers(operation_id, profile, direction, path, queued_at, started_at, finished_at, queue_wait_ms, " +
-                    "transfer_ms, bytes_total, bytes_done, result, error_class, error_message, attempts, max_attempts, next_try_at_ms) " +
-                    "VALUES (?, 'contract_profile', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "transfer_ms, bytes_total, bytes_done, result, error_class, error_message, attempts, max_attempts, next_try_at_ms, space_reason) " +
+                    "VALUES (?, 'contract_profile', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             ).use { ps ->
                 for (s in seeds) {
                     ps.setString(1, "00000000-0000-0000-0000-%012d".format(s.id))
@@ -1628,6 +1698,7 @@ class IpcContractCorpusTest {
                     ps.setObject(14, s.attempts)
                     ps.setObject(15, s.maxAttempts)
                     ps.setObject(16, s.nextTryAtMs)
+                    ps.setString(17, s.spaceReason)
                     ps.executeUpdate()
                 }
             }
@@ -2098,6 +2169,9 @@ class IpcContractCorpusTest {
         // gkrost/unidrive-cli#851: when true the stub's deletes land, so the sweep session's marked unlinks answer ok.
         private val deletesLand: Boolean = false,
     ) : CloudProvider {
+        // A drive of unique names (#268: the interface default is now twins possible).
+        override val allowsDuplicateNames = false
+
         override val id: String = "stub"
         override val displayName: String = "Stub"
         override var isAuthenticated: Boolean = true
@@ -2240,7 +2314,7 @@ private fun assertVolatileShape(expected: JsonElement, actual: JsonElement, at: 
 // either not measured yet (null) or already measured (0 for the empty corpus daemon); the corpus
 // pins that it is a number-or-null literal, not which of the two a fresh daemon shows.
 // profile_dir (auth, unidrive-cli#387) is the profile folder of the machine that runs the daemon.
-private val VOLATILE_FIELDS = setOf("cache_path", "uptime_ms", "clients_connected", "job_id", "engine_version", "engine_build_time_ms", "bytes", "since_ms", "as_of_ms", "profile_dir")
+private val VOLATILE_FIELDS = setOf("timestamp", "cache_path", "uptime_ms", "clients_connected", "job_id", "engine_version", "engine_build_time_ms", "bytes", "since_ms", "as_of_ms", "profile_dir")
 
 // The passphrase the scripted vault attempts of the corpus daemons accept (issue#796); the wrong one
 // answers vault_bad_passphrase.

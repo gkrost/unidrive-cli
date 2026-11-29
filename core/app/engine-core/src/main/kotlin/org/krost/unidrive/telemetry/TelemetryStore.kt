@@ -174,7 +174,7 @@ internal class TelemetryStore private constructor(
         inTransaction { c ->
             val inserted = c.prepareStatement(INSERT_HOST_REPORT).use { ps ->
                 TransferRowCodec.bind(ps, row)
-                ps.setString(24, errorFingerprint)
+                ps.setString(25, errorFingerprint)
                 ps.executeUpdate() == 1
             }
             if (inserted) return@inTransaction HostReportWrite.RECORDED
@@ -470,6 +470,9 @@ internal class TelemetryStore private constructor(
         /** The instant a transfer sorts by: when it finished, or, while it has not, when it was queued. */
         const val SORT_TIME = "COALESCE(finished_at, queued_at)"
 
+        /** [SORT_TIME] of a row of [alias], for a query that names the table twice. */
+        fun sortTime(alias: String): String = "COALESCE($alias.finished_at, $alias.queued_at)"
+
         /**
          * The SQL form of the `result` order's fixed rank (§4.8): the same mapping [HistoryOrder.rankOf] makes,
          * spelled for the query. The rank is part of the v1 contract; a new result value gets a new rank only
@@ -491,17 +494,17 @@ internal class TelemetryStore private constructor(
         /** Columns the transfers table gained after its first shape (see [addMissingTransferColumns]). */
         private val ADDED_TRANSFER_COLUMNS =
             listOf("max_attempts" to "INTEGER", "next_try_at_ms" to "INTEGER", "source" to "TEXT", "operation" to "TEXT", "report_error_fingerprint" to "TEXT",
-                "report_count" to "INTEGER", "report_first_paths" to "TEXT")
+                "report_count" to "INTEGER", "report_first_paths" to "TEXT", "space_reason" to "TEXT")
 
         private const val COLUMNS =
             "operation_id, profile, direction, path, queued_at, started_at, finished_at, queue_wait_ms, transfer_ms, " +
-                "bytes_total, bytes_done, result, error_class, error_message, attempts, old_hash, new_hash, max_attempts, next_try_at_ms, source, operation, report_count, report_first_paths"
+                "bytes_total, bytes_done, result, error_class, error_message, attempts, old_hash, new_hash, max_attempts, next_try_at_ms, source, operation, report_count, report_first_paths, space_reason"
         private val INSERT_HOST_REPORT =
-            "INSERT INTO transfers($COLUMNS, report_error_fingerprint) VALUES (${List(24) { "?" }.joinToString(",")}) " +
+            "INSERT INTO transfers($COLUMNS, report_error_fingerprint) VALUES (${List(25) { "?" }.joinToString(",")}) " +
                 "ON CONFLICT(operation_id) DO NOTHING"
 
         private val UPSERT =
-            "INSERT INTO transfers($COLUMNS) VALUES (${List(23) { "?" }.joinToString(",")}) " +
+            "INSERT INTO transfers($COLUMNS) VALUES (${List(24) { "?" }.joinToString(",")}) " +
                 "ON CONFLICT(operation_id) DO UPDATE SET " +
                 COLUMNS.split(", ").drop(1).joinToString(", ") { "$it = excluded.$it" }
 
@@ -561,6 +564,7 @@ internal object TransferRowCodec {
         ps.setObject(22, r.reportCount)
         // Paths carry no control character (history.report refuses them), so a newline is an unambiguous separator.
         ps.setString(23, r.reportFirstPaths?.joinToString("\n"))
+        ps.setString(24, r.spaceReason)
     }
 
     fun read(rs: ResultSet): TransferRow {
@@ -589,6 +593,7 @@ internal object TransferRowCodec {
             operation = rs.getString("operation"),
             reportCount = long("report_count")?.toInt(),
             reportFirstPaths = rs.getString("report_first_paths")?.split('\n'),
+            spaceReason = rs.getString("space_reason"),
         )
     }
 }

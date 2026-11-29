@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 import org.krost.unidrive.telemetry.HistoryCursor
 import org.krost.unidrive.telemetry.HistoryOrder
@@ -64,6 +65,7 @@ internal sealed interface HistoryListRequest {
             var prefix: String? = null
             var from = ABSENT
             var to = ABSENT
+            var superseded: Boolean? = null
             val filters = body["filters"]
             if (filters != null && filters != JsonNull) {
                 if (filters !is JsonObject) return Refused("invalid_filters")
@@ -77,12 +79,17 @@ internal sealed interface HistoryListRequest {
                 from = instant(filters["from_ms"]) ?: return Refused("invalid_time_range")
                 to = instant(filters["to_ms"]) ?: return Refused("invalid_time_range")
                 if (from != ABSENT && to != ABSENT && from > to) return Refused("invalid_time_range")
+                // gkrost/unidrive-cli#1111: a JSON boolean (not the strings "true"/"false"), else invalid_superseded.
+                val supersededElement = filters["superseded"]
+                if (supersededElement != null && supersededElement != JsonNull) {
+                    superseded = (supersededElement as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: return Refused("invalid_superseded")
+                }
             }
 
             // The cursor a request may page with: under the default order the v1 time cursor, under any other
             // order only one that carries exactly that order and the hash of this request's normalised filters.
             // A cursor of the other kind, or one whose order or filters differ, is `invalid_cursor`.
-            val expectedHash = HistoryOrderCursor.filterHash(directions, results, prefix, from.takeIf { it != ABSENT }, to.takeIf { it != ABSENT })
+            val expectedHash = HistoryOrderCursor.filterHash(directions, results, prefix, from.takeIf { it != ABSENT }, to.takeIf { it != ABSENT }, superseded)
             val after: Any =
                 when (val element = body["cursor"]) {
                     null, JsonNull -> NoCursor
@@ -108,6 +115,7 @@ internal sealed interface HistoryListRequest {
                     order = order ?: HistoryOrder.DEFAULT,
                     orderedAfter = (after as? HistoryOrderCursor),
                     limit = limit,
+                    superseded = superseded,
                 ),
                 order,
             )

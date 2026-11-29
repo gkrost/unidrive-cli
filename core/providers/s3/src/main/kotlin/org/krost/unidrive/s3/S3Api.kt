@@ -736,5 +736,7 @@ internal fun s3HttpClient(
             serverRequestIdHeaders = listOf("x-amz-request-id")
         }
     }
-    return if (engine != null) HttpClient(engine, configure) else unidriveHttpClient(configure = configure)
+    // S3 is reported to close an idle connection after 3 to 5 s (see IDLE_CONNECTION_SECONDS): the 2 s probe covers that
+    // window, which the default's 10 s probe leaves unchecked (gkrost/unidrive-cli#1082, review of #1116).
+    return if (engine != null) HttpClient(engine, configure) else unidriveHttpClient(staleProbeAfterIdleMs = 2_000L, configure = configure)
 }

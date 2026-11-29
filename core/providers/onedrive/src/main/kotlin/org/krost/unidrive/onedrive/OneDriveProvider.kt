@@ -12,6 +12,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 import org.krost.unidrive.io.withLocalIoRetry
+import org.krost.unidrive.io.withLocalIoRetryBlocking
 
 // A file above this size is uploaded through a session in chunks; at or below it, in one request.
 private const val CHUNKED_UPLOAD_THRESHOLD = 4L * 1024 * 1024
@@ -23,9 +24,8 @@ private const val MAX_KNOWN_FOLDERS = 100_000
 
 class OneDriveProvider(
     internal val config: OneDriveConfig = OneDriveConfig(),
-    // Tests hand in a MockEngine for the Graph calls; production lets Ktor pick the engine.
+    // Tests can inject a transport for both services or a Graph client with a fixed token.
     engine: io.ktor.client.engine.HttpClientEngine? = null,
-    // Tests hand in a GraphApiService with a fixed token; production builds one over the token manager.
     graphApi: GraphApiService? = null,
 ) : CloudProvider, org.krost.unidrive.EntrySkipReporting {
     override val id = "onedrive"
@@ -34,9 +34,12 @@ class OneDriveProvider(
     // OneDrive names are case-insensitive and case-preserving: `a.txt` and `A.txt` are one item (OneDriveServerNames.sameName).
     override val caseSensitivity: CaseSensitivity get() = CaseSensitivity.INSENSITIVE_PRESERVING
 
+    // #268: a folder holds one item per name.
+    override val allowsDuplicateNames: Boolean get() = false
+
     private val log = LoggerFactory.getLogger(OneDriveProvider::class.java)
-    private val oauthService = OAuthService(config)
-    internal val tokenManager = TokenManager(config, oauthService)
+    private val oauthService = OAuthService(config, oauthHttpClient(engine))
+    internal val tokenManager = TokenManager(config, oauthService, identityOf = { graphUserId(config, it, engine) })
 
     private val loggedVaultThisSession = AtomicBoolean(false)
     // The skip counts behind daemon.status's provider_health.skipped (gkrost/unidrive-cli#405): every
@@ -82,21 +85,27 @@ class OneDriveProvider(
             Capability.PermanentDelete,
         )
 
+    // #267: the stored token only; the browser sign-in is signIn's.
     override suspend fun authenticate() {
         tokenManager.initialize()
-        if (!tokenManager.isAuthenticated) {
-            tokenManager.authenticateWithBrowser()
-        }
+        if (!tokenManager.isAuthenticated) throw NotSignedInException("no OneDrive token is stored for this profile")
     }
 
-    suspend fun authenticateWithDeviceCode() {
+    override suspend fun signIn(console: SignInConsole) {
         tokenManager.initialize()
         if (!tokenManager.isAuthenticated) {
-            tokenManager.authenticateWithDeviceCode()
+            tokenManager.authenticateWithBrowser(console)
         }
     }
 
-    // archive#1240: one GET of the drive root with the stored token; never the browser fallback of authenticate().
+    suspend fun authenticateWithDeviceCode(console: SignInConsole) {
+        tokenManager.initialize()
+        if (!tokenManager.isAuthenticated) {
+            tokenManager.authenticateWithDeviceCode(console)
+        }
+    }
+
+    // archive#1240: one GET of the drive root with the stored token; never the browser sign-in of signIn().
     override suspend fun checkCredentials(): CredentialProof {
         if (!tokenManager.isAuthenticated) tokenManager.reload()
         if (!tokenManager.isAuthenticated) throw NotSignedInException("no OneDrive token is stored for this profile")
@@ -105,7 +114,7 @@ class OneDriveProvider(
         return CredentialProof(account)
     }
 
-    // The token file a sign-in through the daemon wrote, read in place; never the browser fallback of authenticate().
+    // The token file a sign-in through the daemon wrote, read in place; never the browser sign-in of signIn().
     // A change channel that a sign-out stopped opens again for the new credentials.
     override suspend fun reloadCredentials() {
         tokenManager.reload()
@@ -163,6 +172,9 @@ class OneDriveProvider(
                 hints = channelCounters.hints.get(),
                 rotations = channelCounters.rotations.get(),
             )
+
+    // gkrost/unidrive-cli#1082: Graph's socket.io channel is the notification the daemon stretches its poll on.
+    override fun remoteChangeChannelReplacesPoll(): Boolean = true
 
     private fun openChangeChannel() {
         if (!config.remoteNotifications) return
@@ -400,9 +412,9 @@ class OneDriveProvider(
         val sharedId = existingRemoteId?.takeIf { SharedItemId.isShared(it) }
         suspend fun put(conflictBehavior: String, etag: String? = null, target: String = remotePath, itemId: String? = null) =
             if (fileSize <= CHUNKED_UPLOAD_THRESHOLD) {
-                // archive#802: the read races whatever holds the file open (indexer, backup); a short lock is retried.
-                val content = withLocalIoRetry { Files.readAllBytes(localPath) }
-                graphApi.uploadSimple(target, content, fsInfo, conflictBehavior, etag, itemId)
+                // archive#802: the body opens the file when the engine writes it, after the request waited in the pipeline,
+                // so the open — not a probe before it — is what retries a short lock (#1084: then streamed, review of #1115).
+                graphApi.uploadSimple(target, localPath, fileSize, fsInfo, conflictBehavior, etag, itemId, open = { withLocalIoRetryBlocking { Files.newInputStream(localPath) } })
             } else {
                 graphApi.uploadLargeFile(localPath, target, onProgress, fsInfo, conflictBehavior, etag, itemId)
             }
@@ -1226,6 +1238,9 @@ class OneDriveProvider(
     // CloudItem.version carries the Graph eTag, and If-Match takes nothing else: the quickXor hash in CloudItem.hash
     // never matches it.
     override val reportsItemVersions: Boolean get() = true
+
+    // #268: Graph checks If-Match as part of the content PUT, the upload session and the DELETE.
+    override val conditionalWrite: ConditionalWrite get() = ConditionalWrite(upload = WriteGuard.ATOMIC, delete = WriteGuard.ATOMIC)
 
     // gkrost/unidrive-cli#233: every file a listing converts names its bytes by its content hash (CloudItem.contentId, oneDriveContentId),
     // so the once-per-profile backfill fills the rows from before the column.

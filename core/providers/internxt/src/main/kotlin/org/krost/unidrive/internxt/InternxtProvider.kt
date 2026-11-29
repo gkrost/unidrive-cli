@@ -60,6 +60,8 @@ class InternxtProvider(
 
     // gkrost/unidrive-cli#202: every file a listing converts names its stored object (CloudItem.contentId, internxtContentId).
     override val reportsContentIds: Boolean get() = true
+    // #268, archive#291: a replace compares the write token with fresh metadata, then writes; a delete has no conditional primitive (it trashes).
+    override val conditionalWrite: ConditionalWrite get() = ConditionalWrite(upload = WriteGuard.EMULATED, delete = WriteGuard.NONE)
 
     // archive#578: the --upload-concurrency flag's runtime override of the profile's upload_concurrency
     // key; null leaves the key in force. [effectiveUploadConcurrency] is what the part loop reads.
@@ -129,19 +131,15 @@ class InternxtProvider(
     // the pass runs while that upload may be rewriting its sidecar, a moment it can fail to read.
     private val inFlightUploadHashes: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    // Internxt notifications (socket.io). Only a process that consumes remote-change
-    // hints (onRemoteChangeHint, today `sync --watch`) opens the socket: a one-shot
-    // `status` / `ls` / `sync` has no use for it and must not reach the endpoint.
-    // Started by whichever comes second, authenticate() success (we need a JWT for
-    // the handshake) or onRemoteChangeHint(); disposed in close() / logout().
-    // Readable in the module so a test can see whether a client was built.
+    // Internxt notifications (socket.io). Only a process that consumes remote-change hints (onRemoteChangeHint) opens
+    // the socket: a one-shot `status` / `ls` / `sync` must not reach the endpoint. Started by whichever comes second,
+    // authenticate() success (we need a JWT) or onRemoteChangeHint(); disposed in close() / logout(). Module-visible for tests.
     @Volatile
     internal var notificationsClient: NotificationsClient? = null
         private set
 
-    // INTERNXT_NOTIFICATIONS=off: say so once per provider, not on every authenticate().
     @Volatile
-    private var notificationsOffLogged = false
+    private var notificationsOffLogged = false // INTERNXT_NOTIFICATIONS=off: logged once per provider
 
     @Volatile
     private var remoteChangeCallback: () -> Unit = {}
@@ -162,8 +160,7 @@ class InternxtProvider(
         }
 
     // Guards the publish-and-connect of a started client against close()'s detach. Held only for non-suspending
-    // work (a field store and connect(), which hands the socket to socket.io's own thread), never across a
-    // suspension point, so a plain monitor is enough and close() can take it.
+    // work, never across a suspension point, so a plain monitor is enough and close() can take it.
     private val notificationsGuard = Any()
 
     // Set by close(), never cleared: a start that was still in flight when the provider closed must not connect.
@@ -342,18 +339,18 @@ class InternxtProvider(
         }
     }
 
-    override suspend fun authenticate() {
-        authService.initialize()
-        if (!authService.isAuthenticated || authService.isJwtExpired()) {
-            authService.authenticateInteractive()
-        }
-        // Bring up the notifications WS now that we have a JWT, if anyone listens.
-        // Failures are logged inside NotificationsClient; the periodic poll is the
-        // safety net so a WS that won't connect mustn't fail the authenticate path.
+    override suspend fun authenticate() = authenticateWith(console = null)
+
+    override suspend fun signIn(console: SignInConsole) = authenticateWith(console)
+
+    private suspend fun authenticateWith(console: SignInConsole?) {
+        authService.signedIn(console)
+        // Bring up the notifications WS now that we have a JWT, if anyone listens. Failures are logged inside
+        // NotificationsClient; the periodic poll is the safety net so a WS that won't connect mustn't fail the authenticate path.
         if (remoteHintsWanted) ensureNotificationsClient()
     }
 
-    // archive#1240: one GET of the usage figure with the stored session; never the console prompt of authenticate().
+    // archive#1240: one GET of the usage figure with the stored session; never the console prompt of signIn().
     override suspend fun checkCredentials(): CredentialProof {
         if (!authService.isAuthenticated) authService.initialize()
         if (!authService.isAuthenticated) throw NotSignedInException("no Internxt credentials are stored for this profile")
@@ -363,9 +360,8 @@ class InternxtProvider(
     }
 
     /**
-     * The credentials a sign-in through the daemon stored, read in place; never the console prompt of [authenticate].
-     * The notifications socket was opened with the credentials that were replaced, so it is opened again with the new
-     * ones (or stays closed when nothing is stored).
+     * The credentials a sign-in through the daemon stored, read in place; never the console prompt of [signIn].
+     * The notifications socket is opened again with them (or stays closed when nothing is stored).
      */
     override suspend fun reloadCredentials() {
         authService.initialize()
@@ -380,15 +376,13 @@ class InternxtProvider(
         notificationsStartLock.withLock { detachNotificationsClient()?.disconnect() }
     }
 
-    // The client taken out of [notificationsClient] under [notificationsGuard], as close() takes it: a sign-out, a
-    // credential reload or a forget that overlaps close() (which does not take the start lock, #532) never hands the same
-    // client to both, and the field is never written outside the guard.
+    // The client taken out of [notificationsClient] under [notificationsGuard], as close() takes it: an overlap with
+    // close() (which does not take the start lock, #532) never hands the same client to both.
     private fun detachNotificationsClient(): NotificationsClient? =
         synchronized(notificationsGuard) { notificationsClient.also { notificationsClient = null } }
 
     override suspend fun logout() {
-        // Under the start lock, like reloadCredentials and forgetCredentials: a sign-in re-running the
-        // notifications client must not race the teardown, and the disconnect must not race a start.
+        // Under the start lock, like reloadCredentials and forgetCredentials: the disconnect must not race a start.
         notificationsStartLock.withLock { detachNotificationsClient()?.disconnect() }
         clearCachedSeed()
         // archive#1054: the staged ciphertext of the account's files and their resume state do not outlive the sign-in.
@@ -402,10 +396,8 @@ class InternxtProvider(
     override fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot = api.requestStatus()
 
     override fun close() {
-        // close() cannot suspend, so it does not take [notificationsStartLock] (#532: it used to spin on it for up to
-        // 500 ms and then tear down regardless). The gate makes the lock unnecessary here: the detach and a start's
-        // publish-and-connect both run under [notificationsGuard], so close() either finds the published client and
-        // disconnects it, or shuts the gate first and the start drops its client unconnected. disconnect() is idempotent.
+        // close() cannot suspend, so it skips [notificationsStartLock] (#532): under [notificationsGuard] it either finds
+        // the published client and disconnects it, or shuts the gate first and the start drops its client unconnected.
         val detached =
             synchronized(notificationsGuard) {
                 notificationsClosed = true
@@ -449,6 +441,16 @@ class InternxtProvider(
         }
     }
 
+    @Volatile private var remoteChannelPaused = false // #1083: no socket while the daemon is paused
+
+    override suspend fun onRemoteChangePaused(paused: Boolean) {
+        remoteChannelPaused = paused
+        when {
+            paused -> notificationsStartLock.withLock { detachNotificationsClient()?.disconnect() }
+            remoteHintsWanted && authService.isAuthenticated -> ensureNotificationsClient()
+        }
+    }
+
     override suspend fun onRemoteChangeHint(callback: () -> Unit) {
         remoteChangeCallback = callback
         remoteHintsWanted = true
@@ -472,7 +474,7 @@ class InternxtProvider(
     }
 
     private suspend fun startNotificationsClientLocked() {
-        if (notificationsClient != null) return
+        if (notificationsClient != null || remoteChannelPaused) return
         val creds =
             try {
                 authService.getValidCredentials()
@@ -1315,7 +1317,7 @@ class InternxtProvider(
                 val item = uploadUnclassified(localPath, remotePath, existingRemoteId, ifMatchETag, onProgress, sourceSha256)
                 sourceSha256.get()?.let { item.copy(sentSha256 = it) } ?: item
             } catch (e: InternxtApiException) {
-                if (isParentFolderNotFound(e)) throw parentGoneAfterCreate(e, remotePath, folderCache, authService.getValidCredentials().rootFolderId)
+                if (isParentFolderNotFound(e)) refuseOrRetryAfterParentNotFound(e, remotePath, folderCache, authService.getValidCredentials().rootFolderId, ::resolveFolderAfresh)
                 if (isMaxSpaceUsed(e)) {
                     throw org.krost.unidrive.InsufficientRemoteSpaceException(
                         "Internxt refused the upload of $remotePath: the account's storage is full (${e.statusCode}: ${serverSentence(e.message) ?: e.message})",
@@ -1385,12 +1387,9 @@ class InternxtProvider(
         val (plainName, ext) = splitLeaf(fileName)
         val parentPath = "/" + segments.dropLast(1).joinToString("/")
 
-        // Inline GC sweep for stale tombstones (missing-local or > RESUME_TTL_MS
-        // old). Bounded by the directory listing size — typical accounts see
-        // single-digit entries. Runs once per upload() call regardless of which
-        // path is being uploaded; the in-flight hashes keep it off the tombstones
-        // of the uploads this provider is running right now.
-        withContext(Dispatchers.IO) { tombstoneStore.gc(InternxtConfig.RESUME_TTL_MS, inFlightUploadHashes) }
+        // GC sweep for stale tombstones (missing-local or > RESUME_TTL_MS old), gated to once per
+        // interval (#1079); the in-flight hashes keep it off the tombstones of the uploads running now.
+        withContext(Dispatchers.IO) { tombstoneStore.gcIfDue(InternxtConfig.RESUME_TTL_MS, inFlightUploadHashes) }
 
         val pathHashStr = UploadTombstoneStore.pathHash(localPath.toAbsolutePath().toString())
         val tempFile = tombstoneStore.ciphertextPath(pathHashStr)
@@ -2578,8 +2577,6 @@ class InternxtProvider(
     }
 
     override suspend fun delete(remotePath: String, ifMatchETag: String?) {
-        // archive#291: Internxt has no conditional-delete primitive, so the optimistic-concurrency
-        // token is accepted-and-ignored; routine deletes already route to the recycle bin below.
         // UD-367: route routine sync-driven deletes through Internxt's recycle bin
         // (POST /storage/trash/add) so any spurious del-local from a partial delta()
         // gather is recoverable rather than permanently destructive. The permanent

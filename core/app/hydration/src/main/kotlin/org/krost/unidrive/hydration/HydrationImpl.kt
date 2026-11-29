@@ -46,6 +46,7 @@ import org.krost.unidrive.io.moveFile
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.PendingUploads
 import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.sync.changeStamp
 import org.krost.unidrive.sync.model.RenameIntent
 import org.krost.unidrive.sync.model.ReplaceIntent
 import org.krost.unidrive.telemetry.TransferDirection
@@ -296,8 +297,9 @@ class HydrationImpl(
     // The read-only views (Recents, ...): their listing, and the real item a read verb on a view path is run on.
     private val views = HydrationViews(mount)
 
-    // archive#778: the daemon's pause, shared with the downloads of the mount front-end.
-    private val pause: PauseGate = mount.pause
+    // archive#778: the daemon's pause, shared with the downloads of the mount front-end. Internal so the
+    // #1073 hold helpers beside this file (and the retry admission) can read the gate's state.
+    internal val pause: PauseGate = mount.pause
 
     private val _events = MutableSharedFlow<HydrationEvent>(extraBufferCapacity = 64)
     override val events: Flow<HydrationEvent> = _events.asSharedFlow()
@@ -532,17 +534,8 @@ class HydrationImpl(
         /** How many running uploads `daemon.status` names (the rest are counted). */
         const val RUNNING_ITEMS_CAP: Int = 20
 
-        /** archive#658: a status request re-reads the upload queue from state.db when the last reading is older than this. */
-        const val UPLOAD_SNAPSHOT_TTL_MS: Long = 1_000
-
         /** archive#658: how long a status request waits for the very first reading (it has nothing to serve until then). */
         const val UPLOAD_SNAPSHOT_WAIT_MS: Long = 1_000
-
-        /** archive#747: the "upload health unavailable" WARN repeats at most this often (per cause). */
-        const val SNAPSHOT_WARN_INTERVAL_MS: Long = 60_000
-
-        /** archive#658: how long a status request waits for a re-reading when it has a previous reading to serve. */
-        const val UPLOAD_SNAPSHOT_REFRESH_WAIT_MS: Long = 100
 
         /**
          * gkrost/unidrive-cli#70: default rounds of the in-process retry of an upload that used all its attempts (see
@@ -1186,7 +1179,7 @@ class HydrationImpl(
             _events.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
             log.info("upload of {} not attempted: the provider refused this content before ({})", path, reason)
             // gkrost/unidrive-cli#134: the same refusal offered again is the row it already has, not a new one.
-            tx?.finishRefused(reason, errorClass = "refused_earlier", message = reason, attempted = false)
+            tx?.finishRefused(reason, errorClass = "refused_earlier", message = reason, attempted = false, spaceReason = (err as? HydrationError.SpaceDeferred)?.message)
             return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
         }
         var lastError: HydrationError = HydrationError.Generic("upload failed")
@@ -1399,7 +1392,7 @@ class HydrationImpl(
         _events.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
         log.warn("upload of {} refused by the provider, not retrying ({}): {}", path, err.message, e.message ?: "upload refused")
         tombstoneIfGone(err, path)
-        tx?.finishRefused(reason, errorClass = e.javaClass.simpleName, message = e.message)
+        tx?.finishRefused(reason, errorClass = e.javaClass.simpleName, message = e.message, spaceReason = (err as? HydrationError.SpaceDeferred)?.message)
         return HydrationEvent.Completed(
             path = path,
             handleId = handleId,
@@ -1870,8 +1863,8 @@ class HydrationImpl(
     }
 
     // Test drive 2, E3: a resume offers again every never-uploaded file whose last upload failed and that nothing uploads now
-    // (a parent_gone refusal, a ladder that ran out while the daemon was paused); the provider's refusal of these exact bytes
-    // still holds them back (refusedEarlier).
+    // (a ladder that ran out while the daemon was paused); the provider's refusal of these exact bytes still holds them back
+    // (refusedEarlier), a parent_gone one included.
     private suspend fun offerFailedPendingUploadsAgain() {
         for (row in pendingUploadSplit().waiting) {
             if (row.lastErrorAt == null || uploadSlots.containsKey(row.path) || !replayable(row.path)) continue
@@ -1940,10 +1933,12 @@ class HydrationImpl(
         val stamp = refusalStamp(cachePath) ?: return null
         if (!refusal.startsWith("$stamp|")) return null
         val detail = refusal.substring(stamp.length + 1)
-        // Legacy refusals have no deadline: make them eligible once after upgrade.
+        // gkrost/unidrive-cli#962: a parent_gone refusal is final whatever deadline the row carries (a 6 h one, or none:
+        // `<stamp>|parent_gone: /dir`), so the deadline parse below cannot make it eligible once after upgrade.
+        val reason = if ('|' in detail) detail.substringAfter('|') else detail
+        if (HydrationError.ParentGone.parse(reason) != null) return if (userRetry) null else reason
+        // Legacy non-parent_gone refusals have no deadline: make them eligible once after upgrade.
         val retryAt = detail.substringBefore('|').toLongOrNull() ?: return null
-        val reason = detail.substringAfter('|', "upload refused")
-        if (userRetry && HydrationError.ParentGone.parse(reason) != null) return null
         return if (System.currentTimeMillis() < retryAt) reason else null
     }
 
@@ -2203,7 +2198,9 @@ class HydrationImpl(
      */
     suspend fun evictCache(): CacheEvictionReport = evictionMutex.withLock { walkAndEvictLocked() }
 
-    private suspend fun walkAndEvictLocked(): CacheEvictionReport {
+    private suspend fun walkAndEvictLocked(): CacheEvictionReport = walkAndEvictPass().also { cloudOnlyEpoch.incrementAndGet() }
+
+    private suspend fun walkAndEvictPass(): CacheEvictionReport {
         val job = coroutineContext[Job]
         val files = listCacheFiles { job?.ensureActive() }
         val before = files.sumOf { it.size }
@@ -2371,7 +2368,11 @@ class HydrationImpl(
 
     private fun takeBlocked(): BlockedUploads = stateDb.blockedUploads(::skipsReplay)
 
-    private fun takeUploadSnapshot(): UploadSnapshot {
+    /** Test seam (gkrost/unidrive-cli#1080): how many times the upload queue was read from state.db into a snapshot. */
+    internal val uploadSnapshotRebuilds = java.util.concurrent.atomic.AtomicInteger()
+
+    private fun takeUploadSnapshot(reuseCloudOnly: Int? = null): UploadSnapshot {
+        uploadSnapshotRebuilds.incrementAndGet()
         val pendingPaths = HashSet<String>()
         var failed = 0
         var deferred = 0
@@ -2396,7 +2397,7 @@ class HydrationImpl(
         }
         return UploadSnapshot(
             pendingPaths.size, uploadsInFlight.get(), failed, oldestSinceMs, System.currentTimeMillis(), takeBlocked(),
-            retryAt.size, retryAt.values.minOrNull(), deferred, conflictCopies.count, stateDb.cloudOnlyFiles(),
+            retryAt.size, retryAt.values.minOrNull(), deferred, conflictCopies.count, reuseCloudOnly ?: stateDb.cloudOnlyFiles(),
         )
     }
 
@@ -2409,66 +2410,31 @@ class HydrationImpl(
      */
     fun uploadHealth(nowMs: Long = System.currentTimeMillis()): UploadHealth = takeUploadSnapshot().health(nowMs).copy(running = takeRunningUploads())
 
-    private val uploadSnapshot = java.util.concurrent.atomic.AtomicReference<UploadSnapshot?>(null)
+    // gkrost/unidrive-cli#1080: the reading behind daemon.status, taken when its inputs changed (see [UploadSnapshotCache]).
+    private val uploadSnapshot = UploadSnapshotCache(recoveryUploadScope, log, ::uploadInputs, ::takeUploadSnapshot)
 
-    // archive#747: the last "upload health unavailable" WARN and its cause, so the warning repeats at most once
-    // per minute per cause instead of once per status request.
-    @Volatile private var lastSnapshotWarnCause: String? = null
+    // Moves when an eviction pass or a dehydrate may have changed which files are cloud-only; the cache count follows it.
+    private val cloudOnlyEpoch = java.util.concurrent.atomic.AtomicLong()
 
-    @Volatile private var lastSnapshotWarnAtMs: Long = 0
-    private val uploadSnapshotRefresh = java.util.concurrent.atomic.AtomicReference<Job?>(null)
-
-    // Single flight: the running refresh, or a new one on the IO dispatcher.
-    private fun refreshUploadSnapshot(): Job {
-        while (true) {
-            val running = uploadSnapshotRefresh.get()
-            if (running != null && running.isActive) return running
-            val job = recoveryUploadScope.launch(start = CoroutineStart.LAZY) {
-                try {
-                    uploadSnapshot.set(withContext(Dispatchers.IO) { takeUploadSnapshot() })
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // archive#747: a permanently busy state.db used to repeat this WARN on every status request;
-                    // once per minute per cause is enough to keep it in the log without flooding it.
-                    val message = e.message
-                    val now = System.currentTimeMillis()
-                    if (message != lastSnapshotWarnCause || now - lastSnapshotWarnAtMs >= SNAPSHOT_WARN_INTERVAL_MS) {
-                        log.warn("upload health unavailable: {}", message)
-                        lastSnapshotWarnCause = message
-                        lastSnapshotWarnAtMs = now
-                    }
-                }
-            }
-            if (uploadSnapshotRefresh.compareAndSet(running, job)) {
-                job.start()
-                return job
-            }
-            job.cancel()
-        }
-    }
+    private fun uploadInputs() =
+        UploadInputs(
+            stateDb.changeStamp(), mount.guard.ignoreGeneration, mount.guard.trackScope.hashCode(),
+            cloudOnlyEpoch.get() to mount.enumerationTracker.snapshot().lastSuccessAtMs,
+            uploadSlots.entries.sumOf { (p, s) -> java.util.Objects.hash(p, s.enqueuedAtMs, s.retryAtMs).toLong() },
+            uploadsInFlight.get(), conflictCopies.count,
+        )
 
     /**
      * The upload queue for `daemon.status`, without ever waiting on state.db for long: a status reply
      * must not stall behind an enumeration's save (which holds the database for as long as it takes).
-     * Reads at most once per [UPLOAD_SNAPSHOT_TTL_MS]; the first reading is waited for up to [waitMs], a
-     * later one only briefly ([UPLOAD_SNAPSHOT_REFRESH_WAIT_MS]), after which the previous reading is
-     * served with its age carried forward to [nowMs]. Null while there has
-     * never been a reading: unknown, not "nothing pending".
+     * Reads when something the reading depends on has changed, not per call ([UploadSnapshotCache]); the first reading is waited
+     * for up to [waitMs], a later one only briefly, after which the previous reading is served with its age
+     * carried forward to [nowMs]. Null while there has never been a reading: unknown, not "nothing pending".
      */
     suspend fun uploadHealthSnapshot(
         nowMs: Long = System.currentTimeMillis(),
         waitMs: Long = UPLOAD_SNAPSHOT_WAIT_MS,
-    ): UploadHealth? {
-        val last = uploadSnapshot.get()
-        if (last == null || System.currentTimeMillis() - last.takenAtMs >= UPLOAD_SNAPSHOT_TTL_MS) {
-            // With a previous reading to serve there is little to wait for; without one, wait the full time.
-            kotlinx.coroutines.withTimeoutOrNull(if (last == null) waitMs else minOf(waitMs, UPLOAD_SNAPSHOT_REFRESH_WAIT_MS)) {
-                refreshUploadSnapshot().join()
-            }
-        }
-        return uploadSnapshot.get()?.health(nowMs)?.copy(running = takeRunningUploads())
-    }
+    ): UploadHealth? = uploadSnapshot.current(waitMs)?.health(nowMs)?.copy(running = takeRunningUploads())
 
     /**
      * The cache as `daemon.status.cache` reports it: [bytes] is the size the last walk of the cache
@@ -2673,7 +2639,7 @@ class HydrationImpl(
     }
     override suspend fun dehydrate(path: String): DehydrateResult =
         when (val target = views.readTarget(path)) {
-            is HydrationViews.ReadTarget.Real -> dehydrateAt(target.path)
+            is HydrationViews.ReadTarget.Real -> dehydrateAt(target.path).also { cloudOnlyEpoch.incrementAndGet() }
             HydrationViews.ReadTarget.Missing -> DehydrateResult.Failed(HydrationError.UnknownPath)
         }
 
@@ -3413,7 +3379,8 @@ class HydrationImpl(
 
     private fun prepareEmptyCache(path: String): java.nio.file.Path {
         val cachePath = mount.resolveCachePath(path)
-        java.nio.file.Files.createDirectories(cachePath.parent)
+        // gkrost/unidrive-cli#1080: only when missing (createDirectories on an existing folder throws and catches an exception inside the JDK).
+        if (!java.nio.file.Files.isDirectory(cachePath.parent)) java.nio.file.Files.createDirectories(cachePath.parent)
         java.nio.file.Files.newByteChannel(
             cachePath,
             java.util.EnumSet.of(

@@ -1,5 +1,6 @@
 package org.krost.unidrive.onedrive
 
+import io.ktor.client.engine.HttpClientEngine
 import org.krost.unidrive.AccountChangedException
 import org.krost.unidrive.AccountOwner
 import org.krost.unidrive.AccountUnverifiedException
@@ -26,9 +27,10 @@ internal fun Drive.accountName(): String? = owner?.user?.displayName?.trim()?.ta
 internal suspend fun graphUserId(
     config: OneDriveConfig,
     token: Token,
+    engine: HttpClientEngine? = null,
 ): String? =
     try {
-        GraphApiService(config) { _, _ -> token.accessToken }.use { it.getDrive().accountId() }
+        GraphApiService(config, engine = engine) { _, _ -> token.accessToken }.use { it.getDrive().accountId() }
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (_: Exception) {

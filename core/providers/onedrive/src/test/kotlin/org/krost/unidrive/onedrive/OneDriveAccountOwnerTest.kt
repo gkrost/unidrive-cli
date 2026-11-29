@@ -22,6 +22,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
+import org.krost.unidrive.testing.RecordingSignInConsole
 import org.krost.unidrive.testing.TestScratch
 
 /**
@@ -190,7 +191,7 @@ class OneDriveAccountOwnerTest {
         val config = OneDriveConfig(tokenPath = profileDir)
         val manager = TokenManager(config, OAuthService(config, HttpClient(authEngine)), identityOf = { "id-bob" })
 
-        assertFailsWith<AccountChangedException> { runBlocking { manager.authenticateWithDeviceCode() } }
+        assertFailsWith<AccountChangedException> { runBlocking { manager.authenticateWithDeviceCode(RecordingSignInConsole()) } }
 
         assertEquals(oldToken, Files.readString(profileDir.resolve("token.json")))
         assertEquals("id-ada", AccountOwner.read(profileDir))
@@ -201,7 +202,7 @@ class OneDriveAccountOwnerTest {
         val config = OneDriveConfig(tokenPath = profileDir)
         val manager = TokenManager(config, OAuthService(config, HttpClient(authEngine)), identityOf = { "id-ada" })
 
-        runBlocking { manager.authenticateWithDeviceCode() }
+        runBlocking { manager.authenticateWithDeviceCode(RecordingSignInConsole()) }
 
         assertEquals("id-ada", AccountOwner.read(profileDir))
     }

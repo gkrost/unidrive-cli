@@ -69,6 +69,8 @@ class SyncCornerCaseTest {
             syncRoot = syncRoot,
             conflictPolicy = ConflictPolicy.KEEP_BOTH,
             reporter = ProgressReporter.Silent,
+            // #1029: a tiny tree whose deletes are what the test is about; the majority rule would refuse them.
+            maxDeleteMajority = false,
         )
 
     private fun cloudItem(

@@ -26,6 +26,7 @@ import org.krost.unidrive.hydration.HydrationEvent
 import org.krost.unidrive.hydration.HydrationImpl
 import org.krost.unidrive.hydration.HydrationIpcHandler
 import org.krost.unidrive.hydration.MountEngine
+import org.krost.unidrive.hydration.PauseGate
 import org.krost.unidrive.hydration.StateDbNameSpellingStore
 import org.krost.unidrive.hydration.provesProviderReachable
 import org.krost.unidrive.hydration.serialiseHydrationEvent
@@ -358,10 +359,7 @@ class DaemonRuntime(
             try {
                 authenticateOrRelogin(provider, vaultRelogin, signInTarget, credentialHealthCheck) // #861: an expired Internxt session signs in with the vaulted password
             } catch (e: Exception) {
-                System.err.println(
-                    "unidrive daemon: authentication failed for profile " +
-                        "'$profileName': ${e.message}",
-                )
+                System.err.println(daemonAuthFailureLine(profileName, e)) // #267: a profile not signed in says auth_required
                 throw e
             }
 
@@ -382,7 +380,7 @@ class DaemonRuntime(
                 // subscribers without going through the HydrationImpl flow, which is intentional: the
                 // invalidation event originates outside the per-path hydration lifecycle.
                 val engine = SyncEngine(
-                    provider, db!!, syncRoot = syncRoot, cacheKey = profileName, syncPaths = syncPaths, maxDeletePercentage = deleteGuards.maxDeletePercentage, maxDeleteAbsolute = deleteGuards.maxDeleteAbsolute, maxDeletePerSubtreePercent = deleteGuards.maxDeletePerSubtreePercent, ignoreTopLevelGuard = deleteGuards.ignoreTopLevelGuard, bulkReapGuard = deleteGuards.bulkReapGuard,
+                    provider, db!!, syncRoot = syncRoot, cacheKey = profileName, syncPaths = syncPaths, maxDeletePercentage = deleteGuards.maxDeletePercentage, maxDeleteAbsolute = deleteGuards.maxDeleteAbsolute, maxDeletePerSubtreePercent = deleteGuards.maxDeletePerSubtreePercent, maxDeleteMajority = deleteGuards.maxDeleteMajority, ignoreTopLevelGuard = deleteGuards.ignoreTopLevelGuard, bulkReapGuard = deleteGuards.bulkReapGuard,
                     // gkrost/unidrive-cli#392: the provider TYPE the engine looks its audited limits up by (transfer cap,
                     // download budget). Left blank before, every daemon ran at the fallback of 4 whatever the provider.
                     providerId = cloud.id,
@@ -521,13 +519,12 @@ class DaemonRuntime(
                 val poller: EnumeratePoller? =
                     if (mountMode) {
                         EnumeratePoller(
-                            enumerateHandler,
-                            pollIntervalMs,
-                            serveScope,
+                            enumerateHandler, pollIntervalMs, serveScope,
                             onNextAttempt = mount.enumerationTracker::nextAttemptAt,
                             consecutiveFailuresAtStart =
                                 db!!.getSyncState(SyncEngine.ENUMERATE_FAILURE_STREAK_KEY)?.toIntOrNull() ?: 0,
                             isBusy = { refreshHandler.isInFlight() },
+                            pushHealthy = provider::pushReplacesPoll,
                             awaitResumed = { pause.awaitResumed() },
                             afterTick = {
                                 // gkrost/unidrive-cli#631: a list younger than its TTL is answered as it is, one past it is
@@ -726,7 +723,7 @@ class DaemonRuntime(
                 }
                 // archive#111: a provider with a push channel (Internxt's notifications, Dropbox's longpoll) wakes the poll when
                 // something changed in the cloud. Mount-only and only while the poll is on; a mirror daemon registers nothing.
-                if (poller != null && pollIntervalMs > 0) wakePollerOnRemoteChangeHint(provider, poller)
+                if (poller != null && pollIntervalMs > 0) wakePollerOnRemoteChangeHint(provider, poller, pause, serveScope)
                 // gkrost/unidrive-cli#202: the rows from before the content-id column learn their ids, once per profile, in the
                 // background (a provider that names no content returns at once). Mount-only: only the mount's lists carry the id.
                 if (mountMode) {
@@ -851,24 +848,14 @@ class DaemonRuntime(
                     val credentialHealthJson = credentialReading.toJson(System.currentTimeMillis())
                     // auth (unidrive-cli#387): the same reading as a sign-in question, with the profile folder the check looked in.
                     val authJson = authStatusOf(credentialReading.state, lockFile.parent, totpRequired = vaultRelogin?.totpRequired == true).toJson().toString()
-                    // quota (archive#655): the account's storage plan snapshot. Absent entirely for
-                    // providers without an account quota (ProviderMetadata hasQuota=false —
-                    // localfs probes machine storage). A client-connected status request is
-                    // also the refresh trigger: a fetch runs single-flight when the TTL has
-                    // expired; no client asking means no provider call. Failure keeps the
-                    // last value with stale=true and the error named; unknowns are null —
-                    // never zero, never a division by a missing total.
-                    if (providerHasQuota) quotaMonitor.maybeTriggerQuotaRefresh(clientCount, serveScope, paused = pause.isPaused)
-                    val quotaJson =
-                        if (!providerHasQuota) {
-                            null
-                        } else {
-                            val snap = quotaMonitor.quotaSnapshot ?: QuotaSnapshot()
-                            val errorJson = snap.error?.let { ndjsonString(it) } ?: "null"
-                            """{"used_bytes":${snap.usedBytes ?: "null"},""" +
-                                """"total_bytes":${snap.totalBytes ?: "null"},""" +
-                                """"fetched_at_ms":${snap.fetchedAtMs ?: "null"},"stale":${snap.stale},"error":$errorJson}"""
-                        }
+                    // quota (archive#655): the account's storage plan snapshot. Absent entirely for providers
+                    // without an account quota (ProviderMetadata hasQuota=false — localfs probes machine storage).
+                    // A client-connected status request is also the refresh trigger; a quota hold (#1073) keeps
+                    // the fetch running headless, past the pause rule, so the hold can release by itself.
+                    if (providerHasQuota) {
+                        quotaMonitor.maybeTriggerQuotaRefresh(clientCount, serveScope, paused = pause.isPaused, quotaHold = pause.current?.reason == PauseGate.QUOTA_HOLD_REASON)
+                    }
+                    val quotaJson = if (!providerHasQuota) null else quotaStatusJson(quotaMonitor.quotaSnapshot)
                     // poll_interval_ms (archive#463): the effective interval of the remote poll (0 = off). The
                     // next attempt after a failure is enumeration.next_attempt_at_ms (additive, read-only).
                     // engine_version (archive#554): the build a co-client is talking to — behaviour fixes do
@@ -973,6 +960,15 @@ class DaemonRuntime(
                 // vault_locked, an event to the same subscribers), vault.unlock resumes them.
                 pre.vaultRpc.onLocked = { pauseHandler.pauseForVaultLock() }
                 pre.vaultRpc.onResumed = { pauseHandler.resumeForVaultUnlock() }
+                // #1073: the account-level hold of a full remote drive. The mount's typed remote-space refusal
+                // (its Failed event with the remote_space token) arms the hold once per crossing: the snapshot
+                // is reconciled full, the gate pauses with reason quota, and a release watcher refreshes the
+                // quota headless on the hold's cadence until a fresh fetch shows room again. A mirror has no
+                // upload queue and no hold.
+                hydration?.let { h ->
+                    val quotaHold = QuotaHold(pause, pauseHandler, quotaMonitor, { servingProvider }, quotaRefreshMs, serveScope)
+                    serveScope.launch { h.events.collect { quotaHold.onEvent(it) } }
+                }
 
                 // auth.logout (§4.10): sign the account out while the daemon keeps running — the daemon is the
                 // profile-lock holder, so the credential removal is its job (the CLI hands it over over IPC).
@@ -998,7 +994,7 @@ class DaemonRuntime(
                                 },
                         oneAtATime = authOneAtATime,
                     )
-                server.registerHandler(AuthLogoutRpcHandler.VERB) { _, json -> logoutHandler.handle(json) }
+                server.registerHandler(AuthLogoutRpcHandler.VERB) { connectionId, json -> logoutHandler.handle(json, SignOutCaller(server.clientOf(connectionId), server.scopeOf(connectionId), connectionId)) }
 
                 // auth.begin / auth.complete / auth.login (§4.11, archive#813): sign the account in again while the daemon keeps
                 // running. The daemon runs the CLI's own sign-in step, which stores the credentials once the provider accepted
@@ -1134,9 +1130,12 @@ class DaemonRuntime(
     private suspend fun wakePollerOnRemoteChangeHint(
         provider: CloudProvider,
         poller: EnumeratePoller,
+        pause: PauseGate,
+        scope: kotlinx.coroutines.CoroutineScope,
     ) {
         try {
             provider.onRemoteChangeHint { poller.wake() }
+            RemoteChangeChannelPause.attach(provider, pause, scope) // #1083
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1214,13 +1213,13 @@ class DaemonRuntime(
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
         // of each level and fails when the surface changes without a raise. 8 (gkrost/unidrive-cli#851) shipped on main;
         // the history verbs (gkrost/unidrive-cli#848, merged here at their own 8) are the raise to 9 on top of it.
-        const val IPC_CONTRACT_LEVEL: Int = 19
+        const val IPC_CONTRACT_LEVEL: Int = 20
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a
-         * full-scope connection, or when the server does not authenticate at all (the protocol-1 fallback,
-         * until the handshake is mandatory everywhere). With authentication on, anything but `full`, an
-         * unknown scope included, does not enumerate.
+         * full-scope connection, or for a server started without IPC authentication (none of this engine's
+         * daemons does). With authentication on, anything but `full`, an unknown scope included, does not
+         * enumerate.
          */
         internal fun subscribeEnumerates(
             authEnabled: Boolean,

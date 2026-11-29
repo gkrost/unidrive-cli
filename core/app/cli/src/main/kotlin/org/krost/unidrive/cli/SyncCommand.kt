@@ -11,7 +11,6 @@ import kotlinx.coroutines.selects.select
 import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.AccountOwner
-import org.krost.unidrive.authenticateAndLog
 import org.krost.unidrive.engine.ScopeState
 import org.krost.unidrive.onedrive.OneDriveProvider
 import org.krost.unidrive.sync.ConflictLog
@@ -178,7 +177,8 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
     @Option(
         names = ["--propagate-deletes"],
         description = [
-            "UD-737: with --upload-only, also propagate local-side deletions to remote.",
+            "UD-737: also propagate local-side deletions to remote. REQUIRES --upload-only",
+            "(refused without it).",
             "Default for --upload-only is to skip del-remote entirely (push-additive semantics).",
         ],
     )
@@ -571,9 +571,9 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                 syncDirection = effectiveDirection,
                 propagateDeletes = propagateDeletes,
                 maxDeletePercentage = config.maxDeletePercentage,
-                // UD-265: two-axis reframing — absolute count + per-subtree percentage.
                 maxDeleteAbsolute = config.maxDeleteAbsolute,
                 maxDeletePerSubtreePercent = config.maxDeletePerSubtreePercent,
+                maxDeleteMajority = config.maxDeleteMajority,
                 verifyIntegrity = config.verifyIntegrity,
                 providerId = profile.type,
                 // Cache namespace keyed per-account (profile.name), not per-type:
@@ -650,7 +650,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                     // subscriber, as before a client connected.
                     ipcServer.registerSyncSubscribeVerb()
 
-                    provider.authenticateAndLog()
+                    provider.authenticateOrSignIn()
                     ipcServer.start(this)
 
                     // A profile signed in before ids were kept has no account_id (AccountOwner): once per run, one bounded

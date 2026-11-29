@@ -290,7 +290,6 @@ class HydrationUploadHealthTest {
 
         // A reading now, then the database is held again and the reading is older than the re-read interval.
         assertEquals(1, assertNotNull(env.hydration.uploadHealthSnapshot(waitMs = 5_000)).pending)
-        Thread.sleep(HydrationImpl.UPLOAD_SNAPSHOT_TTL_MS + 100)
         val held2 = java.util.concurrent.CountDownLatch(1)
         val release2 = java.util.concurrent.CountDownLatch(1)
         val holder2 = Thread {

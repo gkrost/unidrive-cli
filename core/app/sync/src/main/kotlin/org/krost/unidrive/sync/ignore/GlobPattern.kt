@@ -166,6 +166,9 @@ internal class GlobPattern private constructor(
         private val ALL = BooleanArray(256) { true }
         private val NOT_SLASH = BooleanArray(256) { it != SLASH_INT }
 
+        /** Test seam (gkrost/unidrive-cli#1080): how many patterns were compiled, as opposed to answered from memory. */
+        internal val compilations = java.util.concurrent.atomic.AtomicLong()
+
         private val never = GlobPattern(NEVER, IntArray(0), emptyArray(), 0, 0)
 
         /** Lowers the ASCII letters of [bytes] in place. */
@@ -191,6 +194,29 @@ internal class GlobPattern private constructor(
             ignoreCase: Boolean,
             leadingDirsAsBasename: Boolean = false,
         ): Compiled {
+            val key = CacheKey(pattern, ignoreCase, leadingDirsAsBasename)
+            cache[key]?.let { return it }
+            if (cache.size >= CACHE_LIMIT) cache.clear()
+            return cache.computeIfAbsent(key) { build(pattern, ignoreCase, leadingDirsAsBasename) }
+        }
+
+        // gkrost/unidrive-cli#1080: a pattern compiles to the same immutable matcher every time, and a rule file read again
+        // (an edit, a listing that had not decided) re-parses its unchanged lines: those answer from here.
+        private data class CacheKey(
+            val pattern: String,
+            val ignoreCase: Boolean,
+            val leadingDirsAsBasename: Boolean,
+        )
+
+        private const val CACHE_LIMIT = 4096
+        private val cache = java.util.concurrent.ConcurrentHashMap<CacheKey, Compiled>()
+
+        private fun build(
+            pattern: String,
+            ignoreCase: Boolean,
+            leadingDirsAsBasename: Boolean,
+        ): Compiled {
+            compilations.incrementAndGet()
             val tokens = tokenize(pattern.toByteArray(Charsets.UTF_8), ignoreCase) ?: return Compiled(never, false)
             var kinds = tokens.map { it.first }.toIntArray()
             var sets = tokens.map { it.second }.toTypedArray()

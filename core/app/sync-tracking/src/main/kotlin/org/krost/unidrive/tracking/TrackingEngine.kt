@@ -6,7 +6,6 @@ import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaCursorExpiredException
 import org.krost.unidrive.ProviderException
-import org.krost.unidrive.RemoteConflictException
 import org.krost.unidrive.io.LinkedEntries
 import org.krost.unidrive.io.engineKey
 import org.krost.unidrive.io.fileSha256Hex
@@ -120,10 +119,10 @@ class TrackingEngine(
                 // or cleaned up for it either. The tracking rows stay as they are until the subtree is seen again.
                 if (scan.isUnobserved(path)) continue
                 val l = localObs[path] ?: LocalObservation(exists = false, hash = null, size = null, mtime = null, inode = null)
-                val t = trackingSet.lookup(path)
-                val r =
-                    remoteObs[path]
-                        ?: absentRemoteObservation(remoteEnum.incremental, t)
+                val known = trackingSet.lookup(path)
+                val r = remoteObs[path] ?: absentRemoteObservation(remoteEnum.incremental, known)
+                // #507: the scan-time version of unchanged bytes becomes the row's, the guard of a replace this pass plans.
+                val t = withScanVersion(known, r)
 
                 // Adopt before reconcile so adopt-on-content-match doesn't
                 // emit a spurious DownloadRemote on the same pass.
@@ -249,6 +248,7 @@ class TrackingEngine(
                     remoteEtag = r.etag,
                     remoteSize = r.size,
                     lastSynced = Instant.now(),
+                    remoteVersion = r.version,
                 ),
             )
         }
@@ -332,6 +332,7 @@ class TrackingEngine(
                 remoteEtag = existing?.remoteEtag,
                 remoteSize = existing?.remoteSize,
                 lastSynced = Instant.now(),
+                remoteVersion = existing?.remoteVersion,
             )
         trackingSet.upsert(pending)
 
@@ -368,16 +369,7 @@ class TrackingEngine(
         // metadata read before the transfer, never a fresh probe: a remote
         // change after the download must stay visible as a remote change on
         // the next pass, not be adopted as synced.
-        val r =
-            RemoteObservation(
-                exists = true,
-                remoteFileId = meta.id,
-                etag = meta.hash,
-                size = meta.size,
-                hash = meta.hash,
-                serverMtime = meta.modified,
-            )
-        trackingSet.adopt(path, provider.id, l, r)
+        trackingSet.adopt(path, provider.id, l, meta.observed(exists = true))
         return AppliedAction(action, ApplyOutcome.SUCCESS, null)
     }
 
@@ -396,6 +388,7 @@ class TrackingEngine(
                 remoteEtag = existing?.remoteEtag,
                 remoteSize = existing?.remoteSize,
                 lastSynced = Instant.now(),
+                remoteVersion = existing?.remoteVersion,
             )
         trackingSet.upsert(pending)
 
@@ -418,17 +411,25 @@ class TrackingEngine(
         // Snapshot BEFORE the upload: an edit saved while the bytes are in flight
         // must still read as a local change on the next pass, not as synced.
         val l = observeLocal(path)
-        // A replace carries the etag the pass saw, like the delete does: a version saved in the cloud after the
-        // scan is refused instead of overwritten. A provider with its own write token guards a replace itself.
-        val ifMatch = existing?.takeIf { it.remoteFileId != null }?.remoteEtag?.takeUnless { provider.reportsItemVersions }
+        // A replace carries the token the pass saw, like the delete does: a version saved in the cloud after the
+        // scan is refused instead of overwritten (#507: OneDrive's scan-time eTag, see TrackingRecord.writeGuard).
+        val ifMatch = existing?.takeIf { it.remoteFileId != null }?.writeGuard(provider.reportsItemVersions)
         val uploaded =
             try {
                 provider.upload(src, path, existingRemoteId = existing?.remoteFileId, ifMatchETag = ifMatch)
-            } catch (_: RemoteConflictException) {
+            } catch (e: ProviderException) {
+                if (!e.isStaleTokenRefusal()) throw e
                 if (existing != null) trackingSet.upsert(existing)
                 return AppliedAction(action, ApplyOutcome.SKIPPED, "remote changed after scan; upload refused, left as a collision")
             }
-        val r = observeRemote(path).copy(remoteFileId = uploaded.id, etag = uploaded.hash, hash = uploaded.hash, size = uploaded.size)
+        if (uploaded.keptBoth && existing != null) {
+            // #507: the provider refused the replace and kept both (OneDrive): the newer cloud version stays here, the local
+            // bytes landed as uploaded.path. The row keeps the version it records, with the sent bytes as its local side, so
+            // the next pass downloads the newer version here and the copy (the edit) beside it; the copy is never this row's.
+            trackingSet.upsert(existing.copy(state = TrackState.TrackedSynced, localHash = l.hash, localSize = l.size, localMtime = l.mtime))
+            return AppliedAction(action, ApplyOutcome.SUCCESS, "remote changed after scan; kept both, the local edit is ${uploaded.path}")
+        }
+        val r = observeRemote(path).copy(remoteFileId = uploaded.id, etag = uploaded.hash, hash = uploaded.hash, size = uploaded.size, version = uploaded.version)
         trackingSet.adopt(path, provider.id, l, r)
         return AppliedAction(action, ApplyOutcome.SUCCESS, null)
     }
@@ -565,16 +566,7 @@ class TrackingEngine(
                 Files.deleteIfExists(staged)
             }
             val l = observeLocal(path)
-            val r =
-                RemoteObservation(
-                    exists = true,
-                    remoteFileId = meta.id,
-                    etag = meta.hash,
-                    size = meta.size,
-                    hash = meta.hash,
-                    serverMtime = meta.modified,
-                )
-            trackingSet.adopt(path, provider.id, l, r)
+            trackingSet.adopt(path, provider.id, l, meta.observed(exists = true))
         }
 
         // 6. Audit trail. The copy path itself is the preserved version — the
@@ -589,12 +581,13 @@ class TrackingEngine(
         val existing = trackingSet.lookup(path) ?: return AppliedAction(action, ApplyOutcome.SKIPPED, "untracked")
         val pending = existing.copy(state = TrackState.PendingDeleteRemote, lastSynced = Instant.now())
         trackingSet.upsert(pending)
-        // The row's etag is the content hash; a provider with its own write token
-        // (OneDrive) would refuse it, so it gets no guard rather than no delete.
-        val ifMatch = existing.remoteEtag.takeUnless { provider.reportsItemVersions }
+        // The row's etag is the content hash, which a provider with its own write token (OneDrive) would refuse: it gets the
+        // row's scan-time version (#507), and a row from before the version column no guard rather than no delete.
+        val ifMatch = existing.writeGuard(provider.reportsItemVersions)
         try {
             provider.delete(path, ifMatchETag = ifMatch)
-        } catch (_: RemoteConflictException) {
+        } catch (e: ProviderException) {
+            if (!e.isStaleTokenRefusal()) throw e
             trackingSet.upsert(existing)
             return AppliedAction(action, ApplyOutcome.SKIPPED, "remote changed after scan; delete refused, left as a collision")
         }
@@ -782,6 +775,7 @@ class TrackingEngine(
                 size = track.remoteSize,
                 hash = track.remoteEtag,
                 serverMtime = null,
+                version = track.remoteVersion,
             )
         } else {
             RemoteObservation(
@@ -953,7 +947,7 @@ class TrackingEngine(
                         complete = false
                         continue
                     }
-                    out[item.path] = RemoteObservation(true, item.id, item.hash, item.size, item.hash, item.modified)
+                    out[item.path] = item.observed(exists = true)
                     if (incremental && item.id.isNotEmpty()) absence.markMovedAbsent(item, out, livePathById)
                 }
                 nextCursor = page.cursor
@@ -967,6 +961,16 @@ class TrackingEngine(
         // An incomplete pass never advances the cursor (syncOnce saves it only for a complete one), so the
         // next pass re-enumerates safely (preserves the delete-suppression backup path's safety contract).
         return RemoteEnumResult(out, complete, incremental, nextCursor)
+    }
+
+    /** [track] with the version of [remote] when the scan saw a new one for the same bytes ([TrackingRecord.withScanVersion]), stored. */
+    private fun withScanVersion(
+        track: TrackingRecord?,
+        remote: RemoteObservation,
+    ): TrackingRecord? {
+        val refreshed = track?.withScanVersion(remote) ?: return null
+        if (refreshed !== track && !dryRun) trackingSet.upsert(refreshed)
+        return refreshed
     }
 
     /** A missing snapshot is not evidence that an extant file is unchanged. */
@@ -990,15 +994,7 @@ class TrackingEngine(
 
     private suspend fun observeRemote(path: String): RemoteObservation =
         try {
-            val item = provider.getMetadata(path)
-            RemoteObservation(
-                exists = !item.deleted,
-                remoteFileId = item.id,
-                etag = item.hash,
-                size = item.size,
-                hash = item.hash,
-                serverMtime = item.modified,
-            )
+            provider.getMetadata(path).observed()
         } catch (e: Exception) {
             // Only a proven absence is "the remote is not there": a throttle, a dropped connection or an expired token
             // must not be recorded as absence (the adopt below would then treat a live remote file as gone).

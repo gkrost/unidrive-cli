@@ -29,6 +29,8 @@ import org.krost.unidrive.CaseSensitivity
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.AccountName
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.ConditionalWrite
+import org.krost.unidrive.WriteGuard
 import org.krost.unidrive.CredentialProof
 import org.krost.unidrive.NotSignedInException
 import org.krost.unidrive.DeltaCursorExpiredException
@@ -79,6 +81,9 @@ class DropboxProvider(
 
     // Dropbox paths are case-insensitive and case-preserving: `path_lower` is the key (DropboxItems).
     override val caseSensitivity: CaseSensitivity get() = CaseSensitivity.INSENSITIVE_PRESERVING
+
+    // #268: a folder holds one item per name.
+    override val allowsDuplicateNames: Boolean get() = false
 
     private val log = org.slf4j.LoggerFactory.getLogger(DropboxProvider::class.java)
     private val api: DropboxApi = DropboxApi(config, { force, rejected -> auth.accessToken(force, rejected) }, engine, uploadWatchdog = uploadWatchdog)
@@ -131,9 +136,13 @@ class DropboxProvider(
 
     override fun hashAlgorithm(): HashAlgorithm = HashAlgorithm.DropboxContentHash
 
+    // #268: the token pins the item's rev, and the server refuses an upload (update + strict_conflict) or a delete
+    // (parent_rev) whose rev is no longer current.
+    override val conditionalWrite: ConditionalWrite get() = ConditionalWrite(upload = WriteGuard.ATOMIC, delete = WriteGuard.ATOMIC)
+
     override fun attachRequestMetrics(sink: org.krost.unidrive.http.RequestMetricsSink?) = api.attachRequestMetrics(sink)
 
-    // archive#1240: one users/get_space_usage with the stored grant; never the browser sign-in of authenticate().
+    // archive#1240: one users/get_space_usage with the stored grant; never the browser sign-in of signIn().
     override suspend fun checkCredentials(): CredentialProof {
         if (!auth.isAuthenticated) auth.load()
         if (!auth.isAuthenticated) throw NotSignedInException("no Dropbox grant is stored for this profile")
@@ -141,12 +150,18 @@ class DropboxProvider(
         return CredentialProof(AccountName.read(config.tokenPath))
     }
 
+    // #267: the stored grant only; the browser sign-in is signIn's.
     override suspend fun authenticate() {
         auth.load()
-        if (!auth.isAuthenticated) auth.signInWithBrowser()
+        if (!auth.isAuthenticated) throw NotSignedInException("no Dropbox grant is stored for this profile")
     }
 
-    // The grant a sign-in through the daemon stored, read in place; never the browser sign-in of authenticate().
+    override suspend fun signIn(console: org.krost.unidrive.SignInConsole) {
+        auth.load()
+        if (!auth.isAuthenticated) auth.signInWithBrowser(console)
+    }
+
+    // The grant a sign-in through the daemon stored, read in place; never the browser sign-in of signIn().
     // A daemon reload has nobody to answer a sign-in: with nothing stored the instance stays unauthenticated and
     // every later request fails as such.
     override suspend fun reloadCredentials() {

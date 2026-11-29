@@ -13,6 +13,7 @@ import org.krost.unidrive.sync.EnumerationStatus
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
+import org.krost.unidrive.sync.setSyncStateIfChanged
 import org.slf4j.Logger
 import java.nio.file.Files
 import java.nio.file.Path
@@ -373,7 +374,7 @@ class RemoteEnumeration(
                 return EnumerateResult(ok = false, error = e.message)
             }
         val listingMs = tracker.saving(remoteChanges.count { !it.value.deleted })
-        db.setSyncState(FAILURE_STREAK_KEY, "0")
+        db.setSyncStateIfChanged(FAILURE_STREAK_KEY, "0")
         // Completeness is recorded in sync_state by the gather, not on its return value.
         val complete = gather.cursorState.pendingComplete.ignoringCase ?: true
         val canonicalToLocalTop = gather.canonicalToLocalTop(remoteChanges)
