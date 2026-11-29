@@ -105,7 +105,7 @@ class MountEngine private constructor(
 ) : EnumerationEntryPoint {
     private val provider: CloudProvider = wiring.provider
     private val db: StateDatabase = wiring.db
-    private val guard: RemoteOperationGuard = wiring.guard
+    internal val guard: RemoteOperationGuard = wiring.guard
     private val options: MountWiring.Options = wiring.options
 
     // UD-113: the host's audit log of mutations, or null.

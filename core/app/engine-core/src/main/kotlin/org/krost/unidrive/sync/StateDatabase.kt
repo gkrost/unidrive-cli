@@ -80,7 +80,8 @@ class StateDatabase(
     // other thread's write would silently join it (archive#300); [beginWrite] uses this to tell them apart.
     // Both fields are guarded by the instance monitor; [read] also reads [batchOwner] without it, to ask whether the
     // calling thread owns the batch, which only that thread can make true.
-    @Volatile private var batchOwner: Thread? = null
+    @Volatile internal var batchOwner: Thread? = null
+        private set
 
     // True while another thread's write has closed the open batch's transaction (the batch is still open
     // for its owner, which reopens a transaction on its next write).
