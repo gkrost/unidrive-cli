@@ -72,6 +72,27 @@ class UploadSnapshotOnChangeTest {
         assertEquals(2, assertNotNull(env.hydration.uploadHealthSnapshot()).pending, "the folder is uploadable again")
     }
 
+    // gkrost/unidrive-cli#1080, review of #1120: the path a running daemon takes every 5 s — a revalidation that finds the
+    // rule files unchanged — must not move the rules' generation, or the reading is rebuilt once per revalidation after all.
+    @Test
+    fun `a revalidation that finds the rule files unchanged rebuilds nothing`() = runBlocking {
+        val env = HydrationTestEnv(ignore = IgnoreSettings())
+        env.pendingRow("/q/a.txt")
+        assertEquals(1, assertNotNull(env.hydration.uploadHealthSnapshot(waitMs = 5_000)).pending)
+        assertEquals(1, env.hydration.uploadSnapshotRebuilds.get(), "one reading so far")
+
+        // The harness's own first-poll settling (async queue and state work right after the first reading) lands with this
+        // poll: the invariant under test is the revalidation, so the count is taken again before it and kept.
+        assertNotNull(env.hydration.uploadHealthSnapshot())
+        val before = env.hydration.uploadSnapshotRebuilds.get()
+
+        // The revalidation path: the guard's ignore check probes every rule file again (no pause is attached, so pauseEnded
+        // is exactly that revalidation — the probe a running daemon's ignore check runs every 5 s).
+        env.hydration.mount.guard.pauseEnded()
+        assertEquals(1, assertNotNull(env.hydration.uploadHealthSnapshot()).pending)
+        assertEquals(before, env.hydration.uploadSnapshotRebuilds.get(), "an unchanged revalidation is not a change")
+    }
+
     @Test
     fun `the cloud-only count follows an eviction pass, not every row change`() = runBlocking {
         val env = HydrationTestEnv()
