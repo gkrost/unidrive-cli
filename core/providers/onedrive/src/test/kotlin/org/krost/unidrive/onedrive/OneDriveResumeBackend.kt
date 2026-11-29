@@ -15,7 +15,6 @@ import io.ktor.utils.io.writer
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.delay
-import org.krost.unidrive.QuickXorHash
 import org.krost.unidrive.testing.RangeReply
 import org.krost.unidrive.testing.ResumeBackend
 import org.krost.unidrive.testing.ResumeScript
@@ -36,9 +35,11 @@ internal object OneDriveResumeBackend {
 
     fun create(reply: RangeReply): ResumeBackend {
         val script = ResumeScript(content, breakAt = 1_500, reply = reply)
+        // No quickXorHash: the eTag alone names the version, so the resumed result is not re-hashed and the Content-Range check
+        // is the only thing between a mismatched 206 and a spliced file. The contracts then see that check, not the hash behind it.
         val itemJson =
             """{"id":"$ITEM_ID","name":"resumed.bin","size":${content.size},"eTag":"etag-resume","@microsoft.graph.downloadUrl":"$CDN_URL",""" +
-                """"file":{"hashes":{"quickXorHash":"${QuickXorHash.of(content.inputStream())}"}},"parentReference":{"path":"/drive/root:"}}"""
+                """"file":{"mimeType":"application/octet-stream"},"parentReference":{"path":"/drive/root:"}}"""
         val engine =
             MockEngine { request ->
                 if (request.url.toString() == CDN_URL) {
