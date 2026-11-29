@@ -204,6 +204,9 @@ Daemon log: `~/.local/share/unidrive/unidrive.log`. Quick triage: `scripts/dev/l
   key file created later switches a profile. Nothing is
   re-encrypted: set `xtra_algorithm = "aes-gcm-sym"` to write a profile's new files with it. See
   [`config.example.toml`](docs/config-schema/config.example.toml).
+  A profile that ran encrypted remembers it (`xtra-encryption-on` in its folder): when config.toml later says off,
+  `daemon run`, `mount` and `sync` refuse until `xtra_encryption = true` is back or
+  `profile set <p> xtra_encryption false` turns it off on purpose.
 
 ### Front-ends and `--json`
 A command run with `--json` never prompts and always answers with one JSON object, a refusal included, so a front-end

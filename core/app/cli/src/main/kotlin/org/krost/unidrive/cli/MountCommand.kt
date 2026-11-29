@@ -44,6 +44,7 @@ class MountCommand : Runnable {
         val profile = parent.resolveCurrentProfile()
         // archive#603 (U4): the hosting contract, before anything mutates — `mount` is the mount-mode command.
         parent.requireProfileMode(profile, ProfileMode.MOUNT, "mount")
+        parent.refuseIfXtraEncryptionDropped(profile) // #1041
 
         // Per spec unidrive-daemon-design.md §3.3: mount no longer acquires
         // the profile lock. The daemon (which holds Mode.DAEMON) is the
