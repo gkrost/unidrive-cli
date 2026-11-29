@@ -33,6 +33,7 @@ abstract class DeleteSafeguardFixture {
         maxDeletePercentage: Int = 0,
         maxDeleteAbsolute: Int = 0,
         maxDeletePerSubtreePercent: Int = 0,
+        maxDeleteMajority: Boolean = true,
     ) = SyncEngine(
         provider = provider,
         db = db,
@@ -42,6 +43,7 @@ abstract class DeleteSafeguardFixture {
         maxDeletePercentage = maxDeletePercentage,
         maxDeleteAbsolute = maxDeleteAbsolute,
         maxDeletePerSubtreePercent = maxDeletePerSubtreePercent,
+        maxDeleteMajority = maxDeleteMajority,
     )
 
     protected fun seed(
@@ -60,6 +62,19 @@ abstract class DeleteSafeguardFixture {
         }
         // A cursor keeps the pass incremental, so the vanished local files plan DeleteRemote actions.
         db.setSyncState("delta_cursor", "seeded-cursor")
+    }
+
+    /** Tracked files at [paths], the first [kept] of them left on disk: the rest plan deletes. */
+    protected fun trackedKeeping(
+        paths: List<String>,
+        kept: Int,
+    ) {
+        seed(paths)
+        for (path in paths.take(kept)) {
+            val file = syncRoot.resolve(path.removePrefix("/"))
+            Files.createDirectories(file.parent)
+            Files.writeString(file, "x".repeat(100))
+        }
     }
 
     /** 100 tracked files, one left on disk: 99 deletes planned. */

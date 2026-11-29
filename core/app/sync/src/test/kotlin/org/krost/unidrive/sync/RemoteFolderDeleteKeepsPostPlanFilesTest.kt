@@ -65,6 +65,8 @@ class RemoteFolderDeleteKeepsPostPlanFilesTest {
             streamingReconciliation = streaming,
             useTrash = false,
             placeholder = PostPlanWriterPlaceholder(syncRoot, writes),
+            // #1029: a tiny tree whose deletes are what the test is about; the majority rule would refuse them.
+            maxDeleteMajority = false,
         )
 
     private fun bothModes(block: suspend (SyncEngine) -> Unit) {

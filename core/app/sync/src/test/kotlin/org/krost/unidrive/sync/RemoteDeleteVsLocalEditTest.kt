@@ -59,6 +59,8 @@ class RemoteDeleteVsLocalEditTest {
             conflictPolicy = ConflictPolicy.KEEP_BOTH,
             reporter = reporter,
             useTrash = false,
+            // #1029: a tiny tree whose deletes are what the test is about; the majority rule would refuse them.
+            maxDeleteMajority = false,
         )
 
     /** A reporter whose onActionCount fires after the plan is made, the window a long gather opens. */

@@ -86,6 +86,8 @@ open class SyncEngine(
     // all three. 0 disables the corresponding check.
     maxDeleteAbsolute: Int = 50,
     maxDeletePerSubtreePercent: Int = 80,
+    // #1029: trip when more than half of the tracked rows would be deleted (config max_delete_majority).
+    maxDeleteMajority: Boolean = true,
     private val verifyIntegrity: Boolean = false,
     private val providerId: String = "",
     private val useTrash: Boolean = true,
@@ -214,7 +216,7 @@ open class SyncEngine(
 ) : MountHost,
     EnumerationEntryPoint {
     private val log = LoggerFactory.getLogger(SyncEngine::class.java)
-    private val deleteSafeguards = DeleteSafeguards(maxDeletePercentage, maxDeleteAbsolute, maxDeletePerSubtreePercent)
+    private val deleteSafeguards = DeleteSafeguards(maxDeletePercentage, maxDeleteAbsolute, maxDeletePerSubtreePercent, maxDeleteMajority)
 
     // gkrost/unidrive-cli#394: what the current pass did per phase (the `file_summary` line) and the failed attempts per upload path.
     private val fileTally = FileEventTally()
@@ -1478,7 +1480,9 @@ open class SyncEngine(
         //      deletes has > N% of its tracked entries marked for deletion. Catches "delete 100 % of
         //      /Documents/CyberLink/" runs that are tiny fractions of the whole drive but catastrophic within their
         //      subtree.
-        // Any single axis tripping aborts apply / warns in dry-run. forceDelete bypasses all three. 0 disables the
+        //   3) maxDeleteMajority (default on): more than half of the tracked rows would be deleted, two deletes at
+        //      least (#1029).
+        // Any single axis tripping aborts apply / warns in dry-run. forceDelete bypasses all four. 0 disables the
         // corresponding axis.
         // archive#108: under a long-running daemon (`sync --watch`), a tripped safeguard must NOT abort the whole
         // cycle. The throw is caught by the watch loop, which then retries the same failing cycle forever (exponential

@@ -52,6 +52,8 @@ import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcAuthClient
 import org.krost.unidrive.sync.IpcEndpoint
 import org.krost.unidrive.sync.IpcServer
+import org.krost.unidrive.sync.IpcProgressReporter
+import org.krost.unidrive.sync.SafeguardTripped
 import org.krost.unidrive.sync.PresencePolicy
 import org.krost.unidrive.telemetry.TransferDirection
 import org.krost.unidrive.telemetry.TransferHistory
@@ -1016,6 +1018,48 @@ class IpcContractCorpusTest {
                 ),
             at = "events/completed-download-cancelled",
         )
+    }
+
+    /**
+     * gkrost/unidrive-cli#1029: `events/warning-safeguard-majority.ndjson`, the line a `sync.subscribe` subscriber is pushed when a
+     * pass defers its deletes because more than half of the tracked entries would go: the `warning` event with the new kind
+     * token `max_delete_majority`. A client (the Windows one too) keys on that token; renaming it breaks them.
+     */
+    @Test
+    fun safeguard_majority_warning_matches_corpus_over_live_socket() = runBlocking {
+        val dir = TestScratch.directory("ipc-contract-safeguard")
+        val socketPath = dir.resolve("s.sock")
+        val server = IpcServer(socketPath)
+        val subscribed = CompletableDeferred<Unit>()
+        server.registerHandler("sync.subscribe") { connId, _ ->
+            server.scheduleAfterReply(connId) {
+                server.registerSyncSubscriber(connId)
+                subscribed.complete(Unit)
+            }
+            """{"ok":true}"""
+        }
+        val serveJob = kotlinx.coroutines.SupervisorJob()
+        server.start(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + serveJob))
+        try {
+            SocketChannel.open(UnixDomainSocketAddress.of(socketPath)).use { channel ->
+                channel.configureBlocking(false)
+                channel.write(ByteBuffer.wrap(("""{"verb":"sync.subscribe"}""" + "\n").toByteArray()))
+                val pending = StringBuilder()
+                assertEquals("""{"ok":true}""", readLine(channel, pending, timeoutMs = 5_000))
+                kotlinx.coroutines.withTimeout(5_000) { subscribed.await() }
+                val trip = SafeguardTripped(SafeguardTripped.Kind.DELETE_MAJORITY, 2, 3, 50, null, "/home/u/OneDrive")
+                IpcProgressReporter(server, "personal").onSafeguard(trip, deferred = true)
+                assertJsonMatches(
+                    expected = Json.parseToJsonElement(loadEventLine("warning-safeguard-majority")),
+                    actual = Json.parseToJsonElement(readLine(channel, pending, timeoutMs = 5_000)),
+                    at = "events/warning-safeguard-majority",
+                )
+            }
+        } finally {
+            server.close()
+            serveJob.cancel()
+            runCatching { dir.toFile().deleteRecursively() }
+        }
     }
 
     /**
@@ -2243,7 +2287,7 @@ private fun assertVolatileShape(expected: JsonElement, actual: JsonElement, at: 
 // either not measured yet (null) or already measured (0 for the empty corpus daemon); the corpus
 // pins that it is a number-or-null literal, not which of the two a fresh daemon shows.
 // profile_dir (auth, unidrive-cli#387) is the profile folder of the machine that runs the daemon.
-private val VOLATILE_FIELDS = setOf("cache_path", "uptime_ms", "clients_connected", "job_id", "engine_version", "engine_build_time_ms", "bytes", "since_ms", "as_of_ms", "profile_dir")
+private val VOLATILE_FIELDS = setOf("timestamp", "cache_path", "uptime_ms", "clients_connected", "job_id", "engine_version", "engine_build_time_ms", "bytes", "since_ms", "as_of_ms", "profile_dir")
 
 // The passphrase the scripted vault attempts of the corpus daemons accept (issue#796); the wrong one
 // answers vault_bad_passphrase.

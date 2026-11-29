@@ -1408,7 +1408,8 @@ class SyncEngineTest {
                     cloudItem("/folder/b.txt", deleted = true),
                 )
             provider.deltaCursor = "cursor-2"
-            engine.syncOnce()
+            // #1029: the whole (tiny) tree goes, which the majority rule would refuse.
+            engineWithReporter(ProgressReporter.Silent, maxDeleteMajority = false).syncOnce()
 
             assertFalse(Files.exists(syncRoot.resolve("folder/a.txt")))
             assertFalse(Files.exists(syncRoot.resolve("folder/b.txt")))
@@ -1864,14 +1865,18 @@ class SyncEngineTest {
         }
     }
 
-    private fun engineWithReporter(reporter: ProgressReporter) =
-        SyncEngine(
-            provider = provider,
-            db = db,
-            syncRoot = syncRoot,
-            conflictPolicy = ConflictPolicy.KEEP_BOTH,
-            reporter = reporter,
-        )
+    // #1029: maxDeleteMajority = false for a tiny tree whose deletes are what the test is about.
+    private fun engineWithReporter(
+        reporter: ProgressReporter,
+        maxDeleteMajority: Boolean = true,
+    ) = SyncEngine(
+        provider = provider,
+        db = db,
+        syncRoot = syncRoot,
+        conflictPolicy = ConflictPolicy.KEEP_BOTH,
+        reporter = reporter,
+        maxDeleteMajority = maxDeleteMajority,
+    )
 
     private fun seedDbEntries(count: Int) {
         val now = Instant.parse("2026-01-01T00:00:00Z")
@@ -2019,15 +2024,19 @@ class SyncEngineTest {
 
     // archive#137 — download-only rehydrate must not be blocked by the empty-sync_root guard
 
-    private fun engineWithDirection(direction: SyncDirection) =
-        SyncEngine(
-            provider = provider,
-            db = db,
-            syncRoot = syncRoot,
-            conflictPolicy = ConflictPolicy.KEEP_BOTH,
-            reporter = ProgressReporter.Silent,
-            syncDirection = direction,
-        )
+    // #1029: maxDeleteMajority = false for a tiny tree whose deletes are what the test is about.
+    private fun engineWithDirection(
+        direction: SyncDirection,
+        maxDeleteMajority: Boolean = true,
+    ) = SyncEngine(
+        provider = provider,
+        db = db,
+        syncRoot = syncRoot,
+        conflictPolicy = ConflictPolicy.KEEP_BOTH,
+        reporter = ProgressReporter.Silent,
+        syncDirection = direction,
+        maxDeleteMajority = maxDeleteMajority,
+    )
 
     @Test
     fun `#137 download-only with empty sync_root and hydrated DB does not trigger empty-sync_root guard`() =
@@ -2218,7 +2227,7 @@ class SyncEngineTest {
             val reporter = RecordingReporter()
 
             assertFailsWith<kotlinx.coroutines.CancellationException> {
-                engineWithReporter(reporter).syncOnce(dryRun = false)
+                engineWithReporter(reporter, maxDeleteMajority = false).syncOnce(dryRun = false)
             }
 
             assertTrue(reporter.warnings.none { it.startsWith("Failed:") }, "a stop is no failed action; warnings=${reporter.warnings}")
@@ -2291,7 +2300,7 @@ class SyncEngineTest {
             provider.deleteThrowByPath["/z.txt"] = AuthenticationException("Token expired")
 
             assertFailsWith<AuthenticationException> {
-                engineWithDirection(SyncDirection.BIDIRECTIONAL).syncOnce(dryRun = false)
+                engineWithDirection(SyncDirection.BIDIRECTIONAL, maxDeleteMajority = false).syncOnce(dryRun = false)
             }
 
             val deletedOnCloud = provider.deletedPaths.toSet()
@@ -2433,7 +2442,7 @@ class SyncEngineTest {
             provider.listChildrenThrow["/dir"] = StatusProviderException("API error: 404 Not Found - {}", 404)
             Files.writeString(syncRoot.resolve("other.txt"), "keep") // satisfy empty-root guard
 
-            val warns = engineWarnsDuring { engineWithDirection(SyncDirection.BIDIRECTIONAL).syncOnce(dryRun = false) }
+            val warns = engineWarnsDuring { engineWithDirection(SyncDirection.BIDIRECTIONAL, maxDeleteMajority = false).syncOnce(dryRun = false) }
 
             assertEquals(1, provider.deletedPaths.count { it == "/dir" }, "folder deleted exactly once; deleted=${provider.deletedPaths}")
             assertTrue(provider.deletedPaths.contains("/dir/only.txt"), "the file must be deleted; deleted=${provider.deletedPaths}")
@@ -2776,6 +2785,7 @@ class SyncEngineTest {
         maxDeleteAbsolute: Int = 10_000,
         maxDeletePerSubtreePercent: Int = 0, // disabled by default for UD-264 fixtures
         maxDeletePercentage: Int = 0, // disabled by default for UD-264 fixtures
+        maxDeleteMajority: Boolean = false, // #1029: disabled by default for UD-264 fixtures (percentage 0 no longer does)
     ) = SyncEngine(
         provider = provider,
         db = db,
@@ -2785,6 +2795,7 @@ class SyncEngineTest {
         maxDeletePercentage = maxDeletePercentage,
         maxDeleteAbsolute = maxDeleteAbsolute,
         maxDeletePerSubtreePercent = maxDeletePerSubtreePercent,
+        maxDeleteMajority = maxDeleteMajority,
         ignoreTopLevelGuard = ignoreTopLevelGuard,
         skippedOpsLogPath = skippedOpsLogPath,
     )
@@ -3686,6 +3697,9 @@ class SyncEngineTest {
                     conflictPolicy = ConflictPolicy.KEEP_BOTH,
                     reporter = ProgressReporter.Silent,
                     streamingReconciliation = true,
+                    // #1029: every tracked file goes, all at the root: the majority rule and the root group would refuse it.
+                    maxDeleteMajority = false,
+                    maxDeletePerSubtreePercent = 0,
                 )
             streaming.syncOnce()
 

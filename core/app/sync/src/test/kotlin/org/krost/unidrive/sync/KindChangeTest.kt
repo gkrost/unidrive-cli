@@ -156,6 +156,8 @@ class KindChangeTest {
             conflictPolicy = ConflictPolicy.KEEP_BOTH,
             reporter = ProgressReporter.Silent,
             streamingReconciliation = streaming,
+            // #1029: a tiny tree whose deletes are what the test is about; the majority rule would refuse them.
+            maxDeleteMajority = false,
         )
 
     private fun fileToFolderEndToEnd(streaming: Boolean) =
