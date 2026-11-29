@@ -265,7 +265,8 @@ rotation with fixed public keys and signatures.
   `read`; `daemon stop` and `refresh` with `full`.
 
 The Linux co-daemon is protocol-2 only since unidrive-mount-linux#133. The MCP bridge still carries the protocol-1
-fallback; it drops it in a later release (unidrive-mcp#1, archive#612). Every daemon of this engine is protocol-2 only, on every platform.
+fallback; it drops it in a later release (unidrive-mcp#1, archive#612). Every daemon of this engine is protocol-2 only,
+on every platform.
 
 ## 5a. Sign-in for front-ends: begin / complete (archive#866)
 
