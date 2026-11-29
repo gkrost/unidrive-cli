@@ -248,7 +248,7 @@ class AuthLogoutRpcHandlerTest {
     fun `the INFO line says who asked, force_pending and that credential files went`() {
         Files.writeString(dir.resolve("credentials.json"), """{"secret":"x"}""")
 
-        val lines = signOutLines { callAs("""{"verb":"auth.logout","force":true}""", SignOutCaller(client = "unidrive-win", scope = "full")) }
+        val lines = signOutLines { callAs("""{"verb":"auth.logout","force":true}""", SignOutCaller(client = "unidrive-win", scope = "full", connection = CONN)) }
 
         assertEquals(1, lines.size, lines.toString())
         val line = lines.single()
@@ -256,6 +256,7 @@ class AuthLogoutRpcHandlerTest {
         assertTrue("credentials_removed=true" in line, line)
         assertTrue("client=unidrive-win" in line, line)
         assertTrue("scope=full" in line, line)
+        assertTrue("conn=$CONN" in line, line)
         assertTrue("profile=${dir.fileName}" in line, line)
         assertFalse("secret" in line, line)
     }
@@ -267,14 +268,14 @@ class AuthLogoutRpcHandlerTest {
         val line = lines.single()
         assertTrue("force_pending=false" in line, line)
         assertTrue("credentials_removed=false" in line, line)
-        assertTrue("client=none" in line && "scope=none" in line, line)
+        assertTrue("client=none" in line && "scope=none" in line && "conn=none" in line, line)
     }
 
     @Test
     fun `a refused sign-out writes no sign-out line`() {
         seedPending("/docs/new.txt" to false)
 
-        val lines = signOutLines { callAs("""{"verb":"auth.logout"}""", SignOutCaller(client = "unidrive-cli", scope = "full")) }
+        val lines = signOutLines { callAs("""{"verb":"auth.logout"}""", SignOutCaller(client = "unidrive-cli", scope = "full", connection = CONN)) }
 
         assertEquals(emptyList(), lines)
     }
@@ -467,3 +468,6 @@ class AuthLogoutRpcHandlerTest {
         )
     }
 }
+
+/** A connection id as `IpcServer` makes them: a random UUID. */
+private const val CONN = "5f0c2a9e-3b1d-4e8a-9c47-2d6b1f0e8a31"

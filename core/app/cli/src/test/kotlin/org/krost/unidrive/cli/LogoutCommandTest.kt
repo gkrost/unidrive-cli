@@ -147,8 +147,8 @@ class LogoutCommandTest {
         signOutLogger.detachAppender(logs)
         assertEquals(
             listOf(
-                "sign-out: verb=logout profile=work state_kept=true account_name_kept=true via=cli force_pending=false credentials_removed=false client=none scope=none",
-                "sign-out: verb=logout profile=work state_kept=false account_name_kept=false via=cli force_pending=false credentials_removed=false client=none scope=none",
+                "sign-out: verb=logout profile=work state_kept=true account_name_kept=true via=cli force_pending=false credentials_removed=false client=none scope=none conn=none",
+                "sign-out: verb=logout profile=work state_kept=false account_name_kept=false via=cli force_pending=false credentials_removed=false client=none scope=none conn=none",
             ),
             logs.list.map { it.formattedMessage },
         )
@@ -177,7 +177,7 @@ class LogoutCommandTest {
         assertFalse(Files.exists(token))
         val line = logs.list.map { it.formattedMessage }.single()
         assertTrue("via=cli" in line && "force_pending=true" in line && "credentials_removed=true" in line, line)
-        assertTrue("client=none" in line && "scope=none" in line, line)
+        assertTrue("client=none" in line && "scope=none" in line && "conn=none" in line, line)
         assertFalse("secret" in line, line)
     }
 
