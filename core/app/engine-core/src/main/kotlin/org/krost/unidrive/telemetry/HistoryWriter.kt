@@ -31,7 +31,7 @@ internal class HistoryWriter(
     closeWaitMs: Long = BatchingWriter.DEFAULT_WAIT_MS,
 ) : BatchingWriter<TransferRow>(
     profile = profile,
-    threadName = "telemetry-writer-$profile",
+    threadName = "telemetry-writer",
     queueCapacity = config.queueCapacity,
     batchSize = config.batchSize,
     closeWaitMs = closeWaitMs,

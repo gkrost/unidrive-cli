@@ -102,6 +102,37 @@ class TelemetryWriterLifecycleTest {
     }
 
     @Test
+    fun `the history writer thread name does not carry the profile`() {
+        val profile = "alice@example.com"
+        val writer = HistoryWriter(profile, HistoryConfig(), { 1_000L }, store)
+        writer.start()
+        try {
+            assertTrue(writer.flush(5_000), "the writer is up")
+            assertThreadNamesFreeOf(profile)
+        } finally {
+            writer.close()
+        }
+    }
+
+    @Test
+    fun `the request-metrics writer thread name does not carry the profile`() {
+        val profile = "alice@example.com"
+        val recorder = RequestMetricsRecorder(profile, RequestMetricsConfig(), 1L shl 30, { 60_000L }, store)
+        recorder.start()
+        try {
+            assertTrue(recorder.flush(5_000), "the writer is up")
+            assertThreadNamesFreeOf(profile)
+        } finally {
+            recorder.close()
+        }
+    }
+
+    private fun assertThreadNamesFreeOf(profile: String) {
+        val leaked = Thread.getAllStackTraces().keys.map { it.name }.filter { it.contains(profile) }
+        assertEquals(emptyList(), leaked, "a thread name reaches JFR and thread dumps")
+    }
+
+    @Test
     fun `a history close whose stop the full queue cannot take interrupts the writer`() {
         val config = HistoryConfig(queueCapacity = 4, batchSize = 1)
         val writer = HistoryWriter("p", config, { 1_000L }, store, closeWaitMs = 300)
