@@ -741,19 +741,19 @@ class GraphApiService(
             null
         }
 
-    suspend fun uploadSimple(
+    internal suspend fun uploadSimple(
         remotePath: String,
-        content: ByteArray,
+        size: Long,
+        setRequestBody: HttpRequestBuilder.() -> Unit,
         fileSystemInfo: FileSystemInfo? = null,
         conflictBehavior: String = "replace",
         ifMatchETag: String? = null,
         // The existing item to replace in place, when the upload is an update addressed by id (see [SharedItemId]).
         itemId: String? = null,
     ): DriveItem {
-        log.debug("Upload (simple): {} ({} bytes, conflictBehavior={})", remotePath, content.size, conflictBehavior)
-        val cleanPath = remotePath.removePrefix("/")
-        val encoded = encodePath(cleanPath)
-        val uploadTimeoutMs = UploadTimeoutPolicy.computeRequestTimeoutMs(content.size.toLong())
+        log.debug("Upload (simple): {} ({} bytes, conflictBehavior={})", remotePath, size, conflictBehavior)
+        val encoded = encodePath(remotePath.removePrefix("/"))
+        val uploadTimeoutMs = UploadTimeoutPolicy.computeRequestTimeoutMs(size)
 
         // conflictBehavior pins the simple-PUT and upload-session paths to the same overwrite
         // policy so it doesn't shift based on file size crossing the 4-MiB threshold. The
@@ -780,7 +780,7 @@ class GraphApiService(
                 // overwriting the other editor's change. Caller passes null to opt out (a NEW file,
                 // or a call site without an eTag in hand). Mirrors the upload-session If-Match guard.
                 if (ifMatchETag != null) header(HttpHeaders.IfMatch, ifMatchETag)
-                setBody(content)
+                setRequestBody()
             }
 
         requireSuccess(response, "Upload")
