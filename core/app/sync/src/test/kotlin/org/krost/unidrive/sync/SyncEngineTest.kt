@@ -2785,6 +2785,7 @@ class SyncEngineTest {
         maxDeleteAbsolute: Int = 10_000,
         maxDeletePerSubtreePercent: Int = 0, // disabled by default for UD-264 fixtures
         maxDeletePercentage: Int = 0, // disabled by default for UD-264 fixtures
+        maxDeleteMajority: Boolean = false, // #1029: disabled by default for UD-264 fixtures (percentage 0 no longer does)
     ) = SyncEngine(
         provider = provider,
         db = db,
@@ -2794,6 +2795,7 @@ class SyncEngineTest {
         maxDeletePercentage = maxDeletePercentage,
         maxDeleteAbsolute = maxDeleteAbsolute,
         maxDeletePerSubtreePercent = maxDeletePerSubtreePercent,
+        maxDeleteMajority = maxDeleteMajority,
         ignoreTopLevelGuard = ignoreTopLevelGuard,
         skippedOpsLogPath = skippedOpsLogPath,
     )

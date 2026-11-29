@@ -64,8 +64,8 @@ object SafeguardText {
                     "under top-level '${trip.subtree}' (${trip.percent}%) would be deleted, exceeding " +
                     "max_delete_per_subtree_percent=${trip.threshold}%. "
             SafeguardTripped.Kind.DELETE_MAJORITY ->
-                "Deletion safeguard: ${trip.planned} of ${trip.total} files (${trip.percent}%) would be deleted, " +
-                    "more than half of the tracked files (max_delete_majority). "
+                "Deletion safeguard: ${trip.planned} of ${trip.total} entries (${trip.percent}%) would be deleted, " +
+                    "more than half of the tracked entries (max_delete_majority). "
         } + "sync_root='${trip.syncRoot}'. Use --force-delete to override."
 
     /** A dry-run or daemon-mode trip's warning; [deferred] (daemon mode) adds that the deletes wait for the next cycle. */
@@ -105,8 +105,9 @@ internal class DeleteSafeguards(
 
             // #1029: more than half of the tracked rows, whatever the count (the axis above lets 10 deletes through, so a
             // small tree could be wiped). Two deletes at least: a one-file tree may still delete its file. Off with
-            // max_delete_majority = false or max_delete_percentage = 0; not repeated when the percentage axis tripped.
-            val majorityTrips = maxDeleteMajority && maxDeletePercentage > 0 && !percentageTrips &&
+            // max_delete_majority = false only (max_delete_percentage = 0 leaves it on); not repeated when the percentage
+            // axis tripped.
+            val majorityTrips = maxDeleteMajority && !percentageTrips &&
                 deleteCount >= 2 && deleteCount * 2 > totalEntries
             if (majorityTrips) {
                 yield(SafeguardTripped(SafeguardTripped.Kind.DELETE_MAJORITY, deleteCount, totalEntries, 50, null, syncRoot))

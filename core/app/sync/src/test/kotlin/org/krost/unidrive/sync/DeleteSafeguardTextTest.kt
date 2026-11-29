@@ -41,7 +41,7 @@ class DeleteSafeguardTextTest : DeleteSafeguardFixture() {
     fun the_absolute_safeguard_aborts_with_its_exact_text() =
         runTest {
             ninetyNineOfOneHundred()
-            val ex = assertFailsWith<IllegalStateException> { engine(maxDeleteAbsolute = 50).syncOnce() }
+            val ex = assertFailsWith<IllegalStateException> { engine(maxDeleteAbsolute = 50, maxDeleteMajority = false).syncOnce() }
             assertEquals(
                 "UD-265 Deletion safeguard: 99 deletes planned, exceeding max_delete_absolute=50. " +
                     "sync_root='$syncRoot'. Use --force-delete to override.",
@@ -53,7 +53,7 @@ class DeleteSafeguardTextTest : DeleteSafeguardFixture() {
     fun the_subtree_safeguard_aborts_with_its_exact_text() =
         runTest {
             nineteenOfTwentyUnderDocuments()
-            val ex = assertFailsWith<IllegalStateException> { engine(maxDeletePerSubtreePercent = 80).syncOnce() }
+            val ex = assertFailsWith<IllegalStateException> { engine(maxDeletePerSubtreePercent = 80, maxDeleteMajority = false).syncOnce() }
             assertEquals(
                 "UD-265 Deletion safeguard: 19 of 20 entries under top-level '/Documents' (95%) would be deleted, " +
                     "exceeding max_delete_per_subtree_percent=80%. sync_root='$syncRoot'. Use --force-delete to override.",
@@ -68,7 +68,7 @@ class DeleteSafeguardTextTest : DeleteSafeguardFixture() {
             trackedKeeping(listOf("/a.txt", "/b.txt", "/c.txt"), kept = 1)
             val ex = assertFailsWith<IllegalStateException> { engine(maxDeletePercentage = 50).syncOnce() }
             assertEquals(
-                "Deletion safeguard: 2 of 3 files (66%) would be deleted, more than half of the tracked files " +
+                "Deletion safeguard: 2 of 3 entries (66%) would be deleted, more than half of the tracked entries " +
                     "(max_delete_majority). sync_root='$syncRoot'. Use --force-delete to override.",
                 ex.message,
             )
@@ -102,7 +102,7 @@ class DeleteSafeguardTextTest : DeleteSafeguardFixture() {
         runTest {
             nineteenOfTwentyUnderDocuments()
             val warnings = Warnings()
-            engine(reporter = warnings, maxDeletePerSubtreePercent = 80).syncOnce(reason = SyncReason.WATCH_POLL)
+            engine(reporter = warnings, maxDeletePerSubtreePercent = 80, maxDeleteMajority = false).syncOnce(reason = SyncReason.WATCH_POLL)
             assertEquals(
                 listOf(
                     "UD-265 Deletion safeguard: 19 of 20 entries under top-level '/Documents' (95%) would be deleted, " +

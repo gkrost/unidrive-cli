@@ -38,7 +38,7 @@ class SafeguardTrippedTest : DeleteSafeguardFixture() {
     fun the_absolute_safeguard_throws_its_typed_outcome() =
         runTest {
             ninetyNineOfOneHundred()
-            val ex = assertFailsWith<SafeguardTrippedException> { engine(maxDeleteAbsolute = 50).syncOnce() }
+            val ex = assertFailsWith<SafeguardTrippedException> { engine(maxDeleteAbsolute = 50, maxDeleteMajority = false).syncOnce() }
             assertEquals(SafeguardTripped(Kind.DELETE_ABSOLUTE, 99, null, 50, null, root()), ex.trip)
             assertEquals(null, ex.trip.percent)
         }
@@ -47,7 +47,7 @@ class SafeguardTrippedTest : DeleteSafeguardFixture() {
     fun the_subtree_safeguard_throws_its_typed_outcome_with_the_subtree() =
         runTest {
             nineteenOfTwentyUnderDocuments()
-            val ex = assertFailsWith<SafeguardTrippedException> { engine(maxDeletePerSubtreePercent = 80).syncOnce() }
+            val ex = assertFailsWith<SafeguardTrippedException> { engine(maxDeletePerSubtreePercent = 80, maxDeleteMajority = false).syncOnce() }
             assertEquals(SafeguardTripped(Kind.DELETE_SUBTREE, 19, 20, 80, "/Documents", root()), ex.trip)
             assertEquals(95, ex.trip.percent)
         }
@@ -89,7 +89,7 @@ class SafeguardTrippedTest : DeleteSafeguardFixture() {
         runTest {
             nineteenOfTwentyUnderDocuments()
             val trips = Trips()
-            engine(reporter = trips, maxDeletePerSubtreePercent = 80).syncOnce(reason = SyncReason.WATCH_POLL)
+            engine(reporter = trips, maxDeletePerSubtreePercent = 80, maxDeleteMajority = false).syncOnce(reason = SyncReason.WATCH_POLL)
             assertEquals(listOf(SafeguardTripped(Kind.DELETE_SUBTREE, 19, 20, 80, "/Documents", root()) to true), trips.seen)
         }
 

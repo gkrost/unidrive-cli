@@ -40,11 +40,20 @@ class DeleteMajoritySafeguardTest : DeleteSafeguardFixture() {
         }
 
     @Test
-    fun max_delete_percentage_zero_disables_the_majority_rule() =
+    fun max_delete_percentage_zero_leaves_the_majority_rule_on() =
+        runTest {
+            // Owner decision 2026-11-29: only max_delete_majority = false switches the rule off.
+            trackedKeeping(threeFiles, kept = 1)
+            val ex = assertFailsWith<SafeguardTrippedException> { engine(maxDeletePercentage = 0).syncOnce() }
+            assertEquals(Kind.DELETE_MAJORITY, ex.trip.kind)
+        }
+
+    @Test
+    fun the_majority_rule_holds_when_the_percentage_cap_is_100() =
         runTest {
             trackedKeeping(threeFiles, kept = 1)
-            engine(maxDeletePercentage = 0).syncOnce()
-            assertEquals(setOf("/Docs/b.txt", "/c.txt"), provider.deletedPaths.toSet())
+            val ex = assertFailsWith<SafeguardTrippedException> { engine(maxDeletePercentage = 100).syncOnce() }
+            assertEquals(Kind.DELETE_MAJORITY, ex.trip.kind)
         }
 
     @Test

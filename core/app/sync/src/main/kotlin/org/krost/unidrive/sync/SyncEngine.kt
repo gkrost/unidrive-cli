@@ -1480,7 +1480,9 @@ open class SyncEngine(
         //      deletes has > N% of its tracked entries marked for deletion. Catches "delete 100 % of
         //      /Documents/CyberLink/" runs that are tiny fractions of the whole drive but catastrophic within their
         //      subtree.
-        // Any single axis tripping aborts apply / warns in dry-run. forceDelete bypasses all three. 0 disables the
+        //   3) maxDeleteMajority (default on): more than half of the tracked rows would be deleted, two deletes at
+        //      least (#1029).
+        // Any single axis tripping aborts apply / warns in dry-run. forceDelete bypasses all four. 0 disables the
         // corresponding axis.
         // archive#108: under a long-running daemon (`sync --watch`), a tripped safeguard must NOT abort the whole
         // cycle. The throw is caught by the watch loop, which then retries the same failing cycle forever (exponential
