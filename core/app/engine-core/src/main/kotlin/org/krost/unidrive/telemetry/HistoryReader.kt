@@ -373,7 +373,7 @@ class HistoryReader internal constructor(
          */
         private val LATER_ROW_SUBQUERY =
             "SELECT 1 FROM transfers later WHERE later.path = transfers.path AND later.source IS NULL AND " +
-                "(${TelemetryStore.SORT_TIME.replace("finished_at", "later.finished_at").replace("queued_at", "later.queued_at")}, later.operation_id) > " +
-                "(${TelemetryStore.SORT_TIME.replace("finished_at", "transfers.finished_at").replace("queued_at", "transfers.queued_at")}, transfers.operation_id)"
+                "(${TelemetryStore.sortTime("later")}, later.operation_id) > " +
+                "(${TelemetryStore.sortTime("transfers")}, transfers.operation_id)"
     }
 }
