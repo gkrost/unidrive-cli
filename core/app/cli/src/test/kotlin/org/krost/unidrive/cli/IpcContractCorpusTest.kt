@@ -1385,9 +1385,22 @@ class IpcContractCorpusTest {
      * its attempts (`failed`, no next try), one whose retry is under way (`running`, no next try) and a download (no limit).
      */
     @Test
-    fun history_rows_of_retrying_uploads_match_corpus_over_live_socket() = runBlocking {
-        val pairs = loadSession("history-retry")
-        val tempDir = TestScratch.directory("ipc-contract-history-retry")
+    fun history_rows_of_retrying_uploads_match_corpus_over_live_socket() = historySessionMatchesCorpus("history-retry", ::seedHistoryRetryCorpus)
+
+    /**
+     * `sessions/history-space.ndjson` (gkrost/unidrive-cli#1091, docs/dev/specs/unidrive-daemon-design.md section 4.8): an upload refused
+     * for the account's storage carries `space_reason` `remote_space`, one refused for the staging volume `local_space`, and a failed
+     * upload of another cause has no `space_reason` member.
+     */
+    @Test
+    fun history_rows_of_space_refusals_match_corpus_over_live_socket() = historySessionMatchesCorpus("history-space", ::seedHistorySpaceCorpus)
+
+    private fun historySessionMatchesCorpus(
+        session: String,
+        seed: (Path) -> Unit,
+    ) = runBlocking {
+        val pairs = loadSession(session)
+        val tempDir = TestScratch.directory("ipc-contract-$session")
         val socketPath = tempDir.resolve("daemon.sock")
         val runtime = DaemonRuntime(
             profileMode = ProfileMode.MOUNT,
@@ -1400,7 +1413,7 @@ class IpcContractCorpusTest {
             providerHasQuota = false,
         )
         runtime.openHistory = { profile, file ->
-            TransferHistory.open(profile, file, clock = { 1_700_000_100_000L }).also { seedHistoryRetryCorpus(file) }
+            TransferHistory.open(profile, file, clock = { 1_700_000_100_000L }).also { seed(file) }
         }
         val daemonJob = launch { runtime.start() }
         try {
@@ -1413,7 +1426,7 @@ class IpcContractCorpusTest {
                     assertJsonMatches(
                         expected = Json.parseToJsonElement(expectedReply),
                         actual = Json.parseToJsonElement(readFirstLine(channel, timeoutMs = 5_000)),
-                        at = "history-retry: reply to $request",
+                        at = "$session: reply to $request",
                     )
                 } finally {
                     channel.close()
@@ -1617,7 +1630,20 @@ class IpcContractCorpusTest {
         val attempts: Int?,
         val maxAttempts: Int? = null,
         val nextTryAtMs: Long? = null,
+        val spaceReason: String? = null,
     )
+
+    // The three failed uploads `sessions/history-space.ndjson` is written against: refused for the account's storage, for the
+    // staging volume, and for a cause that is not space.
+    private fun seedHistorySpaceCorpus(file: Path) =
+        seedHistory(
+            file,
+            listOf(
+                HistorySeed(21, "upload", "/docs/cloud-full.bin", 1_700_000_090_000, 1_700_000_090_100, 1_700_000_099_000, 100, 8_900, 2_048, null, "failed", "UploadDeferredForSpaceException", "Max space used", 1, 3, spaceReason = "remote_space"),
+                HistorySeed(22, "upload", "/docs/disk-short.bin", 1_700_000_080_000, 1_700_000_080_100, 1_700_000_089_000, 100, 8_900, 2_048, null, "failed", "UploadDeferredForSpaceException", "not enough local space to stage", 1, 3, spaceReason = "local_space"),
+                HistorySeed(23, "upload", "/docs/other.bin", 1_700_000_070_000, 1_700_000_070_100, 1_700_000_079_000, 100, 8_900, 2_048, null, "failed", "SocketTimeoutException", "timed out", 3, 3),
+            ),
+        )
 
     // The four transfers `history.list.ndjson` is written against.
     private fun seedHistoryCorpus(file: Path) =
@@ -1652,8 +1678,8 @@ class IpcContractCorpusTest {
             c.createStatement().use { it.execute("PRAGMA busy_timeout = 5000") }
             c.prepareStatement(
                 "INSERT INTO transfers(operation_id, profile, direction, path, queued_at, started_at, finished_at, queue_wait_ms, " +
-                    "transfer_ms, bytes_total, bytes_done, result, error_class, error_message, attempts, max_attempts, next_try_at_ms) " +
-                    "VALUES (?, 'contract_profile', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "transfer_ms, bytes_total, bytes_done, result, error_class, error_message, attempts, max_attempts, next_try_at_ms, space_reason) " +
+                    "VALUES (?, 'contract_profile', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             ).use { ps ->
                 for (s in seeds) {
                     ps.setString(1, "00000000-0000-0000-0000-%012d".format(s.id))
@@ -1672,6 +1698,7 @@ class IpcContractCorpusTest {
                     ps.setObject(14, s.attempts)
                     ps.setObject(15, s.maxAttempts)
                     ps.setObject(16, s.nextTryAtMs)
+                    ps.setString(17, s.spaceReason)
                     ps.executeUpdate()
                 }
             }

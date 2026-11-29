@@ -133,6 +133,23 @@ class HistoryRpcHandlerTest {
     }
 
     @Test
+    fun `a history row that is not a space refusal has no space_reason member`() = runBlocking {
+        val h = open()
+        wallMs.set(5_000)
+        history!!.begin(TransferDirection.UPLOAD, "/ok.txt").finish(TransferResult.SUCCESS, bytesDone = 1)
+        history!!.begin(TransferDirection.UPLOAD, "/gone.txt").finishRefused("parent_gone", errorClass = "ParentGoneException", message = "no folder")
+        history!!.begin(TransferDirection.UPLOAD, "/full.txt")
+            .finishRefused("remote_space", errorClass = "UploadDeferredForSpaceException", message = "Max space used", spaceReason = "remote_space")
+        assertTrue(history!!.flush())
+        h.start(scope) { _, _ -> true }
+
+        val rows = obj(h.list("""{"verb":"history.list"}""")).getValue("rows").jsonArray.map { it.jsonObject }.associateBy { it.getValue("path").jsonPrimitive.content }
+        assertFalse("space_reason" in rows.getValue("/ok.txt"))
+        assertFalse("space_reason" in rows.getValue("/gone.txt"))
+        assertEquals("remote_space", rows.getValue("/full.txt").getValue("space_reason").jsonPrimitive.content)
+    }
+
+    @Test
     fun `an empty history is an empty list with no next cursor, flagged complete`() = runBlocking {
         val h = open()
         h.start(scope) { _, _ -> true }

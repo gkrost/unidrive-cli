@@ -108,6 +108,7 @@ class TransferHandle internal constructor(
         errorClass: String,
         message: String? = null,
         attempted: Boolean = true,
+        spaceReason: String? = null,
     ) {
         if (finished) return
         synchronized(history.refusals) {
@@ -120,7 +121,7 @@ class TransferHandle internal constructor(
                 history.enqueue(seen)
                 return
             }
-            complete(TransferResult.FAILED, null, errorClass, message, null, null, attempted, enqueue = previous == null)
+            complete(TransferResult.FAILED, null, errorClass, message, null, null, attempted, enqueue = previous == null, spaceReason = spaceReason)
             // A transfer that was started has its row (it was running): that row is the refusal now and the earlier one goes.
             if (previous != null) history.replace(row, previous.operationId)
             history.refusals.note(row, reason)
@@ -137,6 +138,7 @@ class TransferHandle internal constructor(
         newHash: String?,
         attempted: Boolean,
         enqueue: Boolean = true,
+        spaceReason: String? = null,
     ) {
         finished = true
         val nowNanos = history.nanoNow
@@ -154,6 +156,7 @@ class TransferHandle internal constructor(
                 oldHash = oldHash ?: row.oldHash,
                 newHash = newHash ?: row.newHash,
                 nextTryAtMs = null,
+                spaceReason = spaceReason ?: row.spaceReason,
             )
         if (enqueue) history.enqueue(row)
     }
