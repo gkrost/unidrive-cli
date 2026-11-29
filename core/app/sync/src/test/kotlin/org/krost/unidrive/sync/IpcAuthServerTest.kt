@@ -374,6 +374,42 @@ class IpcAuthServerTest {
     }
 
     @Test
+    fun `a full-scope client gets a slot while read-scope subscribers hold the rest`() {
+        val held = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val server = slotServer(maxClients = 4)
+        server.registerHandler("hydration.subscribe") { connId, _ -> held.add(connId).let { """{"ok":true}""" } }
+        server.registerIdleHold { it in held }
+        server.start(scope)
+        val readers = mutableListOf<SocketChannel>()
+        try {
+            // Subscribers (read scope, each holding its connection) take every slot the reservation leaves.
+            repeat(IpcClientSlots.readScopeLimit(4)) {
+                readers.add(
+                    IpcAuthClient.connect(endpoint, IpcAuth.Scope.READ).also {
+                        it.configureBlocking(false)
+                        assertEquals("""{"ok":true}""", it.ask("""{"verb":"hydration.subscribe"}"""))
+                    },
+                )
+            }
+            val refused = assertFailsWith<IpcAuthException> { IpcAuthClient.connect(endpoint, IpcAuth.Scope.READ).close() }
+            assertTrue("too_many_clients" in refused.message.orEmpty(), "a read client over its limit is told why: ${refused.message}")
+            // The reserved slot: a full-scope client (a mount, `daemon stop`) is served.
+            IpcAuthClient.connect(endpoint, IpcAuth.Scope.FULL).also { it.configureBlocking(false) }.use {
+                assertEquals("""{"ok":true,"detail":"full status"}""", it.ask("""{"verb":"daemon.status"}"""))
+            }
+        } finally {
+            readers.forEach { runCatching { it.close() } }
+        }
+    }
+
+    @Test
+    fun `read scope may use all slots but the reserved ones`() {
+        assertEquals(28, IpcClientSlots.readScopeLimit(IpcServer.DEFAULT_MAX_CLIENTS))
+        assertEquals(2, IpcClientSlots.readScopeLimit(3))
+        assertEquals(1, IpcClientSlots.readScopeLimit(1), "a server of one slot has nothing to reserve")
+    }
+
+    @Test
     fun read_scope_connection_without_handles_is_closed_when_idle() {
         val now = java.util.concurrent.atomic.AtomicLong(1_000_000L)
         val holdChecks = java.util.concurrent.atomic.AtomicInteger()
