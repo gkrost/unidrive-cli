@@ -1,0 +1,37 @@
+# Successor and alternative notes read by dep-audit.py. A rule fires when a direct dependency matches.
+#
+#   kind   "maven" (match is a group id, matching the group and its subgroups, or "group:artifact") or "crate"
+#   match  what to look for in this repo's dependencies
+#   to     optional: where the project went; dep-audit looks up the newest stable release there
+#   level  "moved"  the current coordinates are frozen and development continues elsewhere
+#          "watch"  an alternative worth a look, or a project that has gone quiet
+#   note   one line, facts only
+#
+# Add a rule when a dependency is found to have moved or gone quiet. Dependabot cannot see either.
+
+[[successor]]
+kind = "maven"
+match = "io.gitlab.arturbosch.detekt"
+to = "dev.detekt:detekt-cli"
+level = "moved"
+note = "1.23.8 (Feb 2025) is the last release under the old group id; development continues as dev.detekt (2.0 alphas, config-format rewrite). Dependabot never sees the new group id."
+
+[[successor]]
+kind = "maven"
+match = "info.picocli:picocli"
+to = "com.github.ajalt.clikt:clikt"
+level = "watch"
+note = "Last picocli release Apr 2025. Clikt is the actively released Kotlin-native command-line parser."
+
+[[successor]]
+kind = "maven"
+match = "io.socket:socket.io-client"
+level = "watch"
+note = "Last release Feb 2025; no successor identified. Look at its upstream before the next change to the Internxt realtime channel."
+
+[[successor]]
+kind = "crate"
+match = "fuse3"
+to = "fuser"
+level = "watch"
+note = "fuser is the far more widely downloaded FUSE crate. fuse3 stays active and async-native; check whether fuser covers the async reads before considering a switch."
