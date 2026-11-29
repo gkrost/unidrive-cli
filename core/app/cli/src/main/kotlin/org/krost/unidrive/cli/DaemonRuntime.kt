@@ -1215,9 +1215,9 @@ class DaemonRuntime(
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a
-         * full-scope connection, or when the server does not authenticate at all (the protocol-1 fallback,
-         * until the handshake is mandatory everywhere). With authentication on, anything but `full`, an
-         * unknown scope included, does not enumerate.
+         * full-scope connection, or for a server started without IPC authentication (none of this engine's
+         * daemons does). With authentication on, anything but `full`, an unknown scope included, does not
+         * enumerate.
          */
         internal fun subscribeEnumerates(
             authEnabled: Boolean,
