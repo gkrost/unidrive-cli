@@ -65,8 +65,14 @@ import java.util.concurrent.TimeUnit
  */
 public fun unidriveHttpClient(
     tls: ClientTls? = null,
+    staleProbeAfterIdleMs: Long? = null,
     configure: HttpClientConfig<*>.() -> Unit,
-): HttpClient = buildUnidriveHttpClient(tls, configure = configure)
+): HttpClient =
+    buildUnidriveHttpClient(
+        tls,
+        probeAfterIdleNanos = staleProbeAfterIdleMs?.times(1_000_000L) ?: PROBE_AFTER_IDLE_NANOS,
+        configure = configure,
+    )
 
 /** Seams of the tests: the name lookup, a count of the probes that read a connection, and how long a connection idles before one (see [probeFindsItClosed]). */
 internal fun buildUnidriveHttpClient(
@@ -235,9 +241,11 @@ private const val MAX_IDLE_CONNECTIONS = 16
  * - Amazon S3 documents none either; an AWS re:Post question reports 3 to 5 s on a real bucket (a user's observation, no
  *   figure from AWS). S3-compatible services (Scaleway, MinIO) set their own limits and are not documented to share one.
  * - Dropbox documents no keep-alive limit; its forum answers speak only of a one hour limit on a download.
- * So a server may close a connection in less than 75 s (S3 reportedly does in 3 to 5) and the pool cannot know: that case is the
- * stale-connection recovery above, which is why the setting is not the protection, only a way to make that case rare. A shorter
- * value costs a handshake for every request that follows a pause of more than that; a longer one buys nothing on S3.
+ * So a server may close a connection in less than 75 s (S3 reportedly does in 3 to 5) and the pool cannot know unless a provider
+ * says so: S3's factory lowers the probe to 2 s (`unidriveHttpClient`'s `staleProbeAfterIdleMs`), which covers that window;
+ * for every other server the case is the stale-connection recovery above, which is why the setting is not the protection, only
+ * a way to make that case rare. A shorter value costs a handshake for every request that follows a pause of more than that; a
+ * longer one buys nothing on S3.
  */
 internal const val IDLE_CONNECTION_SECONDS = 75L
 private const val MAX_CALLS = 64

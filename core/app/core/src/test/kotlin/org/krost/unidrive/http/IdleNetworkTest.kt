@@ -57,4 +57,25 @@ class IdleNetworkTest {
         assertFalse(connection.probeFindsItClosed(0L, nowNanos = 5L * 1_000_000_000L))
         assertTrue(PROBE_AFTER_IDLE_NANOS >= 10L * 1_000_000_000L)
     }
+
+    // gkrost/unidrive-cli#1082, review of #1116: the 10 s default leaves a connection idle between 50 ms and 10 s unchecked;
+    // a provider whose server closes earlier (S3: reported 3 to 5 s) lowers the probe through the factory and covers it.
+    @Test
+    fun `a lowered probe time reads a connection idle 5 s where the default does not`() {
+        val closed =
+            object : Connection {
+                override fun handshake(): Handshake? = null
+
+                override fun protocol(): Protocol = Protocol.HTTP_1_1
+
+                override fun route(): Route = error("not used by the probe")
+
+                override fun socket(): Socket =
+                    object : Socket() {
+                        override fun getInputStream(): java.io.InputStream = throw java.net.SocketException("the peer closed")
+                    }
+            }
+        assertFalse(closed.probeFindsItClosed(0L, nowNanos = 5L * 1_000_000_000L), "the default leaves a connection idle 5 s unread")
+        assertTrue(closed.probeFindsItClosed(0L, nowNanos = 5L * 1_000_000_000L, probeAfterIdleNanos = 2L * 1_000_000_000L), "S3's 2 s probe reads it")
+    }
 }
