@@ -56,8 +56,15 @@ class IpcServer(
     // gkrost/unidrive-cli#1081: how often the watcher connects to its own socket to prove the file is the one it bound (0 = every round).
     internal var socketProbeIntervalMs: Long = SOCKET_PROBE_INTERVAL_MS
 
+    // gkrost/unidrive-cli#23: how long after its line arrived a still-running request's connection is watched for the peer going
+    // away. Not a constructor parameter: the tests set it before start(), like the two knobs above.
+    internal var peerWatchAfterMs: Long = IpcReadSelector.DEFAULT_PEER_WATCH_AFTER_MS
+
     /** How many peer watches were started (a request that ran past the peer-watch time). */
     internal val peerWatchesStarted: Int get() = peerWatch?.started?.get() ?: 0
+
+    /** How many connections still hold a peer-watch arm: zero once every connection has ended. For tests. */
+    internal val armedChannels: Int get() = readSelector?.armedChannels ?: 0
 
     /** Milliseconds the nearest idle reader sleeps for, or null. For tests. */
     internal fun idleWaitMs(): Long? = readSelector?.nearestDeadlineMs()
@@ -393,7 +400,7 @@ class IpcServer(
         if (!restricted.restricted) log.warn("IPC: could not restrict the permissions of {}: {}", socketPath, restricted)
         serverChannel = server
 
-        val selector = IpcReadSelector()
+        val selector = IpcReadSelector(peerWatchAfterMs)
         readSelector = selector.also { peerWatch = IpcPeerWatch(it, MAX_REQUEST_BYTES) { id -> closeListeners.forEach { l -> l(id) } } }
 
         val transport: kotlinx.coroutines.CoroutineDispatcher = transportDispatcher ?: newTransportDispatcher()
@@ -494,6 +501,7 @@ class IpcServer(
                                 clients.remove(entry)
                                 authSessions.remove(connId)
                                 runCatching { sc.close() }
+                                selector.forget(sc) // its arm and due time go with the connection, not into the selector's maps
                                 log.debug("IPC: reader exited, client removed id={} (total={})", connId, clients.size)
                                 closeListeners.forEach { it(connId) }
                             }

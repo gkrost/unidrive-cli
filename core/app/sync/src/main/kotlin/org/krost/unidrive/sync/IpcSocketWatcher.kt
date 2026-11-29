@@ -108,8 +108,11 @@ internal class IpcSocketWatcher(
         if (bound != null && fileIdentity(socketPath) != bound) return false
         // A file system can reuse the inode (and Windows has no identity): a connect must reach our listener, from time to time.
         if (probeIntervalNs > 0 && System.nanoTime() - lastProbeNs < probeIntervalNs) return true
+        // gkrost/unidrive-cli#1081: only a probe that passed starts the interval. One that failed must run again on the next
+        // round — when the rebind after it fails too, the retry cadence stays the watcher's interval, not the probe interval.
+        if (probe.leadsHere() == false) return false
         lastProbeNs = System.nanoTime()
-        return probe.leadsHere() != false
+        return true
     }
 
     /** Binds [socketPath] again with a new listener and hands it to [install]; false when the server was closed first. */

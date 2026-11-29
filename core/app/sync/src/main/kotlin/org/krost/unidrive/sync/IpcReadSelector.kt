@@ -100,8 +100,10 @@ internal class IpcReadSelector(private val peerWatchAfterMs: Long = DEFAULT_PEER
         channel: SocketChannel,
         action: () -> Unit,
     ) {
+        // A failed or closed selector has no thread to run a watch on; the request runs unwatched, like before the selector.
+        if (closed) return
         peerWatchActions[channel] = action
-        if (peerWatchDue.putIfAbsent(channel, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(peerWatchAfterMs)) == null) selector.wakeup()
+        if (peerWatchDue.putIfAbsent(channel, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(peerWatchAfterMs)) == null) runCatching { selector.wakeup() }
     }
 
     /** Takes back the watch of [channel] that has not started yet; true when there was one. */
@@ -109,6 +111,16 @@ internal class IpcReadSelector(private val peerWatchAfterMs: Long = DEFAULT_PEER
         peerWatchActions.remove(channel)
         return peerWatchDue.remove(channel) != null
     }
+
+    /** The connection of [channel] has ended: nothing waits for it and no watch is armed (gkrost/unidrive-cli#1081). */
+    fun forget(channel: SocketChannel) {
+        peerWatchArmed.remove(channel)
+        cancelPeerWatch(channel)
+        wake(channel)
+    }
+
+    /** How many channels hold a peer-watch arm: the armed set must be empty once every connection ended. For tests. */
+    internal val armedChannels: Int get() = peerWatchArmed.size
 
     /** Milliseconds until the nearest deadline the selector thread sleeps for, or null when it sleeps until an event. For tests. */
     internal fun nearestDeadlineMs(): Long? = nearestNs()?.let { TimeUnit.NANOSECONDS.toMillis(it - System.nanoTime()) }

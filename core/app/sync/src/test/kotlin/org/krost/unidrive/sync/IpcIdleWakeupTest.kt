@@ -143,12 +143,27 @@ class IpcIdleWakeupTest {
     fun `a fast request starts no peer watch`() =
         runBlocking(Dispatchers.IO) {
             val srv = newServer()
+            // A wide watch time takes the shared runner's pauses out of the test: a request that ends within 10 s started no watch.
+            srv.peerWatchAfterMs = 10_000
             srv.start(serverScope)
             val client = connect()
 
             repeat(FAST_REQUESTS) { assertEquals("""{"ok":true}""", roundTrip(client, """{"verb":"ping"}""")) }
 
             assertEquals(0, srv.peerWatchesStarted, "no watch for a request that ended at once")
+        }
+
+    @Test
+    fun `the armed set holds no channel once every connection ended`() =
+        runBlocking(Dispatchers.IO) {
+            val srv = newServer()
+            srv.start(serverScope)
+            val clients = (1..3).map { connect().also { c -> assertEquals("""{"ok":true}""", roundTrip(c, """{"verb":"ping"}""")) } }
+
+            // Each reader is back in its wait, armed. The connections end; nothing of them may stay in the selector's maps.
+            clients.forEach { runCatching { it.close() } }
+            waitUntil("all three connections are gone") { srv.clientCount == 0 }
+            assertEquals(0, srv.armedChannels, "no closed connection keeps an arm in the selector")
         }
 
     @Test
