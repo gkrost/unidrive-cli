@@ -500,8 +500,7 @@ class IpcServer(
                             } finally {
                                 clients.remove(entry)
                                 authSessions.remove(connId)
-                                runCatching { sc.close() }
-                                selector.forget(sc) // its arm and due time go with the connection, not into the selector's maps
+                                runCatching { sc.close() }.also { selector.forget(sc) } // its arm and due time go with the connection
                                 log.debug("IPC: reader exited, client removed id={} (total={})", connId, clients.size)
                                 closeListeners.forEach { it(connId) }
                             }
