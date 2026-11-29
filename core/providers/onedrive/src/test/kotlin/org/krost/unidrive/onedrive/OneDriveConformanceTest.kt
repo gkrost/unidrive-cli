@@ -13,6 +13,8 @@ import io.ktor.http.headersOf
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.testing.CloudProviderConformanceTest
+import org.krost.unidrive.testing.RangeReply
+import org.krost.unidrive.testing.ResumeBackend
 import org.krost.unidrive.onedrive.model.Token
 import java.nio.file.Files
 import java.nio.file.Path
@@ -86,6 +88,8 @@ class OneDriveConformanceTest : CloudProviderConformanceTest() {
         }
         return provider.getMetadata(path)
     }
+
+    override fun newResumeBackend(reply: RangeReply): ResumeBackend = OneDriveResumeBackend.create(reply)
 
     override fun localFile(content: String): Path =
         TestScratch.file("conformance-local", ".txt").also { Files.writeString(it, content) }
