@@ -125,11 +125,14 @@ class UnidriveHttpClientTest {
         s.getOutputStream().flush()
     }
 
+    private val testProbeAfterIdleNanos = 50_000_000L
+
     private fun client(
         socketMs: Long = 5_000,
         requestMs: Long = 30_000,
     ): HttpClient =
-        unidriveHttpClient {
+        // The tests pause for 300 ms, not for the 10 s the shipped probe waits for: the probe threshold is the short one they were written for.
+        buildUnidriveHttpClient(probeAfterIdleNanos = testProbeAfterIdleNanos) {
             install(HttpTimeout) {
                 connectTimeoutMillis = 5_000
                 socketTimeoutMillis = socketMs
@@ -516,7 +519,7 @@ class UnidriveHttpClientTest {
     // ── the idle-connection probe: when it reads a connection, and from when a connection counts as idle ──
 
     private fun probingClient(probes: AtomicInteger): HttpClient =
-        buildUnidriveHttpClient(onProbe = { probes.incrementAndGet() }) {
+        buildUnidriveHttpClient(onProbe = { probes.incrementAndGet() }, probeAfterIdleNanos = testProbeAfterIdleNanos) {
             install(HttpTimeout) {
                 connectTimeoutMillis = 5_000
                 socketTimeoutMillis = 5_000

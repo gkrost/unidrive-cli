@@ -519,13 +519,12 @@ class DaemonRuntime(
                 val poller: EnumeratePoller? =
                     if (mountMode) {
                         EnumeratePoller(
-                            enumerateHandler,
-                            pollIntervalMs,
-                            serveScope,
+                            enumerateHandler, pollIntervalMs, serveScope,
                             onNextAttempt = mount.enumerationTracker::nextAttemptAt,
                             consecutiveFailuresAtStart =
                                 db!!.getSyncState(SyncEngine.ENUMERATE_FAILURE_STREAK_KEY)?.toIntOrNull() ?: 0,
                             isBusy = { refreshHandler.isInFlight() },
+                            pushHealthy = provider::pushReplacesPoll,
                             awaitResumed = { pause.awaitResumed() },
                             afterTick = {
                                 // gkrost/unidrive-cli#631: a list younger than its TTL is answered as it is, one past it is

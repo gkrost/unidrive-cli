@@ -39,6 +39,9 @@ import kotlin.random.Random
  *   at once when the pause ends.
  * - A provider's remote-change hint ([wake], archive#111) ends a plain sleep early: the enumerate runs after a 2 s quiet
  *   window instead of up to one interval later. The poll itself stays (the push channels are best effort).
+ * - While [pushHealthy] says the provider's push channel is up, and was up for the whole of the last pass, the poll stretches to a
+ *   safety poll every [pushSafetyIntervalMs] (gkrost/unidrive-cli#1082); a channel that drops ends that sleep at the next
+ *   interval boundary and the plain interval is back. A hint still ends the sleep early; a failure still backs off as before.
  *
  * - After a pass that succeeded ([afterTick]) the caller's hook runs: the views ride the poll's cadence (a list younger
  *   than its TTL is answered as it is, one past it is refreshed behind the answer), so a view fills even where nothing
@@ -83,6 +86,10 @@ class EnumeratePoller(
     // gkrost/unidrive-cli#631: runs after a pass that succeeded, before the next sleep. A throw from the hook ends the
     // loop like a tick error (the catch below backs off), so the hook keeps its own failures to itself.
     private val afterTick: suspend () -> Unit = {},
+    // gkrost/unidrive-cli#1082: true while the provider's push channel is connected and its hints replace the poll.
+    private val pushHealthy: () -> Boolean = { false },
+    // gkrost/unidrive-cli#1082: how long the safety poll waits while [pushHealthy] says the push channel is up.
+    private val pushSafetyIntervalMs: Long = DEFAULT_PUSH_SAFETY_INTERVAL_MS,
 ) {
     private val log = LoggerFactory.getLogger(EnumeratePoller::class.java)
 
@@ -134,21 +141,30 @@ class EnumeratePoller(
             var firstSleepMs: Long? = if (afterFailure) null else firstPollDelayMs.coerceAtLeast(0)
             // archive#111: only a plain sleep (after a success, a skipped poll, or before the first poll) ends early on a hint.
             var hintsMayWake = !afterFailure
+            // gkrost/unidrive-cli#1082: the sleep after a pass that ran with the push channel up throughout is the safety interval.
+            var pushCovers = false
             while (true) {
                 try {
-                    val sleepMs = firstSleepMs?.let { if (it > 0) jitter(it) else 0L } ?: jitter(nextMs)
+                    val sleepMs = firstSleepMs?.let { if (it > 0) jitter(it) else 0L } ?: jitter(if (pushCovers) maxOf(nextMs, pushSafetyIntervalMs) else nextMs)
                     firstSleepMs = null
                     var hinted = false
                     if (afterFailure) {
                         onNextAttempt(clock() + sleepMs)
                         sleepInBackoff(sleepMs)
                     } else if (sleepMs > 0) {
-                        if (hintsMayWake) hinted = sleepUntilTickOrHint(sleepMs) else delay(sleepMs)
+                        if (pushCovers) {
+                            hinted = sleepWhilePushUp(sleepMs)
+                        } else if (hintsMayWake) {
+                            hinted = sleepUntilTickOrHint(sleepMs)
+                        } else {
+                            delay(sleepMs)
+                        }
                     }
                     onNextAttempt(null)
                     awaitResumed()
                     // The hints that came before this run are covered by it; the ones during it give one run after it.
                     hints.tryReceive()
+                    val pushUpBefore = pushHealthy()
                     val result = runOnce(hinted)
                     // gkrost/unidrive-cli#631: the views ride the successful pass (kept fresh on the poll's cadence).
                     if (result?.ok == true) afterTick()
@@ -156,6 +172,13 @@ class EnumeratePoller(
                     if (hinted && result == null) hints.trySend(Unit)
                     afterFailure = result != null && !result.ok
                     hintsMayWake = result == null || (result.ok && !result.recoveryPending)
+                    // Only a pass that began and ended with the channel up covers what the channel could have missed before it.
+                    val covered = result != null && result.ok && !result.recoveryPending && pushUpBefore && pushHealthy()
+                    if (covered != pushCovers) {
+                        if (covered) log.info("auto-poll: the push channel is up; the poll stretches to a safety poll every ${pushSafetyIntervalMs}ms")
+                        else log.info("auto-poll: the push channel is not covering the poll; polling every ${intervalMs}ms")
+                    }
+                    pushCovers = covered
                     nextMs = nextSleepAfter(result, nextMs)
                 } catch (e: CancellationException) {
                     throw e
@@ -163,6 +186,7 @@ class EnumeratePoller(
                     log.warn("auto-poll: tick error; backing off", e)
                     afterFailure = true
                     hintsMayWake = false
+                    pushCovers = false
                     nextMs = (nextMs * backoffMultiplier).coerceAtMost(backoffCapMs)
                 }
             }
@@ -199,6 +223,19 @@ class EnumeratePoller(
             }
         }
 
+    // gkrost/unidrive-cli#1082: the safety sleep while the push channel is up, in slices of one interval: at the end of a slice that
+    // finds the channel down the poll runs, so the plain cadence is back within one interval of the drop. A hint ends it early.
+    private suspend fun sleepWhilePushUp(sleepMs: Long): Boolean {
+        var left = sleepMs
+        while (left > 0) {
+            val slice = minOf(left, intervalMs)
+            if (sleepUntilTickOrHint(slice)) return true
+            left -= slice
+            if (!pushHealthy()) return false
+        }
+        return false
+    }
+
     // archive#111: a plain sleep that a hint ends early. After the first hint it waits until [hintQuietMs] pass without another
     // one; the whole wait, quiet window included, never runs past the scheduled poll. True when a hint ended the sleep.
     private suspend fun sleepUntilTickOrHint(sleepMs: Long): Boolean {
@@ -233,6 +270,7 @@ class EnumeratePoller(
         const val DEFAULT_BACKOFF_MULTIPLIER: Long = 4
         const val DEFAULT_MAX_BACKOFF_MS: Long = 600_000
         const val DEFAULT_HINT_QUIET_MS: Long = 2_000
+        const val DEFAULT_PUSH_SAFETY_INTERVAL_MS: Long = 600_000
 
         private val DURATION_REGEX = Regex("^(\\d+)(ms|s|m|h)?$")
 
