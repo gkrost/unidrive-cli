@@ -3323,7 +3323,7 @@ open class SyncEngine(
         val prevHash = row?.remoteHash
         // gkrost/unidrive-cli#57: a modify is based on the version the row records (or [replaces]): the provider refuses it when
         // the cloud item has changed since (Dropbox writes against its rev, S3 sends If-Match, Internxt compares its token).
-        val ifMatch = if (action.remoteId == null) null else writeGuard(replaces?.let { it.version ?: it.hash } ?: row?.writeToken)
+        val ifMatch = if (action.remoteId == null) null else writeGuard(replaces, row)
         val sent = statBeforeUpload(localPath)
         // gkrost/unidrive-cli#394: the file's trail through the upload; the retries are this process's earlier failed attempts.
         val uploadStartNs = System.nanoTime()
@@ -3418,27 +3418,8 @@ open class SyncEngine(
         // #567: the hash of the sent bytes (hashless providers) is a read of the file, and the row a durable commit: neither
         // on the event loop. The call returns once the row is committed, as the plain upsert did.
         transferRows.upsertEntry(
-            SyncEntry(
-                path = action.path,
-                // archive#115: persist the canonical remote path so the next sync's
-                // delta (keyed at the canonical) matches this row by effective
-                // remote path — no re-upload, no spurious MoveLocal.
-                remotePath = action.remoteTarget,
-                remoteId = result.id,
-                remoteHash = result.hash,
-                remoteVersion = result.version,
-                remoteSize = result.size,
-                remoteModified = result.modified,
-                localMtime = mtime,
-                localSize = size,
-                isFolder = false,
-                isPinned = false,
-                isHydrated = true,
-                lastSynced = Instant.now(),
-                // gkrost/unidrive-cli#414: the upload answer is one of the two answers the download hint comes from;
-                // with it on the row, a download of this file after a restart skips the metadata call.
-                storedObject = result.storedObject,
-            ).let { withSentHash(it, localPath, sent, result.sentSha256) }, // archive#396: hashless providers get the SHA-256 of the bytes just sent
+            row?.takeIf { result.keptBoth }?.let { keptBesideCopy(action.path, it, result, mtime, size) }
+                ?: uploadedEntry(action, result, mtime, size).let { withSentHash(it, localPath, sent, result.sentSha256) }, // archive#396: hashless providers get the SHA-256 of the bytes just sent
         )
         FileEvents.event(
             FileEvents.Phase.UPLOAD_CONFIRMED,
@@ -3458,10 +3439,59 @@ open class SyncEngine(
         )
     }
 
-    // gkrost/unidrive-cli#57: the token a mirror write hands the provider as ifMatchETag. A provider with versions of its own
-    // (OneDrive) guards a replace itself, with the item's current eTag at upload time, and answers a refusal by keeping both on
-    // its side (CloudItem.keptBoth), which the mirror does not apply: it gets no token, as before.
-    private fun writeGuard(token: String?): String? = token?.takeUnless { provider.reportsItemVersions }
+    // gkrost/unidrive-cli#57/#507: the token a modify hands the provider as ifMatchETag, the rule of SyncEntry.ifMatchFor: the version
+    // the plan saw ([replaces], else the row's); a content hash only for a provider without versions of its own, whose hash is its
+    // token. OneDrive's eTag is sent, so a version saved in the cloud after the scan is refused (kept both) instead of overwritten.
+    private fun writeGuard(
+        replaces: CloudItem?,
+        row: SyncEntry?,
+    ): String? =
+        if (replaces != null && (replaces.version != null || replaces.hash != null)) {
+            replaces.version ?: replaces.hash?.takeUnless { provider.reportsItemVersions }
+        } else {
+            row?.ifMatchFor(row.writeToken, provider.reportsItemVersions)
+        }
+
+    private fun uploadedEntry(
+        action: SyncAction.Upload,
+        result: CloudItem,
+        mtime: Long,
+        size: Long,
+    ) = SyncEntry(
+        path = action.path,
+        // archive#115: persist the canonical remote path so the next sync's
+        // delta (keyed at the canonical) matches this row by effective
+        // remote path — no re-upload, no spurious MoveLocal.
+        remotePath = action.remoteTarget,
+        remoteId = result.id,
+        remoteHash = result.hash,
+        remoteVersion = result.version,
+        remoteSize = result.size,
+        remoteModified = result.modified,
+        localMtime = mtime,
+        localSize = size,
+        isFolder = false,
+        isPinned = false,
+        isHydrated = true,
+        lastSynced = Instant.now(),
+        // gkrost/unidrive-cli#414: the upload answer is one of the two answers the download hint comes from;
+        // with it on the row, a download of this file after a restart skips the metadata call.
+        storedObject = result.storedObject,
+    )
+
+    // #507: the provider refused the replace and kept both (OneDrive): the newer cloud version stays at the path, and the local bytes
+    // landed as result.path. The row keeps the version it records with the sent stats, so the next pass downloads the newer
+    // version here and the copy beside it; recording the copy's identity here would attribute it to this path.
+    private fun keptBesideCopy(
+        path: String,
+        row: SyncEntry,
+        result: CloudItem,
+        mtime: Long,
+        size: Long,
+    ): SyncEntry {
+        log.warn("Upload of {} refused: the cloud item changed since the plan; the provider kept both as {}", path, result.path)
+        return row.copy(localMtime = mtime, localSize = size, localHash = null, lastSynced = Instant.now())
+    }
 
     /**
      * gkrost/unidrive-cli#57: the provider refused a guarded write: the item changed in the cloud after the plan (a modify), or a

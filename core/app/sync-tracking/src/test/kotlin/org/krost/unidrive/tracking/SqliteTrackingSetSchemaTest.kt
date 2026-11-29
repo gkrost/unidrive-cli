@@ -186,4 +186,44 @@ class SqliteTrackingSetSchemaTest {
         }
         SqliteTrackingSet(dbPath).let { it.initialize(); it.upsert(record("h", java.time.Instant.EPOCH)); it.close() }
     }
+
+    @Test
+    fun `a tracking_db from before the version column gains it and its rows read without a version`() {
+        // gkrost/unidrive-cli#507: the column is additive; a row written before it has no scan-time version (null), and the
+        // next write records one.
+        val dbPath = TestScratch.directory("tracking-version-migration").resolve("tracking.db")
+        SqliteTrackingSet(dbPath).let { it.initialize(); it.upsert(record("h1", null)); it.close() }
+        sql(dbPath, "DROP TRIGGER IF EXISTS tracking_remote_version_follows_etag")
+        sql(dbPath, "ALTER TABLE tracking_entries DROP COLUMN remote_version")
+
+        SqliteTrackingSet(dbPath).let {
+            it.initialize()
+            val row = assertNotNull(it.lookup("/a.txt"), "the row survives")
+            assertEquals("h1", row.localHash)
+            assertNull(row.remoteVersion)
+            it.upsert(row.copy(remoteVersion = "etag-1"))
+            assertEquals("etag-1", it.lookup("/a.txt")?.remoteVersion)
+            it.close()
+        }
+    }
+
+    @Test
+    fun `a new remote version an older build records without the version token forgets the token`() {
+        // gkrost/unidrive-cli#507: an older build rewrites remote_etag and leaves remote_version as it was. The pair (new etag,
+        // old token) would guard the next replace with a token the provider refuses although nothing changed.
+        val dbPath = TestScratch.directory("tracking-version-downgrade").resolve("tracking.db")
+        SqliteTrackingSet(dbPath).let { it.initialize(); it.upsert(record("h1", null).copy(remoteEtag = "e1", remoteVersion = "etag-1")); it.close() }
+
+        sql(dbPath, "UPDATE tracking_entries SET remote_etag = 'e2' WHERE path = '/a.txt'") // the older build
+
+        SqliteTrackingSet(dbPath).let {
+            it.initialize()
+            val row = assertNotNull(it.lookup("/a.txt"))
+            assertEquals("e2", row.remoteEtag)
+            assertNull(row.remoteVersion, "the stale token is forgotten")
+            it.upsert(row.copy(remoteEtag = "e3", remoteVersion = "etag-3"))
+            assertEquals("etag-3", it.lookup("/a.txt")?.remoteVersion, "this build's own upsert writes etag and token together")
+            it.close()
+        }
+    }
 }

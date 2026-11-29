@@ -143,9 +143,27 @@ class FakeTrackingProvider : CloudProvider {
 
     /**
      * Test hook: model a provider whose write token is its own version (OneDrive's eTag), never the content
-     * hash. Every item here carries no version, so any `ifMatchETag` handed to [delete] is refused.
+     * hash. Every item then carries a version ([versionOf]), and a write whose `ifMatchETag` is not the current
+     * item's version is refused: an upload as a conflict (or kept both, [keepBothOnRefusal]), a delete with
+     * HTTP 412 as OneDrive's does.
      */
     override var reportsItemVersions: Boolean = false
+
+    /** gkrost/unidrive-cli#507: a version set here replaces the derived one: a metadata change, the bytes unchanged. */
+    val versions: MutableMap<String, String> = mutableMapOf()
+
+    /** gkrost/unidrive-cli#507: answer a refused replace as OneDrive does, with the bytes kept beside the item ([CloudItem.keptBoth]). */
+    var keepBothOnRefusal: Boolean = false
+
+    /** The (path, ifMatchETag) of every upload and every delete, in call order. */
+    val uploadIfMatches: MutableList<Pair<String, String?>> = mutableListOf()
+    val deleteIfMatches: MutableList<Pair<String, String?>> = mutableListOf()
+
+    /** The version of [bytes] at [path], null for a provider without versions. */
+    fun versionOf(
+        path: String,
+        bytes: ByteArray,
+    ): String? = if (reportsItemVersions) versions[path] ?: "etag-${sha256Hex(bytes)}" else null
 
     /**
      * UD-410 test hook: when [delta] is called with a cursor equal to this
@@ -351,14 +369,21 @@ class FakeTrackingProvider : CloudProvider {
         onProgress: ((Long, Long) -> Unit)?,
     ): CloudItem {
         val bytes = Files.readAllBytes(localPath)
+        uploadIfMatches += remotePath to ifMatchETag
         duringUpload?.also { duringUpload = null; it() }
         if (ifMatchETag != null) {
             val current = files[remotePath]
-            val currentTag = current?.let { itemHashOverride?.invoke(it) ?: sha256Hex(it) }
-            if (reportsItemVersions || (currentTag != null && currentTag != ifMatchETag)) {
+            val currentTag = current?.let { if (reportsItemVersions) versionOf(remotePath, it) else itemHashOverride?.invoke(it) ?: sha256Hex(it) }
+            if (currentTag != null && currentTag != ifMatchETag) {
+                if (reportsItemVersions && keepBothOnRefusal) {
+                    val copy = remotePath.substringBeforeLast('.') + " 1." + remotePath.substringAfterLast('.')
+                    files[copy] = bytes
+                    return itemFor(copy, bytes).copy(keptBoth = true)
+                }
                 throw RemoteConflictException("simulated 412: $remotePath changed since $ifMatchETag")
             }
         }
+        versions.remove(remotePath)
         files[remotePath] = bytes
         uploadedPaths += remotePath
         return itemFor(remotePath, bytes)
@@ -368,9 +393,13 @@ class FakeTrackingProvider : CloudProvider {
         if (remotePath in failDeleteDirs) {
             throw org.krost.unidrive.ProviderException("simulated folder-delete failure for $remotePath")
         }
+        deleteIfMatches += remotePath to ifMatchETag
         if (ifMatchETag != null) {
             val current = files[remotePath]
-            if (reportsItemVersions || (current != null && sha256Hex(current) != ifMatchETag)) {
+            if (reportsItemVersions && current != null && versionOf(remotePath, current) != ifMatchETag) {
+                throw org.krost.unidrive.ProviderException("simulated 412 Precondition Failed: $remotePath", httpStatus = 412)
+            }
+            if (!reportsItemVersions && current != null && sha256Hex(current) != ifMatchETag) {
                 throw RemoteConflictException("simulated 412: $remotePath changed since $ifMatchETag")
             }
         }
@@ -510,6 +539,7 @@ class FakeTrackingProvider : CloudProvider {
             created = Instant.parse("2026-05-21T00:00:00Z"),
             hash = hash,
             mimeType = "application/octet-stream",
+            version = versionOf(path, bytes),
         )
     }
 

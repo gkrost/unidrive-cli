@@ -2,6 +2,7 @@ package org.krost.unidrive.sync
 
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.HashAlgorithm
 import org.krost.unidrive.sync.model.ConflictPolicy
 import java.nio.file.Files
@@ -52,14 +53,16 @@ class GuardedUploadTest {
         db.close()
     }
 
-    private fun engine(policy: ConflictPolicy = ConflictPolicy.KEEP_BOTH) =
-        SyncEngine(
-            provider = provider,
-            db = db,
-            syncRoot = syncRoot,
-            conflictPolicy = policy,
-            reporter = ProgressReporter.Silent,
-        )
+    private fun engine(
+        policy: ConflictPolicy = ConflictPolicy.KEEP_BOTH,
+        provider: CloudProvider = this.provider,
+    ) = SyncEngine(
+        provider = provider,
+        db = db,
+        syncRoot = syncRoot,
+        conflictPolicy = policy,
+        reporter = ProgressReporter.Silent,
+    )
 
     private fun sha256(text: String): String =
         java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -68,6 +71,7 @@ class GuardedUploadTest {
         path: String,
         text: String,
         modified: Instant = Instant.parse("2026-03-28T12:00:00Z"),
+        version: String? = null,
     ): CloudItem {
         provider.files[path] = text.toByteArray()
         return CloudItem(
@@ -80,6 +84,7 @@ class GuardedUploadTest {
             created = modified,
             hash = sha256(text),
             mimeType = "text/plain",
+            version = version,
         )
     }
 
@@ -206,5 +211,101 @@ class GuardedUploadTest {
 
             assertEquals("local edit, newest", String(provider.files.getValue("/a.txt")))
             assertEquals<Pair<String, String?>>("/a.txt" to sha256("version two, older"), provider.uploadIfMatches.last())
+        }
+
+    /**
+     * gkrost/unidrive-cli#507: a provider with write tokens of its own (OneDrive: the Graph eTag, never the content hash). The
+     * fake refuses a token that is not the item's version; with [keepBoth] it answers a refused replace as OneDrive does: the
+     * bytes land beside the item as `<stem> 1.<ext>` and the answer is that copy ([CloudItem.keptBoth]).
+     */
+    private class VersionedProvider(
+        private val fake: FakeCloudProvider,
+        private val keepBoth: Boolean = false,
+    ) : CloudProvider by fake {
+        override val reportsItemVersions: Boolean get() = true
+
+        override suspend fun upload(
+            localPath: Path,
+            remotePath: String,
+            existingRemoteId: String?,
+            ifMatchETag: String?,
+            onProgress: ((Long, Long) -> Unit)?,
+        ): CloudItem {
+            if (keepBoth && ifMatchETag != null && fake.versionTokenOf(remotePath) != ifMatchETag) {
+                val copy = remotePath.substringBeforeLast('.') + " 1." + remotePath.substringAfterLast('.')
+                return fake.upload(localPath, copy, null, null, onProgress).copy(keptBoth = true)
+            }
+            return fake.upload(localPath, remotePath, existingRemoteId, ifMatchETag, onProgress)
+        }
+    }
+
+    private suspend fun syncedVersionedFile(versioned: CloudProvider): Path {
+        provider.refuseUpload = null // the fake's own check compares the token with the item's version, not with its hash
+        val item = cloudFile("/a.txt", "version one", version = "etag-1")
+        provider.metadataOverride["/a.txt"] = item
+        provider.deltaItems = listOf(item)
+        engine(provider = versioned).syncOnce()
+        assertEquals("etag-1", db.getEntry("/a.txt")?.remoteVersion)
+        return syncRoot.resolve("a.txt")
+    }
+
+    @Test
+    fun `a modify on a provider with write tokens of its own carries the row's version`() =
+        runTest {
+            val versioned = VersionedProvider(provider)
+            val local = syncedVersionedFile(versioned)
+            Files.writeString(local, "local edit, longer")
+
+            provider.deltaItems = emptyList()
+            provider.deltaCursor = "cursor-2"
+            engine(provider = versioned).syncOnce()
+
+            assertEquals(listOf<Pair<String, String?>>("/a.txt" to "etag-1"), provider.uploadIfMatches, "the version, never the content hash")
+            assertEquals("local edit, longer", String(provider.files.getValue("/a.txt")))
+        }
+
+    @Test
+    fun `a modify on a provider with write tokens of its own is refused when the cloud changed after the plan`() =
+        runTest {
+            val versioned = VersionedProvider(provider)
+            val local = syncedVersionedFile(versioned)
+            Files.writeString(local, "local edit, longer")
+            provider.metadataOverride["/a.txt"] = cloudFile("/a.txt", "version two from elsewhere", version = "etag-2")
+            provider.deltaItems = emptyList()
+            provider.deltaCursor = "cursor-2"
+
+            engine(provider = versioned).syncOnce()
+
+            assertEquals("version two from elsewhere", String(provider.files.getValue("/a.txt")), "the cloud's newer version is not overwritten")
+            assertEquals("local edit, longer", Files.readString(copies().single()), "the local edit survives as a copy")
+        }
+
+    @Test
+    fun `a refused modify the provider kept both of leaves the cloud's version at the path and the edit beside it`() =
+        runTest {
+            val versioned = VersionedProvider(provider, keepBoth = true)
+            val local = syncedVersionedFile(versioned)
+            Files.writeString(local, "local edit, longer")
+            val v2 = cloudFile("/a.txt", "version two from elsewhere", version = "etag-2")
+            provider.metadataOverride["/a.txt"] = v2
+            provider.deltaItems = emptyList()
+            provider.deltaCursor = "cursor-2"
+
+            engine(provider = versioned).syncOnce()
+
+            assertEquals("version two from elsewhere", String(provider.files.getValue("/a.txt")), "the cloud's newer version is not overwritten")
+            assertEquals("local edit, longer", provider.files["/a 1.txt"]?.let { String(it) }, "the edit landed beside it")
+            val row = assertNotNull(db.getEntry("/a.txt"))
+            assertEquals("id-/a.txt", row.remoteId, "the copy is not this path's item")
+            assertEquals("etag-1", row.remoteVersion)
+
+            provider.deltaItems = listOf(v2, cloudFile("/a 1.txt", "local edit, longer", version = "etag-copy"))
+            provider.deltaCursor = "cursor-3"
+            engine(provider = versioned).syncOnce()
+
+            assertEquals("version two from elsewhere", Files.readString(local), "the newer version takes the path here")
+            assertEquals("local edit, longer", Files.readString(syncRoot.resolve("a 1.txt")), "and the edit is the copy here too")
+            assertEquals("version two from elsewhere", String(provider.files.getValue("/a.txt")))
+            assertEquals(emptyList(), copies(), "no second copy of the edit")
         }
 }
