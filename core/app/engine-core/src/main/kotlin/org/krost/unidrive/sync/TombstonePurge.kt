@@ -67,6 +67,7 @@ fun StateDatabase.purgeTombstones(
 ): Int {
     require(chunkRows > 0) { "chunkRows must be positive" }
     if (!isWritable || isDisposable) return 0
+    uploadHandleBook.flush() // gkrost/unidrive-cli#1085: the records still in memory keep their tombstones too
     val started = System.nanoTime()
     var total = 0
     while (true) {
