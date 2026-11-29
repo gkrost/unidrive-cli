@@ -66,6 +66,7 @@ class FileSystemIgnoreSource(
 
     override fun probe(path: String): RuleFileProbe {
         val file = resolve(path) ?: return RuleFileProbe.Absent
+        if (absentWithoutThrowing(file)) return RuleFileProbe.Absent
         val attrs =
             try {
                 Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
@@ -82,6 +83,19 @@ class FileSystemIgnoreSource(
             !attrs.isRegularFile -> RuleFileProbe.NotFollowed("not a regular file")
             else -> contained(file) ?: RuleFileProbe.Present(attrs.size(), attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS))
         }
+    }
+
+    /**
+     * True for a rule file that is not there (the common case: most directories have none), answered without the
+     * exception a failed attribute read throws (gkrost/unidrive-cli#1080). The checks follow links on purpose: the JDK
+     * answers those without an exception, and answers the no-follow variants of the same questions with one. So a dangling
+     * symbolic link reads as absent here, not as "a symbolic link" (neither is read). A file that cannot be told from
+     * absent because its directory cannot be searched is left to the attribute read, which reports it as unreadable.
+     */
+    private fun absentWithoutThrowing(file: Path): Boolean {
+        if (Files.exists(file)) return false
+        val parent = file.parent ?: root
+        return !Files.isDirectory(parent) || Files.isExecutable(parent)
     }
 
     override fun read(

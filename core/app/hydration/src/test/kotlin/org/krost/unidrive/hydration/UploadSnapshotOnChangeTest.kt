@@ -71,4 +71,21 @@ class UploadSnapshotOnChangeTest {
 
         assertEquals(2, assertNotNull(env.hydration.uploadHealthSnapshot()).pending, "the folder is uploadable again")
     }
+
+    @Test
+    fun `the cloud-only count follows an eviction pass, not every row change`() = runBlocking {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/c/a.bin", 1)
+        env.stateDb.insertUnhydratedEntry("/c/b.bin", 1)
+        assertEquals(2, assertNotNull(env.hydration.uploadHealthSnapshot(waitMs = 5_000)).cloudOnly)
+
+        env.stateDb.deleteRow("/c/a.bin")
+        env.pendingRow("/q/a.txt")
+        val after = assertNotNull(env.hydration.uploadHealthSnapshot())
+        assertEquals(1, after.pending, "the pending part is current")
+        assertEquals(2, after.cloudOnly, "the cloud-only count is carried over until an enumeration or an eviction")
+
+        env.hydration.evictCache()
+        assertEquals(1, assertNotNull(env.hydration.uploadHealthSnapshot()).cloudOnly, "an eviction pass counts again")
+    }
 }

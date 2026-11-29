@@ -23,6 +23,9 @@ internal class UploadSnapshot(
     val conflicts: Int,
     val cloudOnly: Int = 0,
 ) {
+    /** The same reading, confirmed still current at [atMs]: the stamp a front-end tells fresh from frozen by. */
+    fun confirmedAt(atMs: Long) = UploadSnapshot(pending, inFlight, failed, oldestSinceMs, atMs, blocked, retrying, nextTryAtMs, deferred, conflicts, cloudOnly)
+
     fun health(nowMs: Long) =
         UploadHealth(
             pending, inFlight, failed, oldestSinceMs?.let { (nowMs - it).coerceAtLeast(0) }, blocked, takenAtMs,

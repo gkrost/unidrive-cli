@@ -140,6 +140,9 @@ class RemoteOperationGuard(
     /** archive#660: the first of the profile's exclude patterns [path] matches, or null (the ignore rules not asked). */
     fun matchingExcludePattern(path: String): String? = excludePatterns.firstOrNull { matchesGlob(path, it) }
 
+    /** gkrost/unidrive-cli#1080: see [UploadIgnoreCheck.generation]; 0 where there are no ignore rules. */
+    val ignoreGeneration: Long get() = ignore?.generation() ?: 0L
+
     /** archive#660: true when [path] is a rule file of the ignore rules: its cache copy is what the rules are read from. */
     fun isIgnoreRuleFile(path: String): Boolean = ignore?.isRuleFile(path) == true
 
@@ -280,4 +283,10 @@ interface UploadIgnoreCheck {
 
     /** Every rule file is probed again at the next question. */
     fun revalidate() {}
+
+    /**
+     * gkrost/unidrive-cli#1080: a number that differs from an earlier answer whenever a verdict of [isIgnored] may have
+     * changed since (a rule file was edited, added or removed). Probes the rule files that are due for it.
+     */
+    fun generation(): Long = 0L
 }
