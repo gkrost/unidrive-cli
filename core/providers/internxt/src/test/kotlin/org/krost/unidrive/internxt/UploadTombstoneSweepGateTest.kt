@@ -42,6 +42,24 @@ class UploadTombstoneSweepGateTest {
     }
 
     @Test
+    fun `a caller that claims the gate after another's sweep finished does not sweep again`() {
+        val store = UploadTombstoneStore(dir)
+        seed(1)
+        var nested = false
+        // The second caller's claim is held back until the first caller's whole sweep has run and released the flag.
+        store.beforeSweepClaim = {
+            if (!nested) {
+                nested = true
+                store.gcIfDue(Long.MAX_VALUE, intervalMs = 600_000L, nowMs = { 1_000L })
+            }
+        }
+
+        store.gcIfDue(Long.MAX_VALUE, intervalMs = 600_000L, nowMs = { 1_000L })
+
+        assertEquals(1, store.sweepCount.get(), "both found the interval due, but only one sweeps in it")
+    }
+
+    @Test
     fun `each sidecar is read at most once per sweep`() {
         val store = UploadTombstoneStore(dir)
         seed(300)

@@ -50,6 +50,10 @@ internal class UploadTombstoneStore(
     @Volatile
     internal var sidecarReadObserver: (String) -> Unit = {}
 
+    // Test seam (gkrost/unidrive-cli#1079): runs just before a caller claims the sweep flag.
+    @Volatile
+    internal var beforeSweepClaim: () -> Unit = {}
+
     private val sweeping = java.util.concurrent.atomic.AtomicBoolean(false)
     private val lastSweepAtMs = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
 
@@ -65,11 +69,14 @@ internal class UploadTombstoneStore(
         intervalMs: Long = InternxtConfig.TOMBSTONE_GC_INTERVAL_MS,
         nowMs: () -> Long = { System.nanoTime() / 1_000_000L }, // monotonic: a wall-clock step back must not stall sweeps
     ) {
-        val now = nowMs()
-        val last = lastSweepAtMs.get()
-        if (last != Long.MIN_VALUE && now - last < intervalMs) return
+        beforeSweepClaim()
         if (!sweeping.compareAndSet(false, true)) return
         try {
+            // Read the clock and the last start only while holding the flag, so a caller that claims it after
+            // another's sweep finished sees that sweep's start and does not scan again (#1079 review).
+            val now = nowMs()
+            val last = lastSweepAtMs.get()
+            if (last != Long.MIN_VALUE && now - last < intervalMs) return
             lastSweepAtMs.set(now)
             sweepCount.incrementAndGet()
             gc(maxAgeMs, inFlightPathHashes)
