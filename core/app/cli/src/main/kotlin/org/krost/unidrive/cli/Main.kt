@@ -308,7 +308,7 @@ open class Main : Runnable {
             }
         val data =
             try {
-                vault.read(passphrase).also { installCredentialSeal(it) }
+                vault.readTruncatedAsFailed(passphrase).also { installCredentialSeal(it) }
             } catch (e: javax.crypto.AEADBadTagException) {
                 refuse("vault_wrong_passphrase", "Wrong vault passphrase.", listOf("Error: Wrong vault passphrase."))
             } catch (e: java.security.GeneralSecurityException) {
