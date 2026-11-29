@@ -71,4 +71,16 @@ class DaemonVaultStartTest {
         val thrown = assertFailsWith<GeneralSecurityException> { Vault(dir.resolve("vault.enc")).readTruncatedAsFailed(pass.toCharArray()) }
         assertIs<IllegalStateException>(thrown.cause)
     }
+
+    // #1096 item 4: the CLI path (loadVaultData) answers a truncated vault.enc like a damaged vault, not with an uncaught exception.
+    @Test
+    fun `a truncated vault on the CLI path is a clean vault_decrypt_failed refusal`() {
+        val main =
+            main().apply {
+                nonInteractive = true
+                passphraseSourcesFactory = { PassphraseSources(env = { if (it == "UNIDRIVE_VAULT_PASS") pass else null }, consolePresent = { false }, consoleRead = { null }) }
+            }
+        val e = assertFailsWith<LifecycleError> { main.openVaultForSealedConfig() }
+        assertEquals("vault_decrypt_failed", e.token)
+    }
 }
