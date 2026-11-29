@@ -2374,7 +2374,11 @@ class HydrationImpl(
 
     private fun takeBlocked(): BlockedUploads = stateDb.blockedUploads(::skipsReplay)
 
+    /** Test seam (gkrost/unidrive-cli#1080): how many times the upload queue was read from state.db into a snapshot. */
+    internal val uploadSnapshotRebuilds = java.util.concurrent.atomic.AtomicInteger()
+
     private fun takeUploadSnapshot(): UploadSnapshot {
+        uploadSnapshotRebuilds.incrementAndGet()
         val pendingPaths = HashSet<String>()
         var failed = 0
         var deferred = 0
