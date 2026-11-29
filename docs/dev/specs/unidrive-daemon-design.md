@@ -672,6 +672,7 @@ A mount daemon keeps one row per logical transfer in `telemetry.db` beside `stat
 | `filters.result` | one value or an array: `running`, `success`, `failed`, `skipped`, `conflict`, `interrupted` |
 | `filters.path_prefix` | a plain, case-sensitive prefix of the path (a folder is asked for with its trailing slash); not a pattern |
 | `filters.from_ms`, `filters.to_ms` | the half-open range `[from_ms, to_ms)` of the instant a row sorts by (below); integers, `from_ms <= to_ms` |
+| `filters.superseded` | additive (gkrost/unidrive-cli#1111, `capabilities` lists `history.superseded.v1`, contract level 20; a client checks it first — an older daemon ignores the member and lists every row). A JSON boolean. `false` keeps only the rows no later engine row of the same path follows (the comparison `history.retry` uses for `not_retryable`: a later row of the path, in the sort order below, whose `source` is null, i.e. not a host report); `true` keeps only the rows one has superseded; absent is no filter. Combines with every other filter, any `order` and the cursor (an `order` cursor is bound to the member, so a page never mixes two settings) |
 | `order` | additive (gkrost/unidrive-cli#848, `capabilities` lists `history.order.v1`; a client checks it first — an older daemon ignores the member and keeps today's order). `{"field": "time|path|size|result", "direction": "asc|desc"}`, both members required; a request without it is today's behaviour. The reply echoes the applied order and carries `"live_keyset": true` under any order but the default (below) |
 | `limit` | rows per reply, default 100, **at most 500** (a larger value is 500). A reply also stops at about 512 KiB of row data (the first row always goes in), so it can hold fewer rows than `limit`; `next_cursor` carries on |
 | `cursor` | the `next_cursor` of the previous reply; absent for the first page |
@@ -680,7 +681,7 @@ A mount daemon keeps one row per logical transfer in `telemetry.db` beside `stat
 {"ok": true, "rows": [ {row}, ... ], "next_cursor": "<opaque>" , "tail_seq": 42, "incomplete": false}
 ```
 
-`next_cursor` is `null` when no row follows; otherwise it is a token to pass back unchanged, which a client must not parse. A refused request answers `{"ok":false,"error":"<token>"}` and changes nothing: `invalid_request` (not a JSON object), `invalid_filters`, `invalid_direction`, `invalid_result`, `invalid_path_prefix`, `invalid_time_range`, `invalid_limit`, `invalid_order` (additive, gkrost/unidrive-cli#848: the `order` object is not the contract's shape), `invalid_cursor`. Unknown members are ignored.
+`next_cursor` is `null` when no row follows; otherwise it is a token to pass back unchanged, which a client must not parse. A refused request answers `{"ok":false,"error":"<token>"}` and changes nothing: `invalid_request` (not a JSON object), `invalid_filters`, `invalid_direction`, `invalid_result`, `invalid_path_prefix`, `invalid_time_range`, `invalid_superseded` (additive, gkrost/unidrive-cli#1111: `filters.superseded` is not a JSON boolean), `invalid_limit`, `invalid_order` (additive, gkrost/unidrive-cli#848: the `order` object is not the contract's shape), `invalid_cursor`. Unknown members are ignored.
 
 A **row** (every member always present; a value that was not measured or does not apply is `null`, never `0`):
 

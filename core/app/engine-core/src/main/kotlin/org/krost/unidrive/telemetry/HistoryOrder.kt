@@ -166,6 +166,7 @@ data class HistoryOrderCursor(
             pathPrefix: String?,
             fromMs: Long?,
             toMs: Long?,
+            superseded: Boolean? = null,
         ): String {
             val normalised =
                 buildString {
@@ -174,6 +175,8 @@ data class HistoryOrderCursor(
                     append("|p").append(pathPrefix ?: "")
                     append("|f").append(fromMs ?: "")
                     append("|t").append(toMs ?: "")
+                    // Only when present, so a cursor issued before the member existed keeps its hash.
+                    if (superseded != null) append("|s").append(superseded)
                 }
             val digest = MessageDigest.getInstance("SHA-256").digest(normalised.toByteArray(Charsets.UTF_8))
             return digest.take(8).joinToString("") { "%02x".format(it) }

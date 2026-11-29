@@ -564,4 +564,67 @@ class HistoryReaderTest {
         assertFalse(r.hasLaterRow("/f.txt", 3_000, later.operationId), "nothing is later than the newest row")
         assertFalse(r.hasLaterRow("/other.txt", 1, failed.operationId), "no row of another path counts")
     }
+
+    // gkrost/unidrive-cli#1111: /a failed at 100 and succeeded at 200, /b failed at 150.
+    private fun supersededFixture(history: TransferHistory) {
+        finished(history, "/a", queuedAt = 90, finishedAt = 100, result = TransferResult.FAILED)
+        finished(history, "/b", queuedAt = 140, finishedAt = 150, result = TransferResult.FAILED)
+        finished(history, "/a", queuedAt = 190, finishedAt = 200, result = TransferResult.SUCCESS)
+        assertTrue(history.flush())
+    }
+
+    @Test
+    fun `superseded false lists only the rows no later row of the path follows`() {
+        val history = open()
+        supersededFixture(history)
+        val r = reader(history)
+        val failed = setOf(TransferResult.FAILED)
+
+        assertEquals(listOf("/b"), paths(r.query(HistoryQuery(results = failed, superseded = false))))
+        assertEquals(listOf("/b", "/a"), paths(r.query(HistoryQuery(results = failed))), "absent member is today's behaviour")
+        assertEquals(listOf("/a", "/b"), paths(r.query(HistoryQuery(superseded = false))), "the newest row of each path")
+        assertEquals(listOf("/a"), paths(r.query(HistoryQuery(superseded = true))), "true is the superseded ones")
+        // It combines with the other filters.
+        assertEquals(emptyList(), paths(r.query(HistoryQuery(results = failed, superseded = false, toMs = 150))))
+        assertEquals(listOf("/b"), paths(r.query(HistoryQuery(results = failed, superseded = false, fromMs = 150, directions = setOf(TransferDirection.UPLOAD)))))
+        assertEquals(emptyList(), paths(r.query(HistoryQuery(results = failed, superseded = false, directions = setOf(TransferDirection.DOWNLOAD)))))
+        // Several results go through the merged per-result path.
+        assertEquals(listOf("/a", "/b"), paths(r.query(HistoryQuery(results = setOf(TransferResult.FAILED, TransferResult.SUCCESS), superseded = false))))
+    }
+
+    @Test
+    fun `superseded agrees with hasLaterRow for every row and pages to the same set as one page`() {
+        val history = open()
+        // 40 paths, each failed then (for even ones) succeeded later, interleaved so pages cut between them.
+        for (i in 0 until 40) finished(history, "/p$i", queuedAt = 1_000L + i * 10, finishedAt = 1_005L + i * 10, result = TransferResult.FAILED)
+        for (i in 0 until 40 step 2) finished(history, "/p$i", queuedAt = 5_000L + i * 10, finishedAt = 5_005L + i * 10, result = TransferResult.SUCCESS)
+        assertTrue(history.flush())
+        val r = reader(history)
+
+        val all = r.query(HistoryQuery(limit = 500)).rows
+        val expected = all.filter { !r.hasLaterRow(it.path, it.finishedAt ?: it.queuedAt, it.operationId) }.map { it.operationId }
+        assertEquals(60, all.size)
+        assertEquals(40, expected.size)
+        val onePage = r.query(HistoryQuery(superseded = false, limit = 500)).rows.map { it.operationId }
+        assertEquals(expected, onePage)
+
+        val paged = ArrayList<String>()
+        var cursor: HistoryCursor? = null
+        do {
+            val page = r.query(HistoryQuery(superseded = false, limit = 7, after = cursor))
+            paged += page.rows.map { it.operationId }
+            cursor = page.rows.lastOrNull()?.let { HistoryCursor.of(it) }.takeIf { page.hasMore }
+        } while (cursor != null)
+        assertEquals(expected, paged)
+    }
+
+    @Test
+    fun `the superseded filter seeks the path index for the later row`() {
+        val history = open()
+        for (i in 0 until 300) finished(history, "/p${i % 50}", queuedAt = 1_000L + i * 10, finishedAt = 1_005L + i * 10)
+        assertTrue(history.flush())
+        val plan = reader(history).explain(HistoryQuery(superseded = false, limit = 100)).joinToString(" | ")
+        assertTrue(plan.contains("idx_transfers_path"), "the correlated later-row lookup seeks the path index: $plan")
+        assertFalse(plan.contains("SCAN later"), "the subquery is not a scan per row: $plan")
+    }
 }

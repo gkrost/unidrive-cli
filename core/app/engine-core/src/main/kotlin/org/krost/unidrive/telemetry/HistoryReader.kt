@@ -53,6 +53,11 @@ data class HistoryQuery(
     val order: HistoryOrder = HistoryOrder.DEFAULT,
     val orderedAfter: HistoryOrderCursor? = null,
     val limit: Int = DEFAULT_LIMIT,
+    /**
+     * gkrost/unidrive-cli#1111: false keeps only the rows no later engine row of the same path has superseded (the comparison
+     * of [HistoryReader.hasLaterRow], as one `NOT EXISTS`); true keeps only the superseded ones; null is no filter.
+     */
+    val superseded: Boolean? = null,
 ) {
     init {
         require(limit in 1..MAX_LIMIT) { "limit must be 1..$MAX_LIMIT" }
@@ -258,6 +263,7 @@ class HistoryReader internal constructor(
             where += "${TelemetryStore.SORT_TIME} < ?"
             binds += it
         }
+        q.superseded?.let { where += (if (it) "EXISTS" else "NOT EXISTS") + " (" + LATER_ROW_SUBQUERY + ")" }
     }
 
     /** The row of [operationId], for the `history.retry` admission; null when retention has taken it. */
@@ -360,5 +366,14 @@ class HistoryReader internal constructor(
 
     companion object {
         private val log = LoggerFactory.getLogger(HistoryReader::class.java)
+
+        /**
+         * A later engine row of the outer row's path, the comparison of [hasLaterRow] correlated to the outer `transfers`:
+         * seeks `idx_transfers_path` by path, so a long history does not cost a scan per row.
+         */
+        private val LATER_ROW_SUBQUERY =
+            "SELECT 1 FROM transfers later WHERE later.path = transfers.path AND later.source IS NULL AND " +
+                "(${TelemetryStore.SORT_TIME.replace("finished_at", "later.finished_at").replace("queued_at", "later.queued_at")}, later.operation_id) > " +
+                "(${TelemetryStore.SORT_TIME.replace("finished_at", "transfers.finished_at").replace("queued_at", "transfers.queued_at")}, transfers.operation_id)"
     }
 }

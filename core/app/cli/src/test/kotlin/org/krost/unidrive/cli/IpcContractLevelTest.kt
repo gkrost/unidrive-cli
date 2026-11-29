@@ -185,6 +185,9 @@ class IpcContractLevelTest {
                 // 19 (gkrost/unidrive-cli#949): hydration.open_write takes `mtime_ms`, the client's set time, and re-stamps the
                 // cache copy with it before the upload is queued; an older engine ignores the member, so the capability names it.
                 setOf("capability:hydration.open_write_mtime"),
+                // 20 (gkrost/unidrive-cli#1111): history.list takes `filters.superseded` (false keeps the rows no later row of the
+                // same path has superseded); an older engine ignores the member, so the capability names it.
+                setOf("capability:history.superseded.v1"),
             )
     }
 }
