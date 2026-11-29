@@ -181,6 +181,23 @@ public class CredentialStore<T>(
         }
     }
 
+    /**
+     * gkrost/unidrive-cli#1016: rewrites the file under the protection the protector now asks for, without parsing it
+     * (the same rewrite [load] does for a value that reads as unprotected, so a file that no longer parses migrates too).
+     * Returns true when the file was rewritten, false when it is absent or already as the protector wants it. The write
+     * is [save]'s atomic replace: a failure throws and leaves the old file as it was.
+     */
+    public fun migrate(): Boolean {
+        val backend = protector ?: return false
+        if (!Files.exists(file)) return false
+        val raw = withLocalIoRetryBlocking { readFile(file) }
+        requireSealReadable(raw)
+        val decoded = decodeWithAnyId(backend, raw)
+        if (decoded.protected) return false
+        saveSerialized { decoded.plaintext }
+        return true
+    }
+
     /** Delete the credential file if it exists. No-op otherwise. */
     public fun delete() {
         protector?.let { p -> candidateIds().forEach { p.delete(it) } }
