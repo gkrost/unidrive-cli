@@ -134,6 +134,30 @@ class XtraEncryptionMarkerTest {
     }
 
     @Test
+    fun `profile set --unset clears the marker`() {
+        writeConfig("mirror", encryption = "true")
+        XtraEncryptionMarker.set(profileDir)
+
+        assertEquals(0, profileSet("xtra_encryption", "--unset"))
+
+        assertFalse(XtraEncryptionMarker.isSet(profileDir), "--unset is a deliberate off, like false")
+    }
+
+    @Test
+    fun `a marker that cannot be written refuses in one line`() {
+        // A regular file where the profile folder belongs: the marker's folder cannot be created on any OS (a
+        // directory at the marker's own path would count as a marker already there).
+        XtraSymmetricKeyStore(base.resolve("xtra-sym.key")).generate(pass.toCharArray())
+        writeConfig("mirror", encryption = "true")
+        Files.writeString(profileDir, "not a folder")
+
+        val refusal = assertFailsWith<LifecycleError> { newMain().wrapWithXtra(rawWork(), FakeCloudProvider(), profileDir) }
+
+        assertEquals("xtra_marker_write_failed", refusal.token)
+        assertFalse(refusal.message!!.contains('\n'), refusal.message)
+    }
+
+    @Test
     fun `the command the refusal names turns a hand-edited off into a deliberate one`() {
         writeConfig("mirror", encryption = null)
         XtraEncryptionMarker.set(profileDir)

@@ -14,6 +14,7 @@ import org.krost.unidrive.xtra.XtraPlaintextListings
 import org.krost.unidrive.xtra.XtraKeyManager
 import org.krost.unidrive.xtra.XtraSymmetricKeyStore
 import org.krost.unidrive.xtra.XtraTinkKeyStore
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -51,7 +52,13 @@ internal fun Main.wrapWithXtra(
             listOf("Error: $line", "Create it first: ${algorithm.initCommand}"),
         )
     }
-    XtraEncryptionMarker.set(tokenPath)
+    try {
+        XtraEncryptionMarker.set(tokenPath)
+    } catch (e: IOException) {
+        val line = "the X-tra marker ${tokenPath.resolve(XtraEncryptionMarker.FILE_NAME)} could not be written (${e.javaClass.simpleName}); " +
+            "refusing to start, so a later config.toml without xtra_encryption is still caught."
+        refuse("xtra_marker_write_failed", line, listOf("Error: $line"))
+    }
     val strategy =
         when (algorithm) {
             XtraAlgorithm.AES_GCM_SYM -> AesGcmStrategy.symmetric(lazy { XtraSymmetricKeyStore(keyPath).also { it.load(xtraPassphrase()) } })
