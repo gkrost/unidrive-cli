@@ -12,6 +12,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 import org.krost.unidrive.io.withLocalIoRetry
+import org.krost.unidrive.io.withLocalIoRetryBlocking
 
 // A file above this size is uploaded through a session in chunks; at or below it, in one request.
 private const val CHUNKED_UPLOAD_THRESHOLD = 4L * 1024 * 1024
@@ -408,9 +409,9 @@ class OneDriveProvider(
         val sharedId = existingRemoteId?.takeIf { SharedItemId.isShared(it) }
         suspend fun put(conflictBehavior: String, etag: String? = null, target: String = remotePath, itemId: String? = null) =
             if (fileSize <= CHUNKED_UPLOAD_THRESHOLD) {
-                // archive#802: the open races whatever holds the file open (indexer, backup); a short lock is retried (#1084: then streamed).
-                withLocalIoRetry { Files.newInputStream(localPath).close() }
-                graphApi.uploadSimple(target, localPath, fileSize, fsInfo, conflictBehavior, etag, itemId)
+                // archive#802: the body opens the file when the engine writes it, after the request waited in the pipeline,
+                // so the open — not a probe before it — is what retries a short lock (#1084: then streamed, review of #1115).
+                graphApi.uploadSimple(target, localPath, fileSize, fsInfo, conflictBehavior, etag, itemId, open = { withLocalIoRetryBlocking { Files.newInputStream(localPath) } })
             } else {
                 graphApi.uploadLargeFile(localPath, target, onProgress, fsInfo, conflictBehavior, etag, itemId)
             }

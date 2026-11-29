@@ -258,13 +258,14 @@ public fun progressTrackingBody(
     contentType: ContentType = ContentType.Application.OctetStream,
 ): OutgoingContent = ProgressTrackingContent(data.size.toLong(), contentType, progress) { ByteArrayInputStream(data) }
 
-/** A request body streamed from [localPath] ([fileSize] bytes) that records its progress into [progress]. */
+/** A request body streamed from [localPath] ([fileSize] bytes) that records its progress into [progress]. [open] is how the body gets at the file — the engine runs it late (when it writes the body), so a caller whose file can be locked retries the open itself. */
 public fun progressTrackingFileBody(
     localPath: Path,
     fileSize: Long,
     progress: UploadProgress,
     contentType: ContentType = ContentType.Application.OctetStream,
-): OutgoingContent = ProgressTrackingContent(fileSize, contentType, progress) { Files.newInputStream(localPath) }
+    open: () -> InputStream = { Files.newInputStream(localPath) },
+): OutgoingContent = ProgressTrackingContent(fileSize, contentType, progress, open)
 
 /**
  * A request body streamed from [localPath]'s byte range ([size] bytes at [offset]) that records its

@@ -26,6 +26,7 @@ internal suspend fun GraphApiService.uploadSimple(
  * instead of read whole into one array (a humongous G1 object per file). Each send attempt opens the file anew, so a
  * retry re-sends the full content.
  */
+@Suppress("LongParameterList") // the upload's facts and the body's opener; a record for them would only move the list
 internal suspend fun GraphApiService.uploadSimple(
     remotePath: String,
     localPath: Path,
@@ -34,11 +35,14 @@ internal suspend fun GraphApiService.uploadSimple(
     conflictBehavior: String = "replace",
     ifMatchETag: String? = null,
     itemId: String? = null,
+    // How the body gets at the file (the engine opens it late, when it writes the body): a caller whose file can be
+    // locked retries the open itself (archive#802, review of gkrost/unidrive-cli#1115).
+    open: () -> java.io.InputStream = { java.nio.file.Files.newInputStream(localPath) },
 ): DriveItem =
     uploadSimple(
         remotePath,
         size,
-        { setBody(progressTrackingFileBody(localPath, size, UploadProgress(size))) },
+        { setBody(progressTrackingFileBody(localPath, size, UploadProgress(size), open = open)) },
         fileSystemInfo,
         conflictBehavior,
         ifMatchETag,
