@@ -408,9 +408,9 @@ class OneDriveProvider(
         val sharedId = existingRemoteId?.takeIf { SharedItemId.isShared(it) }
         suspend fun put(conflictBehavior: String, etag: String? = null, target: String = remotePath, itemId: String? = null) =
             if (fileSize <= CHUNKED_UPLOAD_THRESHOLD) {
-                // archive#802: the read races whatever holds the file open (indexer, backup); a short lock is retried.
-                val content = withLocalIoRetry { Files.readAllBytes(localPath) }
-                graphApi.uploadSimple(target, content, fsInfo, conflictBehavior, etag, itemId)
+                // archive#802: the open races whatever holds the file open (indexer, backup); a short lock is retried (#1084: then streamed).
+                withLocalIoRetry { Files.newInputStream(localPath).close() }
+                graphApi.uploadSimple(target, localPath, fileSize, fsInfo, conflictBehavior, etag, itemId)
             } else {
                 graphApi.uploadLargeFile(localPath, target, onProgress, fsInfo, conflictBehavior, etag, itemId)
             }
