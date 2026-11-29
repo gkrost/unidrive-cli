@@ -113,6 +113,10 @@ class IpcAuth(
         /** True when the connection is still unauthenticated after the timeout; the server then closes it. */
         fun timedOut(): Boolean = scope == null && nanoTime() - openedAt >= unauthenticatedTimeoutMs * 1_000_000L
 
+        /** Milliseconds (at least 1) until [timedOut] holds, or null once the handshake is done. */
+        fun handshakeRemainingMs(): Long? =
+            if (scope != null) null else (unauthenticatedTimeoutMs - (nanoTime() - openedAt) / 1_000_000L).coerceAtLeast(1L)
+
         /**
          * Null when the request goes on to its handler; otherwise the reply to write instead. [verb] is
          * what the server dispatches on, [line] the whole request.

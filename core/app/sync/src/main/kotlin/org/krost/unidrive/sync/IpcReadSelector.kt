@@ -29,7 +29,7 @@ import kotlin.coroutines.resume
  * with a handler is not reported again until it waits again. A channel closed by someone else is
  * woken with [wake]: closing alone does not interrupt a selector.
  */
-internal class IpcReadSelector : AutoCloseable {
+internal class IpcReadSelector(private val peerWatchAfterMs: Long = DEFAULT_PEER_WATCH_AFTER_MS) : AutoCloseable {
     private val log = LoggerFactory.getLogger(IpcReadSelector::class.java)
     private val selector: Selector = Selector.open()
 
@@ -40,6 +40,14 @@ internal class IpcReadSelector : AutoCloseable {
 
     // When a timed waiter is resumed without data (System.nanoTime). A waiter that was resumed or cancelled has no entry.
     private val deadlines = ConcurrentHashMap<SocketChannel, Long>()
+
+    // #1081: the peer watch of a request that is still running [peerWatchAfterMs] after its line arrived, without a timer per
+    // request. The selector thread, which wakes for the line anyway, sets the due time of a channel whose waiter asked for it
+    // (armsPeerWatch); the request takes it back ([cancelPeerWatch], or the reader's next wait) when it ends first, so a fast
+    // request costs a few map operations. [peerWatchActions] holds what to start when the time comes.
+    private val peerWatchArmed = ConcurrentHashMap.newKeySet<SocketChannel>()
+    private val peerWatchDue = ConcurrentHashMap<SocketChannel, Long>()
+    private val peerWatchActions = ConcurrentHashMap<SocketChannel, () -> Unit>()
 
     @Volatile
     private var closed = false
@@ -65,9 +73,12 @@ internal class IpcReadSelector : AutoCloseable {
     suspend fun awaitReadable(
         channel: SocketChannel,
         timeoutMs: Long? = null,
+        armsPeerWatch: Boolean = false,
     ) {
         if (closed) throw IOException("the IPC read selector is closed")
         suspendCancellableCoroutine { cont ->
+            cancelPeerWatch(channel) // the request that ran before this wait is over
+            if (armsPeerWatch) peerWatchArmed.add(channel) else peerWatchArmed.remove(channel)
             waiting[channel] = cont
             if (timeoutMs != null) deadlines[channel] = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
             cont.invokeOnCancellation {
@@ -80,6 +91,31 @@ internal class IpcReadSelector : AutoCloseable {
         }
     }
 
+    /**
+     * Runs [action] on the selector thread when [peerWatchAfterMs] have passed since the data that woke the reader of [channel]
+     * (a wait with `armsPeerWatch`), unless [cancelPeerWatch] or the reader's next wait came first. [action] must not block.
+     * Without such a due time (a second request of one read) one is set now, which wakes the selector once.
+     */
+    fun watchPeerAfter(
+        channel: SocketChannel,
+        action: () -> Unit,
+    ) {
+        peerWatchActions[channel] = action
+        if (peerWatchDue.putIfAbsent(channel, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(peerWatchAfterMs)) == null) selector.wakeup()
+    }
+
+    /** Takes back the watch of [channel] that has not started yet; true when there was one. */
+    fun cancelPeerWatch(channel: SocketChannel): Boolean {
+        peerWatchActions.remove(channel)
+        return peerWatchDue.remove(channel) != null
+    }
+
+    /** Milliseconds until the nearest deadline the selector thread sleeps for, or null when it sleeps until an event. For tests. */
+    internal fun nearestDeadlineMs(): Long? = nearestNs()?.let { TimeUnit.NANOSECONDS.toMillis(it - System.nanoTime()) }
+
+    private fun nearestNs(): Long? =
+        minOf(deadlines.values.minOrNull() ?: Long.MAX_VALUE, peerWatchDue.values.minOrNull() ?: Long.MAX_VALUE).takeIf { it != Long.MAX_VALUE }
+
     /** Resumes the reader waiting on [channel], if any; called after the channel was closed by another path. */
     fun wake(channel: SocketChannel) {
         deadlines.remove(channel)
@@ -91,10 +127,13 @@ internal class IpcReadSelector : AutoCloseable {
         try {
             while (!closed) {
                 while (true) arm(toArm.poll() ?: break)
-                val sleepNs = deadlines.values.minOrNull()?.let { it - System.nanoTime() }
+                val sleepNs = nearestNs()?.let { it - System.nanoTime() }
                 if (sleepNs == null) selector.select() else selector.select(maxOf(1L, TimeUnit.NANOSECONDS.toMillis(sleepNs + NANOS_PER_MS - 1)))
                 val now = System.nanoTime()
                 deadlines.entries.filter { now - it.value >= 0 }.forEach { wake(it.key) }
+                peerWatchDue.entries.filter { now - it.value >= 0 }.forEach { due ->
+                    if (peerWatchDue.remove(due.key, due.value)) peerWatchActions.remove(due.key)?.let { runCatching(it) }
+                }
                 val keys = selector.selectedKeys().iterator()
                 while (keys.hasNext()) {
                     val key = keys.next()
@@ -104,7 +143,9 @@ internal class IpcReadSelector : AutoCloseable {
                     } catch (_: CancelledKeyException) {
                         // the channel was closed; the waiter is woken below and finds out on its read
                     }
-                    wake(key.channel() as SocketChannel)
+                    val channel = key.channel() as SocketChannel
+                    if (peerWatchArmed.contains(channel)) peerWatchDue[channel] = now + TimeUnit.MILLISECONDS.toNanos(peerWatchAfterMs)
+                    wake(channel)
                 }
             }
         } catch (e: Exception) {
@@ -129,8 +170,11 @@ internal class IpcReadSelector : AutoCloseable {
         }
     }
 
-    private companion object {
-        const val NANOS_PER_MS = 1_000_000L
+    internal companion object {
+        private const val NANOS_PER_MS = 1_000_000L
+
+        // gkrost/unidrive-cli#23: a request that runs this long has its connection watched for the client going away.
+        const val DEFAULT_PEER_WATCH_AFTER_MS = 100L
     }
 
     override fun close() {

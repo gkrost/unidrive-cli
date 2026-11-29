@@ -172,6 +172,7 @@ class IpcServerSocketWatchTest {
             val socket = base.resolve("d.sock")
             val ipc = IpcServer(socket, maxClients = 1).also { server = it }
             ipc.socketWatchIntervalMs = 20
+            ipc.socketProbeIntervalMs = 0
             ipc.registerConnectionCloseListener { closedClients.incrementAndGet() }
             logger.addAppender(appender)
             try {
@@ -228,6 +229,7 @@ class IpcServerSocketWatchTest {
                 server =
                     IpcServer(socket).also {
                         it.socketWatchIntervalMs = 200
+                        it.socketProbeIntervalMs = 100
                         it.socketFileIdentity = { "the same inode" }
                         it.start(scope)
                     }
