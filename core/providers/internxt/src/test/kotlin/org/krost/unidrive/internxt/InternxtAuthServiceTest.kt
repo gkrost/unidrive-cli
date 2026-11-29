@@ -18,6 +18,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import org.krost.unidrive.testing.RecordingSignInConsole
 import org.krost.unidrive.testing.TestScratch
 
 /**
@@ -754,19 +755,20 @@ class InternxtAuthServiceTest {
 
     // archive#865: the interactive sign-in is terminal-only. A daemon or mount start of a profile with
     // expired credentials has no console and used to camp on the email prompt forever; the
-    // invariant is that it fails with the typed reason instead of reading stdin at all. The
-    // Gradle test JVM has no console, which is exactly the refused situation; a run with one
-    // would hang on the prompt, so the test stands down there rather than fake a console.
+    // invariant is that it fails with the typed reason instead of reading stdin at all. A console
+    // that says it is not interactive stands in for the missing terminal, so the test runs everywhere
+    // (it used to stand down when the test JVM had a real console).
     @Test
     fun `interactive auth without a console fails with the typed auth-required reason`(): Unit = runBlocking {
-        if (System.console() != null) return@runBlocking
         val tmp = TestScratch.directory("internxt-auth-headless-")
         try {
             seedCredentials(tmp, jwt = "expired-jwt")
             val auth = CountingAuthService(InternxtConfig(credentialProtector = null, tokenPath = tmp))
             auth.initialize()
 
-            val e = assertFailsWith<AuthRequiredException> { auth.authenticateInteractive(org.krost.unidrive.TerminalSignInConsole) }
+            val console = RecordingSignInConsole(isInteractive = false)
+            val e = assertFailsWith<AuthRequiredException> { auth.authenticateInteractive(console) }
+            assertTrue(console.events.isEmpty(), "nothing may be asked; got: ${console.events}")
             val message = assertNotNull(e.message)
             assertTrue(message.startsWith("auth_required:"), "message must carry the typed reason; got: $message")
             assertTrue(message.contains(tmp.fileName.toString()), "message must name the profile; got: $message")

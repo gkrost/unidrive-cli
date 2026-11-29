@@ -331,16 +331,17 @@ open class AuthService(
     }
 
     /**
-     * archive#865: the refusal of a sign-in nobody can answer: the credentials are missing or expired and there is no
-     * interactive terminal (a daemon or mount start, a hidden window, a closed stdin). gkrost/unidrive-cli#267: also
-     * what the non-interactive [InternxtProvider.authenticate] throws, so a daemon start reads the same line as before.
+     * Reports why stored credentials cannot be used. A non-interactive [console] also explains why an attempted
+     * sign-in cannot prompt (archive#865). With no console, the caller may still choose to sign in afterward.
      */
-    fun signInRequired(): AuthRequiredException {
+    fun signInRequired(console: SignInConsole?): AuthRequiredException {
         val profile = config.tokenPath.fileName.toString()
         val state = if (credentials != null) "expired" else "missing"
+        val terminalRequired =
+            if (console?.isInteractive == false) " and there is no interactive terminal to sign in on" else ""
         return AuthRequiredException(
             "${AuthRequiredException.REASON}: Internxt credentials are $state for profile " +
-                "'$profile' and there is no interactive terminal to sign in on. " +
+                "'$profile'$terminalRequired. " +
                 "Sign in again: unidrive -p $profile auth",
         )
     }
@@ -352,7 +353,7 @@ open class AuthService(
     suspend fun signedIn(console: SignInConsole?) {
         initialize()
         if (isAuthenticated && !isJwtExpired()) return
-        authenticateInteractive(console ?: throw signInRequired())
+        authenticateInteractive(console ?: throw signInRequired(console = null))
     }
 
     /**
@@ -364,7 +365,7 @@ open class AuthService(
      * a front-end signs in via `auth login`, which takes the credentials without a console.
      */
     suspend fun authenticateInteractive(console: SignInConsole): InternxtCredentials {
-        if (!console.isInteractive) throw signInRequired()
+        if (!console.isInteractive) throw signInRequired(console)
         val email = console.line("Internxt email: ")
         if (email.isBlank()) throw AuthenticationException("No email provided")
 

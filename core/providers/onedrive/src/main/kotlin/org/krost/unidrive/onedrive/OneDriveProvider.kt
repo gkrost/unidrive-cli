@@ -23,9 +23,8 @@ private const val MAX_KNOWN_FOLDERS = 100_000
 
 class OneDriveProvider(
     internal val config: OneDriveConfig = OneDriveConfig(),
-    // Tests hand in a MockEngine for the Graph calls; production lets Ktor pick the engine.
+    // Tests can inject a transport for both services or a Graph client with a fixed token.
     engine: io.ktor.client.engine.HttpClientEngine? = null,
-    // Tests hand in a GraphApiService with a fixed token; production builds one over the token manager.
     graphApi: GraphApiService? = null,
 ) : CloudProvider, org.krost.unidrive.EntrySkipReporting {
     override val id = "onedrive"
@@ -38,8 +37,8 @@ class OneDriveProvider(
     override val allowsDuplicateNames: Boolean get() = false
 
     private val log = LoggerFactory.getLogger(OneDriveProvider::class.java)
-    private val oauthService = OAuthService(config)
-    internal val tokenManager = TokenManager(config, oauthService)
+    private val oauthService = OAuthService(config, oauthHttpClient(engine))
+    internal val tokenManager = TokenManager(config, oauthService, identityOf = { graphUserId(config, it, engine) })
 
     private val loggedVaultThisSession = AtomicBoolean(false)
     // The skip counts behind daemon.status's provider_health.skipped (gkrost/unidrive-cli#405): every

@@ -48,4 +48,15 @@ class InternxtSignInConsoleTest {
         )
         assertEquals(emptyList(), console.events)
     }
+
+    @Test
+    fun authenticate_with_nothing_stored_reports_missing_credentials() {
+        val e = assertFailsWith<AuthRequiredException> { runBlocking { provider().authenticate() } }
+
+        assertEquals(
+            "auth_required: Internxt credentials are missing for profile '${dir.fileName}'. " +
+                "Sign in again: unidrive -p ${dir.fileName} auth",
+            e.message,
+        )
+    }
 }

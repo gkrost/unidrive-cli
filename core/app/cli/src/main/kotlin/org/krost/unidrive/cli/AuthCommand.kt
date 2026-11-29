@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.http.Priority
 import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.onedrive.OneDriveProvider
+import org.krost.unidrive.signInAndLog
 import picocli.CommandLine.Command
 import picocli.CommandLine.Option
 import picocli.CommandLine.ParentCommand
@@ -27,7 +28,7 @@ class AuthCommand : Runnable {
         try {
             runBlocking(Priority.Foreground) {
                 if (deviceCode && provider is OneDriveProvider) {
-                    provider.authenticateWithDeviceCode(org.krost.unidrive.TerminalSignInConsole)
+                    provider.signInAndLog { provider.authenticateWithDeviceCode(TerminalSignInConsole) }
                 } else {
                     if (deviceCode && provider !is OneDriveProvider) {
                         println("Note: Device code flow is only available for OneDrive. Using browser flow.")

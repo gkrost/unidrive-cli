@@ -1,6 +1,7 @@
 package org.krost.unidrive.onedrive
 
 import io.ktor.client.*
+import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.*
 import io.ktor.client.request.forms.*
@@ -18,25 +19,30 @@ import org.krost.unidrive.http.HttpRetryBudget
 import org.krost.unidrive.onedrive.model.*
 import java.util.concurrent.TimeUnit
 
+/**
+ * The OAuth HTTP client. UD-204: HttpTimeout, so a slow-loris OAuth endpoint can't hang the auth flow indefinitely. It uses
+ * the same HttpDefaults values as the other Ktor clients in the tree; the four-class metadata/upload/download/auth matrix
+ * proposed in the ticket body is deferred to a follow-up that touches all providers together.
+ *
+ * [engine] replaces only the transport (a test's MockEngine), never the timeouts (the review of gkrost/unidrive-cli#1092).
+ */
+internal fun oauthHttpClient(engine: HttpClientEngine? = null): HttpClient {
+    val configure: HttpClientConfig<*>.() -> Unit = {
+        install(HttpTimeout) {
+            connectTimeoutMillis = HttpDefaults.CONNECT_TIMEOUT_MS
+            socketTimeoutMillis = HttpDefaults.SOCKET_TIMEOUT_MS
+            requestTimeoutMillis = HttpDefaults.REQUEST_TIMEOUT_MS
+        }
+    }
+    return if (engine != null) HttpClient(engine, configure) else org.krost.unidrive.http.unidriveHttpClient(configure = configure)
+}
+
 class OAuthService(
     private val config: OneDriveConfig,
-    // UD-204: install HttpTimeout so a slow-loris OAuth endpoint can't hang
-    // the auth flow indefinitely. Uses the same HttpDefaults values as the
-    // other Ktor clients in the tree; the four-class metadata/upload/
-    // download/auth matrix proposed in the ticket body is deferred to a
-    // follow-up that touches all providers together.
-    //
     // UD-014: this is a default-valued constructor arg so test code can
     // pass a Ktor MockEngine-backed HttpClient (via OneDriveProviderFactory's
     // newOAuthServiceForBegin hook). Production code uses the default.
-    private val httpClient: HttpClient =
-        org.krost.unidrive.http.unidriveHttpClient {
-            install(HttpTimeout) {
-                connectTimeoutMillis = HttpDefaults.CONNECT_TIMEOUT_MS
-                socketTimeoutMillis = HttpDefaults.SOCKET_TIMEOUT_MS
-                requestTimeoutMillis = HttpDefaults.REQUEST_TIMEOUT_MS
-            }
-        },
+    private val httpClient: HttpClient = oauthHttpClient(),
 ) : AutoCloseable {
     private val log = org.slf4j.LoggerFactory.getLogger(OAuthService::class.java)
     private val json = Json { ignoreUnknownKeys = true }
