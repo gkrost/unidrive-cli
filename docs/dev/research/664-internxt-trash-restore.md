@@ -70,6 +70,47 @@ listed.
 4. A restore of an item that is not in the trash, or was permanently deleted: what is the status?
 5. A file that was trashed on its own inside a folder that was trashed afterwards: is it still listed separately?
 
+## Observed live (2026-11-29, `internxt_test`)
+
+`InternxtTrashRestoreLiveTest` (gated, `UNIDRIVE_INTEGRATION_TESTS=true`, `UNIDRIVE_LIVE_HOME` names the real home because
+the test JVM's HOME is redirected) ran the five cases in a `/ud-664-<stamp>` sub-tree and deleted everything it created
+for good afterwards (nothing left in the trash). Two earlier runs aborted part-way on test bugs (a listing lag right after
+a restore, then an upload into a folder the provider's cache knew as trashed); their sub-trees were removed the same way.
+Bodies are quoted with ids masked.
+
+1. **Folder with content: restored with its content.** The trash row of the trashed folder carries
+   `parent = {uuid: <its parent>, status: EXISTS}`. Neither its file nor its subfolder is listed in the trash on its own.
+   `PATCH /folders/{uuid}` with `destinationFolder = parent.uuid` answers 2xx with `status: EXISTS, deleted: false`; the
+   folder leaves the trash listing and its file, its subfolder and the subfolder's file are listed again, all `EXISTS`.
+   One listing of a just restored folder answered 404 once (a lag of about a second); the next call listed it.
+2. **Parent trashed: refused, the item stays in the trash.** A folder trashed before its parent lists
+   `parent.status: TRASHED`. The move into that trashed parent answers `404 {"message":"Not Found","statusCode":404}`,
+   for a folder and for a file alike, and the item stays `TRASHED` in the trash listing. So the server does check this,
+   contrary to the source reading above. The engine's own `parent.status == EXISTS` check stays: it is the refusal with a
+   reason, the 404 says nothing. Restoring the parent afterwards does not bring back the child trashed on its own.
+3. **Name taken: 409, a body that says so.** Folder: `409 {"message":"A folder with the same name already exists in
+   destination folder","error":"Conflict","statusCode":409}`. File: the same with "A file with the same name ...". The
+   item stays in the trash.
+4. **Not in the trash, or gone.** A move of a live item to its own parent answers `409 {"message":"Folder <id> was already
+   moved to that location","error":"Conflict"}` (file: "File <id> was ..."). That is the same status as a taken name, so
+   `NotInTrash` must come from the trash listing, before any call. A folder or file deleted for good is no longer listed
+   in the trash, and its move answers `422 {"message":"Folder <id> can not be moved","error":"Unprocessable Entity"}`
+   (file: "File <id> can not be moved"). An unknown uuid: folder `404 {"message":"Folder does not exist"}`, file `422`
+   as above.
+5. **File trashed on its own, then its folder: listed separately, restored separately.** The file is listed with
+   `parent.status: TRASHED`; a sibling trashed only with the folder is not listed. Restoring the folder brings back the
+   sibling, not the file, whose row now says `parent.status: EXISTS`; its own move back answers 2xx and it is listed
+   in the folder again.
+
+### What the provider does with it
+
+- Find the item in the trash listing by uuid; absent: `NotInTrash` (no call).
+- `parent` absent or `parent.status != EXISTS`: `ParentGone` (no call).
+- PATCH to `parent.uuid`: 2xx `Restored`; 409 `NameTaken` (the item was in the listing, so the 409 is the name); 404 or
+  422 `ParentGone` when the parent went between the listing and the call, otherwise the item went: `NotInTrash`. Since
+  the answers do not tell those two apart, the provider maps 404 to `ParentGone` (the observed case 2 answer) and 422 to
+  `NotInTrash` (the observed answer for an item deleted for good).
+
 ## State (2026-11-28)
 
 - The `internxt_test` profile is signed in on sg5: mirror mode, sync root `~/unidrive-internxt-test`, credentials in `~/.config/unidrive/internxt_test`. Never use the real Internxt profile.
