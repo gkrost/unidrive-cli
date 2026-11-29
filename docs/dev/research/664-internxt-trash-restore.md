@@ -111,7 +111,11 @@ Bodies are quoted with ids masked.
   the answers do not tell those two apart, the provider maps 404 to `ParentGone` (the observed case 2 answer) and 422 to
   `NotInTrash` (the observed answer for an item deleted for good).
 
-## State (2026-11-28)
+## State (2026-11-29)
 
-- The `internxt_test` profile is signed in on sg5: mirror mode, sync root `~/unidrive-internxt-test`, credentials in `~/.config/unidrive/internxt_test`. Never use the real Internxt profile.
-- Next step: write a gated live discovery test (`UNIDRIVE_INTEGRATION_TESTS=true`, profile `internxt_test`) in the internxt module's tests. Use `InternxtConfig(tokenPath = defaultTokenPath("internxt_test"))`, which has the default protector, and `provider.api`, which already has `moveFile` / `moveFolder` (`PATCH .../{uuid}` with `destinationFolder`), `trashItems` and `trashPage`. Run items 1-5 above in a `/ud-664-<stamp>` sub-tree and remove it afterwards.
+- Live discovery done (above). Built from it: `CloudProvider.restoreTrash` / `restoreTrashItem` (app/core
+  `TrashRestore.kt`), `Capability.RemoteTrashRestore`, the Internxt move (`InternxtTrashRestore.kt`), `trash restore
+  --remote <id|original path>` and the IPC verb `trash.restore` with its `daemon.status` capability (contract level 21).
+- Not covered live: a trashed item at the top of the drive (the listing is said to omit `parent` there). Such a row is
+  refused `parent_gone` rather than restored to the drive root on a guess.
+- OneDrive (Graph `POST /items/{id}/restore`) is the next provider on the same SPI.

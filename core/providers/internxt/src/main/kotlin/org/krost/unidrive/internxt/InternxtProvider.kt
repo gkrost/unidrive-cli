@@ -241,6 +241,7 @@ class InternxtProvider(
             Capability.FastBootstrap,
             Capability.PermanentDelete,
             Capability.RemoteTrash,
+            Capability.RemoteTrashRestore,
             Capability.Backups,
             Capability.View(ViewKind.RECENTS),
             Capability.View(ViewKind.FAVORITES),
@@ -2841,26 +2842,8 @@ class InternxtProvider(
         }
     }
 
-    // The name is the listing's own reconstruction (see fileToCloudItem): plainName plus the type as the
-    // extension, so `report` + `pdf` lists as `report.pdf` and `--path` matches what the user sees. Folder
-    // rows carry no extension.
-    private fun InternxtTrashRow.toTrashItem(isFolder: Boolean): TrashItem {
-        val baseName = sanitizeName(plainName ?: name ?: uuid)
-        val name =
-            if (isFolder) {
-                baseName
-            } else {
-                val cleanType = type?.let { sanitizeName(it) }
-                if (!cleanType.isNullOrEmpty() && !baseName.endsWith(".$cleanType")) "$baseName.$cleanType" else baseName
-            }
-        return TrashItem(
-            id = uuid,
-            isFolder = isFolder,
-            name = name,
-            sizeBytes = size,
-            deletedAtMs = (tryParseInternxtInstant(deletedAt) ?: tryParseInternxtInstant(updatedAt))?.toEpochMilli(),
-        )
-    }
+    // #664: a restore is a move out of the trash (InternxtTrashRestore.kt).
+    override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = restoreInternxtTrashItem(api, item) { authService.getValidCredentials().rootFolderId }
 
     override suspend fun emptyTrash(): TrashEmptyOutcome =
         if (api.emptyTrash() == "processing") TrashEmptyOutcome.Queued else TrashEmptyOutcome.Completed

@@ -293,6 +293,15 @@ interface CloudProvider {
     suspend fun purgeTrash(items: List<TrashItem>): Unit =
         throw UnsupportedCapabilityException(Capability.RemoteTrash, "Provider cannot purge its trash")
 
+    /**
+     * #664: put [item] (one [listTrash] answered) back in the folder it was trashed from, never anywhere else: a parent that
+     * is gone or trashed answers [TrashRestoreOutcome.ParentGone], a name taken there [TrashRestoreOutcome.NameTaken].
+     * Callers go through [restoreTrashItem], which checks the item is still in the trash and its parent is live first.
+     * Providers that declare [Capability.RemoteTrashRestore] override this; the default answers
+     * [TrashRestoreOutcome.Unsupported].
+     */
+    suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = TrashRestoreOutcome.Unsupported
+
     suspend fun createFolder(path: String): CloudItem
 
     /**

@@ -247,6 +247,8 @@ class IpcAuth(
                     "history.retry",
                     // history.report (gkrost/unidrive-cli#848): the host writes one row of the history on its say-so.
                     "history.report",
+                    // trash.restore (gkrost/unidrive-cli#664): moves an item out of the provider's trash on the caller's say-so.
+                    "trash.restore",
                 ).forEach { put(it, VerbClass.WRITE) }
                 listOf("daemon.shutdown", "daemon.pause", "daemon.resume", "refresh.run", "auth.logout").forEach { put(it, VerbClass.ADMIN) }
                 // The sign-in steps carry a password or a code in their body: owner-only (full scope), like auth.logout. auth.check carries nothing

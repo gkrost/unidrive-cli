@@ -1,0 +1,154 @@
+package org.krost.unidrive.cli
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.Capability
+import org.krost.unidrive.CloudItem
+import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.DeltaPage
+import org.krost.unidrive.ProviderException
+import org.krost.unidrive.ScanContext
+import org.krost.unidrive.TrashItem
+import org.krost.unidrive.TrashRestoreOutcome
+import org.krost.unidrive.hydration.HydrationEvent
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * gkrost/unidrive-cli#664: the `trash.restore` verb. A restore answers `restored` with the path and hands the path to the
+ * daemon's follow-up; every refusal names why nothing moved and runs no follow-up. A mount's follow-up enumerates first and
+ * then publishes `view.invalidated` for the restored path and its folder.
+ */
+class TrashRestoreRpcHandlerTest {
+    private class Provider(
+        val items: List<TrashItem>,
+        val answer: TrashRestoreOutcome = TrashRestoreOutcome.Restored("/Docs/Projects"),
+        val restorable: Boolean = true,
+        val failure: Exception? = null,
+    ) : CloudProvider {
+        override val id = "fake"
+        override val displayName = "Fake"
+        override var isAuthenticated = true
+        val restored = mutableListOf<String>()
+
+        override fun capabilities(): Set<Capability> =
+            setOf(Capability.RemoteTrash) + (if (restorable) setOf(Capability.RemoteTrashRestore) else emptySet())
+
+        override suspend fun listTrash(): List<TrashItem> = failure?.let { throw it } ?: items
+
+        override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = answer.also { restored += item.id }
+
+        override suspend fun authenticate() {}
+        override suspend fun quota(): org.krost.unidrive.QuotaInfo = error("not used")
+        override suspend fun listChildren(path: String): List<CloudItem> = error("not used")
+        override suspend fun getMetadata(path: String): CloudItem = error("not used")
+        override suspend fun download(remotePath: String, destination: Path): Long = error("not used")
+        override suspend fun upload(
+            localPath: Path,
+            remotePath: String,
+            existingRemoteId: String?,
+            ifMatchETag: String?,
+            onProgress: ((Long, Long) -> Unit)?,
+        ): CloudItem = error("not used")
+        override suspend fun delete(remotePath: String, ifMatchETag: String?) = error("not used")
+        override suspend fun createFolder(path: String): CloudItem = error("not used")
+        override suspend fun move(fromPath: String, toPath: String): CloudItem = error("not used")
+        override suspend fun delta(cursor: String?, onPageProgress: ((Int) -> Unit)?, scanContext: ScanContext?): DeltaPage = error("not used")
+    }
+
+    private val live = TrashItem(id = "p1", isFolder = true, name = "Projects", originalParentId = "docs", originalParentLive = true)
+    private val orphaned = TrashItem(id = "p2", isFolder = true, name = "Old", originalParentId = "gone", originalParentLive = false)
+
+    private val followed = mutableListOf<String?>()
+
+    private fun handler(provider: CloudProvider) = TrashRestoreRpcHandler(provider, afterRestore = { followed += it }, io = Dispatchers.Unconfined)
+
+    @Test
+    fun `a restore answers restored with the path and runs the follow-up with it`() =
+        runTest {
+            val provider = Provider(listOf(live))
+            assertEquals("""{"ok":true,"result":"restored","path":"/Docs/Projects"}""", handler(provider).handle("""{"verb":"trash.restore","id":"p1"}"""))
+            assertEquals(listOf("p1"), provider.restored)
+            assertEquals(listOf<String?>("/Docs/Projects"), followed)
+        }
+
+    @Test
+    fun `a restore whose path the provider cannot name answers a null path`() =
+        runTest {
+            val reply = handler(Provider(listOf(live), answer = TrashRestoreOutcome.Restored(null))).handle("""{"verb":"trash.restore","id":"p1"}""")
+            assertEquals("""{"ok":true,"result":"restored","path":null}""", reply)
+        }
+
+    @Test
+    fun `a request without a string id is missing_id`() =
+        runTest {
+            val h = handler(Provider(listOf(live)))
+            for (request in listOf("""{"verb":"trash.restore"}""", """{"verb":"trash.restore","id":7}""", """{"verb":"trash.restore","id":""}""", "not json")) {
+                assertEquals("""{"ok":false,"error":"missing_id"}""", h.handle(request), request)
+            }
+            assertTrue(followed.isEmpty())
+        }
+
+    @Test
+    fun `an id the trash does not hold is not_in_trash`() =
+        runTest {
+            val provider = Provider(listOf(live))
+            assertEquals("""{"ok":false,"error":"not_in_trash"}""", handler(provider).handle("""{"verb":"trash.restore","id":"nope"}"""))
+            assertTrue(provider.restored.isEmpty() && followed.isEmpty())
+        }
+
+    @Test
+    fun `an item whose parent is not live is parent_gone before the provider is asked`() =
+        runTest {
+            val provider = Provider(listOf(orphaned))
+            assertEquals("""{"ok":false,"error":"parent_gone"}""", handler(provider).handle("""{"verb":"trash.restore","id":"p2"}"""))
+            assertTrue(provider.restored.isEmpty() && followed.isEmpty())
+        }
+
+    @Test
+    fun `a name taken in the original folder is name_taken`() =
+        runTest {
+            val reply = handler(Provider(listOf(live), answer = TrashRestoreOutcome.NameTaken)).handle("""{"verb":"trash.restore","id":"p1"}""")
+            assertEquals("""{"ok":false,"error":"name_taken"}""", reply)
+            assertTrue(followed.isEmpty())
+        }
+
+    @Test
+    fun `a provider without the restore capability is unsupported`() =
+        runTest {
+            val provider = Provider(listOf(live), restorable = false)
+            assertEquals("""{"ok":false,"error":"unsupported"}""", handler(provider).handle("""{"verb":"trash.restore","id":"p1"}"""))
+            assertTrue(provider.restored.isEmpty())
+        }
+
+    @Test
+    fun `a provider failure is provider_error and the daemon keeps serving`() =
+        runTest {
+            val reply = handler(Provider(listOf(live), failure = ProviderException("boom"))).handle("""{"verb":"trash.restore","id":"p1"}""")
+            assertEquals("""{"ok":false,"error":"provider_error","message":"boom"}""", reply)
+        }
+
+    @Test
+    fun `a mount's follow-up enumerates before it invalidates the restored path and its folder`() =
+        runTest {
+            val steps = mutableListOf<String>()
+            trashRestoreFollowUp({ steps += "publish $it" }, { steps += "enumerate" })("/Docs/Projects")
+            assertEquals(listOf("enumerate", "publish ${HydrationEvent.ViewInvalidated(listOf("/Docs/Projects", "/Docs"))}"), steps)
+        }
+
+    @Test
+    fun `a restored path the provider cannot name invalidates the whole view`() {
+        assertEquals(HydrationEvent.ViewInvalidated(emptyList(), full = true), restoredInvalidation(null))
+        assertEquals(HydrationEvent.ViewInvalidated(listOf("/a.txt", "/")), restoredInvalidation("/a.txt"))
+    }
+
+    @Test
+    fun `a mirror's follow-up publishes nothing`() =
+        runTest {
+            val steps = mutableListOf<String>()
+            trashRestoreFollowUp({ steps += "publish" }, null)("/Docs/Projects")
+            assertTrue(steps.isEmpty(), "a mirror learns the restore at its next reconcile")
+        }
+}

@@ -27,6 +27,11 @@ internal class RecentlyTrashedFolders(
             while (trashedAt.size > capacity) trashedAt.remove(trashedAt.keys.first())
         }
 
+    /** A folder restored from the trash (#664) is live again. */
+    fun forget(uuid: String) {
+        synchronized(trashedAt) { trashedAt.remove(uuid) }
+    }
+
     fun contains(uuid: String): Boolean =
         synchronized(trashedAt) {
             val at = trashedAt[uuid] ?: return false

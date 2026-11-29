@@ -428,6 +428,7 @@ internal fun ipcStatusJson(requestCounts: Map<String, Long>): JsonObject =
  * `hydration.open_write_mtime` (gkrost/unidrive-cli#949): open_write takes `mtime_ms` and re-stamps the cache copy with it.
  * `history.order.v1` and `history.retry.v1` (gkrost/unidrive-cli#848): `history.list` takes an `order` member, and a
  * failed upload row can be queued again through `history.retry` — where a history is open to serve them from.
+ * `trash.restore` (gkrost/unidrive-cli#664): the daemon's provider puts an item of its own trash back where it was.
  */
 @Suppress("LongParameterList") // one flag per optional capability group
 internal fun daemonCapabilitiesJson(
@@ -445,6 +446,8 @@ internal fun daemonCapabilitiesJson(
     scopeSettable: Boolean = false,
     // gkrost/unidrive-cli#861: an Internxt daemon keeps its sign-in in the vault and signs an expired session in again.
     internxtPassword: Boolean = false,
+    // gkrost/unidrive-cli#664: the provider restores an item of its own trash (trash.restore).
+    trashRestore: Boolean = false,
 ): String =
     (
         profileMode.capabilities + NOTIFICATIONS_STATUS_CAPABILITY +
@@ -453,6 +456,7 @@ internal fun daemonCapabilitiesJson(
             (if (uploadIgnore) listOf(IGNORE_EXPLAIN_BATCH_CAPABILITY) else emptyList()) +
             (if (viewNamespaces.isEmpty()) emptyList() else listOf("views", "view_page")) +
             (if (shareCapable) listOf(SHARE_CREATE_CAPABILITY) else emptyList()) +
+            (if (trashRestore) listOf(TrashRestoreRpcHandler.VERB) else emptyList()) +
             listOf(ScopeRpcHandler.GET) + (if (scopeSettable) listOf(ScopeRpcHandler.SET) else emptyList()) +
             (if (vaultUnlockable) listOf(VAULT_UNLOCK_CAPABILITY, VAULT_XTRA_CAPABILITY) else emptyList()) +
             (if (vaultUnlockable && internxtPassword) listOf(VAULT_INTERNXT_PASSWORD_CAPABILITY) else emptyList())
