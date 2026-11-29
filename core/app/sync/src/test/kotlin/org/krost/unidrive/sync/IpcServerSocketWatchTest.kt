@@ -172,6 +172,7 @@ class IpcServerSocketWatchTest {
             val socket = base.resolve("d.sock")
             val ipc = IpcServer(socket, maxClients = 1).also { server = it }
             ipc.socketWatchIntervalMs = 20
+            ipc.socketProbeIntervalMs = 0
             ipc.registerConnectionCloseListener { closedClients.incrementAndGet() }
             logger.addAppender(appender)
             try {
@@ -228,6 +229,7 @@ class IpcServerSocketWatchTest {
                 server =
                     IpcServer(socket).also {
                         it.socketWatchIntervalMs = 200
+                        it.socketProbeIntervalMs = 100
                         it.socketFileIdentity = { "the same inode" }
                         it.start(scope)
                     }
@@ -258,6 +260,42 @@ class IpcServerSocketWatchTest {
                 delay(300)
 
                 assertFalse(Files.exists(socket), "and the watcher is stopped with it")
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    // gkrost/unidrive-cli#1081: only a probe that passed starts the probe interval. The scenario of the finding: a probe that
+    // passed (here the first one, against the live socket), then an obstacle a probe cannot connect to and a rebind cannot clear
+    // yet (a non-empty directory in the socket's place). The rebind must land well inside the probe interval — a stamp before the
+    // probe pushes it to the next interval and leaves the daemon unreachable for it. The identity is stubbed, so every round
+    // reaches the probe.
+    @Test
+    fun a_failed_probe_does_not_push_the_rebind_to_the_next_probe_interval() =
+        runBlocking(Dispatchers.IO) {
+            val scope = CoroutineScope(coroutineContext + SupervisorJob())
+            try {
+                val socket = base.resolve("d.sock")
+                server =
+                    IpcServer(socket).also {
+                        it.socketWatchIntervalMs = 20
+                        it.socketProbeIntervalMs = 5_000
+                        it.socketFileIdentity = { "the same inode" }
+                        it.start(scope)
+                    }
+                assertTrue(await { server!!.socketProbeSuccesses >= 1 }, "the first probe reached our listener")
+
+                Files.delete(socket)
+                val obstacle = Files.createDirectory(socket)
+                Files.createFile(obstacle.resolve("child"))
+                delay(6_000) // the probe runs into the obstacle once, fails; the rebind attempts must not wait out a second interval
+
+                runCatching { Files.delete(obstacle.resolve("child")) } // empty: the next rebind can clear the path
+
+                // The await expires before the second probe interval would be out (10 s after the pass): a stamped failure
+                // lands the rebind there, a retried one lands it within a round of the emptying.
+                assertTrue(await(timeoutMs = 3_000) { server!!.socketRebinds >= 1 }, "the rebind after the failed probe is not pushed to the next probe interval")
+                assertTrue(answers(socket), "our listener serves the name again")
             } finally {
                 scope.cancel()
             }
