@@ -9,7 +9,8 @@ import org.krost.unidrive.authenticateAndLog
 import org.krost.unidrive.signInAndLog
 import org.slf4j.LoggerFactory
 
-private val log = LoggerFactory.getLogger("org.krost.unidrive.cli.SignIn")
+// The logger of the post-auth line (AuthenticateAndLog.kt): the refusal and the outcome of one sign-in are one trail.
+private val log = LoggerFactory.getLogger("org.krost.unidrive.Auth")
 
 /**
  * gkrost/unidrive-cli#267: a CLI command's authentication. The provider authenticates with what is stored; when nothing

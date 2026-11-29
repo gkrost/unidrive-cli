@@ -29,25 +29,24 @@ import kotlin.test.assertSame
  */
 class SignInTest {
     private val logs = ListAppender<ILoggingEvent>()
-    private val loggers = listOf("org.krost.unidrive.Auth", "org.krost.unidrive.cli.SignIn").map { LoggerFactory.getLogger(it) as Logger }
-    private var levels: List<Level?> = emptyList()
+
+    // Only the post-auth line's logger: the refusal a sign-in answers goes to the same one (third review of #1092).
+    private val logger = LoggerFactory.getLogger("org.krost.unidrive.Auth") as Logger
+    private var level: Level? = null
 
     @BeforeTest
     fun setUp() {
-        levels = loggers.map { it.level }
+        level = logger.level
         logs.start()
-        loggers.forEach {
-            it.level = Level.DEBUG
-            it.addAppender(logs)
-        }
+        logger.level = Level.DEBUG
+        logger.addAppender(logs)
     }
 
     @AfterTest
     fun tearDown() {
-        loggers.zip(levels).forEach { (logger, level) ->
-            logger.detachAppender(logs)
-            logger.level = level
-        }
+        logger.detachAppender(logs)
+        logger.level = level
+        logs.stop()
     }
 
     private fun logLines() = logs.list.map { "${it.level} ${it.formattedMessage}" }

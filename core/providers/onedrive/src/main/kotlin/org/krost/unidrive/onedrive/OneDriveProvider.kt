@@ -1,6 +1,5 @@
 package org.krost.unidrive.onedrive
 
-import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import org.krost.unidrive.*
 import org.krost.unidrive.onedrive.model.DriveItem
@@ -35,7 +34,7 @@ class OneDriveProvider(
     override val caseSensitivity: CaseSensitivity get() = CaseSensitivity.INSENSITIVE_PRESERVING
 
     private val log = LoggerFactory.getLogger(OneDriveProvider::class.java)
-    private val oauthService = if (engine == null) OAuthService(config) else OAuthService(config, HttpClient(engine))
+    private val oauthService = OAuthService(config, oauthHttpClient(engine))
     internal val tokenManager = TokenManager(config, oauthService, identityOf = { graphUserId(config, it, engine) })
 
     private val loggedVaultThisSession = AtomicBoolean(false)
