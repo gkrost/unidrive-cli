@@ -19,6 +19,24 @@ client also knows it is talking to the daemon of that profile. Each secret carri
 (every verb) or `read` (listing, status, subscriptions, reads). Secrets never travel on the wire; both
 sides show an HMAC over nonces from both sides instead.
 
+## 1a. Threat model (gkrost/unidrive-cli#926 W1)
+
+- **The boundary is the OS user.** Processes of the same user are trusted: they can read the token files, the profile's
+  credentials and the daemon's memory anyway. The handshake does not defend against them.
+- **The socket folder is the boundary, not the handshake.** Neither side checks the peer's credentials (no `SO_PEERCRED`).
+  The server's proof shows that the peer knows the token, not that it is the daemon on *this* connection, so a process
+  that can place a socket in the folder can relay a client to the real daemon. The client reads the token file without
+  checking its owner or mode and relies on the folder for that, too.
+- **What keeps the boundary true.** The daemon uses a socket folder only when it is a real directory (no link), owned by
+  the current user, mode 700: `/run/user/<uid>` is taken only when it passes, else the per-user folder in the temp
+  folder; and the folder is checked again each time it is made again (the socket watcher), where a folder another user
+  created in its place is refused. The watcher also notices a socket file replaced by another file (same name, other
+  `unix:dev`/`unix:ino`, or a connect that does not reach this server). Without these checks another local user could
+  become a man in the middle; they are what the handshake relies on.
+- **Slots.** A connection that has not finished its handshake has a small cap of its own, and the read scope cannot take
+  the slots reserved for the full scope (`IpcClientSlots`), so an unauthenticated or read-only client cannot lock a
+  mount or `daemon stop` out.
+
 ## 2. Token files
 
 - Two files in the profile's config folder (the folder that holds `credentials.json`; `-c` /

@@ -719,7 +719,12 @@ class IpcServer(
         val verb = parseVerb(line)
         // IPC authentication (IpcAuth): before the handler lookup, the connection's session answers the
         // handshake itself and refuses what the connection may not call (yet); null = go on as before.
-        val gate = auth?.gate(authSessions[connId], verb, line)
+        val session = authSessions[connId]
+        val fresh = session?.scope == null
+        val gate =
+            auth?.gate(session, verb, line)?.let { // #926 item 2: a read-scope handshake over the read limit leaves the reserved slots free
+                if (fresh && IpcClientSlots.overReadLimit(session?.scope, authSessions.values, maxClients)) IpcClientSlots.READ_REFUSAL else it
+            }
         val handler = verb?.let { handlers[it] }
         // Only a request that reaches its handler (the gate let it through) makes the connection idle-exempt.
         if (gate == null && handler != null && verb in idleExemptVerbs) clients.firstOrNull { it.channel === client }?.idleExempt = true

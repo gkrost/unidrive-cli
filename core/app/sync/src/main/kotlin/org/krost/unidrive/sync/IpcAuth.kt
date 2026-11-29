@@ -96,17 +96,19 @@ class IpcAuth(
         line: String,
     ): Reply? = if (session == null) Reply(AUTH_REQUIRED, close = true) else session.gate(verb, line)
 
-    /** The authentication state of one connection. Used by that connection's reader only (no locking). */
+    /** The authentication state of one connection. Its reader writes it; the read-slot count reads every session's scope (no locking). */
     inner class Session internal constructor() {
         private val openedAt = nanoTime()
         private var pending: Pending? = null
         private var failures = 0
 
-        /** Set once the handshake succeeded; null before. */
+        /** Set once the handshake succeeded; null before. Volatile: the read-slot count reads it from another reader thread (gkrost/unidrive-cli#926). */
+        @Volatile
         var scope: Scope? = null
             private set
 
         /** The client name of the accepted handshake (`hello.client`); null before it, and for a handshake that was refused. For logs only. */
+        @Volatile
         var client: String? = null
             private set
 
