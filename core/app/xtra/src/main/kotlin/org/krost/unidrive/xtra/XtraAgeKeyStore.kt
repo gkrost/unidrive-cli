@@ -59,12 +59,16 @@ class XtraAgeKeyStore(
     /** The identity's own `AGE-SECRET-KEY-1` encoding: the string the standard `age` tool accepts as an identity file. */
     fun exportIdentity(passphrase: CharArray): String = load(passphrase).encodeToString()
 
-    /** Re-wraps the same identity under [newPassphrase]; the identity itself (what decrypts the content) is unchanged. */
+    /**
+     * Re-wraps the same identity under [newPassphrase]; the identity itself (what decrypts the content) is unchanged. The
+     * load and the write are one step under the imports' lock (#1065): an import landing between them would be overwritten
+     * by the identity it retired, with no copy kept.
+     */
     fun changePassphrase(currentPassphrase: CharArray, newPassphrase: CharArray) {
         require(newPassphrase.size >= XtraKeyManager.MIN_PASSPHRASE_LENGTH) {
             "Passphrase must be at least ${XtraKeyManager.MIN_PASSPHRASE_LENGTH} characters"
         }
-        writeKeyFile(newPassphrase, load(currentPassphrase).encodeToString())
+        withKeyFileLock(keyPath) { writeKeyFile(newPassphrase, load(currentPassphrase).encodeToString()) }
     }
 
     /** The import's probe: decodes the string or throws, so a wrong file is refused before it can replace an identity. */

@@ -282,6 +282,17 @@ class AgeV1RangedReaderTest {
         }
     }
 
+    // #1066: the identity loads before the open's try, so a key store that does not load stays its own error and is
+    // not translated into a provider failure of the stored object.
+    @Test
+    fun `a key file that does not load fails the open as the key store's own error, not a provider error`() {
+        val stored = storedOf(strategy(), randomBytes(chunk))
+        val missing = XtraAgeKeyStore(TestScratch.directory("xtra-ranged-missing").resolve("xtra-age.key"))
+        val noKeyFile = AgeV1Strategy(lazy { missing }, { PASSPHRASE })
+
+        assertFailsWith<java.nio.file.NoSuchFileException> { readerOver(noKeyFile, stored) }
+    }
+
     @Test
     fun `a damaged length prefix refuses the open as content`() {
         val strategy = strategy()

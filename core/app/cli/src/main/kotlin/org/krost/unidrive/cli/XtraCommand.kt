@@ -7,6 +7,7 @@ import org.krost.unidrive.xtra.XtraAgeKeyStore
 import org.krost.unidrive.xtra.XtraKeyManager
 import org.krost.unidrive.xtra.XtraSymmetricKeyStore
 import org.krost.unidrive.xtra.XtraTinkKeyStore
+import org.krost.unidrive.xtra.createOwnerOnlyExclusively
 import picocli.CommandLine.Command
 import picocli.CommandLine.Option
 import picocli.CommandLine.ParentCommand
@@ -265,10 +266,10 @@ class XtraExportCommand : Callable<Int> {
             System.err.println("A file already exists at $dest; remove it or export elsewhere — an export never overwrites one.")
             return 1
         }
-        Files.createDirectories(dest.parent)
         // The export is the backup that decrypts everything; it is written owner-only and atomically, like the
         // installation's own copy. Both key files open only under their passphrase, so the export is the file as stored.
-        org.krost.unidrive.io.OwnerOnlyAtomicWrite.replace(dest, Files.readAllBytes(keyPath))
+        // A create-new, so a file that lands at dest after the check above is refused too (#1066).
+        if (!exportExclusively(dest, Files.readAllBytes(keyPath))) return 1
         println("Key exported to $dest")
         println(algorithmLine(algorithm))
         println("WARNING: this file decrypts everything the key encrypts — store it accordingly.")
@@ -379,12 +380,15 @@ class XtraChangePassphraseCommand : Callable<Int> {
     @Option(names = ["--algorithm"], description = ["aes-gcm-sym or aes-gcm (default: aes-gcm where xtra.key exists, else aes-gcm-sym)"])
     var algorithmName: String? = null
 
+    // Test seam: the console the passphrases are read from; a test drives the verb with a scripted one.
+    internal var consoleSource: () -> WizardConsole? = { System.console()?.asWizardConsole() }
+
     override fun call(): Int {
         val configDir = xtraCmd.parent.configBaseDir()
         val algorithm = keyVerbAlgorithm(algorithmName, XtraAlgorithm.keyVerbDefault(configDir)) ?: return 1
         val keyPath = configDir.resolve(algorithm.keyFileName)
         if (!Files.exists(keyPath)) { System.err.println("No key found at $keyPath. Run '${algorithm.initCommand}' first."); return 1 }
-        val console = System.console() ?: run { System.err.println("No console available"); return 1 }
+        val console = consoleSource() ?: run { System.err.println("No console available"); return 1 }
         val current = console.readPassword("Current passphrase: ") ?: return 1
         val rewrap: (CharArray) -> Unit =
             when (algorithm) {
@@ -398,7 +402,11 @@ class XtraChangePassphraseCommand : Callable<Int> {
         // Re-wraps the same key under the new passphrase; a fresh generate would orphan every file already
         // encrypted with the old key.
         val newForVault = newPass.copyOf()
-        rewrap(newPass)
+        // A key file another run replaced since the load is the store's refusal (#1065), answered as a lost race.
+        if (!refusesLostRace { rewrap(newPass) }) {
+            newForVault.fill('\u0000')
+            return 1
+        }
         println("Passphrase changed successfully.")
         XtraAlgorithm.sharedPassphraseReminders(keyPath.parent, algorithm).forEach(::println)
         return try {
@@ -424,7 +432,7 @@ class XtraInitAgeCommand : Callable<Int> {
         }
         // The identity's passphrase comes from the same chain the daemon loads it with, so what is generated here
         // decrypts there by construction — this is the first content operation's silent generate, made explicit.
-        XtraAgeKeyStore(keyPath).generate(xtraCmd.parent.xtraPassphrase())
+        if (!refusesLostRace { XtraAgeKeyStore(keyPath).generate(xtraCmd.parent.xtraPassphrase()) }) return 1
         println("Age identity generated at $keyPath")
         println()
         println("WARNING: If you lose this identity, age-encrypted files CANNOT be recovered.")
@@ -455,10 +463,9 @@ class XtraExportAgeCommand : Callable<Int> {
             System.err.println("A file already exists at $dest; remove it or export elsewhere — an export never overwrites one.")
             return 1
         }
-        Files.createDirectories(dest.parent)
         // The export is the identity itself — the file 'age -d -i' takes — so it is written owner-only and atomically,
-        // like the installation's own copy.
-        org.krost.unidrive.io.OwnerOnlyAtomicWrite.replace(dest, XtraAgeKeyStore(keyPath).exportIdentity(xtraCmd.parent.xtraPassphrase()).toByteArray())
+        // like the installation's own copy, and as a create-new (#1066).
+        if (!exportExclusively(dest, XtraAgeKeyStore(keyPath).exportIdentity(xtraCmd.parent.xtraPassphrase()).toByteArray())) return 1
         println("Age identity exported to $dest")
         println("WARNING: this file decrypts everything the identity encrypts — store it accordingly.")
         println("It is the standard age identity. age -d -i '$dest' decrypts the age file that begins after the stored object's 266-byte XTRA header, not the raw object.")
@@ -501,7 +508,7 @@ class XtraImportAgeCommand : Callable<Int> {
             System.err.println("The imported file is not a usable age identity (${e.javaClass.simpleName}: ${e.message}); the local identity is untouched.")
             return 1
         }
-        store.importIdentity(encoded, passphrase, force)
+        if (!refusesLostRace { store.importIdentity(encoded, passphrase, force) }) return 1
         println("Age identity imported from $src")
         return 0
     }
@@ -552,7 +559,7 @@ class XtraInitTinkCommand : Callable<Int> {
         }
         // The keyset's passphrase comes from the same chain the daemon loads it with, so what is generated here
         // decrypts there by construction — the same up-front generate the other algorithms' init verbs make.
-        XtraTinkKeyStore(keyPath).generate(xtraCmd.parent.xtraPassphrase())
+        if (!refusesLostRace { XtraTinkKeyStore(keyPath).generate(xtraCmd.parent.xtraPassphrase()) }) return 1
         println("Tink keyset generated at $keyPath")
         println()
         println("WARNING: If you lose this keyset, tink-encrypted files CANNOT be recovered.")
@@ -590,3 +597,30 @@ class XtraChangePassphraseTinkCommand : Callable<Int> {
         }
     }
 }
+
+/**
+ * Runs a key store's install or re-wrap; false after printing the refusal when another run's key file stands (the
+ * create-new install's [IllegalStateException], #1066) or replaced the loaded one (the re-wrap's, #1065), as `xtra init`
+ * answers it.
+ */
+private inline fun refusesLostRace(install: () -> Unit): Boolean =
+    try {
+        install()
+        true
+    } catch (e: IllegalStateException) {
+        System.err.println("Error: ${e.message}")
+        false
+    }
+
+/** Writes an export to [dest] as a create-new; false after printing the refusal when something is there (#1066). */
+private fun exportExclusively(
+    dest: java.nio.file.Path,
+    bytes: ByteArray,
+): Boolean =
+    try {
+        createOwnerOnlyExclusively(dest, bytes)
+        true
+    } catch (_: java.nio.file.FileAlreadyExistsException) {
+        System.err.println("A file already exists at $dest; remove it or export elsewhere — an export never overwrites one.")
+        false
+    }

@@ -146,10 +146,12 @@ class AgeV1Strategy(
         validHeaderFor(this, XtraHeader.read(ByteArrayInputStream(headOf(source, headerLength))), "stored object")
         val expectedSize = plaintextSizeOf(storedSize)
             ?: throw ProviderException("stored size holds no well-formed file of this algorithm: $storedSize")
+        // Before the try, as unwrapFileKey (#1037): a key file the passphrase does not open is not bad content (#1066).
+        val installed = identity.value
         return try {
             // The source kage sees starts at the age file, so kage's positions stay positions inside it.
             val seekable = Age.decryptSeekable(
-                listOf<Identity>(identity.value),
+                listOf<Identity>(installed),
                 RandomAccessSource { ciphertext, destOffset, length, sourceOffset ->
                     source.readAt(headerLength + sourceOffset, ciphertext, destOffset, length)
                 },
