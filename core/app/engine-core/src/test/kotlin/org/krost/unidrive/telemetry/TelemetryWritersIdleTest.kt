@@ -40,7 +40,7 @@ class TelemetryWritersIdleTest {
         }
     }
 
-    private fun open(): TransferHistory = TransferHistory.open("idle", db, HistoryConfig()).also { opened += it }
+    private fun open(file: Path = db): TransferHistory = TransferHistory.open("idle", file, HistoryConfig()).also { opened += it }
 
     private fun attempt(at: Long) =
         RequestAttempt(
@@ -61,24 +61,36 @@ class TelemetryWritersIdleTest {
     fun `idle writers do not wake to poll`() {
         val history = open()
         val metrics = history.requestMetrics()
+        // A second pair in the same JVM, with the same thread names, kept busy through the recording: its parks end
+        // every few hundred ms and must not count for the pair under test.
+        val neighbour = open(dir.resolve("neighbour.db"))
+        val neighbourMetrics = neighbour.requestMetrics()
         assertTrue(history.flush() && metrics.flush(), "both writers are up and idle")
+        val ours = setOf(history.writerThreadId, metrics.writerThreadId)
         val jfr = dir.resolve("idle.jfr")
         Recording().use { recording ->
             recording.enable("jdk.ThreadPark")
             recording.start()
-            Thread.sleep(2_200) // four polls of the old 500 ms each
+            // A park that began before the recording is never recorded: wake the pair once, so its next park is.
+            assertTrue(history.flush() && metrics.flush(), "both writers answer the flush")
+            val idleUntil = System.nanoTime() + IDLE_MS * 1_000_000
+            while (System.nanoTime() < idleUntil) { // four polls of the old 500 ms each
+                assertTrue(neighbour.flush() && neighbourMetrics.flush(), "the neighbour's writers answer")
+                Thread.sleep(100)
+            }
+            // The pair's second wake-up: the parks it began after the first end here, so the recording has them.
+            assertTrue(history.flush() && metrics.flush(), "both writers answer the flush")
             recording.stop()
             recording.dump(jfr)
         }
 
-        val wakeups =
+        val parks =
             RecordingFile
                 .readAllEvents(jfr)
-                .filter { it.eventType.name == "jdk.ThreadPark" }
-                .map { it.thread?.javaName.orEmpty() }
-                .filter { it == "telemetry-writer" || it == "request-metrics" }
-
-        assertEquals(emptyList(), wakeups, "a park that ended is a wake-up; the writers' parks are still running")
+                .filter { it.eventType.name == "jdk.ThreadPark" && it.thread?.javaThreadId in ours }
+        assertEquals(ours, parks.mapNotNull { it.thread?.javaThreadId }.toSet(), "the recording saw both writers park")
+        val wakeups = parks.filter { it.duration.toMillis() < IDLE_MS }.map { "${it.thread?.javaName} ${it.duration}" }
+        assertEquals(emptyList(), wakeups, "a park shorter than the idle window is a wake-up: an idle writer parks from flush to flush")
     }
 
     @Test
@@ -103,4 +115,8 @@ class TelemetryWritersIdleTest {
                 }
             }
         }
+
+    private companion object {
+        const val IDLE_MS = 2_200L
+    }
 }

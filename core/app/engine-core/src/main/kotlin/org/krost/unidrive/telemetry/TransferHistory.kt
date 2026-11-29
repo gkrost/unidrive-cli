@@ -339,6 +339,8 @@ class TransferHistory private constructor(
     /** Where the writer thread stands, or why it ended (see [HistoryStats.writerFailure]); for a test that waits on it. */
     internal fun writerStatus(): String = writer.writerStatus()
 
+    internal val writerThreadId: Long get() = writer.writerThreadId
+
     internal fun fileBytes(): Long = store.fileBytes()
 
     internal fun attemptCount(): Int = store.attemptCount()

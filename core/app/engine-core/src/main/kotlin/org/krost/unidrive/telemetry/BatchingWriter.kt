@@ -76,6 +76,9 @@ public abstract class BatchingWriter<T>(
 
     internal val writerAlive: Boolean get() = thread.isAlive
 
+    /** The writer thread's id, for a test that picks this writer's events out of a JFR recording. */
+    internal val writerThreadId: Long get() = thread.threadId()
+
     /** For a test that waits on the writer: the thread's state and where it stands, or why it ended. */
     internal fun writerStatus(): String = writerThreadStatus(thread, writerFailure)
 
