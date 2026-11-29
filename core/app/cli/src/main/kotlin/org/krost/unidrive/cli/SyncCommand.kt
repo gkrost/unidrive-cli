@@ -1028,7 +1028,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
          * `-v`-gated diagnostics.
          */
         internal fun renderSyncFailure(failure: Throwable): String {
-            val message = failure.message?.takeIf { it.isNotBlank() }
+            val message = GuardCliText.messageOrNull(failure) ?: failure.message?.takeIf { it.isNotBlank() }
             return if (isOperatorFacing(failure) && message != null) {
                 "Sync error: $message"
             } else {

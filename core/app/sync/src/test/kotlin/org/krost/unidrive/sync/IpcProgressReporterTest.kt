@@ -419,4 +419,28 @@ class IpcProgressReporterTest {
             )
             client.close()
         }
+
+    // gkrost/unidrive-cli#267: the remote-shrink and empty-sync_root guards are `warning` events with their own stable token
+    // and numbers; the message is the engine's neutral text, with no CLI flag in it.
+    @Test
+    fun the_remote_shrink_and_empty_sync_root_warnings_carry_their_stable_tokens() =
+        runTest {
+            server = IpcServer(socketPath)
+            server!!.start(backgroundScope)
+
+            val client = connectClient()
+            awaitClientCount(server!!)
+            subscribeSync(client)
+
+            val reporter = IpcProgressReporter(server!!, "personal")
+            reporter.onSafeguard(org.krost.unidrive.engine.RemoteShrinkTripped(17, 5917, 50))
+            reporter.onSafeguard(EmptySyncRootTripped("/home/u/OneDrive", 149, 205))
+
+            val events = readLines(client, minLines = 2).map { parseJson(it) }.filter { it["event"]!!.jsonPrimitive.content == "warning" }
+            assertEquals(listOf("remote_shrink_tripped", "empty_sync_root_tripped"), events.map { it["token"]!!.jsonPrimitive.content })
+            assertEquals("""{"observed_alive":17,"baseline":5917,"min_percent":50}""", events[0]["guard"].toString())
+            assertEquals("""{"hydrated":149,"total":205}""", events[1]["guard"].toString())
+            events.forEach { assertFalse("--" in it["message"]!!.jsonPrimitive.content, it.toString()) }
+            client.close()
+        }
 }
