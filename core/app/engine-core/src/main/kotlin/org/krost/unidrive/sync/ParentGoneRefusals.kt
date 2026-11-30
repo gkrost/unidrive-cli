@@ -2,6 +2,11 @@ package org.krost.unidrive.sync
 
 private const val PARENT_GONE_PREFIX = "parent_gone: "
 
+/** `IS NOT NULL` lets the partial index of the refused rows answer it (gkrost/unidrive-cli#1162): it ran over every alive row at every upload snapshot. */
+internal const val PARENT_GONE_COUNT_SQL =
+    "SELECT path, upload_refused, local_mtime, local_size, pending_upload FROM alive_entries " +
+        "WHERE upload_refused IS NOT NULL AND instr(upload_refused, '|$PARENT_GONE_PREFIX') > 0"
+
 /**
  * gkrost/unidrive-cli#1104: the alive rows whose upload the provider refused `parent_gone`, counted by the cloud folder the
  * refusal names. One aggregate over the `upload_refused` column (`<mtime>|<size>|[<retry at>|]parent_gone: <folder>`), taken with the
@@ -13,7 +18,7 @@ fun StateDatabase.parentGoneRefusalCounts(skips: (String) -> Boolean = { false }
     // [skips] may read rule files: asked after the read, not while it holds the state database.
     val rows = readForReport("parentGoneRefusalCounts") { c ->
         c.createStatement().use { stmt ->
-            val rs = stmt.executeQuery("SELECT path, upload_refused, local_mtime, local_size, pending_upload FROM alive_entries WHERE instr(upload_refused, '|$PARENT_GONE_PREFIX') > 0")
+            val rs = stmt.executeQuery(PARENT_GONE_COUNT_SQL)
             buildList { while (rs.next()) add(ParentGoneRow(rs.getString(1), rs.getString(2), rs.getObject(3) as Number?, rs.getObject(4) as Number?, rs.getInt(5) == 1)) }
         }
     }

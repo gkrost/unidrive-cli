@@ -2230,18 +2230,19 @@ class StateDatabase(
     /**
      * gkrost/unidrive-cli#134: forgets the refusal [markUploadRefused] recorded for the alive row at [pathRaw], so that the next
      * upload of its bytes asks the provider again. A client's own retry does it. The row's local baseline, which the refusal
-     * stamp moved, stays. Returns true when a refusal was there.
+     * stamp moved, stays. Returns true when a refusal was there; with [ifStamp] only when it is still that one (#1162: an offer made
+     * for a refusal that another has replaced since leaves the newer one).
      */
-    fun clearUploadRefusal(pathRaw: String): Boolean =
+    fun clearUploadRefusal(pathRaw: String, ifStamp: String? = null): Boolean =
         locked("clearUploadRefusal") {
             beginWrite()
             val path = PathNormalizer.nfc(pathRaw)
-            conn
-                .prepareStatement("UPDATE sync_entries SET upload_refused=NULL WHERE path=? AND status='EXISTS' AND upload_refused IS NOT NULL")
-                .use { stmt ->
-                    stmt.setString(1, path)
-                    stmt.executeUpdate() == 1
-                }
+            val sql = "UPDATE sync_entries SET upload_refused=NULL WHERE path=? AND status='EXISTS' AND upload_refused IS NOT NULL"
+            conn.prepareStatement(sql + if (ifStamp == null) "" else RefusedUploadsSql.IF_STAMP_STILL).use { stmt ->
+                stmt.setString(1, path)
+                if (ifStamp != null) stmt.setString(2, ifStamp)
+                stmt.executeUpdate() == 1
+            }
         }
 
     /**
