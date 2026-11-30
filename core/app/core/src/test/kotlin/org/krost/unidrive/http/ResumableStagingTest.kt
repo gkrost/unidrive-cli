@@ -258,4 +258,53 @@ class ResumableStagingTest {
         assertEquals(0L, ResumableStaging.keptOffset(long, identity))
         assertTrue(Files.list(dir).use { it.count() } == 0L)
     }
+
+    // The JDK throws (and swallows) NoSuchFileException / FileAlreadyExistsException inside file calls; JFR sees every throw.
+    private fun filesystemThrows(block: () -> Unit): List<String> {
+        jdk.jfr.Recording().use { rec ->
+            rec.enable("jdk.JavaExceptionThrow").withStackTrace()
+            rec.start()
+            block()
+            rec.stop()
+            val out = java.nio.file.Files.createTempFile("jfr-1087", ".jfr")
+            try {
+                rec.dump(out)
+                return jdk.jfr.consumer.RecordingFile.readAllEvents(out)
+                    .filter { it.eventType.name == "jdk.JavaExceptionThrow" }
+                    .mapNotNull { it.getClass("thrownClass")?.name }
+                    .filter { it.endsWith("NoSuchFileException") || it.endsWith("FileAlreadyExistsException") }
+            } finally {
+                java.nio.file.Files.deleteIfExists(out)
+            }
+        }
+    }
+
+    @Test
+    fun a_fresh_download_in_an_existing_folder_throws_no_file_exception() {
+        var staging: ResumableStaging? = null
+        val thrown = filesystemThrows { staging = ResumableStaging.open(destination, identity) }
+        staging?.release()
+        assertNotNull(staging)
+        assertEquals(emptyList<String>(), thrown)
+    }
+
+    @Test
+    fun a_missing_destination_folder_is_still_created() {
+        val nested = dir.resolve("a").resolve("b").resolve("f.bin")
+        val staging = assertNotNull(ResumableStaging.open(nested, identity))
+        staging.release()
+        assertTrue(Files.isDirectory(nested.parent))
+    }
+
+    @Test
+    fun a_kept_prefix_is_still_continued_and_a_missing_sidecar_still_means_no_prefix() {
+        keepPrefix(4_000)
+        val again = assertNotNull(ResumableStaging.open(destination, identity))
+        assertEquals(4_000L, again.offset)
+        again.release()
+        val other = dir.resolve("other.bin")
+        val fresh = assertNotNull(ResumableStaging.open(other, identity))
+        assertEquals(0L, fresh.offset)
+        fresh.release()
+    }
 }
