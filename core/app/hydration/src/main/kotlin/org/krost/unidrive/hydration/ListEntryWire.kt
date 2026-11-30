@@ -1,11 +1,13 @@
 package org.krost.unidrive.hydration
 
+import org.krost.unidrive.io.ndjsonString
 import org.krost.unidrive.ipc.ListEntry
 
 internal fun serialiseListEntries(
     entries: List<ListResult.Entry>,
     complete: Boolean? = null,
     listedAtMs: Long? = null,
+    nextCursor: String? = null,
 ): String {
     val sb = StringBuilder("""{"ok":true,"entries":[""")
     entries.forEachIndexed { i, e ->
@@ -15,6 +17,8 @@ internal fun serialiseListEntries(
     sb.append(']')
     // gkrost/unidrive-cli#445: present only where the listing says; listed_at_ms is null while complete is false.
     if (complete != null) sb.append(""","complete":$complete,"listed_at_ms":${listedAtMs ?: "null"}""")
+    // gkrost/unidrive-cli#445: a paged reply (ListPaging) names where the next page starts; absent on the last page.
+    if (nextCursor != null) sb.append(""","next_cursor":""").append(ndjsonString(nextCursor))
     sb.append('}')
     return sb.toString()
 }
