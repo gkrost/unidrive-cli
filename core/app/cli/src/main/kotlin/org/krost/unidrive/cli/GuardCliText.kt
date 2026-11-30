@@ -29,4 +29,14 @@ internal object GuardCliText {
             is EmptySyncRootTrippedException -> message(failure.trip)
             else -> null
         }
+
+    /** The `sync --watch` boot-pass stderr line; a typed guard keeps its CLI recovery hint. */
+    fun watchBootFailureLine(failure: Throwable): String = "Boot sync failed: ${messageOrNull(failure) ?: failure.message}"
+
+    /** The `sync --watch` retry stderr line; a typed guard keeps its CLI recovery hint. */
+    fun watchCycleFailureLine(
+        attempt: Int,
+        backoffMs: Long,
+        failure: Throwable,
+    ): String = "Sync cycle failed (attempt $attempt), retrying in ${backoffMs / 1000}s: ${messageOrNull(failure) ?: failure.message}"
 }
