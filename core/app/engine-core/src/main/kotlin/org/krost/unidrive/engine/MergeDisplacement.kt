@@ -108,7 +108,7 @@ internal class MergeDisplacement(
             val candidate = if (n == 0) "${row.path}$PARK_SUFFIX" else "${row.path}$PARK_SUFFIX.$n"
             n++
             if (db.getEntry(candidate) != null) continue
-            relocate(row, to = candidate, remotePath = row.remotePath)
+            relocate(row, to = candidate, remotePath = row.remotePath, parked = true)
             return
         }
     }
@@ -117,6 +117,7 @@ internal class MergeDisplacement(
         row: SyncEntry,
         to: String,
         remotePath: String?,
+        parked: Boolean = false,
     ): Boolean {
         // A pending upload (Kotlin remoteId null, the key is a minted `local:`) moves in place: an upsert of the copy
         // would mint a second `local:` key at the new path, leave the old row alive, and drop its marks
@@ -129,7 +130,7 @@ internal class MergeDisplacement(
                 true
             }
         if (!movedRow) return false
-        moved += RemoteGather.RemoteMerge.Move(from = row.path, to = to)
+        moved += RemoteGather.RemoteMerge.Move(from = row.path, to = to, parked = parked)
         changed += row.path
         changed += to
         return true
