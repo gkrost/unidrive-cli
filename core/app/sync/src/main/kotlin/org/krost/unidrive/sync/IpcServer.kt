@@ -278,8 +278,8 @@ class IpcServer(
             true
         } catch (e: IOException) {
             log.debug("IPC: writeToConnection failed for id={}: {}", entry.id, e.message)
+            closeChannel(entry.channel) // first: out of the count means no arm left
             clients.remove(entry)
-            closeChannel(entry.channel)
             closeListeners.forEach { it(entry.id) }
             false
         }
@@ -498,9 +498,9 @@ class IpcServer(
                             } catch (e: IOException) {
                                 log.debug("IPC: client reader closed: {}", e.message)
                             } finally {
+                                runCatching { sc.close() }.also { selector.forget(sc) } // first: out of the count means no arm left
                                 clients.remove(entry)
                                 authSessions.remove(connId)
-                                runCatching { sc.close() }.also { selector.forget(sc) } // its arm and due time go with the connection
                                 log.debug("IPC: reader exited, client removed id={} (total={})", connId, clients.size)
                                 closeListeners.forEach { it(connId) }
                             }
@@ -679,8 +679,8 @@ class IpcServer(
                 }
             } catch (e: IOException) {
                 log.debug("IPC: failed to flush state dump to subscriber: {}", e.message)
+                closeChannel(entry.channel) // first: out of the count means no arm left
                 clients.remove(entry)
-                runCatching { entry.channel.close() }
                 syncSubscribers.remove(connectionId)
                 return
             }
@@ -839,15 +839,15 @@ class IpcServer(
             }
             is IpcClientSlots.Admission.EvictThenAdmit -> true.also {
                 log.info("IPC: {} connections wait for their handshake; closing the oldest id={}", IpcClientSlots.MAX_PENDING_HANDSHAKES, a.oldest)
-                clients.firstOrNull { it.id == a.oldest }?.let { clients.remove(it); closeChannel(it.channel) }
+                clients.firstOrNull { it.id == a.oldest }?.let { closeChannel(it.channel); clients.remove(it) }
             }
         }
 
-    // Closes a connection from outside its reader and wakes the reader, which would otherwise sleep
-    // until data arrives (closing a channel does not interrupt the selector).
+    // Closes a connection from outside its reader, releases its selector arm and wakes the reader, which would otherwise
+    // sleep until data arrives (closing a channel does not interrupt the selector). Call it before removing the client.
     private fun closeChannel(sc: SocketChannel) {
         runCatching { sc.close() }
-        readSelector?.wake(sc)
+        readSelector?.forget(sc)
     }
 
     // How long the reader may sleep before it re-runs its timeout checks, or null when none applies (data, a close or a

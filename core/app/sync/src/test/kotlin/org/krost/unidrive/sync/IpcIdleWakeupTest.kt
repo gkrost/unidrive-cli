@@ -166,6 +166,47 @@ class IpcIdleWakeupTest {
             assertEquals(0, srv.armedChannels, "no closed connection keeps an arm in the selector")
         }
 
+    // The server's outbound write fails while its reader is armed: the peer stopped reading, but did not close.
+    private suspend fun armedConnectionWhoseWritesFail(srv: IpcServer): String {
+        var id = ""
+        srv.registerHandler("whoami") { connId, _ ->
+            id = connId
+            """{"ok":true}"""
+        }
+        srv.start(serverScope)
+        val client = connect()
+        assertEquals("""{"ok":true}""", roundTrip(client, """{"verb":"whoami"}"""))
+        waitUntil("its reader is armed") { srv.armedChannels == 1 }
+        client.shutdownInput()
+        return id
+    }
+
+    @Test
+    fun `a connection closed by a failed push leaves the selector before the client count`() =
+        runBlocking(Dispatchers.IO) {
+            val srv = newServer()
+            val id = armedConnectionWhoseWritesFail(srv)
+            val seen = CompletableDeferred<Pair<Int, Int>>()
+            srv.registerConnectionCloseListener { seen.complete(srv.clientCount to srv.armedChannels) }
+
+            assertEquals(false, srv.writeToConnection(id, """{"event":"x"}"""))
+
+            assertEquals(0 to 0, withTimeout(10_000) { seen.await() }, "client count and arms of the connection when its close was announced")
+        }
+
+    @Test
+    fun `a connection closed by a failed state dump leaves the selector before the client count`() =
+        runBlocking(Dispatchers.IO) {
+            val srv = newServer()
+            val id = armedConnectionWhoseWritesFail(srv)
+            srv.updateState(IpcServer.SyncState(profile = "p"))
+
+            srv.flushStateDumpTo(id)
+
+            assertEquals(0, srv.clientCount)
+            assertEquals(0, srv.armedChannels, "no arm outlives the removal of its client")
+        }
+
     @Test
     fun `a request that runs on is watched`() =
         runBlocking(Dispatchers.IO) {
