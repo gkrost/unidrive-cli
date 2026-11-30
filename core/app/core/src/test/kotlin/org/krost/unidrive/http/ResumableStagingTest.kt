@@ -289,6 +289,25 @@ class ResumableStagingTest {
     }
 
     @Test
+    fun continuing_a_kept_prefix_in_an_existing_folder_throws_no_file_exception() {
+        keepPrefix(4_000)
+        var staging: ResumableStaging? = null
+        val thrown = filesystemThrows { staging = ResumableStaging.open(destination, identity) }
+        staging?.release()
+        assertNotNull(staging)
+        assertEquals(emptyList<String>(), thrown)
+    }
+
+    @Test
+    fun reading_a_missing_record_throws_no_file_exception_and_names_no_identity() {
+        val sidecar = dir.resolve("f.bin" + ResumableStaging.SIDECAR_SUFFIX)
+        var recorded: ResumeIdentity? = identity
+        val thrown = filesystemThrows { recorded = ResumableStaging.recordedIdentity(sidecar) }
+        assertNull(recorded)
+        assertEquals(emptyList<String>(), thrown)
+    }
+
+    @Test
     fun a_missing_destination_folder_is_still_created() {
         val nested = dir.resolve("a").resolve("b").resolve("f.bin")
         val staging = assertNotNull(ResumableStaging.open(nested, identity))
