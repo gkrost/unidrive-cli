@@ -498,9 +498,9 @@ class IpcServer(
                             } catch (e: IOException) {
                                 log.debug("IPC: client reader closed: {}", e.message)
                             } finally {
+                                runCatching { sc.close() }.also { selector.forget(sc) } // first: out of the count means no arm left
                                 clients.remove(entry)
                                 authSessions.remove(connId)
-                                runCatching { sc.close() }.also { selector.forget(sc) } // its arm and due time go with the connection
                                 log.debug("IPC: reader exited, client removed id={} (total={})", connId, clients.size)
                                 closeListeners.forEach { it(connId) }
                             }
