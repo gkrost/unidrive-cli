@@ -115,7 +115,7 @@ Bodies are quoted with ids masked.
 
 - Live discovery done (above). Built from it: `CloudProvider.restoreTrash` / `restoreTrashItem` (app/core
   `TrashRestoreOutcome.kt`), `Capability.RemoteTrashRestore`, the Internxt move (`InternxtTrashRestore.kt`), `trash restore
-  --remote <id|original path>` and the IPC verb `trash.restore` with its `daemon.status` capability (contract level 21).
+  --remote <id|original path>` and the IPC verb `trash.restore` with its `daemon.status` capability (contract level 22).
 - Not covered live: a trashed item at the top of the drive (the listing is said to omit `parent` there). Such a row is
   refused `parent_gone` rather than restored to the drive root on a guess.
 - OneDrive (Graph `POST /items/{id}/restore`) is the next provider on the same SPI.
