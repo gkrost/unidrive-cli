@@ -1,12 +1,15 @@
 package org.krost.unidrive.sync
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.krost.unidrive.engine.RemoteShrinkTripped
 import org.krost.unidrive.http.UrlRedaction
 import java.time.Instant
 
+@Suppress("TooManyFunctions") // one onSafeguard overload per typed guard (#267); each emits its own token and fields, none hides another
 class IpcProgressReporter(
     private val server: IpcServer,
     private val profileName: String,
@@ -193,6 +196,33 @@ class IpcProgressReporter(
                     put("observed_alive", trip.observedAlive)
                     put("baseline", trip.baseline)
                     put("min_percent", trip.minPercent)
+                },
+            )
+        }
+    }
+
+    override fun onSafeguard(trip: SyncRootChangedTripped) {
+        emit("warning") {
+            put("message", UrlRedaction.redact(trip.message).replace("\n", " ").take(500))
+            put("token", SyncRootChangedTripped.TOKEN)
+            put(
+                "guard",
+                buildJsonObject {
+                    put("stored_root", trip.storedRoot)
+                    put("current_root", trip.currentRoot)
+                },
+            )
+        }
+    }
+
+    override fun onSafeguard(trip: ScopeGuardTripped) {
+        emit("warning") {
+            put("message", UrlRedaction.redact(trip.message).replace("\n", " ").take(500))
+            put("token", ScopeGuardTripped.TOKEN)
+            put(
+                "guard",
+                buildJsonObject {
+                    put("persisted_scope", JsonArray(trip.persistedScope.map { JsonPrimitive(it) }))
                 },
             )
         }

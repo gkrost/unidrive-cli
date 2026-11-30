@@ -1,9 +1,19 @@
 package org.krost.unidrive.cli
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.krost.unidrive.sync.GuessBackoff
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -67,6 +77,128 @@ class VaultRpcHandlerTest {
         assertEquals("vault_bad_passphrase", errorOf(reply))
         assertFalse(reply.contains(secret), "the reply must not carry the passphrase")
         assertTrue(gate.locked, "a wrong passphrase does not unlock")
+    }
+
+    @Test
+    fun `wrong passphrases in a row grow the delay up to 30 s and a right one resets it`() = runBlocking {
+        val gate = lockedGate()
+        val waits = mutableListOf<Long>()
+        val handler =
+            VaultRpcHandler(
+                VaultDaemon(gate, { pass -> if (String(pass) == GOOD) VaultUnlockOutcome.Ok(emptyMap()) else VaultUnlockOutcome.BadPassphrase }, null),
+                delayFn = { waits += it },
+            )
+        repeat(9) { assertEquals("vault_bad_passphrase", errorOf(handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"guess$it"}"""))) }
+        assertEquals(listOf(250L, 500L, 1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L), waits)
+        assertEquals("""{"ok":true}""", handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"$GOOD"}"""))
+        assertEquals(9, waits.size, "the right passphrase answers without a delay")
+        handler.lockVerb()
+        handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"wrong"}""")
+        assertEquals(250L, waits.last(), "the success reset the streak")
+    }
+
+    @Test
+    fun `a right passphrase answers without any delay`() = runBlocking {
+        val delayed = AtomicLong(-1)
+        val handler = handler(lockedGate(), delayed = delayed) { VaultUnlockOutcome.Ok(emptyMap()) }
+        assertEquals("""{"ok":true}""", handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"$GOOD"}"""))
+        assertEquals(-1L, delayed.get(), "no delay on the success path")
+    }
+
+    @Test
+    fun `the vault rewrite verbs share the growing delay with vault unlock`() = runBlocking {
+        val gate = VaultGate.unlocked()
+        val waits = mutableListOf<Long>()
+        val vault =
+            DaemonVault(
+                gate = gate,
+                unlockAttempt = { VaultUnlockOutcome.BadPassphrase },
+                dropData = {},
+                internxtProfile = "work",
+                rewrite = { _, _ -> VaultUnlockOutcome.BadPassphrase },
+            )
+        val handler = VaultRpcHandler(vault, delayFn = { waits += it })
+        handler.internxtPasswordClearVerb("""{"passphrase":"a"}""")
+        handler.internxtPasswordSetVerb("""{"passphrase":"b","email":"e@x","password":"p"}""")
+        handler.lockVerb()
+        handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"c"}""")
+        assertEquals(listOf(250L, 500L, 1_000L), waits)
+    }
+
+    /** Wrong guesses sent at once over [count] connections through [guess]: how many were checked while the first one's delay runs. */
+    private suspend fun checkedDuringFirstDelay(
+        count: Int,
+        checks: AtomicInteger,
+        release: CompletableDeferred<Unit>,
+        delays: Channel<Long>,
+        guess: suspend (Int) -> String,
+    ): Int =
+        coroutineScope {
+            val guesses = List(count) { async { guess(it) } }
+            assertEquals(250L, delays.receive())
+            repeat(20) { yield() }
+            val checked = checks.get()
+            release.complete(Unit)
+            guesses.awaitAll().forEach { assertEquals("vault_bad_passphrase", errorOf(it)) }
+            assertEquals(count, checks.get())
+            checked
+        }
+
+    @Test
+    fun `parallel wrong unlock guesses on several connections are checked one at a time`() = runBlocking {
+        val checks = AtomicInteger()
+        val release = CompletableDeferred<Unit>()
+        val delays = Channel<Long>(Channel.UNLIMITED)
+        val handler =
+            VaultRpcHandler(
+                VaultDaemon(lockedGate(), { checks.incrementAndGet(); VaultUnlockOutcome.BadPassphrase }, null),
+                delayFn = { delays.send(it); release.await() },
+            )
+        val checked = checkedDuringFirstDelay(3, checks, release, delays) { handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"guess$it"}""") }
+        assertEquals(1, checked, "the other connections' guesses wait for the first one's delay")
+    }
+
+    @Test
+    fun `parallel wrong vault rewrite guesses on several connections are checked one at a time`() = runBlocking {
+        val checks = AtomicInteger()
+        val release = CompletableDeferred<Unit>()
+        val delays = Channel<Long>(Channel.UNLIMITED)
+        val vault =
+            DaemonVault(
+                gate = VaultGate.unlocked(),
+                unlockAttempt = { VaultUnlockOutcome.BadPassphrase },
+                dropData = {},
+                internxtProfile = "work",
+                rewrite = { _, _ -> checks.incrementAndGet(); VaultUnlockOutcome.BadPassphrase },
+            )
+        val handler = VaultRpcHandler(vault, delayFn = { delays.send(it); release.await() })
+        val checked = checkedDuringFirstDelay(3, checks, release, delays) { handler.internxtPasswordClearVerb("""{"passphrase":"guess$it"}""") }
+        assertEquals(1, checked, "the other connections' guesses wait for the first one's delay")
+    }
+
+    @Test
+    fun `a guess after a delay cut short waits out what is left of it before its check`() = runBlocking {
+        var nanos = 0L
+        val order = mutableListOf<String>()
+        val entered = CompletableDeferred<Unit>()
+        val backoff =
+            GuessBackoff(
+                delayFn = {
+                    order += "wait $it"
+                    if (!entered.isCompleted) {
+                        entered.complete(Unit)
+                        awaitCancellation()
+                    }
+                },
+                nowNanos = { nanos },
+            )
+        val handler = VaultRpcHandler(VaultDaemon(lockedGate(), { order += "check"; VaultUnlockOutcome.BadPassphrase }, null), backoff = backoff)
+        val first = launch { handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"a"}""") }
+        entered.await()
+        nanos += 100 * 1_000_000L
+        first.cancelAndJoin() // the guesser hung up during its delay
+        handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"b"}""")
+        assertEquals(listOf("check", "wait 250", "wait 150", "check", "wait 500"), order)
     }
 
     @Test

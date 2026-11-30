@@ -6,9 +6,9 @@ import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.ContentProof
 import org.krost.unidrive.DownloadReceipt
-import org.krost.unidrive.ProviderException
 import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.io.OwnerOnly
+import org.krost.unidrive.io.createOwnerOnlyFile
 import org.krost.unidrive.io.stagingSiblingName
 import org.krost.unidrive.io.withLocalIoRetry
 import java.io.FileInputStream
@@ -20,7 +20,6 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFileAttributeView
-import java.nio.file.attribute.PosixFilePermissions
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -238,7 +237,8 @@ private suspend fun decrypt(
  * configured strategy demands a key (its unwrap or identity load is what asks for the passphrase) or reads a body
  * it did not write. Damaged header bytes are refused like a failed seal: another attempt reads the same bytes. Two
  * bytes cannot be: the magic (a file without it is not this layer's) and the algorithm id (a changed one is
- * indistinguishable from a file of the other algorithm, which must come back after a switch back).
+ * indistinguishable from a file of the other algorithm, which must come back after a switch back). A file
+ * without the magic was stored before X-tra was on (nothing re-encrypts it): a permanent refusal, never retried.
  */
 internal fun validHeaderFor(
     strategy: XtraEncryptionStrategy,
@@ -246,7 +246,7 @@ internal fun validHeaderFor(
     name: String,
 ): XtraHeader.ReadResult.Valid =
     when (result) {
-        is XtraHeader.ReadResult.NotEncrypted -> throw ProviderException("File is not XTRA-encrypted: $name")
+        is XtraHeader.ReadResult.NotEncrypted -> throw plainFileRefusal(name)
         is XtraHeader.ReadResult.Corrupted ->
             throw RemoteContentRefusedDownloadException("XTRA header corrupted: ${result.reason}: $name", "header corrupted")
         is XtraHeader.ReadResult.Valid -> result.also {
@@ -338,18 +338,15 @@ private suspend fun decryptStaged(
     }
 }
 
-// The empty staging file, owner-only before anything is written: POSIX file systems create it with rw------- in one
-// step (no window with wider modes), everywhere else it is created plain and restricted after (Windows: the inherited
-// ACL becomes an owner-only one, as OwnerOnlyAtomicWrite does for the engine's own files). A restriction that a file
-// system without modes or ACLs cannot make is not worth failing a download over — the file then keeps the old,
-// un-restricted behavior.
-private fun createOwnerOnlyStagingFile(staging: Path) {
-    if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
-        Files.createFile(staging, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
-    } else {
-        Files.createFile(staging)
-        runCatching { OwnerOnly.restrictFile(staging) }
-    }
+// The empty staging file, owner-only before anything is written (a decrypted file is the plaintext the layer exists to
+// keep from the cloud). It fails closed like OwnerOnlyAtomicWrite: where the restriction cannot be made (Windows without
+// a working ACL change, a file system with neither modes nor ACLs) the staging is refused rather than left readable (#1046).
+internal fun createOwnerOnlyStagingFile(
+    staging: Path,
+    restrict: (Path) -> OwnerOnly.Outcome = OwnerOnly::restrictFile,
+    posix: Boolean = FileSystems.getDefault().supportedFileAttributeViews().contains("posix"),
+) {
+    createOwnerOnlyFile(staging, restrict, posix)
 }
 
 // Best effort: the replacement takes the permissions of the file it replaces. When they cannot be read (no POSIX view,
@@ -384,3 +381,11 @@ private fun sha256Of(file: Path): String {
     }
     return HexFormat.of().formatHex(digest.digest())
 }
+
+// A plain file under X-tra (#1133): the same bytes answer the same on every attempt, so it is a content refusal the
+// engines quarantine and list as failed with this reason, not a provider error they would retry.
+private fun plainFileRefusal(name: String) =
+    RemoteContentRefusedDownloadException(
+        "not encrypted; upload it again under X-tra or turn X-tra off: $name",
+        "not encrypted; upload it again under X-tra or turn X-tra off",
+    )

@@ -198,13 +198,21 @@ Daemon log: `~/.local/share/unidrive/unidrive.log`. Quick triage: `scripts/dev/l
   | `aes-gcm` (`xtra init --algorithm aes-gcm`) | RSA-2048-OAEP | no (Shor recovers the RSA key) |
   | `age-v1` (`xtra init-age`; an offline `age` tool decrypts the files) | X25519 | no (Shor recovers the X25519 key) |
 
+  **`aes-gcm` and `age-v1` do not authenticate the writer.** A file is encrypted to the public key (the RSA public
+  key, the age recipient) alone, so anyone holding that value can write a file of their own that decrypts cleanly and
+  syncs down as authentic. Treat the public key and the age recipient as a secret, not as something to share. No verb
+  shows the recipient. `aes-gcm-sym` and `tink-aes-gcm` are not affected: writing needs the symmetric key.
+  `aes-gcm` also refuses an unwrapped file key that is not 32 bytes.
+
   Every profile names its algorithm: `profile set <p> xtra_encryption true` on a new profile and `xtra init` write
   `xtra_algorithm = "aes-gcm-sym"` into it; `xtra init` writes it into the profile `-p` names (a profile name, or a
   provider type that exactly one profile has; anything else is refused before a key is made), else the default
   profile. A profile that already runs encrypted without `xtra_algorithm`, or has sync state, keeps reading as
   `aes-gcm` and is never rewritten (`xtra init` then prints the guarded `profile set … --force` instead), and no
   key file created later switches a profile. Nothing is
-  re-encrypted: set `xtra_algorithm = "aes-gcm-sym"` to write a profile's new files with it. See
+  re-encrypted, and the guard against enabling it over existing files is local only (it reads the sync state, not
+  the cloud): a cloud that still holds plain files from before lists them and refuses their download as
+  `content_refused` ("not encrypted; upload it again under X-tra or turn X-tra off"). Set `xtra_algorithm = "aes-gcm-sym"` to write a profile's new files with it. See
   [`config.example.toml`](docs/config-schema/config.example.toml).
   A profile that ran encrypted remembers it (`xtra-encryption-on` in its folder): when config.toml later says off,
   `daemon run`, `mount` and `sync` refuse until `xtra_encryption = true` is back or

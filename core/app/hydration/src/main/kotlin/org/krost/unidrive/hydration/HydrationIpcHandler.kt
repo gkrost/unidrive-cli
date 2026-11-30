@@ -4,6 +4,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.LocateReply
+import org.krost.unidrive.ipc.MkdirReply
+import org.krost.unidrive.ipc.OkReply
+import org.krost.unidrive.ipc.StatReply
 import org.krost.unidrive.sync.PathNormalizer
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -590,19 +595,11 @@ class HydrationIpcHandler(
                     is MatchesLocalResult.Failed -> reply(ok = false, error = r.error.message)
                 }
             }
-            "hydration.list" -> {
-                // Not NFC-normalised here (StateDatabase.listDirectChildren does that), but validated like every path.
-                val prefix = request.string("prefix")?.let { requireLogicalPath(it) }
-                    ?: return reply(ok = false, error = "missing_prefix")
-                when (val r = hydration.list(prefix)) {
-                    is ListResult.Ok -> serialiseListEntries(r.entries, r.complete, r.listedAtMs)
-                    is ListResult.Failed -> reply(ok = false, error = r.error.message)
-                }
-            }
+            "hydration.list" -> listReply(request)
             "hydration.stat" -> {
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
                 when (val r = hydration.stat(path)) {
-                    is StatResult.Ok -> StringBuilder("""{"ok":true,"entry":""").also { sb -> appendListEntry(sb, r.entry); sb.append('}') }.toString()
+                    is StatResult.Ok -> StatReply(entry = r.entry.toWire()).encode()
                     is StatResult.Unknown -> reply(ok = false, error = r.reason)
                     is StatResult.Failed -> reply(ok = false, error = r.error.message)
                 }
@@ -615,8 +612,8 @@ class HydrationIpcHandler(
                     if (parents) hydration.mkdirParents(path) else hydration.mkdir(path)
                 } ?: return nfcWins.clashReply(rawPath(request, "path"))
                 when (r) {
-                    MkdirResult.Ok -> reply(ok = true)
-                    MkdirResult.Existed -> """{"ok":true,"existed":true}"""
+                    MkdirResult.Ok -> MkdirReply().encode()
+                    MkdirResult.Existed -> MkdirReply(existed = true).encode()
                     MkdirResult.ParentNotFound -> reply(ok = false, error = "parent_not_found")
                     is MkdirResult.Failed -> reply(ok = false, error = r.error.message)
                 }
@@ -769,7 +766,7 @@ class HydrationIpcHandler(
     }
 
     private fun reply(ok: Boolean, error: String? = null): String =
-        if (ok) """{"ok":true}""" else """{"ok":false,"error":${errorEsc(error ?: "unknown")}}"""
+        if (ok) OkReply().encode() else ErrorReply(error = UrlRedaction.redact(error ?: "unknown")).encode()
 
     // gkrost/unidrive-cli#717: `reason` and `child` ride on the not_empty refusal where the refusal knows them, so a
     // client can tell a child it never saw (never retry the delete) from a provider that still lists just-trashed
@@ -899,6 +896,18 @@ class HydrationIpcHandler(
     // No stack trace: it is a refusal, answered on the wire.
     private class InvalidLogicalPath : RuntimeException(null, null, false, false)
 
+    // hydration.list: the folder's entries, whole or (gkrost/unidrive-cli#445) one page of them in path order (ListPaging).
+    private suspend fun listReply(request: HydrationRequest): String {
+        // Not NFC-normalised here (StateDatabase.listDirectChildren does that), but validated like every path.
+        val prefix = request.string("prefix")?.let { requireLogicalPath(it) } ?: return reply(ok = false, error = "missing_prefix")
+        val paging = ListPaging.of(request, prefix)
+        if (paging is ListPaging.Refused) return reply(ok = false, error = paging.token)
+        return when (val r = hydration.list(prefix)) {
+            is ListResult.Ok -> (paging as? ListPaging.Page)?.reply(r) ?: serialiseListEntries(r.entries, r.complete, r.listedAtMs)
+            is ListResult.Failed -> reply(ok = false, error = r.error.message)
+        }
+    }
+
     // view.page: one page of a read-only view for a front-end's own list (ipc-write-protocol.md section 4.2).
     private suspend fun viewPage(request: HydrationRequest): String {
         val kind = request.string("kind") ?: return reply(ok = false, error = "missing_kind")
@@ -917,26 +926,7 @@ class HydrationIpcHandler(
         val ids = request.strings("remote_ids") ?: return reply(ok = false, error = "missing_remote_ids")
         if (ids.size > LOCATE_MAX_IDS) return reply(ok = false, error = "too_many_ids")
         return when (val r = hydration.locate(ids)) {
-            is LocateResult.Ok -> {
-                val sb = StringBuilder("""{"ok":true,"items":[""")
-                r.items.forEachIndexed { i, item ->
-                    if (i > 0) sb.append(',')
-                    sb.append("""{"remote_id":""").append(jsonEsc(item.remoteId)).append(""","state":""")
-                    when (val found = item.found) {
-                        is LocatedItem.Listed -> {
-                            sb.append("\"listed\",\"path\":").append(found.path?.let { jsonEsc(it) } ?: "null")
-                            found.isFolder?.let { sb.append(""","is_folder":""").append(it) }
-                        }
-                        is LocatedItem.Trashed -> {
-                            sb.append("\"trashed\"")
-                            found.isFolder?.let { sb.append(""","is_folder":""").append(it) }
-                        }
-                        LocatedItem.Unknown -> sb.append("\"unknown\"")
-                    }
-                    sb.append('}')
-                }
-                sb.append("]}").toString()
-            }
+            is LocateResult.Ok -> LocateReply(items = r.items.map { it.toWire() }).encode()
             is LocateResult.Failed -> reply(ok = false, error = r.error.message)
         }
     }

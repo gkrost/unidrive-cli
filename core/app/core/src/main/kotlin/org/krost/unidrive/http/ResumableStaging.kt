@@ -306,7 +306,7 @@ class ResumableStaging private constructor(
             expectedOffset: Long? = null,
         ): ResumableStaging? {
             val (partial, sidecar) = namesFor(destination) ?: return null
-            Files.createDirectories(partial.parent)
+            if (!partial.parent.toFile().isDirectory) Files.createDirectories(partial.parent)
             val channel = FileChannel.open(partial, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
             val lock =
                 try {
@@ -384,6 +384,7 @@ class ResumableStaging private constructor(
         fun recordedIdentity(sidecar: Path): ResumeIdentity? = runCatching { readSidecar(sidecar)?.first }.getOrNull()
 
         private fun readSidecar(sidecar: Path): Pair<ResumeIdentity, Long>? {
+            if (!sidecar.toFile().isFile) return null
             val props = Properties()
             Files.newBufferedReader(sidecar, Charsets.UTF_8).use { props.load(it) }
             if (props.getProperty("format") != "1") return null

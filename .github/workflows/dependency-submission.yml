@@ -37,3 +37,6 @@ jobs:
           build-root-directory: core
           additional-arguments: --no-daemon
           validate-wrappers: true
+          # Restore check's entry, never write one: this job resolves every configuration, so each push to main used to
+          # store its own ~170 MB dependency bundle beside check's and push the 10 GB cache store into eviction.
+          cache-read-only: true

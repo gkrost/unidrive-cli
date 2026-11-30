@@ -195,7 +195,11 @@ class IpcContractLevelTest {
                 // 22 (gkrost/unidrive-cli#664): trash.restore puts an item of the provider's own trash back in the folder it was
                 // trashed from; the capability is listed where the provider can.
                 setOf("verb:trash.restore", "capability:trash.restore"),
-                // 23 (gkrost/unidrive-cli#1104): daemon.status `uploads.parent_gone` {count, folders} names the uploads whose cloud
+                // 23 (gkrost/unidrive-cli#445): hydration.list takes `limit` and `cursor` and answers one page in path order
+                // (keyset on path) with `next_cursor` while more follow; a request without them answers the whole folder as before,
+                // and an older engine ignores the members, so the capability names them.
+                setOf("capability:hydration.list_paging"),
+                // 24 (gkrost/unidrive-cli#1104): daemon.status `uploads.parent_gone` {count, folders} names the uploads whose cloud
                 // folder is gone; the key is absent while there are none, so the capability names it.
                 setOf("capability:uploads.parent_gone"),
             )

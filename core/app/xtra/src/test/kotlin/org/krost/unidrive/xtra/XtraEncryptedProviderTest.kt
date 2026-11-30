@@ -130,16 +130,19 @@ class XtraEncryptedProviderTest {
     }
 
     @Test
-    fun `a file without the XTRA header fails its download`() {
+    fun `a plain remote file is a permanent content refusal telling the user what to do`() {
         val tmpDir = TestScratch.directory("xtra-provider-test")
         val storage = mutableMapOf<String, ByteArray>()
         storage["/plain.txt"] = "not encrypted".toByteArray()
         val xtra = provider(InMemoryProvider(storage), keys(tmpDir))
 
         val dest = tmpDir.resolve("plain.txt")
-        assertFailsWith<ProviderException> {
-            kotlinx.coroutines.runBlocking { xtra.download("/plain.txt", dest) }
-        }
+        val refused =
+            assertFailsWith<org.krost.unidrive.RemoteContentRefusedDownloadException> {
+                kotlinx.coroutines.runBlocking { xtra.download("/plain.txt", dest) }
+            }
+        assertEquals("not encrypted; upload it again under X-tra or turn X-tra off", refused.reason)
+        assertEquals(true, refused.message!!.startsWith(refused.reason), refused.message)
     }
 
     @Test
