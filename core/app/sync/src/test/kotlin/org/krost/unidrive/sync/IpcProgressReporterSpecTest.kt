@@ -164,17 +164,12 @@ class IpcProgressReporterSpecTest {
                 else -> error("spec Type '$type' is not one this test knows (string, int, boolean, object, array of string)")
             }
         val envelope = rows.filter { it.path == "*" }
-        val wrong = mutableListOf<String>()
-        for (line in lines) {
-            for ((path, obj) in flatten(line)) {
-                val own = rows.filter { it.path == path && it.member != "-" } + (if ('.' in path) emptyList() else envelope)
-                for (row in own) {
-                    val v = obj[row.member] ?: continue
-                    if (!conforms(row.type, v)) wrong += "$path.${row.member}: spec says ${row.type}, wire has $v"
-                }
+        return lines.flatMap { flatten(it).entries }.flatMap { (path, obj) ->
+            val own = rows.filter { it.path == path && it.member != "-" } + (if ('.' in path) emptyList() else envelope)
+            own.mapNotNull { row ->
+                obj[row.member]?.takeIf { !conforms(row.type, it) }?.let { "$path.${row.member}: spec says ${row.type}, wire has $it" }
             }
         }
-        return wrong
     }
 
     @Test
