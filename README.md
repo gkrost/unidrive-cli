@@ -201,7 +201,7 @@ Daemon log: `~/.local/share/unidrive/unidrive.log`. Quick triage: `scripts/dev/l
   **`aes-gcm` and `age-v1` do not authenticate the writer.** A file is encrypted to the public key (the RSA public
   key, the age recipient) alone, so anyone holding that value can write a file of their own that decrypts cleanly and
   syncs down as authentic. Treat the public key and the age recipient as a secret, not as something to share. No verb
-  shows the recipient, on purpose. `aes-gcm-sym` and `tink-aes-gcm` are not affected: writing needs the symmetric key.
+  shows the recipient. `aes-gcm-sym` and `tink-aes-gcm` are not affected: writing needs the symmetric key.
   `aes-gcm` also refuses an unwrapped file key that is not 32 bytes.
 
   Every profile names its algorithm: `profile set <p> xtra_encryption true` on a new profile and `xtra init` write
