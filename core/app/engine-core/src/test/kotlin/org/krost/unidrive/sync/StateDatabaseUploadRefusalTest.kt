@@ -81,6 +81,7 @@ class StateDatabaseUploadRefusalTest {
         DriverManager.getConnection("jdbc:sqlite:$dbPath").use { conn ->
             conn.createStatement().use { stmt ->
                 stmt.executeUpdate("DROP VIEW IF EXISTS alive_entries")
+                stmt.executeUpdate("DROP INDEX IF EXISTS idx_sync_entries_upload_refused") // a partial index rides on the column
                 stmt.executeUpdate("ALTER TABLE sync_entries DROP COLUMN upload_refused")
             }
         }

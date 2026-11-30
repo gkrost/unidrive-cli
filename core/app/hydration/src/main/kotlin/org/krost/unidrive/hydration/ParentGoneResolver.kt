@@ -3,6 +3,7 @@ package org.krost.unidrive.hydration
 import org.krost.unidrive.sync.acknowledgeParentGone
 import org.krost.unidrive.sync.forgetParentGoneAcknowledgement
 import org.krost.unidrive.sync.parentGoneRefusalCounts
+import org.krost.unidrive.sync.refusedParentGone
 
 /** What a client may ask of a cloud folder that is gone (gkrost/unidrive-cli#1104, owner decision 2026-11-30: ask the user). */
 enum class ParentGoneAction(val wire: String) {
@@ -69,7 +70,7 @@ internal class ParentGoneResolver(
         impl.stateDb.forgetParentGoneAcknowledgement(folder)
         // The folder exists in the cloud again: clear and offer every row refused for it (and for the folders above, which now exist too).
         val levels = folder.split('/').filter { it.isNotEmpty() }
-        val rows = (1..levels.size).flatMap { impl.stateDb.pathsRefusedParentGone("/" + levels.take(it).joinToString("/")) }
-        return ParentGoneResolution.Offered(impl.parentBackOffers.offerPaths(rows))
+        val rows = impl.stateDb.refusedParentGone((1..levels.size).map { "/" + levels.take(it).joinToString("/") })
+        return ParentGoneResolution.Offered(impl.parentBackOffers.offerRows(rows))
     }
 }

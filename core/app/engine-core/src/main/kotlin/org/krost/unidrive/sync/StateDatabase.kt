@@ -897,6 +897,7 @@ class StateDatabase(
                     ON sync_entries(path) WHERE status='EXISTS' AND pending_local IS NOT NULL
             """,
             )
+            stmt.executeUpdate(RefusedUploadsSql.CREATE_INDEX) // the few refused rows, for ParentBackOffers (#1162)
             // Every item a gather brings is looked up by its effective remote path (getEntryByRemotePath), as two seeks
             // ([BY_REMOTE_PATH]): the few rows with a remote path of their own by idx_sync_entries_remote_path_set, the
             // rest by idx_sync_entries_path_alive. The index of the expression COALESCE(remote_path, path) it replaces
@@ -2229,18 +2230,19 @@ class StateDatabase(
     /**
      * gkrost/unidrive-cli#134: forgets the refusal [markUploadRefused] recorded for the alive row at [pathRaw], so that the next
      * upload of its bytes asks the provider again. A client's own retry does it. The row's local baseline, which the refusal
-     * stamp moved, stays. Returns true when a refusal was there.
+     * stamp moved, stays. Returns true when a refusal was there; with [ifStamp] only when it is still that one (#1162: an offer made
+     * for a refusal that another has replaced since leaves the newer one).
      */
-    fun clearUploadRefusal(pathRaw: String): Boolean =
+    fun clearUploadRefusal(pathRaw: String, ifStamp: String? = null): Boolean =
         locked("clearUploadRefusal") {
             beginWrite()
             val path = PathNormalizer.nfc(pathRaw)
-            conn
-                .prepareStatement("UPDATE sync_entries SET upload_refused=NULL WHERE path=? AND status='EXISTS' AND upload_refused IS NOT NULL")
-                .use { stmt ->
-                    stmt.setString(1, path)
-                    stmt.executeUpdate() == 1
-                }
+            val sql = "UPDATE sync_entries SET upload_refused=NULL WHERE path=? AND status='EXISTS' AND upload_refused IS NOT NULL"
+            conn.prepareStatement(sql + if (ifStamp == null) "" else RefusedUploadsSql.IF_STAMP_STILL).use { stmt ->
+                stmt.setString(1, path)
+                if (ifStamp != null) stmt.setString(2, ifStamp)
+                stmt.executeUpdate() == 1
+            }
         }
 
     /**
@@ -2742,7 +2744,7 @@ class StateDatabase(
     fun pathsRefusedParentGone(folder: String): List<String> =
         read("pathsRefusedParentGone") { c ->
             val suffix = "|parent_gone: $folder"
-            c.prepareStatement("SELECT path, upload_refused FROM alive_entries WHERE instr(upload_refused, ?) > 0 ORDER BY path").use { stmt ->
+            c.prepareStatement(RefusedUploadsSql.PATHS_REFUSED_PARENT_GONE).use { stmt ->
                 stmt.setString(1, suffix)
                 val rs = stmt.executeQuery()
                 return generateSequence { if (rs.next()) rs.getString(1) to rs.getString(2) else null }.filter { it.second.endsWith(suffix) }.map { it.first }.toList()

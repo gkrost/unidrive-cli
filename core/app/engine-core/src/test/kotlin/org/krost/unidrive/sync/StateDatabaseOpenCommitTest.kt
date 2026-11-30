@@ -150,7 +150,7 @@ class StateDatabaseOpenCommitTest {
     fun `a read-only command against a missing additive column still answers and reads it as absent`() {
         val file = seededWithoutAdditiveColumn()
         // More gaps of the same kind, with the partial index that rides on one of them.
-        exec(file, "DROP INDEX idx_sync_entries_name_block", "ALTER TABLE sync_entries DROP COLUMN name_block", "ALTER TABLE sync_entries DROP COLUMN upload_refused", "ALTER TABLE sync_entries DROP COLUMN changed_at_ms")
+        exec(file, "DROP INDEX idx_sync_entries_name_block", "DROP INDEX idx_sync_entries_upload_refused", "ALTER TABLE sync_entries DROP COLUMN name_block", "ALTER TABLE sync_entries DROP COLUMN upload_refused", "ALTER TABLE sync_entries DROP COLUMN changed_at_ms")
         withObserver(file) { obs ->
             val before = footprint(file)
             val version = obs.dataVersion()
