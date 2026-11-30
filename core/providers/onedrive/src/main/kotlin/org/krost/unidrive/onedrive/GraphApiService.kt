@@ -554,6 +554,8 @@ class GraphApiService(
         var authUrlReresolved = false
         // #845: a Range request the server answered unusably is not repeated; the next attempt asks for the whole object.
         var rangeRefused = false
+        // The one whole-object request that follows a refused range: its answer being unusable too ends the call.
+        var wholeObjectRetried = false
         // The token a 401 refused, until the replay that answers it takes it (#215): a forced refresh is for that
         // replay alone, so a throttle of the replayed request does not make the next attempt rotate again.
         var sentToken: String? = null
@@ -616,7 +618,15 @@ class GraphApiService(
                         source.held?.let { downloadUrls.putBack(it) }
                         return DownloadedFile(downloadedBytes, item)
                     }
-                    DownloadOutcome.RangeRefused -> continue
+                    DownloadOutcome.RangeRefused -> {
+                        if (wholeObjectRetried) {
+                            throw PermanentDownloadFailureException(
+                                "Download itemId=$itemId: the whole-object request after a refused range was answered unusably too; giving up",
+                            )
+                        }
+                        wholeObjectRetried = true
+                        continue
+                    }
                     DownloadOutcome.RetryAuth -> {
                         log.info("Got 401 on download itemId={} — forcing token refresh and retrying once", itemId)
                         authRefreshed = true
