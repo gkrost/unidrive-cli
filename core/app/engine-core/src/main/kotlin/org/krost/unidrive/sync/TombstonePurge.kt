@@ -1,5 +1,7 @@
 package org.krost.unidrive.sync
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.krost.unidrive.engine.RemoteGather
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
@@ -17,11 +19,12 @@ import java.time.temporal.ChronoUnit
 private val log = LoggerFactory.getLogger("org.krost.unidrive.sync.TombstonePurge")
 
 /**
- * The tombstone retention a profile without `tombstone_retention_days` gets, in days (see the config key). Ninety, not thirty: the
- * folder-delete guard passes over a listed ghost only while its row is DELETED (gkrost/unidrive-cli#853, #858), providers listed
- * such ghosts for 5 to 9 days with no known bound, and a purged row brings the guard's `remote_unobserved` refusal back.
+ * The tombstone retention a profile without `tombstone_retention_days` gets, in days (see the config key). The folder-delete
+ * guard passes over a listed ghost only while its row is DELETED (gkrost/unidrive-cli#853, #858), and providers listed such
+ * ghosts for 5 to 9 days with no known bound. Thirty is three times that (owner decision 2026-11-30, #607): a ghost that
+ * outlives its row brings the guard's `remote_unobserved` refusal back, which refuses the delete and removes nothing.
  */
-const val DEFAULT_TOMBSTONE_RETENTION_DAYS: Int = 90
+const val DEFAULT_TOMBSTONE_RETENTION_DAYS: Int = 30
 
 /** Rows one transaction of a purge removes: bounded, so the monitor is given back between the chunks. */
 internal const val PURGE_CHUNK_ROWS = 5_000
@@ -33,9 +36,11 @@ internal const val PURGE_CHUNK_ROWS = 5_000
 //    locally (`pending_local`),
 //  - a delete made through the mount inside the lagging-listing window, which hides a listing that still reports the item.
 // A `last_synced` that is no ISO instant is not a date the purge can judge: the row stays.
-private const val PURGEABLE_TOMBSTONES =
+internal const val LAST_SYNCED_IS_DATED = "last_synced GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*'"
+
+internal const val PURGEABLE_TOMBSTONES =
     "SELECT rowid FROM sync_entries WHERE status = 'DELETED' " +
-        "AND last_synced GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*' AND substr(last_synced, 1, 19) < ? " +
+        "AND $LAST_SYNCED_IS_DATED AND substr(last_synced, 1, 19) < ? " +
         "AND (mount_deleted_at IS NULL OR substr(mount_deleted_at, 1, 19) < ?) " +
         "AND pending_local IS NULL AND edit_base IS NULL " +
         "AND NOT (pending_upload=1 AND is_folder = 0 AND is_hydrated <> 0) " +
@@ -47,9 +52,17 @@ private const val PURGEABLE_TOMBSTONES =
         "AND NOT EXISTS (SELECT 1 FROM upload_handles u WHERE u.path = sync_entries.path) " +
         "LIMIT ?"
 
+/**
+ * gkrost/unidrive-cli#607: the tombstones by the date [PURGEABLE_TOMBSTONES] compares, so a purge chunk seeks the old ones instead of
+ * scanning the table under the writer's monitor. The expression is the selection's own, character for character: SQLite uses an
+ * index of an expression only for that same expression.
+ */
+internal const val DELETED_ROWS_INDEX =
+    "CREATE INDEX IF NOT EXISTS idx_sync_entries_deleted_at ON sync_entries(substr(last_synced, 1, 19)) WHERE status = 'DELETED'"
+
 // ISO text compares to the second at most (a stored instant may or may not carry a fraction): the bound is cut to the second
 // and a stamp is cut the same way, so a row a moment newer than the bound is kept, never the reverse.
-private fun secondsOf(at: Instant): String = at.truncatedTo(ChronoUnit.SECONDS).toString().take(ISO_SECONDS_LENGTH)
+internal fun secondsOf(at: Instant): String = at.truncatedTo(ChronoUnit.SECONDS).toString().take(ISO_SECONDS_LENGTH)
 
 private const val ISO_SECONDS_LENGTH = 19
 
@@ -110,6 +123,35 @@ fun StateDatabase.purgeExpiredTombstones(
     retentionDays: Int,
     now: Instant = Instant.now(),
 ): Int = if (retentionDays <= 0) 0 else purgeTombstones(now.minus(Duration.ofDays(retentionDays.toLong())), now.minus(RemoteGather.LAGGING_LISTING_WINDOW))
+
+/** How often a running daemon purges expired tombstones (gkrost/unidrive-cli#607); its start purges once already. */
+val TOMBSTONE_PURGE_INTERVAL: Duration = Duration.ofHours(24)
+
+/**
+ * gkrost/unidrive-cli#607: [purgeExpiredTombstones] on a running daemon, every [interval] after its start, until cancelled. A
+ * daemon that ran for weeks purged nothing before: only its start did. The file is not rewritten here (a rewrite holds the
+ * database's monitor for as long as it takes, #531): a purge that removed rows drops the compaction record, so the next start
+ * gives the pages back. A failed purge is logged and tried again an interval later. Blocking database work: the caller picks
+ * the dispatcher.
+ */
+@Suppress("TooGenericExceptionCaught") // whatever one purge fails on, the next interval tries again
+suspend fun StateDatabase.purgeTombstonesEvery(
+    retentionDays: Int,
+    interval: Duration = TOMBSTONE_PURGE_INTERVAL,
+    now: () -> Instant = Instant::now,
+) {
+    if (retentionDays <= 0) return
+    while (true) {
+        delay(interval.toMillis())
+        try {
+            purgeExpiredTombstones(retentionDays, now())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.warn("purging expired tombstones failed; trying again in {}", interval, e)
+        }
+    }
+}
 
 /** The number of `DELETED` rows. */
 fun StateDatabase.tombstoneCount(): Int =

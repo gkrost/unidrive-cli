@@ -1,6 +1,6 @@
 # #607 item 1: pruning tombstones (design)
 
-Status: design, 2026-11-30. Checked against `origin/main` at `780854cc`. All `file:line` references are on that commit.
+Status: owner decision 2026-11-30: P4a (30 days). P1 to P4a are built on `feature/607-tombstone-prune`; P5 is not. Checked against `origin/main` at `780854cc`. All `file:line` references are on that commit.
 
 ## The reading
 

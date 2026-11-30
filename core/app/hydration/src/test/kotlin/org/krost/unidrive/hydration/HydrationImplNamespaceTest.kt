@@ -1,5 +1,7 @@
 package org.krost.unidrive.hydration
 
+import org.krost.unidrive.sync.DEFAULT_TOMBSTONE_RETENTION_DAYS
+import org.krost.unidrive.sync.purgeExpiredTombstones
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
@@ -88,11 +90,11 @@ class HydrationImplNamespaceTest {
         val engine: SyncEngine,
     )
 
-    private fun freshEnv(): Env {
+    private fun freshEnv(inMemory: Boolean = true): Env {
         val cacheRoot = TestScratch.directory("unidrive-hydration-ns-cache")
         val dbPath = TestScratch.directory("unidrive-hydration-ns-db").resolve("state.db")
         val provider = NamespaceFakeProvider()
-        val db = StateDatabase(dbPath = dbPath, inMemory = true)
+        val db = StateDatabase(dbPath = dbPath, inMemory = inMemory) // a file for the purge, which spares a disposable database
         db.initialize()
         val syncRoot = TestScratch.directory("unidrive-hydration-ns-sync")
         val engine = SyncEngine(
@@ -986,6 +988,25 @@ class HydrationImplNamespaceTest {
         assertEquals(RmdirResult.Ok, result)
         assertEquals("/dir/sub", env.provider.lastDeletedPath)
         assertEquals(null, env.db.getEntry("/dir/sub"))
+    }
+
+    @Test
+    fun a_ghost_whose_tombstone_outlived_the_retention_refuses_the_folder_delete_and_deletes_nothing() = runTest {
+        // gkrost/unidrive-cli#607, owner decision 2026-11-30 (P4a): tombstones go after 30 days. A provider that still lists the
+        // item after that brings back the refusal from before #853: the folder delete refuses, it never deletes on a guess.
+        val env = freshEnv(inMemory = false)
+        env.db.upsertEntry(row("/dir/sub", "rid-sub", isFolder = true, lastSynced = settled))
+        env.db.upsertEntry(row("/dir/sub/pic.jpg", "rid-pic", lastSynced = settled))
+        env.db.markDeleted("/dir/sub/pic.jpg")
+        val aged = Instant.now().minus(java.time.Duration.ofDays(DEFAULT_TOMBSTONE_RETENTION_DAYS + 1L))
+        env.db.upsertEntry(env.db.recovery.getEntryByRemoteIdAnyStatus("rid-pic")!!.copy(lastSynced = aged))
+        assertEquals(1, env.db.purgeExpiredTombstones(DEFAULT_TOMBSTONE_RETENTION_DAYS), "precondition: the tombstone is purged")
+        env.provider.childrenByPath = mapOf("/dir/sub" to listOf(listed(row("/dir/sub/pic.jpg", "rid-pic"))))
+
+        val result = env.impl.rmdir("/dir/sub")
+
+        assertEquals(RmdirResult.NotEmpty("remote_unobserved", "/dir/sub/pic.jpg"), result)
+        assertTrue(env.provider.lastDeletedPath != "/dir/sub", "nothing is deleted in the cloud")
     }
 
     @Test

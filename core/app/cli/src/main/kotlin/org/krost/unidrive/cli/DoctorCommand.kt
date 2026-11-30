@@ -21,7 +21,11 @@ import org.krost.unidrive.sync.StateDbCorruptException
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.UploadRefusals
+import org.krost.unidrive.sync.DEFAULT_TOMBSTONE_RETENTION_DAYS
+import org.krost.unidrive.sync.accumulating
 import org.krost.unidrive.sync.deadLiveGauge
+import org.krost.unidrive.sync.deadRowReasons
+import org.krost.unidrive.sync.tombstoneRetentionDays
 import org.krost.unidrive.sync.hydratedFiles
 import org.krost.unidrive.sync.summary
 import org.krost.unidrive.sync.downloadQuarantinedPaths
@@ -123,6 +127,7 @@ class DoctorCommand : Runnable {
                 cacheDir = cacheDir,
                 cacheBudgetBytes = cacheBudget,
                 mode = profile.mode,
+                tombstoneRetentionDays = runCatching { parent.loadSyncConfig().tombstoneRetentionDays(profile.name) }.getOrDefault(DEFAULT_TOMBSTONE_RETENTION_DAYS),
             )
         if (json) {
             println(renderJson(checks))
@@ -133,6 +138,17 @@ class DoctorCommand : Runnable {
         // Exit code reflects worst severity.
         val worst = checks.maxOfOrNull { it.severity.rank } ?: 0
         if (worst > 0) System.exit(worst)
+    }
+
+    // gkrost/unidrive-cli#607: the live and dead rows, why the dead ones are still there, and a WARN once they pile up.
+    private fun checkStateRows(
+        db: StateDatabase,
+        retentionDays: Int,
+        now: Instant,
+    ): CheckResult {
+        val gauge = db.deadLiveGauge()
+        val summary = gauge.summary() + if (gauge.dead > 0) "; " + db.deadRowReasons(retentionDays, now).summary(retentionDays) else ""
+        return CheckResult("state-rows", if (gauge.accumulating()) Severity.WARN else Severity.OK, summary, emptyList())
     }
 
     /**
@@ -154,6 +170,7 @@ class DoctorCommand : Runnable {
         cacheDir: Path? = null,
         cacheBudgetBytes: Long = SyncConfig.DEFAULT_HYDRATION_CACHE_MAX_BYTES,
         mode: ProfileMode? = null,
+        tombstoneRetentionDays: Int = DEFAULT_TOMBSTONE_RETENTION_DAYS,
     ): List<CheckResult> {
         val now = nowOverride ?: Instant.now()
         val results = mutableListOf<CheckResult>()
@@ -186,7 +203,7 @@ class DoctorCommand : Runnable {
                                 checkLocalOrphans(db, syncRoot, full, excludePatterns)
                             }
                         results += checkEffectiveScope(db)
-                        results += CheckResult("state-rows", Severity.OK, db.deadLiveGauge().summary(), emptyList())
+                        results += checkStateRows(db, tombstoneRetentionDays, now)
                         results += checkQuotaFreshness(db, now)
                         results += checkWriteUploadFailures(db, mode, full)
                         results += checkUnresolvableRows(db, mode, full)

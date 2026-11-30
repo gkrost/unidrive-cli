@@ -44,6 +44,7 @@ import org.krost.unidrive.sync.StateDbCorruptException
 import org.krost.unidrive.sync.StateDbRecovery
 import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.deadLiveStatusJson
+import org.krost.unidrive.sync.purgeTombstonesEvery
 import org.krost.unidrive.sync.maintainAtStart
 import org.krost.unidrive.telemetry.TransferHistory
 import org.krost.unidrive.sync.ignore.IgnoreSettings
@@ -537,6 +538,7 @@ class DaemonRuntime(
                         null
                     }
 
+                db?.let { serveScope.launch(startupIoDispatcher) { it.purgeTombstonesEvery(tombstoneRetentionDays) } } // #607: not at start only
                 if (hydration != null && hydrationIpc != null) {
                     // archive#450: what a stopped daemon left in the hydration cache (staging temp files, the
                     // copies of synced files read through the mount) is trimmed to the budget at start.
@@ -564,14 +566,12 @@ class DaemonRuntime(
                     }
                 }
 
-                // Reactive remote-change detection: when the FUSE co-daemon issues
-                // hydration.subscribe on mount, run ONE guarded enumerate after the reply.
-                // The enumerate pulls remote changes into state.db and, when anything changed,
-                // the engine's viewInvalidationSink pushes view.invalidated back over this same
-                // subscribe stream — so a freshly-mounted view reflects remote renames/deletes
-                // without a manual `refresh`, without waiting for the next poll (archive#463). Serialised through
-                // the same in-flight guard as sync.enumerate/the poller, so a concurrent
-                // enumeration is skipped rather than overlapped.
+                // Reactive remote-change detection: when the FUSE co-daemon issues hydration.subscribe on mount, run ONE guarded
+                // enumerate after the reply. The enumerate pulls remote changes into state.db and, when anything changed, the
+                // engine's viewInvalidationSink pushes view.invalidated back over this same subscribe stream — so a freshly-mounted
+                // view reflects remote renames/deletes without a manual `refresh`, without waiting for the next poll (archive#463).
+                // Serialised through the same in-flight guard as sync.enumerate/the poller, so a concurrent enumeration is skipped
+                // rather than overlapped.
                 // archive#603 (U4): the mount verbs exist only on a mount profile. A mirror daemon answers every
                 // hydration verb and sync.enumerate with wrong_mode — the client's command gate refuses
                 // before this, but nothing here may serve mount semantics on a mirror profile either.
