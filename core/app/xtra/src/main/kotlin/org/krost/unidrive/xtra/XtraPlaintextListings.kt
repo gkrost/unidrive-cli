@@ -1,5 +1,6 @@
 package org.krost.unidrive.xtra
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -42,6 +43,7 @@ class XtraPlaintextListings(
         listOf(
             strategy,
             AesGcmStrategy(lazy { error("Sizing does not load keys") }),
+            AesGcmStrategy.symmetric(lazy { error("Sizing does not load keys") }),
             AgeV1Strategy(lazy { error("Sizing does not load keys") }, { error("Sizing does not request a passphrase") }),
             TinkStreamingStrategy(lazy { error("Sizing does not load keys") }, { error("Sizing does not request a passphrase") }),
         ).associateBy { it.algorithmId }
@@ -50,6 +52,8 @@ class XtraPlaintextListings(
     private suspend fun CloudItem.plaintextSizedFromHeader(): CloudItem {
         if (isFolder || deleted) return this
         if (trashed || accessRevoked) return this
+        // An empty object holds no header, and a ranged read of it is refused (S3 answers 416).
+        if (size == 0L) return this
         val cacheKey = (version ?: contentId ?: hash)?.let { CacheKey(id, path, size, it) }
         val cached = cacheKey?.let { synchronized(algorithmCache) { algorithmCache[it] } }
         val algorithm =
@@ -97,13 +101,24 @@ class XtraPlaintextListings(
     override suspend fun move(
         fromPath: String,
         toPath: String,
-    ): CloudItem = inner.move(fromPath, toPath).plaintextSizedFromHeader()
+    ): CloudItem = inner.move(fromPath, toPath).plaintextSizedAfterMove()
 
     override suspend fun moveById(
         remoteId: String,
         fromPath: String,
         toPath: String,
-    ): CloudItem = inner.moveById(remoteId, fromPath, toPath).plaintextSizedFromHeader()
+    ): CloudItem = inner.moveById(remoteId, fromPath, toPath).plaintextSizedAfterMove()
+
+    // The move already happened: a failed prefix read leaves the stored size (the next listing sizes it) instead of
+    // reporting a failure for a move a retry would find gone. Cancellation still propagates.
+    private suspend fun CloudItem.plaintextSizedAfterMove(): CloudItem =
+        try {
+            plaintextSizedFromHeader()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            this
+        }
 
     override suspend fun listTrash(): List<TrashItem> = inner.listTrash()
 }

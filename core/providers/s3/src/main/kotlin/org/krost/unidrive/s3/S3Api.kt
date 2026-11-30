@@ -204,26 +204,42 @@ class S3Api(
         )
     }
 
-    suspend fun readPrefix(key: String, length: Int): ByteArray {
+    /**
+     * The first [length] bytes of [key] by a ranged GET, streamed like [get]: a reply that is not a 206 (an endpoint that
+     * ignores Range answers the whole object with a 200) is refused from its headers, and the body behind it is never read.
+     */
+    suspend fun readPrefix(
+        key: String,
+        length: Int,
+    ): ByteArray {
         require(length in 1..4096)
-        val response = send(HttpMethod.Get, key, headers = mapOf("Range" to "bytes=0-${length - 1}"))
-        if (response.status.value != 206) {
-            response.bodyAsChannel().cancel(java.util.concurrent.CancellationException("bounded prefix read refused"))
-            throw ProviderException("S3 did not honor a bounded content read for '$key': ${response.status}")
-        }
-        val result = ByteArray(length)
-        val channel = response.bodyAsChannel()
-        var read = 0
-        try {
-            while (read < length) {
-                val n = channel.readAvailable(result, read, length - read)
-                if (n < 0) break
-                read += n
+        S3Keys.requireAddressable(key)
+        val range = mapOf("Range" to "bytes=0-${length - 1}")
+        return budget.retrying { corrected, retries ->
+            httpClient.prepareRequest { signed(HttpMethod.Get, key, emptyList(), range, SigV4Signer.EMPTY_SHA256) }.execute { response ->
+                when {
+                    isRetryable(response.status.value) && retries < MAX_ATTEMPTS ->
+                        RetryOutcome.Retry(backoffMs(response, retries), throttle = isThrottle(response.status.value))
+                    !response.status.isSuccess() -> {
+                        val body = readBoundedErrorBody(response)
+                        if (!corrected && learnedClockSkew(response, body)) RetryOutcome.RetryAuth else throw failure(response, body, "GET")
+                    }
+                    response.status.value != 206 -> throw ProviderException("S3 did not honor a bounded content read for '$key': ${response.status}")
+                    else -> {
+                        budget.recordSuccess()
+                        val channel = response.bodyAsChannel()
+                        val result = ByteArray(length)
+                        var read = 0
+                        while (read < length) {
+                            val n = channel.readAvailable(result, read, length - read)
+                            if (n < 0) break
+                            read += n
+                        }
+                        RetryOutcome.Done(result.copyOf(read))
+                    }
+                }
             }
-        } finally {
-            channel.cancel(java.util.concurrent.CancellationException("bounded prefix read complete"))
         }
-        return result.copyOf(read)
     }
 
     // ── content ──
