@@ -20,9 +20,15 @@
 // The same list lives in allprojects.repositories in the root build script — keep
 // the two in sync.
 //
-// Plugin markers exist only on the Portal and the Portal itself is not the
-// rate-limit source, so it stays first; the mirrors catch what the Portal
-// redirects to Central (e.g. kotlin-gradle-plugins-bom).
+// The Portal comes AFTER the mirrors. For a module it does not host itself (an
+// ordinary library or BOM on a plugin's classpath) it answers with a redirect to
+// repo.maven.apache.org, so a 429 there is an HTTP error of the Portal: Gradle
+// disables the Portal instead of falling through, and a parent POM that imports
+// such a BOM then fails to parse on the mirror as well (one 429 on junit-bom took
+// the whole :app:cli buildscript classpath down on 2026-11-30). With the mirrors
+// first, libraries resolve there; plugin markers and Portal-only plugin jars are
+// a 404 on every mirror (the third-party ones exclude them outright) and fall
+// through to the Portal, which serves those itself.
 pluginManagement {
     val mirrorGroups =
         settings.settingsDir
@@ -43,11 +49,11 @@ pluginManagement {
         }
 
     repositories {
-        gradlePluginPortal()
         maven("https://maven-central.storage-download.googleapis.com/maven2/")
         restrictedMirror("https://maven.aliyun.com/repository/public")
         restrictedMirror("https://mirrors.cloud.tencent.com/nexus/repository/maven-public/")
         restrictedMirror("https://repo.huaweicloud.com/repository/maven/")
+        gradlePluginPortal()
         mavenCentral()
     }
 }
@@ -63,6 +69,6 @@ plugins {
 rootProject.name = "unidrive"
 
 include(
-    "app:core", "app:engine-core", "app:sync", "app:sync-tracking", "app:hydration", "app:xtra", "app:cli", "app:cli-spi",
+    "app:core", "app:engine-core", "app:sync", "app:sync-tracking", "app:hydration", "app:xtra", "app:cli", "app:cli-spi", "app:ipc-model",
     "providers:internxt", "providers:onedrive", "providers:localfs", "providers:dropbox", "providers:s3",
 )

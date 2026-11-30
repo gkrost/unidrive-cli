@@ -33,6 +33,7 @@ internal object LogOwnership {
         val appender = RollingFileAppender<ILoggingEvent>()
         appender.context = context
         appender.name = OWNED_APPENDER
+        appender.addFilter(RequestLineFilter().also { it.start() })
         appender.file = file.toString()
         val policy = SizeAndTimeBasedRollingPolicy<ILoggingEvent>()
         policy.context = context

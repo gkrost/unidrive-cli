@@ -3,6 +3,7 @@ package org.krost.unidrive.hydration
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -56,6 +57,9 @@ internal class HydrationRequest private constructor(private val members: JsonObj
 
     /** True when the request names [key] at the top level, whatever its value (null included). */
     fun has(key: String): Boolean = key in members
+
+    /** True when the request names [key] at the top level with a value other than null (a client's serializer may write null for unset). */
+    fun given(key: String): Boolean = members[key].let { it != null && it !is JsonNull }
 
     /**
      * A non-negative whole-number member as a Long (a stream sequence number, gkrost/unidrive-cli#437); null when absent or

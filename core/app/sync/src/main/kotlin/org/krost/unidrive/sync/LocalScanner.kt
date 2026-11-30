@@ -51,6 +51,17 @@ class LocalScanner(
     var lastScanSkipped: Int = 0
         private set
 
+    // gkrost/unidrive-cli#1030: top-level local entries a scoped walk left out: each out-of-scope file met in a folder
+    // on the way to the scope, and each out-of-scope folder as ONE entry (its subtree is never walked, so never counted).
+    // Excluded paths are not counted. Reset by every scan().
+    var lastScopeSkipped: Int = 0
+        private set
+
+    private fun outOfScope(result: FileVisitResult): FileVisitResult {
+        lastScopeSkipped++
+        return result
+    }
+
     // archive#503/#491: local siblings whose names are equal after NFC but differ in code points
     // cannot both live under one cloud name. Both are refused (owner decision, archive#491). Rebuilt
     // by every scan(): the clash exists for as long as the twins do.
@@ -197,7 +208,7 @@ class LocalScanner(
         val changes = mutableMapOf<String, ChangeState>()
         blockedPaths.clear()
         blockedKeys.clear()
-        skippedKeys.clear()
+        skippedKeys.clear().also { lastScopeSkipped = 0 }
         val seenPaths = mutableSetOf<String>()
         var skipped = 0
         // What the walk could not read, and so did not see; the root itself is "".
@@ -241,7 +252,7 @@ class LocalScanner(
                     // NFC remote/state.db key in the reconciler.
                     val relativePath = PathNormalizer.nfc(engineKey(syncRoot.relativize(file)))
                     if (isExcluded(relativePath)) return FileVisitResult.CONTINUE
-                    if (!inScope(relativePath)) return FileVisitResult.CONTINUE
+                    if (!inScope(relativePath)) return outOfScope(FileVisitResult.CONTINUE)
                     // A tree can arrive via WSL or an extended Win32 path. Do not
                     // persist a pending upload Windows cannot resolve later (archive#526).
                     localNameIssue(relativePath)?.let { reason ->
@@ -402,7 +413,7 @@ class LocalScanner(
                     // archive#171: canonicalize to NFC (see visitFile).
                     val relativePath = PathNormalizer.nfc(engineKey(syncRoot.relativize(dir)))
                     if (isExcluded(relativePath, isDir = true)) return FileVisitResult.SKIP_SUBTREE
-                    if (!onScopePath(relativePath)) return FileVisitResult.SKIP_SUBTREE
+                    if (!onScopePath(relativePath)) return outOfScope(FileVisitResult.SKIP_SUBTREE)
                     // A junction or a mounted volume leads out of the sync root: its content is not walked and not
                     // uploaded. Like an unreadable folder, nothing at or under it counts as deleted.
                     if (LinkedEntries.leadsElsewhere(dir, attrs)) {

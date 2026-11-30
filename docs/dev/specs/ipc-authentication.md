@@ -191,7 +191,10 @@ the signed message, so the digest inside a PKCS#1 v1.5 signature gives nothing a
 
 **`presence.challenge`** `{"verb":"presence.challenge","target":"<verb>","params_hash":"<hash>"}` returns
 `{"ok":true,"nonce":"<base64url of 32 random bytes>","expires_in_ms":60000}`. The nonce is single use and bound to
-`target` and `params_hash`. At most 32 nonces are outstanding per daemon, and a new one drops the oldest. `target` must
+`target` and `params_hash`. At most 32 nonces are outstanding per connection, and a new one drops that connection's
+oldest, never another connection's (gkrost/unidrive-cli#1046); a proof may still be sent on another connection than its
+challenge. The daemon holds at most 1,024 in all, and past that a new one drops the oldest of any connection. While a
+wrong vault passphrase's delay runs (see below), the reply waits until it has passed. `target` must
 match `[a-z][a-z0-9_.]{0,63}` (else `invalid_target`), and `params_hash` must decode to 32 bytes (else
 `invalid_params_hash`). The daemon issues nonces with or without an anchor, so the enrollment uses them too.
 
@@ -222,7 +225,7 @@ by the **current** anchor over the same message. In order:
 | `presence_invalid` / `presence_expired` (with `"verb":"presence.enroll"`) | the possession proof does not hold, as for a guarded verb (the nonce is spent from here on) |
 | `passphrase_required` | no anchor yet, and no `passphrase` |
 | `vault_absent` | no anchor yet, and the profile has no `vault.enc` or it cannot be read (it vanished or failed to read since the daemon started): a first enrollment needs the vault passphrase |
-| `vault_bad_passphrase` | no anchor yet, and the passphrase does not open `vault.enc` (after 250 ms) |
+| `vault_bad_passphrase` | no anchor yet, and the passphrase does not open `vault.enc` (after the growing delay below) |
 | `presence_required` (with `"enrolled":true`) | an anchor exists, and no `anchor_signature`: the passphrase alone never replaces an anchor |
 | `presence_invalid` | an anchor exists, and `anchor_signature` does not verify under it |
 | `anchor_write_failed` | the anchor file cannot be written owner-only |
@@ -231,6 +234,15 @@ by the **current** anchor over the same message. In order:
 A client enrolls after `require_presence` is set to `destructive` or `admin` and the daemon has been restarted. The verbs stay
 registered under `off` (the bind-last guarantee), so a daemon that never asked for presence proofs does not check the vault
 passphrase for a client.
+
+**Wrong passphrases** (gkrost/unidrive-cli#1046). The daemon keeps one count of wrong vault passphrases in a row, for
+`vault.unlock`, `vault.internxt_password.set` / `.clear` and the first `presence.enroll` together, whichever connection
+sends them. A `vault_bad_passphrase` reply waits 250 ms after the first wrong passphrase, twice as long after each further
+one, and at most 30 s; a right passphrase sets the count back to zero, and its reply does not wait. Each wrong passphrase
+writes one WARN line with the verb and the count (never the passphrase). The daemon checks these passphrases one at a
+time, and the next check waits until the delay of the wrong one before it has passed, so guesses sent at once on several
+connections are no faster than guesses sent one after another; a right passphrase queued behind a guesser waits too. The
+count is in memory only: a daemon restart starts at zero.
 
 A lost credential (a reset PIN, a new machine) cannot rotate: stop the daemon, delete `presence.anchor`, and enroll
 again with the passphrase.
@@ -244,8 +256,10 @@ again with the passphrase.
 - A proof under `admin` can cover a request with a secret in it (see the canonical text above); the signing helper sees only
   its digest.
 
-**Limits.** Any full-scope connection can evict another client's outstanding nonce by issuing 32 challenges; the evicted proof is
-refused with `presence_invalid` and the client retries with a new challenge. That is availability only. A proof shows that a human approved a prompt, not which program asked for it. A same-user process can
+**Limits.** A full-scope client that opens many connections can still evict another client's outstanding nonce once the
+daemon holds 1,024; the evicted proof is refused with `presence_invalid` and the client retries with a new challenge. A
+full-scope client that sends wrong passphrases also makes another client's `presence.challenge` and wrong guesses wait
+(the count is not per connection). Both are availability only. A proof shows that a human approved a prompt, not which program asked for it. A same-user process can
 start the helper too, and it can also rewrite `presence.anchor` or `require_presence` in the profile's own files. The
 named-operation prompt is the defence. This is not a sandbox.
 

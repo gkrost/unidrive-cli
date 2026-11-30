@@ -442,6 +442,34 @@ again as new, do not delete it). A covered folder's listing is the cloud as of `
 and a reply of an older engine carry neither field; a client reads their absence as "not known" and keeps its own
 guards.
 
+**One page at a time (`hydration.list_paging`).** On an engine that lists `hydration.list_paging` in the `daemon.status`
+`capabilities` (gkrost/unidrive-cli#445; `contract_level` 23), `hydration.list` takes two more members, so a folder of many
+entries comes in bounded reply lines:
+
+```json
+{"verb":"hydration.list","prefix":"/docs","limit":500}
+{"verb":"hydration.list","prefix":"/docs","limit":500,"cursor":"<next_cursor of the previous page>"}
+```
+
+- **Unpaged.** A request with neither `limit` nor `cursor` (or with both `null`) is answered as before: the whole folder in
+  one line, in the order the engine lists it, byte for byte the reply of an engine without paging.
+- **A page.** A request with either member answers the folder's entries in path order (by UTF-16 code units, the order
+  of `String` comparison) whose path sorts after the cursor's, at most `limit` of them (`1` to `10000`; `1000` when only
+  `cursor` is given). The reply is the unpaged reply's shape with `"next_cursor":"<opaque>"` added while more entries
+  follow; the key is absent on the last page, even a full one. `complete` and `listed_at_ms` (above) are on every page and
+  describe the listing that page was cut from.
+- **Keyset on path.** The cursor holds the last path the page answered; every page lists the folder afresh and starts
+  after that path. An entry that is in the folder for the whole walk is answered exactly once, whatever is created or
+  deleted between two pages (the cursor's own entry included); an entry created before the cursor's path is not in this
+  walk (the next listing brings it). The paths of one listing are
+  unique.
+- **The cursor** is opaque: pass it back unchanged with the same `prefix` (a trailing slash or the other Unicode spelling of
+  the folder names the same folder). A cursor that is not one this engine hands out for that folder (garbage, empty, not a
+  string, another folder's) answers `{"ok":false,"error":"invalid_cursor"}`, and a `limit` that is not a whole number in
+  `1..10000` answers `{"ok":false,"error":"invalid_limit"}`, both before the folder is listed. A cursor does not expire.
+- An older engine ignores both members and answers the whole folder without `next_cursor`, so a client that reads the
+  capability, or treats a reply without `next_cursor` as the last page, needs no other fallback.
+
 **Telling a rename from new bytes (`hydration.list_content_id`).** `etag` is the write token, and `remote_modified_ms`
 the cloud's modified time. On some providers a rename or move changes both (Internxt stamps a new modification time, and
 its token carries it; OneDrive stamps a new modification time and bumps the `eTag`), so neither tells a renamed file from one
@@ -1002,6 +1030,7 @@ noticed at once, not when the download ends. Requests the client sends while one
 | `report_not_recorded` | history.report | the report was valid but the history could not put the row on file (a full queue or a failed write); nothing is recorded and the host may send it again |
 | `invalid_since_seq` / `missing_run_id` | subscribe | a `since_seq` that is not a non-negative whole number, or one without the `run_id` it was read in (section 4); nothing was subscribed |
 | `missing_kind` / `invalid_offset` / `invalid_limit` | view.page | no `kind`, or an `offset` or `limit` that is not a whole number in its range (section 4.2); the provider was not asked |
+| `invalid_cursor` / `invalid_limit` | hydration.list | a paged listing's `cursor` is not one the engine handed out for that folder, or its `limit` is not a whole number in `1..10000` (section 3.9, `hydration.list_paging`); nothing was listed |
 | `unknown_verb` / `missing_verb` | any | request-level refusal (startup-safe) |
 | `missing_handle_id` / `missing_path` / `missing_cache_path` / `missing_old_path` / `missing_new_path` / `missing_local_path` / `missing_prefix` | the hydration verbs that take the member | the member is absent (or, for `cache_path` and `local_path`, empty); nothing was touched. A path that is present but unusable answers `invalid_path` |
 | `wrong_mode` | every hydration verb, `sync.enumerate`, `ignore.explain` | the daemon serves a mirror profile and has no hydration layer (section 1) |

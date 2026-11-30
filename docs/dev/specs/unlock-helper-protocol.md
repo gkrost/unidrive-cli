@@ -15,6 +15,15 @@ configured path that is missing or not a regular file is an error that names the
 (the helper is not silently skipped — a configured unlock factor that cannot run must
 not degrade to a weaker one without the operator knowing).
 
+The helper path is trusted like the engine's own binary: whoever can replace the helper receives the
+vault passphrase. On POSIX the engine therefore refuses, as the hard code `helper_untrusted` (the refusal
+names the file or folder at fault), a helper whose file or containing folder is writable by group or others,
+or is owned by neither the current user nor root. The check is on the resolved path (symlinks followed) and
+on the configured path's folder; read and execute bits are not judged, so an installed `rwxr-xr-x` helper
+passes. Limits: only the immediate containing folder is checked, not its ancestors (a writable
+grandparent can still rename the folder), and POSIX ACLs are not read, only the mode bits. On Windows nothing is checked yet: the install folder's ACL, the Authenticode signer and a hash
+recorded in the vault are deferred (gkrost/unidrive-cli#1044).
+
 When no `unlock_helper` is configured, the step does not exist and the resolution chain
 is env → systemd credential → console, as before.
 
@@ -257,7 +266,7 @@ vault.enc with the passphrase, rewrites it under the config lock every vault wri
 in-memory vault data; the passphrase is not kept. Refusals: `missing_passphrase`, `invalid_passphrase`, `missing_email`,
 `missing_password`, `invalid_password` (empty or not a string), `vault_absent`, `login_not_supported` (the daemon's
 profile is no Internxt profile), `vault_locked` (unlock first; nothing is written), `vault_bad_passphrase` (after the
-failure delay), `vault_write_failed`. These are verbs because a running daemon cannot re-read vault.enc on its own
+growing wrong-passphrase delay, ipc-authentication.md section 4a), `vault_write_failed`. These are verbs because a running daemon cannot re-read vault.enc on its own
 (it does not keep the passphrase) and answers a second `vault.unlock` with `already_unlocked`: without them a password
 stored while the daemon runs would reach it only at its next start.
 

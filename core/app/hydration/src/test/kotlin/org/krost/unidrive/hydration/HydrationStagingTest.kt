@@ -112,4 +112,42 @@ class HydrationStagingTest {
         assertTrue(name.startsWith("report.pdf.hydrating-"), name)
         assertTrue(Files.notExists(dir.resolve(name)))
     }
+
+    // The JDK throws (and swallows) NoSuchFileException / FileAlreadyExistsException inside file calls; JFR sees every throw.
+    private fun filesystemThrows(block: () -> Unit): List<String> {
+        jdk.jfr.Recording().use { rec ->
+            rec.enable("jdk.JavaExceptionThrow").withStackTrace()
+            rec.start()
+            block()
+            rec.stop()
+            val out = java.nio.file.Files.createTempFile("jfr-1087", ".jfr")
+            try {
+                rec.dump(out)
+                return jdk.jfr.consumer.RecordingFile.readAllEvents(out)
+                    .filter { it.eventType.name == "jdk.JavaExceptionThrow" }
+                    .mapNotNull { it.getClass("thrownClass")?.name }
+                    .filter { it.endsWith("NoSuchFileException") || it.endsWith("FileAlreadyExistsException") }
+            } finally {
+                java.nio.file.Files.deleteIfExists(out)
+            }
+        }
+    }
+
+    @Test
+    fun polling_a_missing_staging_file_throws_no_file_exception_and_measures_zero() {
+        val download = StagedDownload(dir.resolve(HydrationStaging.stagingName("gone.bin")))
+        var bytes = -1L
+        val thrown = filesystemThrows { repeat(20) { bytes = download.bytes() } }
+        assertEquals(0L, bytes)
+        assertEquals(emptyList<String>(), thrown)
+    }
+
+    @Test
+    fun an_empty_mount_staging_file_is_still_measured_as_zero_and_a_present_one_by_its_size() {
+        val staged = dir.resolve(HydrationStaging.stagingName("here.bin"))
+        staged.writeBytes(ByteArray(0))
+        assertEquals(0L, StagedDownload(staged).bytes())
+        staged.writeBytes(ByteArray(11))
+        assertEquals(11L, StagedDownload(staged).bytes())
+    }
 }
