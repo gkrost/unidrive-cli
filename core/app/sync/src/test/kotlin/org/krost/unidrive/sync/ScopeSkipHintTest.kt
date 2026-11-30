@@ -21,9 +21,19 @@ class ScopeSkipHintTest {
 
     private class Hints : ProgressReporter by ProgressReporter.Silent {
         val counts = mutableListOf<Int>()
+        val order = mutableListOf<String>()
+
+        override fun onActionCount(
+            total: Int,
+            preFilterTotal: Int,
+            filterReason: String?,
+        ) {
+            order += "actionCount"
+        }
 
         override fun onScopeSkipped(count: Int) {
             counts += count
+            order += "scopeSkipped"
         }
     }
 
@@ -109,5 +119,14 @@ class ScopeSkipHintTest {
             val hints = Hints()
             engine(hints, listOf("/sub")).syncOnce()
             assertEquals(emptyList(), hints.counts)
+        }
+
+    @Test
+    fun the_scope_hint_comes_right_after_the_action_count() =
+        runTest {
+            outsideScope(2)
+            val hints = Hints()
+            engine(hints, listOf("/sub")).syncOnce()
+            assertEquals(listOf("actionCount", "scopeSkipped"), hints.order)
         }
 }

@@ -639,4 +639,14 @@ class CliProgressReporterTest {
             "got: ${captured.toString(Charsets.UTF_8)}",
         )
     }
+
+    @Test
+    fun the_scope_hint_names_a_single_ignored_local_entry_in_the_singular() {
+        CliProgressReporter().onScopeSkipped(1)
+
+        assertTrue(
+            captured.toString(Charsets.UTF_8).contains("1 local entry outside the scope ignored"),
+            "got: ${captured.toString(Charsets.UTF_8)}",
+        )
+    }
 }
