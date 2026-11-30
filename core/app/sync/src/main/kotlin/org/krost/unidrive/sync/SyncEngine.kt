@@ -981,12 +981,9 @@ open class SyncEngine(
         if (storedRoot.isNullOrEmpty()) {
             scopeState.setRoot(currentRoot)
         } else if (!sameSyncRoot(storedRoot, currentRoot)) {
-            throw IllegalStateException(
-                "sync_root changed from '$storedRoot' to '$currentRoot'. " +
-                    "The state DB still indexes the old tree and would produce " +
-                    "spurious del-remote actions. Run with --reset to wipe state " +
-                    "and re-sync from scratch, or revert sync_root in config.toml.",
-            )
+            val trip = SyncRootChangedTripped(storedRoot, currentRoot)
+            reporter.onSafeguard(trip)
+            throw SyncRootChangedTrippedException(trip)
         }
 
         // UD-256: scope-persistence guard against the 2026-05-16 delete-the-cloud-by-bidirectional-on-partial-local
@@ -1063,22 +1060,11 @@ open class SyncEngine(
                 )
             }
         } else if (priorScope.isNotEmpty() && syncDirection == SyncDirection.BIDIRECTIONAL && !skipTransfers) {
-            val msg =
-                "UD-256: this profile has been used with scoped operations " +
-                    "(--sync-path) in the past. Persisted effective_scope: " +
-                    priorScope.joinToString(", ") { "'$it'" } + ". " +
-                    "Running un-scoped bidirectional reconciliation would treat " +
-                    "every cloud path outside the persisted scope as a deletion " +
-                    "candidate. Either: (a) pass --sync-path <one of the above> " +
-                    "to operate within the existing scope, or (b) pass --full-tree " +
-                    "to clear the persisted scope and re-enable whole-cloud " +
-                    "reconciliation (DANGER — this is the path that produced the " +
-                    "2026-05-16 405-folder-delete incident; only use when the " +
-                    "local sync_root is known to mirror the entire cloud)."
+            val trip = ScopeGuardTripped(priorScope)
             if (dryRun) {
-                reporter.onWarning(msg)
+                reporter.onSafeguard(trip)
             } else {
-                throw IllegalStateException(msg)
+                throw ScopeGuardTrippedException(trip)
             }
         }
 

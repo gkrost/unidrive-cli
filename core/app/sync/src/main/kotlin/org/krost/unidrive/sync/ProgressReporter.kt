@@ -158,6 +158,16 @@ interface ProgressReporter {
     /** As [onSafeguard] for [RemoteShrinkTripped], for the empty-sync_root guard ([EmptySyncRootTrippedException] outside a dry run). */
     fun onSafeguard(trip: EmptySyncRootTripped) = onWarning(trip.message)
 
+    /**
+     * gkrost/unidrive-cli#267: the sync_root-changed guard tripped. The pass aborts with [SyncRootChangedTrippedException] in
+     * every mode, after this call. The default shows the engine's neutral warning; the CLI's reporter stays silent, its abort
+     * line carries the text.
+     */
+    fun onSafeguard(trip: SyncRootChangedTripped) = onWarning(trip.message)
+
+    /** As [onSafeguard] for [ScopeGuardTripped]: a dry run reports it, any other run throws [ScopeGuardTrippedException]. */
+    fun onSafeguard(trip: ScopeGuardTripped) = onWarning(trip.message)
+
     object Silent : ProgressReporter {
         override fun onScanProgress(
             phase: String,

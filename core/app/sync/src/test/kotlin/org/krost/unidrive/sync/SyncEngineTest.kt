@@ -3219,13 +3219,12 @@ class SyncEngineTest {
 
             val newRoot = TestScratch.directory("unidrive-engine-test-new")
             val ex =
-                assertFailsWith<IllegalStateException> {
+                assertFailsWith<SyncRootChangedTrippedException> {
                     engineWithSyncRoot(newRoot).syncOnce()
                 }
             assertTrue(ex.message!!.contains("sync_root changed from"))
             assertTrue(ex.message!!.contains(syncRoot.toAbsolutePath().normalize().toString()))
             assertTrue(ex.message!!.contains(newRoot.toAbsolutePath().normalize().toString()))
-            assertTrue(ex.message!!.contains("--reset"))
         }
 
     @Test
@@ -5391,12 +5390,11 @@ class SyncEngineTest {
             provider.deltaItems = emptyList()
             engineForScope(syncPath = "/Documents").syncOnce()
             val ex =
-                assertFailsWith<IllegalStateException> {
+                assertFailsWith<ScopeGuardTrippedException> {
                     engineForScope().syncOnce(dryRun = false)
                 }
-            assertTrue(ex.message!!.contains("UD-256"))
+            assertEquals(listOf("/Documents"), ex.trip.persistedScope)
             assertTrue(ex.message!!.contains("/Documents"))
-            assertTrue(ex.message!!.contains("--sync-path") || ex.message!!.contains("--full-tree"))
         }
 
     @Test
@@ -5428,8 +5426,8 @@ class SyncEngineTest {
                 engineForScope(reporter = reporter).syncOnce(dryRun = true)
             }
             assertTrue(
-                reporter.warnings.any { it.contains("UD-256") && it.contains("/Documents") },
-                "expected UD-256 warning, got: ${reporter.warnings}",
+                reporter.warnings.any { it.contains("scoped operations") && it.contains("/Documents") },
+                "expected the scope guard's warning, got: ${reporter.warnings}",
             )
         }
 

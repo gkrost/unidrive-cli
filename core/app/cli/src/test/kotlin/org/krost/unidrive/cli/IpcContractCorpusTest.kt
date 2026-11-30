@@ -57,6 +57,8 @@ import org.krost.unidrive.sync.IpcEndpoint
 import org.krost.unidrive.sync.IpcServer
 import org.krost.unidrive.sync.IpcProgressReporter
 import org.krost.unidrive.sync.SafeguardTripped
+import org.krost.unidrive.sync.ScopeGuardTripped
+import org.krost.unidrive.sync.SyncRootChangedTripped
 import org.krost.unidrive.sync.PresencePolicy
 import org.krost.unidrive.telemetry.TransferDirection
 import org.krost.unidrive.telemetry.TransferHistory
@@ -1116,6 +1118,51 @@ class IpcContractCorpusTest {
                     actual = Json.parseToJsonElement(readLine(channel, pending, timeoutMs = 5_000)),
                     at = "events/warning-safeguard-majority",
                 )
+            }
+        } finally {
+            server.close()
+            serveJob.cancel()
+            runCatching { dir.toFile().deleteRecursively() }
+        }
+    }
+
+    /**
+     * gkrost/unidrive-cli#267: `events/warning-sync-root-changed.ndjson` and `events/warning-scope-guard.ndjson`, the `warning`
+     * lines a `sync.subscribe` subscriber is pushed when the sync_root-changed guard aborts a pass and when a dry run hits the
+     * scope-persistence guard. A client keys on the `token` and the `guard` members; renaming them breaks it.
+     */
+    @Test
+    fun root_and_scope_guard_warnings_match_corpus_over_live_socket() = runBlocking {
+        val dir = TestScratch.directory("ipc-contract-root-scope-guard")
+        val socketPath = dir.resolve("s.sock")
+        val server = IpcServer(socketPath)
+        val subscribed = CompletableDeferred<Unit>()
+        server.registerHandler("sync.subscribe") { connId, _ ->
+            server.scheduleAfterReply(connId) {
+                server.registerSyncSubscriber(connId)
+                subscribed.complete(Unit)
+            }
+            """{"ok":true}"""
+        }
+        val serveJob = kotlinx.coroutines.SupervisorJob()
+        server.start(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + serveJob))
+        try {
+            SocketChannel.open(UnixDomainSocketAddress.of(socketPath)).use { channel ->
+                channel.configureBlocking(false)
+                channel.write(ByteBuffer.wrap(("""{"verb":"sync.subscribe"}""" + "\n").toByteArray()))
+                val pending = StringBuilder()
+                assertEquals("""{"ok":true}""", readLine(channel, pending, timeoutMs = 5_000))
+                kotlinx.coroutines.withTimeout(5_000) { subscribed.await() }
+                val reporter = IpcProgressReporter(server, "personal")
+                reporter.onSafeguard(SyncRootChangedTripped("/home/u/Old", "/home/u/OneDrive"))
+                reporter.onSafeguard(ScopeGuardTripped(listOf("/Documents", "/Photos")))
+                for (name in listOf("warning-sync-root-changed", "warning-scope-guard")) {
+                    assertJsonMatches(
+                        expected = Json.parseToJsonElement(loadEventLine(name)),
+                        actual = Json.parseToJsonElement(readLine(channel, pending, timeoutMs = 5_000)),
+                        at = "events/$name",
+                    )
+                }
             }
         } finally {
             server.close()

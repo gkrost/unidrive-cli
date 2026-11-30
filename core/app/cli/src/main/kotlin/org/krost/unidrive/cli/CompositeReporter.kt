@@ -4,6 +4,8 @@ import org.krost.unidrive.engine.RemoteShrinkTripped
 import org.krost.unidrive.sync.EmptySyncRootTripped
 import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.SafeguardTripped
+import org.krost.unidrive.sync.ScopeGuardTripped
+import org.krost.unidrive.sync.SyncRootChangedTripped
 
 /** The `sync` command's reporter: every event goes to each of [delegates] (the CLI, the IPC server, desktop notifications). */
 internal class CompositeReporter(
@@ -71,4 +73,8 @@ internal class CompositeReporter(
     override fun onSafeguard(trip: RemoteShrinkTripped) = delegates.forEach { it.onSafeguard(trip) }
 
     override fun onSafeguard(trip: EmptySyncRootTripped) = delegates.forEach { it.onSafeguard(trip) }
+
+    override fun onSafeguard(trip: SyncRootChangedTripped) = delegates.forEach { it.onSafeguard(trip) }
+
+    override fun onSafeguard(trip: ScopeGuardTripped) = delegates.forEach { it.onSafeguard(trip) }
 }
