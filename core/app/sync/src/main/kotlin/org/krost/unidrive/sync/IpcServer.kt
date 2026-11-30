@@ -922,7 +922,7 @@ class IpcServer(
         private const val MAX_MAX_CLIENTS = 256
 
         // Pure function for testing the parse + clamp without touching System.getenv.
-        internal fun parseMaxClients(raw: String?): Int {
+        fun parseMaxClients(raw: String?): Int {
             val n = raw?.trim()?.toIntOrNull() ?: return DEFAULT_MAX_CLIENTS
             return if (n <= 0) DEFAULT_MAX_CLIENTS else n.coerceIn(MIN_MAX_CLIENTS, MAX_MAX_CLIENTS)
         }

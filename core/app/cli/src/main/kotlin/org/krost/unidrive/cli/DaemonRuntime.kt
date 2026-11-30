@@ -928,7 +928,8 @@ class DaemonRuntime(
                         .put("upload_concurrency", provider.multipartUploadConcurrency()?.let { kotlinx.serialization.json.JsonPrimitive(it).toString() } ?: "null")
                         // gkrost/unidrive-cli#392: how many hydration downloads a client should run at once (the download
                         // budget's small-file width, the transfer cap for a while after a throttle). Additive, read-only.
-                        .put("transfer_budget", mount.downloadBudget.recommended.toString()).putIpcLimits(mount.transferBudgetSize, server.maxClients)
+                        .put("transfer_budget", mount.downloadBudget.recommended.toString())
+                        .putIpcLimits(mount.transferBudgetSize, server.maxClients)
                         // gkrost/unidrive-cli#715: the byte-rate cap in KiB/s, explicit null when none. Additive; an engine without it omits it.
                         .put("bandwidth_limit_kib", maxBandwidthKib?.toString() ?: "null")
                         // gkrost/unidrive-cli#508: the cold downloads' no-progress limit in seconds and its source (default, config).

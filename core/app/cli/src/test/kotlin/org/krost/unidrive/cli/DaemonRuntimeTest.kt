@@ -1006,12 +1006,11 @@ class DaemonRuntimeTest {
             reply["max_request_bytes"]?.jsonPrimitive?.int,
             "max_request_bytes; got: $reply",
         )
-        val fromEnv = System.getenv("UNIDRIVE_IPC_MAX_CLIENTS")
-        if (fromEnv == null) {
-            assertEquals(org.krost.unidrive.sync.IpcServer.DEFAULT_MAX_CLIENTS, reply["max_clients"]?.jsonPrimitive?.int, "max_clients; got: $reply")
-        } else {
-            assertTrue(reply["max_clients"]?.jsonPrimitive?.int in 4..256, "max_clients; got: $reply")
-        }
+        assertEquals(
+            org.krost.unidrive.sync.IpcServer.parseMaxClients(System.getenv("UNIDRIVE_IPC_MAX_CLIENTS")),
+            reply["max_clients"]?.jsonPrimitive?.int,
+            "max_clients; got: $reply",
+        )
     }
 
     // gkrost/unidrive-cli#715: daemon.status reports the byte-rate cap of the daemon's transfers: a number of KiB/s when one
