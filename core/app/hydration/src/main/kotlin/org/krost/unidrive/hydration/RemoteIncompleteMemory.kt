@@ -112,7 +112,9 @@ internal class RemoteIncompleteMemory(
                 is RemoteContentRefusedDownloadException -> Refusal.ContentRefused(refusal.reason)
                 else -> return false
             }
-        val bound = untilVersionChanges || refusal is RemoteContentRefusedForVersionException
+        // A provider's version-bound refusal outlives [ttlMs] only on a row that names its revision: size and modification time
+        // alone can stay the same over a repaired object (gkrost/unidrive-cli#1157).
+        val bound = untilVersionChanges || (refusal is RemoteContentRefusedForVersionException && namesRevision(entry))
         seen[id] = Seen(remembered, clock(), versionOf(entry), bound)
         return warned.add(id)
     }
@@ -123,6 +125,8 @@ internal class RemoteIncompleteMemory(
     }
 
     private fun idOf(entry: SyncEntry): String? = entry.remoteId?.takeIf { it.isNotEmpty() }
+
+    private fun namesRevision(entry: SyncEntry) = listOf(entry.remoteHash, entry.remoteVersion, entry.remoteContentId).any { !it.isNullOrEmpty() }
 
     private fun versionOf(entry: SyncEntry) =
         Version(entry.remoteSize, entry.remoteHash, entry.remoteModified, entry.remoteVersion, entry.remoteContentId)
@@ -135,3 +139,15 @@ internal class RemoteIncompleteMemory(
         const val HASH_MISMATCH_REASON = "hash_mismatch"
     }
 }
+
+/**
+ * Runs a download whose version-bound refusal ([RemoteContentRefusedForVersionException]) is passed on as a plain
+ * [RemoteContentRefusedDownloadException], which [RemoteIncompleteMemory] keeps for its TTL only: for the read of another id
+ * than the row's, whose refusal would otherwise be kept under the row's id until the row changes (gkrost/unidrive-cli#1157).
+ */
+internal inline fun <T> refusedForTtlOnly(download: () -> T): T =
+    try {
+        download()
+    } catch (e: RemoteContentRefusedForVersionException) {
+        throw RemoteContentRefusedDownloadException(e.message.orEmpty(), e.reason, e)
+    }

@@ -252,4 +252,24 @@ class HydrationOpenReadStaleIdTest {
                 assertTrue(env.providerForTest.remoteContent(p) != null, "$p is still in the cloud")
             }
         }
+
+    @Test
+    fun `a refusal of the file at the path is not kept against the row's gone id once that file is repaired`() =
+        runTest {
+            val env = HydrationTestEnv()
+            env.stateDb.insertUnhydratedEntry("/p.bin", remoteSize = 5, remoteId = "stale-uuid")
+            env.syncEngine.seedRemoteContent("/p.bin", "fixed")
+            MountEngine.over(env.engine).remoteIncomplete.ttlMs = 0
+            env.syncEngine.refuseContent("id-/p.bin", "not encrypted", forVersion = true)
+            env.syncEngine.makeNextDownloadThrow(goneById)
+            val first = env.hydration.openForRead("conn1", "h1", "/p.bin")
+            assertTrue(first is OpenResult.Failed && first.error.message == "content_refused: not encrypted", "$first")
+
+            env.syncEngine.restoreContent("id-/p.bin") // repaired before any listing updates the row
+            env.syncEngine.makeNextDownloadThrow(goneById)
+            val again = env.hydration.openForRead("conn1", "h2", "/p.bin")
+
+            assertTrue(again is OpenResult.Ok, "the next open reaches the file at the path again: $again")
+            assertEquals("id-/p.bin", env.stateDb.remoteIdOf("/p.bin"), "and the row takes its id")
+        }
 }

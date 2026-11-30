@@ -191,4 +191,33 @@ class HydrationContentRefusedMemoryTest {
         assertEquals(2, env.syncEngine.downloadAttempts(), "a changed version: the provider is asked again")
         assertTrue(again is OpenResult.Ok, "the new version reads: $again")
     }
+
+    @Test
+    fun `a version-bound refusal of a row with only size and modification time is revalidated after the TTL`() {
+        var now = 1_000L
+        val memory = RemoteIncompleteMemory(ttlMs = 100, clock = { now })
+        val entry = row("id-weak").copy(remoteHash = null, remoteModified = Instant.parse("2026-11-01T00:00:00Z"))
+        memory.remember(entry, RemoteContentRefusedForVersionException("refused", reason = "not encrypted"))
+
+        assertTrue(memory.recall(entry) is RemoteContentRefusedDownloadException, "within the TTL it is answered from memory")
+        now += 100
+
+        assertNull(memory.recall(entry), "no hash, version token or content id names the revision: one real attempt revalidates")
+    }
+
+    @Test
+    fun `a repaired object under the same size and modification time is read once the TTL has passed`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/weak.bin", remoteSize = 5, remoteId = "id-weak", remoteHash = null)
+        env.syncEngine.seedRemoteContent("/weak.bin", "fixed")
+        MountEngine.over(env.engine).remoteIncomplete.ttlMs = 0
+        env.syncEngine.refuseContent("id-weak", "not encrypted", forVersion = true)
+        assertEquals("content_refused: not encrypted", tokenOf(env.hydration.openForRead("conn1", "h1", "/weak.bin")))
+
+        env.syncEngine.restoreContent("id-weak") // the bytes are replaced; the row's size and modification time stay
+        val again = env.hydration.openForRead("conn1", "h2", "/weak.bin")
+
+        assertTrue(again is OpenResult.Ok, "the repaired object reads: $again")
+        assertEquals(2, env.syncEngine.downloadAttempts())
+    }
 }

@@ -21,6 +21,7 @@ import org.krost.unidrive.engine.ViewCache
 import org.krost.unidrive.engine.ViewNamespaces
 import org.krost.unidrive.engine.ViewSpec
 import org.krost.unidrive.RemoteContentRefusedDownloadException
+import org.krost.unidrive.RemoteContentRefusedForVersionException
 import org.krost.unidrive.RemoteIncompleteDownloadException
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.SyncEngine
@@ -358,9 +359,11 @@ internal class MinimalFakeProvider(
     // Remote ids of cloud objects whose content fails the integrity check: every download of one is refused typed,
     // the way the Internxt provider refuses a ciphertext that does not hash to the recorded value. value = the reason.
     private val refusedObjects = ConcurrentHashMap<String, String>()
+    private val refusedForVersion = ConcurrentHashMap.newKeySet<String>()
 
-    fun refuseContent(remoteId: String, reason: String) {
+    fun refuseContent(remoteId: String, reason: String, forVersion: Boolean = false) {
         refusedObjects[remoteId] = reason
+        if (forVersion) refusedForVersion += remoteId else refusedForVersion -= remoteId
     }
 
     fun restoreContent(remoteId: String) {
@@ -377,6 +380,7 @@ internal class MinimalFakeProvider(
             throw it
         }
         refusedObjects[remoteId]?.let { reason ->
+            if (remoteId in refusedForVersion) throw RemoteContentRefusedForVersionException("Content of $remotePath refused: $reason", reason = reason)
             throw RemoteContentRefusedDownloadException("Content of $remotePath refused: $reason", reason = reason)
         }
         truncatedObjects[remoteId]?.let { (stored, declared) ->
@@ -1145,7 +1149,7 @@ internal class HydrationTestEnv(
         fun repairRemote(remoteId: String) = fakeProvider.repairRemote(remoteId)
 
         /** Make every download of the cloud object [remoteId] fail its integrity check with [reason]. */
-        fun refuseContent(remoteId: String, reason: String) = fakeProvider.refuseContent(remoteId, reason)
+        fun refuseContent(remoteId: String, reason: String, forVersion: Boolean = false) = fakeProvider.refuseContent(remoteId, reason, forVersion)
 
         /** The content of the cloud object [remoteId] passes its integrity check again. */
         fun restoreContent(remoteId: String) = fakeProvider.restoreContent(remoteId)
