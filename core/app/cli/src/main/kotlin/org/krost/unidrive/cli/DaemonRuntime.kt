@@ -929,6 +929,7 @@ class DaemonRuntime(
                         // gkrost/unidrive-cli#392: how many hydration downloads a client should run at once (the download
                         // budget's small-file width, the transfer cap for a while after a throttle). Additive, read-only.
                         .put("transfer_budget", mount.downloadBudget.recommended.toString())
+                        .putIpcLimits(mount.transferBudgetSize, server.maxClients)
                         // gkrost/unidrive-cli#715: the byte-rate cap in KiB/s, explicit null when none. Additive; an engine without it omits it.
                         .put("bandwidth_limit_kib", maxBandwidthKib?.toString() ?: "null")
                         // gkrost/unidrive-cli#508: the cold downloads' no-progress limit in seconds and its source (default, config).
@@ -1213,7 +1214,7 @@ class DaemonRuntime(
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
         // of each level and fails when the surface changes without a raise. 8 (gkrost/unidrive-cli#851) shipped on main;
         // the history verbs (gkrost/unidrive-cli#848, merged here at their own 8) are the raise to 9 on top of it.
-        const val IPC_CONTRACT_LEVEL: Int = 23
+        const val IPC_CONTRACT_LEVEL: Int = 24
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a
