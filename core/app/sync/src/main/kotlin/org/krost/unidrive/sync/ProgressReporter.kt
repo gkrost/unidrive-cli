@@ -108,6 +108,9 @@ interface ProgressReporter {
         filterReason: String? = null,
     )
 
+    /** gkrost/unidrive-cli#1030: a scoped run left [count] top-level local entries outside the scope unscanned. Never called with 0. */
+    fun onScopeSkipped(count: Int) {}
+
     fun onActionProgress(
         index: Int,
         total: Int,
