@@ -779,6 +779,12 @@ class IpcServer(
             }
         }
         val entry = clients.firstOrNull { it.channel === client } ?: return
+        if (gate?.close == true) {
+            // Release admission before the requester can observe the refusal and reconnect.
+            // The local entry still owns the channel and its write mutex until the reply is sent.
+            clients.remove(entry)
+            authSessions.remove(connId)
+        }
         runCatching {
             entry.writeMutex.withLock {
                 writeNonBlocking(entry.channel, ByteBuffer.wrap((ndjsonLine(reply) + "\n").toByteArray(Charsets.UTF_8)))
@@ -794,12 +800,6 @@ class IpcServer(
         // The third failed handshake closes the connection (its reader then cleans up).
         if (gate?.close == true) {
             runCatching { client.close() }
-            // A connection the gate refused does not hold its slot: until the reader's finally ran, its entry counted
-            // as a finished connection, so an admission that raced the close saw every slot taken and refused the next
-            // handshake (IpcAuthServerTest's full-scope test flaked on exactly that window). The reader's cleanup below
-            // is idempotent.
-            clients.removeAll { it.channel === client }
-            authSessions.remove(connId)
         }
         // R7: post-reply hook fires ONLY on the successful-reply path.
         // If the handler threw, the scheduled action (if any) is discarded.
