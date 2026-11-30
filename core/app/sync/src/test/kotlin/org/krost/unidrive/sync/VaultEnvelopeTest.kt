@@ -49,7 +49,8 @@ class VaultEnvelopeTest {
     }
 
     // Decrypts a v1 body under the file's own key with [aad] as associated data: a header byte changed in [aad] alone
-    // fails the tag only if the writer bound it.
+    // fails the tag only if the writer bound it. It bypasses Vault.read because the real parser rejects a changed
+    // version or KDF id byte first, with a different error; only the iteration-count test reaches the real tag path.
     private fun openV1With(
         blob: ByteArray,
         aad: ByteArray,
@@ -103,6 +104,15 @@ class VaultEnvelopeTest {
         ByteBuffer.wrap(blob).putInt(10, 600_001)
         Files.write(path, blob)
         assertFailsWith<AEADBadTagException> { Vault(path).read(pass.toCharArray()) }
+    }
+
+    @Test
+    fun `an iteration count above the cap is refused before any key derivation`() {
+        val (path, blob) = writtenV1()
+        ByteBuffer.wrap(blob).putInt(10, 3_000_000)
+        Files.write(path, blob)
+        val e = assertFailsWith<IllegalStateException> { Vault(path).read(pass.toCharArray()) }
+        assertContains(e.message.orEmpty(), "out of range")
     }
 
     @Test

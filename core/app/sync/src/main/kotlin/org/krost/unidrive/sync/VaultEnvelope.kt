@@ -32,7 +32,7 @@ internal object VaultEnvelope {
     const val VERSION = 1
     const val KDF_PBKDF2_SHA256 = 1
     const val ITERATIONS = 600_000
-    private const val MAX_ITERATIONS = 10_000_000
+    private const val MAX_ITERATIONS = 2_000_000
     private const val SALT_LENGTH = 16
     private const val IV_LENGTH = 12
     private const val KEY_LENGTH_BITS = 256
