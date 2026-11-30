@@ -148,6 +148,18 @@ open class RemoteContentRefusedDownloadException(
 ) : PermanentDownloadFailureException(message, cause, requestId)
 
 /**
+ * A [RemoteContentRefusedDownloadException] that holds for as long as the object keeps its version: the stored bytes
+ * are what they are and no time changes the answer (a plain file under X-tra, gkrost/unidrive-cli#1133). The hydration
+ * layer remembers it until the row names another version, with no time limit, so an unchanged object is not read again.
+ */
+open class RemoteContentRefusedForVersionException(
+    message: String,
+    reason: String,
+    cause: Throwable? = null,
+    requestId: String? = null,
+) : RemoteContentRefusedDownloadException(message, reason, cause, requestId)
+
+/**
  * archive#941: the object exists, but this client cannot read it as stored: an object spread over several shards, an
  * encryption index that is not hex, a name the local file system cannot hold. Not a gone file and not a refused
  * content: the hydration layer reports it as its own `unsupported_object` token. [reason] is the short part a
