@@ -195,6 +195,9 @@ class IpcContractLevelTest {
                 // 22 (gkrost/unidrive-cli#664): trash.restore puts an item of the provider's own trash back in the folder it was
                 // trashed from; the capability is listed where the provider can.
                 setOf("verb:trash.restore", "capability:trash.restore"),
+                // 23 (gkrost/unidrive-cli#1104): daemon.status `uploads.parent_gone` {count, folders} names the uploads whose cloud
+                // folder is gone; the key is absent while there are none, so the capability names it.
+                setOf("capability:uploads.parent_gone"),
             )
     }
 }

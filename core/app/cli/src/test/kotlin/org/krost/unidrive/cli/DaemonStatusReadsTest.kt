@@ -1,6 +1,8 @@
 package org.krost.unidrive.cli
 
 import org.krost.unidrive.hydration.HydrationImpl
+import org.krost.unidrive.hydration.ParentGoneFolder
+import org.krost.unidrive.hydration.ParentGoneUploads
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
@@ -130,5 +132,16 @@ class DaemonStatusReadsTest {
         assertTrue(ok)
         assertTrue("7 file(s)" in text, text)
         Json.parseToJsonElement(json.toString())
+    }
+
+    // Invariant: `uploads.parent_gone` is present only while some upload's cloud folder is gone (like blocked and deferred), and names the count and the folders.
+    @Test
+    fun `uploads json carries parent_gone only while there are such uploads`() {
+        val none = HydrationImpl.UploadHealth(pending = 0, inFlight = 0, failed = 0, oldestPendingAgeMs = null).toJson()
+        assertTrue("parent_gone" !in none.jsonObject, "absent when none: $none")
+        val some = HydrationImpl.UploadHealth(pending = 3, inFlight = 0, failed = 3, oldestPendingAgeMs = null, parentGone = ParentGoneUploads(3, listOf(ParentGoneFolder("/a", 3)))).toJson()
+        val gone = some.jsonObject.getValue("parent_gone").jsonObject
+        assertEquals(3L, gone.getValue("count").jsonPrimitive.long)
+        assertEquals("""[{"path":"/a","count":3}]""", gone.getValue("folders").toString())
     }
 }

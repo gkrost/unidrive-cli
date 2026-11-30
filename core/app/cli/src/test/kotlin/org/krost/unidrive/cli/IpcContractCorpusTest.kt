@@ -32,6 +32,8 @@ import org.krost.unidrive.hydration.Hydration
 import org.krost.unidrive.hydration.HydrationError
 import org.krost.unidrive.hydration.HydrationEvent
 import org.krost.unidrive.hydration.HydrationImpl
+import org.krost.unidrive.hydration.ParentGoneFolder
+import org.krost.unidrive.hydration.ParentGoneUploads
 import org.krost.unidrive.hydration.HydrationIpcHandler
 import org.krost.unidrive.hydration.LastSyncedResult
 import org.krost.unidrive.hydration.LocateResult
@@ -1521,6 +1523,28 @@ class IpcContractCorpusTest {
         assertJsonMatches(expected.getValue("uploads"), health, "uploads-retrying: uploads")
         val idle = Json.parseToJsonElement(idleReply) as JsonObject
         assertJsonMatches(expected, JsonObject(idle + ("uploads" to health)), "uploads-retrying: the rest of the reply")
+    }
+
+    /**
+     * `sessions/uploads-parent-gone.ndjson` (gkrost/unidrive-cli#1104, contract level 23): the `daemon.status` of a mount daemon whose
+     * cloud folders were deleted while 566 files stayed local, as one `uploads.parent_gone` state (count and the top folders) instead of
+     * 566 history rows. Pinned against the serialiser and the idle corpus it differs from in `uploads`.
+     */
+    @Test
+    fun daemon_status_with_uploads_whose_cloud_folders_are_gone_matches_the_serialiser_and_the_idle_corpus() {
+        val (request, reply) = loadSession("uploads-parent-gone").single()
+        val (idleRequest, idleReply) = loadPairs("daemon.status").single()
+        assertEquals(idleRequest, request)
+        val health =
+            HydrationImpl.UploadHealth(
+                pending = 572, inFlight = 0, failed = 566, oldestPendingAgeMs = 86_400_000L, asOfMs = 1_700_000_000_200L, deferred = 6,
+                parentGone = ParentGoneUploads(566, listOf(ParentGoneFolder("/Photos/2026", 300), ParentGoneFolder("/Docs/Work", 200), ParentGoneFolder("/Docs/Home", 66))),
+            ).toJson()
+        val expected = Json.parseToJsonElement(reply) as JsonObject
+        assertJsonMatches(expected.getValue("uploads"), health, "uploads-parent-gone: uploads")
+        val idle = Json.parseToJsonElement(idleReply) as JsonObject
+        assertTrue(JsonPrimitive(PARENT_GONE_CAPABILITY) in (idle.getValue("capabilities") as JsonArray), "a mount daemon names uploads.parent_gone")
+        assertJsonMatches(expected, JsonObject(idle + ("uploads" to health)), "uploads-parent-gone: the rest of the reply")
     }
 
     /**
