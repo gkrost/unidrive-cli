@@ -605,6 +605,9 @@ scope.set {included:[...], version[, dry_run]}  -> {"ok":true,"applied":true|fal
 
 ## 4. Events (subscription stream)
 
+This section lists the hydration events. The sync progress stream of `sync.subscribe` (`sync_started`, `scan_progress`,
+`warning`, ...) is in [sync-progress-events.md](sync-progress-events.md).
+
 | Event | Shape | Meaning |
 |---|---|---|
 | `queued` | `{"event":"queued","path":…}` | upload accepted, waiting for its turn (column: Waiting) |
