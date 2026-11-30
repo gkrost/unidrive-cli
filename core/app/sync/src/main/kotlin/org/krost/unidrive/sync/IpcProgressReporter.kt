@@ -3,6 +3,7 @@ package org.krost.unidrive.sync
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.krost.unidrive.engine.RemoteShrinkTripped
 import org.krost.unidrive.http.UrlRedaction
 import java.time.Instant
 
@@ -176,6 +177,36 @@ class IpcProgressReporter(
                     put("threshold", trip.threshold)
                     trip.subtree?.let { put("subtree", it) }
                     put("deferred", deferred)
+                },
+            )
+        }
+    }
+
+    /** gkrost/unidrive-cli#267: the `warning` event with the engine's neutral message, a stable `token` and the trip's numbers. */
+    override fun onSafeguard(trip: RemoteShrinkTripped) {
+        emit("warning") {
+            put("message", UrlRedaction.redact(trip.message).replace("\n", " ").take(500))
+            put("token", RemoteShrinkTripped.TOKEN)
+            put(
+                "guard",
+                buildJsonObject {
+                    put("observed_alive", trip.observedAlive)
+                    put("baseline", trip.baseline)
+                    put("min_percent", trip.minPercent)
+                },
+            )
+        }
+    }
+
+    override fun onSafeguard(trip: EmptySyncRootTripped) {
+        emit("warning") {
+            put("message", UrlRedaction.redact(trip.message).replace("\n", " ").take(500))
+            put("token", EmptySyncRootTripped.TOKEN)
+            put(
+                "guard",
+                buildJsonObject {
+                    put("hydrated", trip.hydrated)
+                    put("total", trip.total)
                 },
             )
         }

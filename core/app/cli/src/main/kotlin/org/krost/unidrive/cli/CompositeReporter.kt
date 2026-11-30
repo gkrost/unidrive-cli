@@ -1,5 +1,7 @@
 package org.krost.unidrive.cli
 
+import org.krost.unidrive.engine.RemoteShrinkTripped
+import org.krost.unidrive.sync.EmptySyncRootTripped
 import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.SafeguardTripped
 
@@ -65,4 +67,8 @@ internal class CompositeReporter(
         trip: SafeguardTripped,
         deferred: Boolean,
     ) = delegates.forEach { it.onSafeguard(trip, deferred) }
+
+    override fun onSafeguard(trip: RemoteShrinkTripped) = delegates.forEach { it.onSafeguard(trip) }
+
+    override fun onSafeguard(trip: EmptySyncRootTripped) = delegates.forEach { it.onSafeguard(trip) }
 }

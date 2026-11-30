@@ -1,6 +1,8 @@
 package org.krost.unidrive.cli
 
+import org.krost.unidrive.engine.RemoteShrinkTripped
 import org.krost.unidrive.http.UrlRedaction
+import org.krost.unidrive.sync.EmptySyncRootTripped
 import org.krost.unidrive.sync.ProgressReporter
 import java.util.Locale
 
@@ -271,6 +273,11 @@ class CliProgressReporter(
         lastInlineKey = null
         System.err.println("  WARN: ${UrlRedaction.redact(message)}")
     }
+
+    // gkrost/unidrive-cli#267: the engine's neutral text plus the CLI's flag hint, as the warning read before it was typed.
+    override fun onSafeguard(trip: RemoteShrinkTripped) = onWarning(GuardCliText.message(trip))
+
+    override fun onSafeguard(trip: EmptySyncRootTripped) = onWarning(GuardCliText.message(trip))
 
     // UD-757: format M:SS for under one hour, H:MM:SS above. Shared by both
     // the elapsed and ETA segments of the scan-progress line so the two
