@@ -53,7 +53,7 @@ internal class VaultRpcHandler(
 
     // Serializes the two verbs' transitions against each other: phase prerequisite, vault read and
     // cache install, phase flip, data drop, dependent pause/resume are one step (issue#796 review).
-    // The wrong-passphrase delay is deliberately spent outside it.
+    // The wrong-passphrase delay is deliberately spent outside it (inside the backoff's one-at-a-time turn).
     private val transition = Mutex()
 
     suspend fun unlockVerb(jsonRequest: String): String {
@@ -64,9 +64,9 @@ internal class VaultRpcHandler(
                 ?: return INVALID_PASSPHRASE
         try {
             val gate = this.gate ?: return VAULT_ABSENT
-            val reply = unlockWithGate(gate, passphrase)
-            if (reply == BAD_PASSPHRASE) backoff.failed("vault.unlock") else if (reply == OK) backoff.succeeded()
-            return reply
+            return backoff.oneAtATime {
+                unlockWithGate(gate, passphrase).also { if (it == BAD_PASSPHRASE) backoff.failed("vault.unlock") else if (it == OK) backoff.succeeded() }
+            }
         } finally {
             passphrase.fill('\u0000')
         }
@@ -156,7 +156,7 @@ internal class VaultRpcHandler(
             val vault = this.vault ?: return VAULT_ABSENT
             val profile = vault.internxtProfile ?: return NOT_INTERNXT
             if (refusal != null) return refusal
-            val reply =
+            return backoff.oneAtATime {
                 transition.withLock {
                     if (vault.gate.locked) return@withLock VAULT_LOCKED
                     when (vault.rewrite(passphrase) { data -> change(profile, data) }) {
@@ -164,9 +164,8 @@ internal class VaultRpcHandler(
                         VaultUnlockOutcome.BadPassphrase -> BAD_PASSPHRASE
                         is VaultUnlockOutcome.Failed -> WRITE_FAILED
                     }
-                }
-            if (reply == BAD_PASSPHRASE) backoff.failed(verb) else if (reply == null) backoff.succeeded()
-            return reply
+                }.also { if (it == BAD_PASSPHRASE) backoff.failed(verb) else if (it == null) backoff.succeeded() }
+            }
         } finally {
             passphrase.fill('\u0000')
         }

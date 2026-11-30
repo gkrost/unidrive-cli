@@ -1,6 +1,8 @@
 package org.krost.unidrive.sync
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
 
 /**
@@ -9,6 +11,7 @@ import org.slf4j.LoggerFactory
  * gains nothing by switching verbs or connections. The delay doubles per consecutive wrong guess from [firstDelayMs] up to
  * [MAX_DELAY_MS]; a right passphrase resets it. `presence.challenge` waits out what is left of the current delay before it
  * issues a nonce ([awaitQuiet]), since every enrollment attempt needs a fresh one. In memory only: a restart starts at zero.
+ * The verbs check the passphrase [oneAtATime], so parallel guesses on several connections queue behind each other's delay.
  */
 class GuessBackoff(
     private val firstDelayMs: Long = FIRST_DELAY_MS,
@@ -17,6 +20,19 @@ class GuessBackoff(
 ) {
     private var failures = 0
     private var quietAtNanos = 0L
+    private var served = true
+    private val turn = Mutex()
+
+    /**
+     * One passphrase [check] at a time across the daemon, after the delay of the wrong guess before it: [check] calls [failed]
+     * or [succeeded] itself, so a wrong guess holds the turn for its whole delay. A delay cut short (the guesser hung up) is
+     * waited out here before the next check.
+     */
+    suspend fun <T> oneAtATime(check: suspend () -> T): T =
+        turn.withLock {
+            if (!synchronized(this) { served }) awaitQuiet()
+            check()
+        }
 
     /** A wrong passphrase for [verb]: one log line (never the passphrase), then the delay of this streak. */
     suspend fun failed(verb: String) {
@@ -27,9 +43,11 @@ class GuessBackoff(
             count = failures
             ms = delayFor(count, firstDelayMs)
             quietAtNanos = nowNanos() + ms * NANOS_PER_MS
+            served = false
         }
         log.warn("{}: wrong vault passphrase, {} in a row; the reply waits {} ms", verb, count, ms)
         delayFn(ms)
+        synchronized(this) { served = true }
     }
 
     /** A right passphrase: the next wrong one starts at [firstDelayMs] again. */

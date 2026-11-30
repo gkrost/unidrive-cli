@@ -1,5 +1,8 @@
 package org.krost.unidrive.sync
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -51,11 +54,12 @@ class PresenceProofsTest {
         policy: PresencePolicy = PresencePolicy.DESTRUCTIVE,
         vault: Boolean = true,
         backoff: GuessBackoff = GuessBackoff(0),
+        matches: (CharArray) -> Boolean = { it.concatToString() == passphrase },
     ) = PresenceProofs(
         anchorFile = dir.resolve(PresenceProofs.ANCHOR_FILE),
         profileName = "p1",
         policy = policy,
-        passphraseMatches = if (vault) ({ it.concatToString() == passphrase }) else null,
+        passphraseMatches = if (vault) matches else null,
         nonces = { ByteArray(PresenceProofs.NONCE_BYTES).also { java.nio.ByteBuffer.wrap(it).putInt(++counter) } },
         nowNanos = { now * 1_000_000 },
         failureDelayMs = 0,
@@ -437,6 +441,25 @@ class PresenceProofsTest {
             assertEquals(listOf(250L, 500L, 1_000L), waits)
             assertEquals(true, obj(p.enroll(enrollRequest(p, keyPair(), passphrase = passphrase)))["ok"]?.jsonPrimitive?.content?.toBoolean())
             assertEquals(3, waits.size, "the right passphrase answers without a delay")
+        }
+
+    @Test
+    fun an_enrollment_passphrase_check_waits_while_another_verbs_wrong_guess_serves_its_delay() =
+        runTest {
+            val release = CompletableDeferred<Unit>()
+            val backoff = GuessBackoff(delayFn = { release.await() })
+            var checks = 0
+            val p = proofs(backoff = backoff, matches = { checks++; false })
+            val request = enrollRequest(p, keyPair(), passphrase = "wrong")
+            val unlockGuess = launch { backoff.oneAtATime { backoff.failed("vault.unlock") } }
+            runCurrent()
+            val enroll = launch { p.enroll(request) }
+            runCurrent()
+            assertEquals(0, checks, "the enrollment's check queues behind the vault.unlock guess's delay")
+            release.complete(Unit)
+            unlockGuess.join()
+            enroll.join()
+            assertEquals(1, checks)
         }
 
     @Test

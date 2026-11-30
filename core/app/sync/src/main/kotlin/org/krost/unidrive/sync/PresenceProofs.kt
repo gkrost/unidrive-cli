@@ -209,12 +209,15 @@ class PresenceProofs(
             if (passphrase == null) return PASSPHRASE_REQUIRED
             val matches = passphraseMatches ?: return VAULT_ABSENT
             // A vault that vanished or cannot be read since the daemon started is no vault: a worded refusal, not a thrown handler.
-            val ok = try { matches(passphrase) } catch (_: IOException) { return VAULT_ABSENT }
-            if (!ok) {
-                backoff.failed(ENROLL)
-                return BAD_PASSPHRASE
-            }
-            backoff.succeeded()
+            val refused =
+                backoff.oneAtATime {
+                    when (try { matches(passphrase) } catch (_: IOException) { null }) {
+                        null -> VAULT_ABSENT
+                        false -> BAD_PASSPHRASE.also { backoff.failed(ENROLL) }
+                        true -> null.also { backoff.succeeded() }
+                    }
+                }
+            if (refused != null) return refused
         } else {
             val anchorSignature = body.string("anchor_signature") ?: return refusal(PRESENCE_REQUIRED, ENROLL, enrolled = true)
             verifyOrInvalid(current, message(profileName, ENROLL, paramsHash, nonce), anchorSignature)?.let { return refusal(it, ENROLL) }

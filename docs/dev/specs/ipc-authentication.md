@@ -239,8 +239,10 @@ passphrase for a client.
 `vault.unlock`, `vault.internxt_password.set` / `.clear` and the first `presence.enroll` together, whichever connection
 sends them. A `vault_bad_passphrase` reply waits 250 ms after the first wrong passphrase, twice as long after each further
 one, and at most 30 s; a right passphrase sets the count back to zero, and its reply does not wait. Each wrong passphrase
-writes one WARN line with the verb and the count (never the passphrase). The count is in memory only: a daemon restart
-starts at zero.
+writes one WARN line with the verb and the count (never the passphrase). The daemon checks these passphrases one at a
+time, and the next check waits until the delay of the wrong one before it has passed, so guesses sent at once on several
+connections are no faster than guesses sent one after another; a right passphrase queued behind a guesser waits too. The
+count is in memory only: a daemon restart starts at zero.
 
 A lost credential (a reset PIN, a new machine) cannot rotate: stop the daemon, delete `presence.anchor`, and enroll
 again with the passphrase.
