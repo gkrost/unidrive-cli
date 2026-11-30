@@ -8,6 +8,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -73,5 +74,12 @@ class UnlockHelperTrustTest {
         val helper = helperIn("rwx------", "rwxrwx---")
         val detail = UnlockHelperTrust.problem(helper)!!
         assertTrue(detail.contains(helper.toString()) && detail.contains("group"), detail)
+    }
+
+    @Test
+    fun `an owner other than root or the current user is not accepted`() {
+        assertTrue(UnlockHelperTrust.ownerAccepted(0, 1000))
+        assertTrue(UnlockHelperTrust.ownerAccepted(1000, 1000))
+        assertFalse(UnlockHelperTrust.ownerAccepted(1001, 1000))
     }
 }

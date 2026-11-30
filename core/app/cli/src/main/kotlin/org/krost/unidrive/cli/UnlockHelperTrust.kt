@@ -30,12 +30,18 @@ internal object UnlockHelperTrust {
         }
     }
 
+    /** Root or the current user may own the helper and its folder; anyone else could have planted it. */
+    internal fun ownerAccepted(
+        uid: Int,
+        currentUid: Int,
+    ): Boolean = uid == 0 || uid == currentUid
+
     private fun entryProblem(path: Path): String? {
         val mode = Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS)
         val extra = mode.intersect(writableByOthers)
         if (extra.isNotEmpty()) return "$path is writable by ${if (PosixFilePermission.OTHERS_WRITE in extra) "others" else "its group"}"
         val owner = Files.getAttribute(path, "unix:uid", LinkOption.NOFOLLOW_LINKS) as Int
-        if (owner != 0 && owner != OwnerOnly.posixUid()) return "$path is owned by uid $owner, not by the current user or root"
+        if (!ownerAccepted(owner, OwnerOnly.posixUid())) return "$path is owned by uid $owner, not by the current user or root"
         return null
     }
 }

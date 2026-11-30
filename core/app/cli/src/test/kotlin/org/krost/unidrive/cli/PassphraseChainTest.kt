@@ -2,10 +2,14 @@ package org.krost.unidrive.cli
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.Assume.assumeFalse
+import org.krost.unidrive.io.Os
+import org.krost.unidrive.io.setPosixPermissionsIfSupported
 import org.krost.unidrive.testing.TestScratch
 
 /**
@@ -70,7 +74,7 @@ class PassphraseChainTest {
     fun `a helper secret is used before the console`() {
         val helperPath = dir.resolve("helper.exe")
         Files.writeString(helperPath, "binary")
-        org.krost.unidrive.io.setPosixPermissionsIfSupported(helperPath)
+        setPosixPermissionsIfSupported(helperPath)
         val keyringSeen = arrayOf<Path?>(null)
         val kindSeen = arrayOf<String?>(null)
         val r = chain(helperValue = helperPath.toString(), helper = { _, kind, keyring ->
@@ -88,7 +92,7 @@ class PassphraseChainTest {
     fun `a helper soft code falls through to the console`() {
         val helperPath = dir.resolve("helper.exe")
         Files.writeString(helperPath, "binary")
-        org.krost.unidrive.io.setPosixPermissionsIfSupported(helperPath)
+        setPosixPermissionsIfSupported(helperPath)
         val r = chain(helperValue = helperPath.toString(), helper = { _, _, _ -> UnlockHelper.Result.Soft("declined") })
         assertTrue(r is PassphraseResolution.Secret, "the console answers after the decline")
         assertEquals("typed-pass", String((r as PassphraseResolution.Secret).chars))
@@ -98,7 +102,7 @@ class PassphraseChainTest {
     fun `a helper soft code with no console is refused with the reason`() {
         val helperPath = dir.resolve("helper.exe")
         Files.writeString(helperPath, "binary")
-        org.krost.unidrive.io.setPosixPermissionsIfSupported(helperPath)
+        setPosixPermissionsIfSupported(helperPath)
         val r = chain(helperValue = helperPath.toString(), helper = { _, _, _ -> UnlockHelper.Result.Soft("locked_out") }, consolePresent = false)
         assertTrue(r is PassphraseResolution.Refused)
         assertTrue((r as PassphraseResolution.Refused).detail.contains("locked_out"), "the helper's reason is in the message")
@@ -109,7 +113,7 @@ class PassphraseChainTest {
     fun `a helper hard code stops the chain even with a console`() {
         val helperPath = dir.resolve("helper.exe")
         Files.writeString(helperPath, "binary")
-        org.krost.unidrive.io.setPosixPermissionsIfSupported(helperPath)
+        setPosixPermissionsIfSupported(helperPath)
         val r = chain(helperValue = helperPath.toString(), helper = { _, _, _ -> UnlockHelper.Result.Hard("witness_mismatch") })
         assertTrue(r is PassphraseResolution.Refused)
         assertTrue((r as PassphraseResolution.Refused).detail.contains("witness_mismatch"))
@@ -126,11 +130,11 @@ class PassphraseChainTest {
 
     @Test
     fun `an untrusted helper is refused naming helper_untrusted even with a console`() {
-        org.junit.Assume.assumeFalse(org.krost.unidrive.io.Os.isWindows())
+        assumeFalse(Os.isWindows())
         val helperPath = dir.resolve("untrusted-helper")
         Files.writeString(helperPath, "binary")
-        org.krost.unidrive.io.setPosixPermissionsIfSupported(helperPath)
-        Files.setPosixFilePermissions(helperPath, java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwxrwx"))
+        setPosixPermissionsIfSupported(helperPath)
+        Files.setPosixFilePermissions(helperPath, PosixFilePermissions.fromString("rwxrwxrwx"))
         val r = chain(helperValue = helperPath.toString(), consolePresent = true)
         assertTrue(r is PassphraseResolution.Refused)
         assertTrue((r as PassphraseResolution.Refused).detail.contains("helper_untrusted"), r.detail)
