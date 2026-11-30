@@ -266,7 +266,7 @@ vault.enc with the passphrase, rewrites it under the config lock every vault wri
 in-memory vault data; the passphrase is not kept. Refusals: `missing_passphrase`, `invalid_passphrase`, `missing_email`,
 `missing_password`, `invalid_password` (empty or not a string), `vault_absent`, `login_not_supported` (the daemon's
 profile is no Internxt profile), `vault_locked` (unlock first; nothing is written), `vault_bad_passphrase` (after the
-failure delay), `vault_write_failed`. These are verbs because a running daemon cannot re-read vault.enc on its own
+growing wrong-passphrase delay, ipc-authentication.md section 4a), `vault_write_failed`. These are verbs because a running daemon cannot re-read vault.enc on its own
 (it does not keep the passphrase) and answers a second `vault.unlock` with `already_unlocked`: without them a password
 stored while the daemon runs would reach it only at its next start.
 
