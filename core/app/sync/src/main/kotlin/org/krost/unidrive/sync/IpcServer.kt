@@ -779,6 +779,12 @@ class IpcServer(
             }
         }
         val entry = clients.firstOrNull { it.channel === client } ?: return
+        if (gate?.close == true) {
+            // Release admission before the requester can observe the refusal and reconnect.
+            // The local entry still owns the channel and its write mutex until the reply is sent.
+            clients.remove(entry)
+            authSessions.remove(connId)
+        }
         runCatching {
             entry.writeMutex.withLock {
                 writeNonBlocking(entry.channel, ByteBuffer.wrap((ndjsonLine(reply) + "\n").toByteArray(Charsets.UTF_8)))
@@ -792,7 +798,9 @@ class IpcServer(
             closeChannel(entry.channel)
         }
         // The third failed handshake closes the connection (its reader then cleans up).
-        if (gate?.close == true) runCatching { client.close() }
+        if (gate?.close == true) {
+            runCatching { client.close() }
+        }
         // R7: post-reply hook fires ONLY on the successful-reply path.
         // If the handler threw, the scheduled action (if any) is discarded.
         val pending = pendingPostReply.remove(connId)
