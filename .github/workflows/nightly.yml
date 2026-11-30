@@ -30,12 +30,14 @@ permissions:
 
 # The workers cap rides with the workflows that run Gradle on CI's four-core
 # runners (it left core/gradle.properties in gkrost/unidrive-cli#726; see
-# build.yml's GRADLE_OPTS for the measurement behind it).
+# build.yml's GRADLE_OPTS for the measurement behind it). The two repository-retry flags are build.yml's (#458): a
+# 429 on a cold Windows runner must not turn a run red.
 env:
-  GRADLE_OPTS: -Dorg.gradle.workers.max=2
+  GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=5000 -Dorg.gradle.workers.max=2
 
 concurrency:
-  group: nightly-live-${{ github.ref }}
+  # The event name keeps a manual dispatch from cancelling a running cron run (and the reverse).
+  group: nightly-live-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -70,11 +72,11 @@ jobs:
   # gkrost/unidrive-cli#596 (owner decision 2026-11-21, B): the Windows suite check-windows runs in build.yml is skipped
   # while the repository variable SECONDARY_CHECKS is `off`, and Windows-only failures were found only locally. This
   # runs the same steps once a day so such a failure surfaces within 24 h. Advisory like build.yml's job: it gates
-  # nothing (`continue-on-error`), and it needs no secret. Keep the steps in step with build.yml's check-windows.
+  # nothing and needs no secret. It is deliberately not `continue-on-error`: that would end a failed scheduled run green
+  # with no notification, defeating the 24 h goal; a red nightly run is what notifies. Keep the steps in step with build.yml's check-windows.
   check-windows:
     runs-on: windows-2025
     timeout-minutes: 45
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
