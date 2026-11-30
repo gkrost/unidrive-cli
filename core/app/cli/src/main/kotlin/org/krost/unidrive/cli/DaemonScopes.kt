@@ -25,13 +25,12 @@ internal fun serveScopeOf(
 
 /**
  * The scope the mount's hydration uploads and replays run in: a scope of its own (the shutdown joins it apart from
- * the serve scope), so it carries the daemon's [logContext] itself (archive#150, gkrost/unidrive-cli#225). A mount upload
+ * the serve scope), and its lines carry the daemon's build and profile as logback properties (archive#150, gkrost/unidrive-cli#225, #1121). A mount upload
  * is a user's write, so it runs on the user lane and may take the reserved Drive slot (gkrost/unidrive-cli#74).
  */
-internal fun hydrationUploadScope(profileName: String): CoroutineScope =
+internal fun hydrationUploadScope(): CoroutineScope =
     CoroutineScope(
         SupervisorJob() +
             Dispatchers.IO +
-            logContext(profileName) +
             Priority.Foreground,
     )

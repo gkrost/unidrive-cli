@@ -59,7 +59,7 @@ internal object LogOwnership {
                 ?.layout
                 ?.let { it as? ch.qos.logback.classic.PatternLayout }
                 ?.pattern
-                ?: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{build:--------}] [%X{profile:-*}] [%X{scan:--------}] [%thread] %logger{36} - %msg%n%ex"
+                ?: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%property{build}] [%property{profile}] [%X{scan:--------}] [%thread] %logger{36} - %msg%n%ex"
         val encoder = ch.qos.logback.classic.encoder.PatternLayoutEncoder()
         encoder.context = context
         encoder.pattern = pattern

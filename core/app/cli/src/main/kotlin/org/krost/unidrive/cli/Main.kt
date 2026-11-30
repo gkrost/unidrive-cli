@@ -187,6 +187,7 @@ open class Main : Runnable {
         // runBlocking, the SyncCommand runBlocking wraps itself in MDCContext() to propagate
         // the MDC across dispatcher workers.
         MDC.put("profile", resolved.name)
+        stampLogProperty("profile", resolved.name)
         return resolved
     }
 
@@ -874,6 +875,7 @@ fun main(rawArgs: Array<String>) {
     // output must be UTF-8 so captured plan lines round-trip non-ASCII names.
     CliEncoding.apply()
     org.slf4j.MDC.put("build", BuildInfo.COMMIT)
+    stampLogProperty("build", BuildInfo.COMMIT)
     // UD-733: startup banner gives every captured log a version anchor at
     // line 1 — operators reading `unidrive.log` see the build SHA without
     // having to resolve the per-line MDC `[c1dfdf7]` prefix back to a git
