@@ -7,6 +7,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -17,6 +18,7 @@ import org.krost.unidrive.restoreTrashItem
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -208,6 +210,15 @@ class InternxtTrashRestoreTest {
             val outcome = restoreInternxtTrashItem(provider.api, item) { error("root lookup failed") }
             assertEquals(TrashRestoreOutcome.Restored(null), outcome)
             assertEquals(listOf("folder projects -> docs"), patches)
+        }
+
+    @Test
+    fun `cancellation_during_the_path_lookup_after_the_move_is_not_swallowed`() =
+        runTest {
+            seedTrashedFolderWithContent()
+            val provider = provider()
+            val item = provider.listTrash().single { it.id == "projects" }
+            assertFailsWith<CancellationException> { restoreInternxtTrashItem(provider.api, item) { throw CancellationException("cancelled") } }
         }
 
     @Test

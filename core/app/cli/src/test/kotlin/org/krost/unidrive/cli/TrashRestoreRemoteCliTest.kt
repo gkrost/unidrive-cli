@@ -10,6 +10,7 @@ import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.AuthenticationException
+import org.krost.unidrive.ProviderException
 import org.krost.unidrive.RemoteItemNotFoundException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.ScanContext
@@ -72,6 +73,7 @@ class TrashRestoreRemoteCliTest {
         val answer: TrashRestoreOutcome? = null,
         val restorable: Boolean = true,
     ) : CloudProvider {
+        var listed = 0
         override val id = "fake-trash"
         override val displayName = "Fake (trash restore test)"
         override var isAuthenticated = true
@@ -82,7 +84,7 @@ class TrashRestoreRemoteCliTest {
 
         override suspend fun authenticate() {}
 
-        override suspend fun listTrash(): List<TrashItem> = items
+        override suspend fun listTrash(): List<TrashItem> = items.also { listed++ }
 
         override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome {
             restored += item.id
@@ -168,7 +170,7 @@ class TrashRestoreRemoteCliTest {
     }
 
     @Test
-    fun `restore --remote by a path whose folder is not live is not_in_trash`() {
+    fun `missing_original_folder_is_still_refused`() {
         val provider = RestoreProvider(listOf(inDocs))
         assertEquals(1, run(provider, "--remote", "/Gone/Projects", "--yes", "--json"))
         assertEquals("not_in_trash", reply().str("error"))
@@ -176,7 +178,7 @@ class TrashRestoreRemoteCliTest {
     }
 
     @Test
-    fun `metadata that requires sign-in preserves the authentication error`() {
+    fun `metadata_lookup_that_requires_sign_in_is_not_reported_as_not_in_trash`() {
         val trash = RestoreProvider(listOf(inDocs))
         val provider = object : CloudProvider by trash {
             override suspend fun getMetadata(path: String): CloudItem = throw AuthenticationException("sign in")
@@ -184,6 +186,38 @@ class TrashRestoreRemoteCliTest {
         assertEquals(1, run(provider, "--remote", "/Docs/Projects", "--yes", "--json"))
         assertEquals("auth_required", reply().str("error"))
         assertTrue(trash.restored.isEmpty())
+    }
+
+    @Test
+    fun `provider_failure_during_folder_lookup_is_not_reported_as_not_in_trash`() {
+        val trash = RestoreProvider(listOf(inDocs))
+        val provider = object : CloudProvider by trash {
+            override suspend fun getMetadata(path: String): CloudItem = throw ProviderException("HTTP 503", httpStatus = 503)
+        }
+        assertEquals(1, run(provider, "--remote", "/Docs/Projects", "--yes", "--json"))
+        assertEquals("remote_trash_failed", reply().str("error"))
+        assertTrue(trash.restored.isEmpty())
+    }
+
+    @Test
+    fun `provider_that_cannot_restore_is_refused_before_listing_or_prompting`() {
+        for (args in listOf(arrayOf("uuid-x"), arrayOf("/Docs/Projects"), arrayOf("uuid-a"))) {
+            out.reset()
+            val trash = RestoreProvider(if (args[0] == "uuid-x") emptyList() else listOf(inDocs), restorable = false)
+            var prompts = 0
+            val cli = CommandLine(object : Main() {
+                override fun createProvider(): CloudProvider = trash
+            }).also { it.executionExceptionHandler = cliExecutionExceptionHandler }
+            cli.subcommands.getValue("trash").subcommands.getValue("restore").getCommand<TrashRestoreCommand>().console = { { prompts++; true } }
+            // No --yes: a restorable provider would list, resolve and ask (console) or report confirmation_required (--json).
+            val base = arrayOf("-c", configDir.toString(), "-p", "localtest", "trash", "restore", "--remote", *args)
+            assertEquals(1, cli.execute(*base))
+            assertEquals(1, cli.execute(*base, "--json"))
+            assertEquals("remote_trash_restore_unsupported", reply().str("error"), args.toList().toString())
+            assertEquals(0, trash.listed, "the trash is not listed")
+            assertEquals(0, prompts)
+            assertTrue(trash.restored.isEmpty())
+        }
     }
 
     @Test

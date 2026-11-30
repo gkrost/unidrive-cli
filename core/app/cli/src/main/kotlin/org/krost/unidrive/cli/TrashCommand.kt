@@ -177,6 +177,8 @@ class TrashRestoreCommand : Callable<Int> {
     /** Restores the item the argument names, behind the consent; every refusal is a [LifecycleError]. */
     private fun restoreRemote(): TrashRestoreOutcome.Restored =
         withRemoteTrashProvider(parent.parent, resolveFirst = json) { provider ->
+            // A provider that cannot restore is refused before any lookup or prompt can hide that behind not_in_trash or a consent.
+            if (Capability.RemoteTrashRestore !in provider.capabilities()) throw LifecycleError("remote_trash_restore_unsupported", RESTORE_UNSUPPORTED)
             val item = if (path.startsWith("/")) byOriginalPath(provider, provider.listTrash()) else byId(provider.listTrash())
             requireConsent("Restore the ${if (item.isFolder) "folder" else "file"} '${item.name}' from the provider's trash to the folder it was trashed from?")
             when (val outcome = restoreTrashItem(provider, item.id)) {
@@ -456,6 +458,8 @@ internal fun remoteRestoreJson(outcome: TrashRestoreOutcome.Restored): JsonObjec
         put("path", outcome.path)
     }
 
+private const val RESTORE_UNSUPPORTED = "the provider of this profile cannot restore from its trash; restore it in the provider's own app"
+
 /** A restore the engine or the provider refused, as the lifecycle refusal of `trash restore --remote` (#664). */
 internal fun remoteRestoreRefusal(
     outcome: TrashRestoreOutcome,
@@ -467,8 +471,7 @@ internal fun remoteRestoreRefusal(
         TrashRestoreOutcome.NameTaken ->
             LifecycleError(outcome.wire, "an item named '${item.name}' is in the folder it was trashed from; rename or move that one first")
         TrashRestoreOutcome.NotInTrash -> LifecycleError(outcome.wire, "'${item.name}' is no longer in the provider's trash")
-        TrashRestoreOutcome.Unsupported ->
-            LifecycleError("remote_trash_restore_unsupported", "the provider of this profile cannot restore from its trash; restore it in the provider's own app")
+        TrashRestoreOutcome.Unsupported -> LifecycleError("remote_trash_restore_unsupported", RESTORE_UNSUPPORTED)
         is TrashRestoreOutcome.Restored -> error("a restore is not a refusal")
     }
 
