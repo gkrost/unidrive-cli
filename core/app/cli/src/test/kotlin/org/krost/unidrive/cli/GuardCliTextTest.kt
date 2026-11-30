@@ -47,6 +47,29 @@ class GuardCliTextTest {
     }
 
     @Test
+    fun watch_boot_failure_keeps_guard_recovery_hint() {
+        assertEquals("Boot sync failed: $shrinkText", SyncCommand.watchBootFailureLine(RemoteShrinkTrippedException(shrink)))
+        assertEquals("Boot sync failed: $emptyRootText", SyncCommand.watchBootFailureLine(EmptySyncRootTrippedException(emptyRoot)))
+        assertEquals("Boot sync failed: boom", SyncCommand.watchBootFailureLine(RuntimeException("boom")))
+    }
+
+    @Test
+    fun watch_cycle_failure_keeps_guard_recovery_hint() {
+        assertEquals(
+            "Sync cycle failed (attempt 2), retrying in 30s: $shrinkText",
+            SyncCommand.watchCycleFailureLine(2, 30_000, RemoteShrinkTrippedException(shrink)),
+        )
+        assertEquals(
+            "Sync cycle failed (attempt 1), retrying in 5s: $emptyRootText",
+            SyncCommand.watchCycleFailureLine(1, 5_000, EmptySyncRootTrippedException(emptyRoot)),
+        )
+        assertEquals(
+            "Sync cycle failed (attempt 3), retrying in 60s: boom",
+            SyncCommand.watchCycleFailureLine(3, 60_000, RuntimeException("boom")),
+        )
+    }
+
+    @Test
     fun a_dry_run_trip_prints_the_same_warn_line() {
         val originalErr = System.err
         val err = ByteArrayOutputStream()

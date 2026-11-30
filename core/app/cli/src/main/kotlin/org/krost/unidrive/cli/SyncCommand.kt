@@ -745,7 +745,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                             if (shutdown.stopRequested) throw e
                             ipcReporter.emitSyncError(e.message ?: "Sync failed")
                             cycleFailures++
-                            System.err.println("Boot sync failed: ${e.message}")
+                            System.err.println(watchBootFailureLine(e))
                             // Fall through: watcher still starts so subsequent poll
                             // cycles can recover. sync_root may not exist yet; watcher
                             // start may fail — let the exception propagate naturally.
@@ -779,7 +779,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                                 ipcReporter.emitSyncError(e.message ?: "Sync failed")
                                 cycleFailures++
                                 val backoffMs = watchFailureBackoffMs(cycleFailures)
-                                System.err.println("Sync cycle failed (attempt $cycleFailures), retrying in ${backoffMs / 1000}s: ${e.message}")
+                                System.err.println(watchCycleFailureLine(cycleFailures, backoffMs, e))
                                 delay(backoffMs)
                                 continue
                             }
@@ -1027,6 +1027,18 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
          * surfaced only when [verbose] is set, matching the rest of the CLI's
          * `-v`-gated diagnostics.
          */
+        /** The `sync --watch` boot-pass stderr line; a typed guard keeps its CLI recovery hint (gkrost/unidrive-cli#267). */
+        internal fun watchBootFailureLine(failure: Throwable): String = "Boot sync failed: ${GuardCliText.messageOrNull(failure) ?: failure.message}"
+
+        /** The `sync --watch` retry stderr line; a typed guard keeps its CLI recovery hint (gkrost/unidrive-cli#267). */
+        internal fun watchCycleFailureLine(
+            attempt: Int,
+            backoffMs: Long,
+            failure: Throwable,
+        ): String =
+            "Sync cycle failed (attempt $attempt), retrying in ${backoffMs / 1000}s: " +
+                (GuardCliText.messageOrNull(failure) ?: failure.message)
+
         internal fun renderSyncFailure(failure: Throwable): String {
             val message = GuardCliText.messageOrNull(failure) ?: failure.message?.takeIf { it.isNotBlank() }
             return if (isOperatorFacing(failure) && message != null) {
