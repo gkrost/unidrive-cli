@@ -43,5 +43,8 @@ fun DeadLiveGauge.summary(): String {
 /** The `daemon.status` member `state_rows`: `{"live":n,"dead":n}`. */
 fun DeadLiveGauge.statusJson(): String = """{"live":$live,"dead":$dead}"""
 
-/** [statusJson] of this state.db's gauge for a status reply; null when the read fails (a status reply does not fail over a gauge). */
+/**
+ * [statusJson] of this state.db's gauge for a status reply; null when the read fails (a status reply does not fail over a gauge).
+ * Uncached on purpose: a status reply must show the rows as they are now. The scan costs about 0.4 s at 2 million rows (measured).
+ */
 fun StateDatabase.deadLiveStatusJson(): String? = runCatching { deadLiveGauge().statusJson() }.getOrNull()
