@@ -97,7 +97,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
     // internal so a test can read the budget of a provider's service; nothing else outside this class uses it.
     internal val driveBudget: HttpRetryBudget =
         HttpRetryBudget(maxConcurrency = 2, minSpacingMs = 500, stormSpacingMs = 1_000, reservedForUserSlots = 1),
-    private val bridgeBudget: HttpRetryBudget =
+    internal val bridgeBudget: HttpRetryBudget =
         HttpRetryBudget(maxConcurrency = 4, minSpacingMs = 0, stormSpacingMs = 0),
     // The socket timeout of the listings, whose answers can need over a minute on a large account (see
     // [LISTING_SOCKET_TIMEOUT_MS]). A parameter so that loopback tests can run with a small one.
@@ -109,7 +109,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
     private val requestInFlight: RequestInFlight = RequestInFlight(),
     // Tests hand in a client on a MockEngine; production builds the default one. The token path's leaf is the
     // profile name, so the request log lines carry the account independent of the thread's MDC (archive#644).
-    private val httpClient: HttpClient = defaultHttpClient(requestMetrics, profile = config.tokenPath.fileName.toString(), inFlight = requestInFlight),
+    internal val httpClient: HttpClient = defaultHttpClient(requestMetrics, profile = config.tokenPath.fileName.toString(), inFlight = requestInFlight),
     // The limits of the shard PUT's write-progress watchdog (archive#571). A parameter so that loopback tests can run on a
     // scale of milliseconds.
     private val shardPutWatchdog: UploadWatchdogLimits = UploadWatchdogLimits.DEFAULT,
@@ -1410,9 +1410,6 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         } catch (_: java.net.URISyntaxException) {
             false
         }
-
-    internal suspend fun readPrefix(downloadUrl: String, cipher: javax.crypto.Cipher, length: Int): ByteArray =
-        readEncryptedPrefix(httpClient, bridgeBudget, downloadUrl, cipher, length)
 
     /**
      * Streams encrypted bytes through [cipher] to [destination], hashing plaintext before atomic publication.

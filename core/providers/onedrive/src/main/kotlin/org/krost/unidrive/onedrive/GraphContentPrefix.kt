@@ -30,3 +30,13 @@ internal suspend fun readGraphPrefix(client: HttpClient, url: String, bearer: St
         }
         bytes.copyOf(read)
     }
+
+internal suspend fun GraphApiService.readPrefix(itemId: String, length: Int): ByteArray {
+    require(length in 1..4096)
+    val item = fetchItem(itemId)
+    refuseIfMalware(item, itemId)
+    refuseIfPackage(item, itemId)
+    val url = item.downloadUrl ?: "${itemUrl(itemId)}/content"
+    val bearer = if (item.downloadUrl == null) tokenProvider(false, null) else null
+    return readGraphPrefix(httpClient, url, bearer, length, itemId)
+}

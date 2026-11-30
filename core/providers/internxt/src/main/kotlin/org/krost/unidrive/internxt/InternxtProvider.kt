@@ -1,7 +1,6 @@
 package org.krost.unidrive.internxt
 
 import org.krost.unidrive.engine.FileEvents
-
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -45,9 +44,8 @@ class InternxtProvider(
     // Tests hand in signed-in credentials; production loads or obtains them in authenticate().
     credentials: InternxtCredentials? = null,
     // Tests hand in a crypto that counts its seed derivations; production uses the default one.
-    private val crypto: InternxtCrypto = InternxtCrypto(),
-) : CloudProvider, TypedDeleteProvider, BatchDeleteProvider,
-    org.krost.unidrive.RequestStatusReporting {
+    internal val crypto: InternxtCrypto = InternxtCrypto(),
+) : CloudProvider, TypedDeleteProvider, BatchDeleteProvider, org.krost.unidrive.RequestStatusReporting {
     override val id = "internxt"
     override val displayName = "Internxt Drive"
 
@@ -649,21 +647,7 @@ class InternxtProvider(
         return downloadWithFileUuid(metadata.id, remotePath, destination).bytesWritten
     }
 
-    override suspend fun readContentPrefix(remoteId: String, remotePath: String, length: Int): ByteArray {
-        val file = api.fileHints.get(remoteId) ?: currentFileMeta(remoteId, remotePath)
-        if ((file.encryptVersion ?: "03-aes") != "03-aes") throw ProviderException("Unsupported encryptVersion for $remotePath")
-        val bucket = file.bucket ?: throw ProviderException("File has no bucket: $remotePath")
-        val fileId = file.fileId ?: throw ProviderException("File has no fileId: $remotePath")
-        val bridge = api.getBridgeFileInfo(bucket, fileId)
-        val index = InternxtCrypto.hexToBytes(bridge.index)
-        if (index.size != 32) throw ProviderException("Malformed Internxt encryption index for $remotePath")
-        val shards = bridge.shards.filter { it.url.isNotBlank() }
-        if (shards.size != 1) throw ProviderException("Expected one Internxt shard for $remotePath")
-        val credentials = authService.getValidCredentials()
-        val fileKey = crypto.deriveFileKey(crypto.deriveBucketKey(seedFor(credentials.mnemonic), bucket), index)
-        val cipher = crypto.createContentDecryptCipher(fileKey, index.copyOfRange(0, 16))
-        return api.readPrefix(shards.single().url, cipher, length)
-    }
+    override suspend fun readContentPrefix(remoteId: String, remotePath: String, length: Int) = prefixOf(remoteId, remotePath, length, ::seedFor)
 
     override suspend fun downloadWithHash(
         remotePath: String,
@@ -744,7 +728,7 @@ class InternxtProvider(
         b: InternxtFile,
     ): Boolean = a.fileId == b.fileId && a.bucket == b.bucket && a.size == b.size && a.encryptVersion == b.encryptVersion
 
-    private suspend fun currentFileMeta(
+    internal suspend fun currentFileMeta(
         fileUuid: String,
         remotePath: String,
     ): InternxtFile =

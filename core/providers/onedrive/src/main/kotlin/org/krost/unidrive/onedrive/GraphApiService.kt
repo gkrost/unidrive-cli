@@ -62,7 +62,7 @@ class GraphApiService(
     deltaSeenNow: () -> java.time.Instant = java.time.Instant::now,
     // [rejectedToken] names the token the refused request carried on a forced refresh (#215), so the
     // token manager can take a stored token that already differs from it as fresh instead of rotating again.
-    private val tokenProvider: suspend (forceRefresh: Boolean, rejectedToken: String?) -> String,
+    internal val tokenProvider: suspend (forceRefresh: Boolean, rejectedToken: String?) -> String,
 ) : AutoCloseable {
     // gkrost/unidrive-cli#417: the download URLs the listings carried, so a download need not ask Graph for them again.
 
@@ -72,7 +72,7 @@ class GraphApiService(
     private val requestMetrics = RequestMetricsTap()
 
     // archive#644: the token path's leaf is the profile name, so the request log lines carry the account.
-    private val httpClient =
+    internal val httpClient =
         httpClient ?: graphHttpClient(requestMetrics, config.userAgent, engine, profile = config.tokenPath.fileName.toString())
 
     fun attachRequestMetrics(sink: RequestMetricsSink?) {
@@ -157,7 +157,7 @@ class GraphApiService(
 
     // The URL of the item [id]: in the caller's own drive, or, for a shared-with-me item (see [SharedItemId]),
     // in the drive that holds it.
-    private fun itemUrl(id: String): String {
+    internal fun itemUrl(id: String): String {
         val shared = SharedItemId.parse(id) ?: return "$baseUrl/me/drive/items/$id"
         return "$baseUrl/drives/${shared.driveId.encodeURLPathPart()}/items/${shared.itemId.encodeURLPathPart()}"
     }
@@ -352,7 +352,7 @@ class GraphApiService(
 
     // The metadata GET itself. It never feeds the download-URL cache: an item read for a write or a re-resolve may be
     // newer or older than a listing, and only listings are remembered.
-    private suspend fun fetchItem(id: String): DriveItem {
+    internal suspend fun fetchItem(id: String): DriveItem {
         val response = authenticatedRequest(itemUrl(id))
         val body = response.bodyAsText()
         return json.decodeFromString<DriveItem>(body)
@@ -466,20 +466,10 @@ class GraphApiService(
         destPath: Path,
     ): Long = downloadFileResumable(itemId, destPath).bytes
 
-    suspend fun readPrefix(itemId: String, length: Int): ByteArray {
-        require(length in 1..4096)
-        val item = fetchItem(itemId)
-        refuseIfMalware(item, itemId)
-        refuseIfPackage(item, itemId)
-        val url = item.downloadUrl ?: "${itemUrl(itemId)}/content"
-        val bearer = if (item.downloadUrl == null) tokenProvider(false, null) else null
-        return readGraphPrefix(httpClient, url, bearer, length, itemId)
-    }
-
     // An item OneDrive flagged as malicious is never fetched: the refusal is permanent (the row is quarantined, not retried)
     // and says the cloud refuses the content, not that the file is gone. Graph marks such an item with the `malware`
     // facet; a content request for one may also answer 403 with the error code `malwareDetected` (that shape is unverified).
-    private fun refuseIfMalware(
+    internal fun refuseIfMalware(
         item: DriveItem,
         itemId: String,
     ) {
@@ -488,7 +478,7 @@ class GraphApiService(
 
     // A package (a OneNote notebook) is not a file: its content endpoint does not serve the notebook. The listings leave
     // it out; a row tracked before that, asked for by id, is refused here as permanent, before any content request.
-    private fun refuseIfPackage(
+    internal fun refuseIfPackage(
         item: DriveItem,
         itemId: String,
     ) {
