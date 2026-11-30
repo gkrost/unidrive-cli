@@ -890,20 +890,17 @@ open class SyncEngine(
     }
 
     /**
-     * Runs [block] with [scanId] as the `scan` MDC key. gkrost/unidrive-cli#225: a daemon's pass runs in a coroutine that
-     * carries the daemon's MDC in an [kotlinx.coroutines.slf4j.MDCContext], which puts its map back on every resume, so a
-     * bare MDC.put would be gone after the first suspension: the id joins that map instead (the same one element, so no
-     * cost per resume beyond what the daemon pays already). Without one (`unidrive sync`, which dropped MDCContext for its
-     * cost, UD-254a) the id goes into the thread's MDC as before, and the prior value comes back afterwards.
+     * Runs [block] with [scanId] as the `scan` MDC key. A daemon's pass runs in a coroutine that carries [PerScanMdc] (or
+     * an MDCContext), and a bare MDC.put would be gone after the first suspension: the id goes into an MDCContext for the
+     * pass instead (gkrost/unidrive-cli#1121: the daemon's build and profile are logback properties, not MDC keys, so
+     * that map holds the scan alone). Without either (`unidrive sync`, which dropped MDCContext for its cost, UD-254a)
+     * the id goes into the thread's MDC as before, and the prior value comes back afterwards.
      */
     private suspend fun <T> withScanMdc(
         scanId: String,
         block: suspend () -> T,
     ): T {
-        val carried = currentCoroutineContext()[kotlinx.coroutines.slf4j.MDCContext]
-        if (carried != null) {
-            return withContext(kotlinx.coroutines.slf4j.MDCContext(carried.contextMap.orEmpty() + ("scan" to scanId))) { block() }
-        }
+        PerScanMdc.scanContext(currentCoroutineContext(), scanId)?.let { return withContext(it) { block() } }
         val priorScanMdc = org.slf4j.MDC.get("scan")
         org.slf4j.MDC.put("scan", scanId)
         try {
@@ -981,12 +978,9 @@ open class SyncEngine(
         if (storedRoot.isNullOrEmpty()) {
             scopeState.setRoot(currentRoot)
         } else if (!sameSyncRoot(storedRoot, currentRoot)) {
-            throw IllegalStateException(
-                "sync_root changed from '$storedRoot' to '$currentRoot'. " +
-                    "The state DB still indexes the old tree and would produce " +
-                    "spurious del-remote actions. Run with --reset to wipe state " +
-                    "and re-sync from scratch, or revert sync_root in config.toml.",
-            )
+            val trip = SyncRootChangedTripped(storedRoot, currentRoot)
+            reporter.onSafeguard(trip)
+            throw SyncRootChangedTrippedException(trip)
         }
 
         // UD-256: scope-persistence guard against the 2026-05-16 delete-the-cloud-by-bidirectional-on-partial-local
@@ -1063,22 +1057,11 @@ open class SyncEngine(
                 )
             }
         } else if (priorScope.isNotEmpty() && syncDirection == SyncDirection.BIDIRECTIONAL && !skipTransfers) {
-            val msg =
-                "UD-256: this profile has been used with scoped operations " +
-                    "(--sync-path) in the past. Persisted effective_scope: " +
-                    priorScope.joinToString(", ") { "'$it'" } + ". " +
-                    "Running un-scoped bidirectional reconciliation would treat " +
-                    "every cloud path outside the persisted scope as a deletion " +
-                    "candidate. Either: (a) pass --sync-path <one of the above> " +
-                    "to operate within the existing scope, or (b) pass --full-tree " +
-                    "to clear the persisted scope and re-enable whole-cloud " +
-                    "reconciliation (DANGER — this is the path that produced the " +
-                    "2026-05-16 405-folder-delete incident; only use when the " +
-                    "local sync_root is known to mirror the entire cloud)."
+            val trip = ScopeGuardTripped(priorScope)
             if (dryRun) {
-                reporter.onWarning(msg)
+                reporter.onSafeguard(trip)
             } else {
-                throw IllegalStateException(msg)
+                throw ScopeGuardTrippedException(trip)
             }
         }
 
@@ -1452,6 +1435,7 @@ open class SyncEngine(
                 null
             }
         reporter.onActionCount(actions.size, allActions.size, filterReason)
+        if (scanner.lastScopeSkipped > 0) reporter.onScopeSkipped(scanner.lastScopeSkipped)
 
         if (actions.isEmpty()) {
             // UD-260: promote pending cursor (see promotePendingCursor for the

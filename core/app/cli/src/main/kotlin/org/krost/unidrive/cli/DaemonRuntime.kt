@@ -35,6 +35,7 @@ import org.krost.unidrive.io.ndjsonString
 import org.krost.unidrive.sync.DEFAULT_TOMBSTONE_RETENTION_DAYS
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcServer
+import org.krost.unidrive.sync.PerScanMdc
 import org.krost.unidrive.sync.ProcessLock
 import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.PendingUploads
@@ -269,11 +270,10 @@ class DaemonRuntime(
     @Volatile private var servingProvider: CloudProvider? = null
 
     /**
-     * Runs the lifecycle until [close]. gkrost/unidrive-cli#225: it runs in [logContext], so the serve scope and every
-     * coroutine under it (the IPC server's threads, the poller and the enumeration, the backfill, the HTTP calls made from
-     * them) logs with this daemon's profile and build on whichever thread it resumes.
+     * Runs the lifecycle until [close]. gkrost/unidrive-cli#225, #1121: the daemon's profile and build are logback properties ([stampDaemonLog]), so every
+     * line of every thread carries them; the scope carries [PerScanMdc] for the `scan` id, the one key that changes.
      */
-    suspend fun start() = withContext(logContext(profileName)) { lifecycle() }
+    suspend fun start() = withContext(PerScanMdc) { stampDaemonLog(profileName); lifecycle() }
 
     private suspend fun lifecycle() {
         Files.createDirectories(lockFile.parent)
@@ -463,7 +463,7 @@ class DaemonRuntime(
                         HydrationImpl(
                             mount,
                             db!!,
-                            recoveryUploadScope = hydrationUploadScope(profileName),
+                            recoveryUploadScope = hydrationUploadScope(),
                             cacheMaxBytes = hydrationCacheMaxBytes,
                             uploadQueueDepth = uploadQueueDepth,
                             cacheAccessGraceMs = cacheAccessGraceMs,
@@ -1214,7 +1214,7 @@ class DaemonRuntime(
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
         // of each level and fails when the surface changes without a raise. 8 (gkrost/unidrive-cli#851) shipped on main;
         // the history verbs (gkrost/unidrive-cli#848, merged here at their own 8) are the raise to 9 on top of it.
-        const val IPC_CONTRACT_LEVEL: Int = 23
+        const val IPC_CONTRACT_LEVEL: Int = 24
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

@@ -187,9 +187,14 @@ internal object UnlockHelper {
         }
     }
 
-    /** The chain's guard, not a silent skip: a configured helper that is not a regular file is a hard error. */
+    /**
+     * The chain's guard, not a silent skip: a configured helper that is not a regular file is the hard
+     * error `helper_missing`; one whose file or folder others can write, or that neither the current
+     * user nor root owns (POSIX), is `helper_untrusted` ([UnlockHelperTrust]).
+     */
     internal fun checkConfigured(helperPath: Path): Result.Hard? {
         if (!Files.isRegularFile(helperPath)) return Result.Hard("helper_missing")
+        if (UnlockHelperTrust.problem(helperPath) != null) return Result.Hard(UnlockHelperTrust.CODE)
         return null
     }
 }

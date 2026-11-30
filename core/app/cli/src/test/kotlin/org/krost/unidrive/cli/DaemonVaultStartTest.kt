@@ -16,6 +16,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /**
  * #1046 item 4: a truncated vault.enc is a failed vault read for the daemon's vault verbs, answered as
@@ -70,6 +71,17 @@ class DaemonVaultStartTest {
     fun `the truncated read is a GeneralSecurityException naming the cause`() {
         val thrown = assertFailsWith<GeneralSecurityException> { Vault(dir.resolve("vault.enc")).readTruncatedAsFailed(pass.toCharArray()) }
         assertIs<IllegalStateException>(thrown.cause)
+    }
+
+    // #1043: a vault.enc of an unknown format version takes the same clean failed-read path, naming the version.
+    @Test
+    fun `a vault of an unknown format version is a failed read naming the version`() {
+        val path = dir.resolve("vault.enc")
+        Vault(path).init(pass.toCharArray())
+        Files.write(path, Files.readAllBytes(path).also { it[8] = 9 })
+        val thrown = assertFailsWith<GeneralSecurityException> { Vault(path).readTruncatedAsFailed(pass.toCharArray()) }
+        assertIs<org.krost.unidrive.sync.UnsupportedVaultVersionException>(thrown.cause)
+        assertTrue(thrown.message.orEmpty().contains("version 9"), thrown.message)
     }
 
     // #1096 item 4: the CLI path (loadVaultData) answers a truncated vault.enc like a damaged vault, not with an uncaught exception.

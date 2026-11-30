@@ -16,7 +16,8 @@ concurrency:
 
 # gkrost/unidrive-cli#458: Gradle retries a dependency download that fails transiently (a 429 from Maven Central
 # included) only 3 times, 1 s apart and doubling: a rate limit outlasts that, and a job went red after 13 s. In CI each
-# module resolution gets 5 tries with 5 s doubling (at most 5 + 10 + 20 + 40 s of waiting). Gradle reads these two
+# module resolution gets 7 tries with 10 s doubling (at most 10 + 20 + 40 + 80 + 160 + 320 s of waiting; 5 tries at 5 s
+# still went red on 2026-11-30 while five branches pushed at once). Gradle reads these two
 # internal properties in ErrorHandlingModuleComponentRepository (9.8.1); GRADLE_OPTS carries them into the build JVM,
 # the single-use one of --no-daemon included. Developer machines keep Gradle's defaults. Which repositories and mirrors
 # serve the build is #183, and is not changed here.
@@ -43,7 +44,7 @@ concurrency:
 # single-use one of --no-daemon included, and every job of this workflow inherits it — check, check-runtime-jdk,
 # windows-security and the advisory jobs included.
 env:
-  GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=5000 -Dorg.gradle.caching=true -Dorg.gradle.workers.max=2
+  GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=10000 -Dorg.gradle.caching=true -Dorg.gradle.workers.max=2
 
 # Every Ubuntu job pins ubuntu-24.04: the ubuntu-latest label began migrating to
 # Ubuntu 26 on 2026-10-19, and an uncontrolled image flip is exactly what this

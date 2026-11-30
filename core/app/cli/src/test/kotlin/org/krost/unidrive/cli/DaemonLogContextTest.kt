@@ -11,9 +11,11 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.slf4j.MDCContext
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.krost.unidrive.Capability
@@ -50,6 +52,7 @@ class DaemonLogContextTest {
 
     @BeforeTest
     fun setUp() {
+        mdcElementSeen.clear()
         tempDir = TestScratch.directory("daemon-log-context-test")
         recorder.attach()
     }
@@ -92,15 +95,25 @@ class DaemonLogContextTest {
         }
 
     @Test
-    fun `two daemons of two profiles in one JVM tag their lines with their own profile`() =
+    fun `a line written by a thread outside any coroutine carries the daemon's profile and build`() =
         runBlocking(Dispatchers.IO) {
             daemon(ALPHA) {
-                daemon(BETA) {
-                    assertTagged(recorder.await("alpha's listing") { it.logger == PROBE && it.message == "delta of $ALPHA" }, ALPHA)
-                    assertTagged(recorder.await("beta's listing") { it.logger == PROBE && it.message == "delta of $BETA" }, BETA)
-                    assertTagged(requestIdLines(ALPHA), ALPHA)
-                    assertTagged(requestIdLines(BETA), BETA)
-                }
+                val bare = Thread { LoggerFactory.getLogger(PROBE).info("bare thread of {}", ALPHA) }
+                bare.start()
+                bare.join()
+                val lines = recorder.await("the bare thread's line") { it.message == "bare thread of $ALPHA" }
+                assertTrue(lines.none { it.mdc.containsKey("profile") }, "outside any coroutine context: no MDC at all: $lines")
+                assertTagged(lines, ALPHA)
+            }
+        }
+
+    @Test
+    fun `a daemon's coroutines carry no MDC context element that copies the MDC on every resume`() =
+        runBlocking(Dispatchers.IO) {
+            daemon(ALPHA) {
+                // The start's catch-up poll calls the provider on the serve scope: the context it runs in, written down by the probe.
+                val lines = recorder.await("the listing's line") { it.logger == PROBE && it.message == "delta of $ALPHA" }
+                assertTrue(mdcElementSeen.isNotEmpty() && mdcElementSeen.none { it }, "an MDCContext on the serve scope: $lines")
             }
         }
 
@@ -117,8 +130,9 @@ class DaemonLogContextTest {
         profile: String,
     ) {
         for (line in lines) {
-            assertEquals(profile, line.mdc["profile"], "the profile of $line")
-            assertEquals(BuildInfo.COMMIT, line.mdc["build"], "the build of $line")
+            // gkrost/unidrive-cli#1121: the log pattern prints %property{profile} and %property{build} of the logger context.
+            assertEquals(profile, line.properties["profile"], "the profile of $line")
+            assertEquals(BuildInfo.COMMIT, line.properties["build"], "the build of $line")
         }
     }
 
@@ -240,6 +254,7 @@ class DaemonLogContextTest {
             onPageProgress: ((Int) -> Unit)?,
             scanContext: org.krost.unidrive.ScanContext?,
         ): DeltaPage {
+            mdcElementSeen += currentCoroutineContext()[MDCContext] != null
             withContext(Dispatchers.IO) {
                 probe.info("delta of {}", profile)
                 http.get("https://example.invalid/$profile/delta").bodyAsText()
@@ -266,13 +281,14 @@ class DaemonLogContextTest {
             val message: String,
             val thread: String,
             val mdc: Map<String, String>,
+            val properties: Map<String, String>,
         )
 
         private val loggers = names.map { LoggerFactory.getLogger(it) as Logger }
         private val lines = CopyOnWriteArrayList<Line>()
 
         override fun append(event: ILoggingEvent) {
-            lines += Line(event.loggerName, event.formattedMessage, event.threadName, HashMap(event.mdcPropertyMap))
+            lines += Line(event.loggerName, event.formattedMessage, event.threadName, HashMap(event.mdcPropertyMap), HashMap(event.loggerContextVO.propertyMap))
         }
 
         fun attach() {
@@ -304,6 +320,8 @@ class DaemonLogContextTest {
     }
 
     private companion object {
+        /** Whether the serve scope's coroutine carried an MDCContext, one entry per listing (gkrost/unidrive-cli#1121). */
+        val mdcElementSeen = CopyOnWriteArrayList<Boolean>()
         const val ALPHA = "log-ctx-alpha"
         const val BETA = "log-ctx-beta"
         const val PROBE = "org.krost.unidrive.cli.DaemonLogContextTest.probe"

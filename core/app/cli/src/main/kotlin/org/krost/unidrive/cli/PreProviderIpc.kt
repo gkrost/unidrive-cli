@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import org.krost.unidrive.io.ndjsonString
 import org.krost.unidrive.sync.ConfigValueException
+import org.krost.unidrive.sync.GuessBackoff
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcServer
 import org.krost.unidrive.sync.PresencePolicy
@@ -109,10 +110,12 @@ internal suspend fun servePreProviderIpc(
     val ipcAuth = IpcAuth.issueOrReport(ipcTokenDir, profileName, BuildInfo.versionString())
     // gkrost/unidrive-cli#798: the anchor sits beside the IPC tokens; the gate runs before every handler, so it is set
     // before the socket listens. The verbs exist on every daemon (the bind-last guarantee), whatever the policy.
+    // gkrost/unidrive-cli#1046 item 1: one growing wrong-passphrase delay for the vault verbs and the presence verbs.
+    val guessBackoff = GuessBackoff()
     val presence =
         PresenceProofs(
             ipcTokenDir.resolve(PresenceProofs.ANCHOR_FILE), profileName, presenceSettings.policy,
-            vault?.passphraseMatches, presenceSettings.nonces, presenceSettings.nowNanos,
+            vault?.passphraseMatches, presenceSettings.nonces, presenceSettings.nowNanos, backoff = guessBackoff,
         )
     ipcAuth.presence = presence
 
@@ -126,7 +129,7 @@ internal suspend fun servePreProviderIpc(
     // children spawned by IpcServer/HydrationIpcHandler to complete —
     // they don't. Solution: launch the long-lived children under a
     // dedicated SupervisorJob that we cancel before the scope exits.
-    // The scope inherits the daemon's logContext from start() (gkrost/unidrive-cli#225).
+    // The scope logs with the daemon's log properties (start()) (gkrost/unidrive-cli#225).
     val serveJob = SupervisorJob()
     val serveScope = serveScopeOf(kotlin.coroutines.coroutineContext, serveJob)
     // The engine's two hooks into the hydration layer (see DaemonHydrationLink). Declared outside the
@@ -144,7 +147,7 @@ internal suspend fun servePreProviderIpc(
         CoroutineDebug.watchForDumpRequests(ipcTokenDir, serveScope)
     }
 
-    val vaultRpc = VaultRpcHandler(vault)
+    val vaultRpc = VaultRpcHandler(vault, backoff = guessBackoff)
     server.registerHandler("daemon.status") { _, _ ->
         hooks.statusHandler()?.invoke()
             ?: lockedDaemonStatusJson(
@@ -161,7 +164,7 @@ internal suspend fun servePreProviderIpc(
     // gkrost/unidrive-cli#861: the Internxt sign-in in the vault; a locked daemon answers vault_locked.
     server.registerHandler(VaultRpcHandler.INTERNXT_PASSWORD_SET) { _, json -> vaultRpc.internxtPasswordSetVerb(json) }
     server.registerHandler(VaultRpcHandler.INTERNXT_PASSWORD_CLEAR) { _, json -> vaultRpc.internxtPasswordClearVerb(json) }
-    server.registerHandler(PresenceProofs.CHALLENGE) { _, json -> presence.challenge(json) }
+    server.registerHandler(PresenceProofs.CHALLENGE) { connId, json -> presence.challengeVerb(json, connId) }
     server.registerHandler(PresenceProofs.ENROLL) { _, json -> presence.enroll(json) }
     server.registerHandler("daemon.shutdown") { connId, _ ->
         server.scheduleAfterReply(connId) { hooks.close() }

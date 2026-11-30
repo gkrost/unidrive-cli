@@ -117,6 +117,35 @@ class XtraMountEngineTest {
             assertEquals(5L, listedSize("/a.txt"))
         }
 
+    // gkrost/unidrive-cli#1133: a remote that already held a plain file when X-tra went on. The refusal is permanent
+    // and shown to the client as content_refused with the reason; the refused row is remembered, so a second read does
+    // not hit the provider again, and the encrypted file next to it still decrypts.
+    @Test
+    fun `a plain remote file is refused as content_refused and not retried while an encrypted one decrypts`() =
+        runBlocking {
+            seed("/enc.txt", "hello")
+            val plainFile = base.resolve("plain-src")
+            Files.writeString(plainFile, "this file was stored before X-tra was switched on")
+            val plain = runBlocking { inner.upload(plainFile, "/plain.txt") }
+            inner.deltaItems = inner.deltaItems + plain
+            scan()
+
+            val refused = openRead("/plain.txt")
+            assertEquals("false", refused.getValue("ok").jsonPrimitive.content, refused.toString())
+            assertEquals(
+                "content_refused: not encrypted; upload it again under X-tra or turn X-tra off",
+                refused.getValue("error").jsonPrimitive.content,
+            )
+            val downloads = inner.downloadByPathCalls.size + inner.downloadByIdCalls.size
+            val again = openRead("/plain.txt")
+            assertEquals("false", again.getValue("ok").jsonPrimitive.content, again.toString())
+            assertEquals(downloads, inner.downloadByPathCalls.size + inner.downloadByIdCalls.size, "a refused file is not retried")
+
+            val good = openRead("/enc.txt")
+            assertEquals("true", good.getValue("ok").jsonPrimitive.content, good.toString())
+            assertEquals("hello", Files.readString(Path.of(good.getValue("cache_path").jsonPrimitive.content)))
+        }
+
     @Test
     fun `a second version of the file comes down and replaces the copy`() =
         runBlocking {

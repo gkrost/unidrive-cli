@@ -38,7 +38,7 @@ internal fun redirectFileAppender(
     // UD-251: match logback.xml pattern so redirected logs carry the same
     // build + profile MDC context as the default unidrive.log does.
     encoder.pattern =
-        "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{build:-???????}] [%X{profile:-*}] " +
+        "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%property{build}] [%property{profile}] " +
         "[%thread] %logger{36} - %msg%n"
     // #147: UTF-8 like logback.xml's appenders. Without a charset the encoder takes the JVM default, the ANSI code
     // page on Windows under file.encoding=COMPAT, and every character outside it reaches the file as '?'.

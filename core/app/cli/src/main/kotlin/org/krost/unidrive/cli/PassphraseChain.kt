@@ -79,8 +79,14 @@ internal fun resolvePassphrase(
             )
         }
         UnlockHelper.checkConfigured(configured)?.let {
+            val detail =
+                if (it.code == UnlockHelperTrust.CODE) {
+                    "the unlock helper failed: ${it.code}, ${UnlockHelperTrust.problem(configured)}"
+                } else {
+                    "the configured unlock helper is missing or not a regular file: $configured"
+                }
             return PassphraseResolution.Refused(
-                "the configured unlock helper is missing or not a regular file: $configured",
+                detail,
                 consoleWasPresent = false,
             )
         }

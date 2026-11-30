@@ -1,71 +1,20 @@
 package org.krost.unidrive.cli
 
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
-import org.slf4j.MDC
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
+import kotlinx.coroutines.slf4j.MDCContext
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class HydrationUploadScopeMdcTest {
-    // MDC is thread-local and several command tests in this module populate `profile` on the shared
-    // worker thread without clearing it (Main.resolveCurrentProfile). Clear it around each test so the
-    // "does not leak onto the caller" guard cannot pass or fail because of discovery order.
-    @BeforeTest
-    fun clearMdc() {
-        MDC.remove("profile")
-        MDC.remove("build")
+    // gkrost/unidrive-cli#1121: the build and profile of the daemon are logback properties, so the scope's lines carry them
+    // on any thread; an MDCContext on the scope would copy the MDC on every resume of every upload coroutine.
+    @Test
+    fun `hydration_upload_scope_carries_no_mdc_context_element`() {
+        val scope = hydrationUploadScope()
+        try {
+            assertNull(scope.coroutineContext[MDCContext])
+        } finally {
+            scope.cancel()
+        }
     }
-
-    @AfterTest
-    fun clearMdcAfter() {
-        MDC.remove("profile")
-        MDC.remove("build")
-    }
-
-    @Test
-    fun `hydration_upload_scope_carries_the_profile_mdc_across_suspensions`() =
-        runBlocking {
-            val scope = hydrationUploadScope("qwprofile")
-            try {
-                val seen =
-                    scope
-                        .async {
-                            val before = MDC.get("profile")
-                            delay(5)
-                            before to MDC.get("profile")
-                        }.await()
-                assertEquals("qwprofile" to "qwprofile", seen)
-            } finally {
-                scope.cancel()
-            }
-        }
-
-    // gkrost/unidrive-cli#225: the build too, as on every other line the daemon writes.
-    @Test
-    fun `hydration_upload_scope_carries_the_build_mdc`() =
-        runBlocking {
-            val scope = hydrationUploadScope("qwprofile")
-            try {
-                assertEquals(BuildInfo.COMMIT, scope.async { MDC.get("build") }.await())
-            } finally {
-                scope.cancel()
-            }
-        }
-
-    @Test
-    fun `hydration_upload_scope_does_not_leak_the_profile_mdc_onto_the_caller`() =
-        runBlocking {
-            val scope = hydrationUploadScope("qwprofile")
-            try {
-                scope.async { delay(1) }.await()
-                assertNull(MDC.get("profile"))
-            } finally {
-                scope.cancel()
-            }
-        }
 }

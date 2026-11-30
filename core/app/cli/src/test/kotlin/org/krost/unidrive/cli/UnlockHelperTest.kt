@@ -114,6 +114,7 @@ class UnlockHelperTest {
     fun `a configured path that is not a regular file is the hard error helper_missing`() {
         assertTrue(UnlockHelper.checkConfigured(dir.resolve("nope").resolve("helper.exe")) != null)
         val real = Files.writeString(dir.resolve("helper.exe"), "x")
+        org.krost.unidrive.io.setPosixPermissionsIfSupported(real)
         assertEquals(null, UnlockHelper.checkConfigured(real))
     }
 
