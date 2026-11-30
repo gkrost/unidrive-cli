@@ -198,6 +198,12 @@ Daemon log: `~/.local/share/unidrive/unidrive.log`. Quick triage: `scripts/dev/l
   | `aes-gcm` (`xtra init --algorithm aes-gcm`) | RSA-2048-OAEP | no (Shor recovers the RSA key) |
   | `age-v1` (`xtra init-age`; an offline `age` tool decrypts the files) | X25519 | no (Shor recovers the X25519 key) |
 
+  **`aes-gcm` and `age-v1` do not authenticate the writer.** A file is encrypted to the public key (the RSA public
+  key, the age recipient) alone, so anyone holding that value can write a file of their own that decrypts cleanly and
+  syncs down as authentic. Treat the public key and the age recipient as a secret, not as something to share. No verb
+  shows the recipient. `aes-gcm-sym` and `tink-aes-gcm` are not affected: writing needs the symmetric key.
+  `aes-gcm` also refuses an unwrapped file key that is not 32 bytes.
+
   Every profile names its algorithm: `profile set <p> xtra_encryption true` on a new profile and `xtra init` write
   `xtra_algorithm = "aes-gcm-sym"` into it; `xtra init` writes it into the profile `-p` names (a profile name, or a
   provider type that exactly one profile has; anything else is refused before a key is made), else the default

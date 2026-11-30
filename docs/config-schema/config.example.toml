@@ -111,6 +111,8 @@ sync_root = "~/Internxt"
 # QUANTUM-RESISTANT, with no external recovery tool: only this engine's keyset decrypts the stored files.
 # Switching the key does not re-encrypt what already exists: every stored file's header names the algorithm
 # that must decrypt it, and a file written under another one is refused until the key names it again.
+# `aes-gcm` and `age-v1` do not authenticate the writer: anyone holding the public key or age recipient can write
+# files this client accepts, so keep that value secret. `aes-gcm-sym` and `tink-aes-gcm` are not affected.
 # xtra_algorithm = "aes-gcm-sym"
 
 # exclude_patterns = ["/dev/git/**"]   # added to [general] exclude_patterns; same syntax
