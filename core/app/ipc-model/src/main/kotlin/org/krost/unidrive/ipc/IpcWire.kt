@@ -14,6 +14,8 @@ import org.krost.unidrive.io.ndjsonLine
  *   omission of the contract: `= null` leaves out an optional field that is absent, `= false` a flag that is off, so a
  *   reply that does not use a newer field is the line an older client always read.
  * - A field that must be written although it holds its default (the constant `ok` of a reply) says so with `@EncodeDefault`.
+ * - A reader ignores a member it does not know (`ignoreUnknownKeys`): the contract is additive, so an older typed reader
+ *   still reads a reply that carries a newer field (the `not_empty` refusal's `reason` and `child`, a new entry member).
  * - Strings are escaped as [org.krost.unidrive.io.ndjsonString] escapes them: what JSON requires, plus NEL, LINE SEPARATOR
  *   and PARAGRAPH SEPARATOR, so no value can split or end a line.
  */
@@ -22,6 +24,7 @@ object IpcWire {
         Json {
             encodeDefaults = false
             explicitNulls = true
+            ignoreUnknownKeys = true
             prettyPrint = false
         }
 

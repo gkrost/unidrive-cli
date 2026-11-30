@@ -72,4 +72,18 @@ class OmissionRulesTest {
             assertEquals("""{"ok":false,"error":${ndjsonString(v)}}""", ErrorReply(error = v).encode(), "escaping of $v")
         }
     }
+
+    @Test
+    fun a_reader_ignores_the_members_it_does_not_know_of_an_extended_refusal() {
+        val line = """{"ok":false,"error":"not_empty","reason":"has_children","child":"/a/b"}"""
+        assertEquals(ErrorReply(error = "not_empty"), IpcWire.json.decodeFromString(ErrorReply.serializer(), line))
+    }
+
+    @Test
+    fun a_reader_ignores_the_members_it_does_not_know_of_a_list_entry() {
+        val line =
+            """{"ok":true,"entry":{"path":"/a","size":1,"mtime_ms":2,"hydrated":false,"folder":false,"remote_modified_ms":null,""" +
+                """"remote_id":"rid","etag":null,"future_member":{"x":1},"pending_upload":false,"error":false}}"""
+        assertEquals(StatReply(entry = entry()), IpcWire.json.decodeFromString(StatReply.serializer(), line))
+    }
 }
