@@ -208,6 +208,9 @@ class IpcContractLevelTest {
                 // 26 (gkrost/unidrive-cli#607): daemon.status carries `state_rows` ({live, dead}: the EXISTS and DELETED rows of
                 // state.db), absent where the daemon has no state.db.
                 setOf("field:daemon.status.state_rows"),
+                // 27 (gkrost/unidrive-cli#1104): `uploads.parent_gone.resolve {folder, action}` recreates the cloud folder of the uploads
+                // refused for it and offers them once, or keeps them local; a mount daemon lists the capability.
+                setOf("verb:uploads.parent_gone.resolve", "capability:uploads.parent_gone.resolve"),
             )
     }
 }

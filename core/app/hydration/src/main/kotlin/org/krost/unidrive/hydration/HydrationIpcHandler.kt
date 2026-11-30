@@ -445,6 +445,7 @@ class HydrationIpcHandler(
             HANDLE_STATUS,
             REFUSE_NAME,
             VIEW_PAGE,
+            PARENT_GONE_RESOLVE,
         )
 
         /** The outcome of a handle's transfer, from a short-lived table that survives a reconnect (gkrost/unidrive-cli#437); also the daemon.status capability. */
@@ -452,6 +453,9 @@ class HydrationIpcHandler(
 
         /** A file the client does not upload for its twin, recorded and cleared (gkrost/unidrive-cli#24); also the daemon.status capability. */
         const val REFUSE_NAME = "hydration.refuse_name"
+
+        /** gkrost/unidrive-cli#1104: what to do with the uploads refused because their cloud folder is gone; also the daemon.status capability. */
+        const val PARENT_GONE_RESOLVE = "uploads.parent_gone.resolve"
 
         /** One page of a read-only view for a front-end's own list (the Recents list's "more" button). */
         const val VIEW_PAGE = "view.page"
@@ -596,6 +600,7 @@ class HydrationIpcHandler(
                 }
             }
             "hydration.list" -> listReply(request)
+            PARENT_GONE_RESOLVE -> parentGoneResolveReply(request)
             "hydration.stat" -> {
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
                 when (val r = hydration.stat(path)) {
@@ -763,6 +768,21 @@ class HydrationIpcHandler(
         // Before that, a retry must run the verb, not be told an id for an open that did not happen.
         if (!hydration.hasRegisteredWriteHandle(connectionId, pending, path)) return null
         return openOkReply(OpenResult.Ok(cachePath), issuedHandleId = pending)
+    }
+
+    // gkrost/unidrive-cli#1104: {folder, action: "recreate" | "keep_local"}. Removing the local copies is the client's (its mass-delete guard).
+    private suspend fun parentGoneResolveReply(request: HydrationRequest): String {
+        val folder = request.string("folder")?.takeIf { it.isNotEmpty() } ?: return reply(ok = false, error = "missing_folder")
+        val action = ParentGoneAction.fromWire(request.string("action")) ?: return reply(ok = false, error = "invalid_action")
+        val impl = hydration as? HydrationImpl ?: return reply(ok = false, error = "unsupported")
+        val head = """{"ok":true,"folder":${jsonEsc(folder)},"action":"${action.wire}","""
+        return when (val r = ParentGoneResolver(impl).resolve(folder, action)) {
+            is ParentGoneResolution.Offered -> """${head}"offered":${r.rows}}"""
+            is ParentGoneResolution.Acknowledged -> """${head}"acknowledged":${r.rows}}"""
+            ParentGoneResolution.FolderUnknown -> reply(ok = false, error = "folder_unknown")
+            ParentGoneResolution.NotParentGone -> reply(ok = false, error = "not_parent_gone")
+            is ParentGoneResolution.CreateFailed -> """{"ok":false,"error":"create_failed","message":${jsonEsc(UrlRedaction.redact(r.reason))}}"""
+        }
     }
 
     private fun reply(ok: Boolean, error: String? = null): String =

@@ -1,6 +1,7 @@
 package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.launch
+import org.krost.unidrive.sync.forgetParentGoneAcknowledgement
 
 /**
  * gkrost/unidrive-cli#951: the way out of a final `parent_gone` refusal that needs no user. Observed evidence that the cloud
@@ -35,6 +36,9 @@ internal class ParentBackOffers(
         offerAll((1..segments.size).flatMap { impl.stateDb.pathsRefusedParentGone("/" + segments.take(it).joinToString("/")) })
     }
 
+    /** `uploads.parent_gone.resolve` recreate (#1104): offers these rows once, as the evidence events do; returns how many. */
+    fun offerPaths(paths: List<String>): Int = paths.distinct().also(::offerAll).size
+
     private fun offerAll(refused: List<String>) {
         if (refused.isEmpty()) return
         impl.recoveryUploadScope.launch { refused.distinct().forEachIndexed { i, path -> offer(path, i + 1) } }
@@ -47,7 +51,9 @@ internal class ParentBackOffers(
         val entry = impl.stateDb.getEntry(path) ?: return
         val waiting = if (entry.remoteId == null) entry.isHydrated else impl.isDirtyReplayCandidate(entry)
         if (!waiting || impl.isUploading(path) || !impl.replayable(path)) return
+        val folder = impl.stateDb.uploadRefusal(path)?.substringAfter("|parent_gone: ", "")?.ifEmpty { null }
         if (!impl.stateDb.clearUploadRefusal(path)) return // another event offered it first
+        folder?.let(impl.stateDb::forgetParentGoneAcknowledgement) // seen alive again: a kept-local folder is a live one again
         log.info("upload of {}: its folder exists in the cloud again, offered once", path)
         val cachePath = impl.mount.resolveCachePath(path)
         val handleId = "engine-parent-back-$n"

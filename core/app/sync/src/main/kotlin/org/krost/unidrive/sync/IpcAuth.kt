@@ -249,6 +249,8 @@ class IpcAuth(
                     "history.report",
                     // trash.restore (gkrost/unidrive-cli#664): moves an item out of the provider's trash on the caller's say-so.
                     "trash.restore",
+                    // uploads.parent_gone.resolve (gkrost/unidrive-cli#1104): creates a cloud folder and re-offers uploads, or records an acknowledgement.
+                    "uploads.parent_gone.resolve",
                 ).forEach { put(it, VerbClass.WRITE) }
                 listOf("daemon.shutdown", "daemon.pause", "daemon.resume", "refresh.run", "auth.logout").forEach { put(it, VerbClass.ADMIN) }
                 // The sign-in steps carry a password or a code in their body: owner-only (full scope), like auth.logout. auth.check carries nothing
