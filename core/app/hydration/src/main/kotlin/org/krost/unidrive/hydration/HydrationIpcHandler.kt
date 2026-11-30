@@ -660,6 +660,7 @@ class HydrationIpcHandler(
                 val r = claimed(
                     rawPath(request, "path"),
                     { it is CreateResult.ParentNotFound || it is CreateResult.PathExists || it is CreateResult.Failed },
+                    makesParents = request.bool("create_parents") == true,
                 ) {
                     if (request.bool("create_parents") == true) hydration.createCreatingParents(connectionId, handleId, path) else hydration.create(connectionId, handleId, path)
                 } ?: return nfcWins.clashReply(rawPath(request, "path"))
@@ -702,7 +703,7 @@ class HydrationIpcHandler(
                 // Every non-Ok answer is a failure for the claim's ownership: OldPathNotFound,
                 // NewParentNotFound and NewPathExists are their own variants, not RenameResult.Failed
                 // members, and a rename that refused them must not leave the destination spelling claimed.
-                val r = claimed(rawPath(request, "new_path"), { it !is RenameResult.Ok }) {
+                val r = claimed(rawPath(request, "new_path"), { it !is RenameResult.Ok }, makesParents = request.bool("create_parents") == true) {
                     if (request.bool("create_parents") == true) hydration.renameCreatingParents(oldPath, newPath, replace) else hydration.rename(oldPath, newPath, replace)
                 } ?: return nfcWins.clashReply(rawPath(request, "new_path"))
                 when (r) {
@@ -844,21 +845,36 @@ class HydrationIpcHandler(
     // persisted when the verb succeeded ([NameSpellings.commit]) and given back when it did not, or when the verb
     // threw (a cancelled caller included), so a failed verb leaves no spelling behind. Null: the claim clashed, and
     // the verb did not run.
+    //
+    // gkrost/unidrive-cli#445: a verb that [makesParents] may fail after it made some of the folders above the path; those
+    // folders stay, so their spellings stay claimed: the folders that were not there before the verb and are there after it
+    // are committed, the rest of the claim is given back.
     private suspend fun <R> claimed(
         rawPath: String,
         failed: (R) -> Boolean,
+        makesParents: Boolean = false,
         verb: suspend () -> R,
     ): R? {
         val claim = spellings.claim(rawPath) ?: return null
+        val leaf = PathNormalizer.nfc(rawPath.trimEnd('/'))
+        val absent = if (makesParents) claim.map { it.first }.filter { it != leaf && !folderRowAt(it) }.toSet() else emptySet()
         try {
             val r = verb()
-            if (failed(r)) spellings.rollback(claim) else spellings.commit(claim)
+            if (failed(r)) {
+                val made = claim.filter { it.first in absent && folderRowAt(it.first) }
+                if (made.isNotEmpty()) spellings.commit(made)
+                spellings.rollback(claim - made.toSet())
+            } else {
+                spellings.commit(claim)
+            }
             return r
         } catch (e: CancellationException) {
             spellings.rollback(claim)
             throw e
         }
     }
+
+    private suspend fun folderRowAt(nfcPath: String): Boolean = (hydration.stat(nfcPath) as? StatResult.Ok)?.entry?.isFolder == true
 
     // The validation of a LOGICAL path at the IPC boundary, for every verb that takes one.
     // A path is a list of names separated by '/'; a `.` or `..` segment, a control

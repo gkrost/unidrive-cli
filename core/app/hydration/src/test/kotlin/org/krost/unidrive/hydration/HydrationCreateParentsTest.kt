@@ -302,6 +302,60 @@ class HydrationCreateParentsTest {
             assertEquals(listOf("/n"), drive.createdFolders.toList())
         }
 
+    // ---- name spellings of the folders a failed verb made (gkrost/unidrive-cli#24, #445)
+
+    private val dirNfc = "/dir" + String(intArrayOf(0xE9), 0, 1)
+    private val dirNfd = "/dire" + String(intArrayOf(0x301), 0, 1)
+    private val fileNfc = "caf" + String(intArrayOf(0xE9), 0, 1) + ".txt"
+    private val fileNfd = "cafe" + String(intArrayOf(0x301), 0, 1) + ".txt"
+
+    @Test
+    fun `materialised parent keeps its spelling claim when the final step fails`() =
+        runBlocking<Unit> {
+            drive.seed("/a.txt", "hello".toByteArray())
+            scan()
+            drive.moveFailure = RuntimeException("move refused")
+
+            val failed = rename("/a.txt", "$dirNfd/a.txt", parents = true)
+
+            assertFalse(failed.ok(), failed.toString())
+            assertTrue(isFolderRow(dirNfc), "the parent that was made stays")
+            assertNotNull(db.getEntry("/a.txt"), "the source stays")
+            val later = create("$dirNfc/other.txt", parents = true)
+            assertEquals("name_clash", later.error(), "the first spelling of the parent still holds: $later")
+            assertTrue(create("$dirNfd/other.txt", parents = true).ok(), "its own spelling keeps working")
+        }
+
+    @Test
+    fun `a parent that was never made does not keep its spelling claim when the verb fails`() =
+        runBlocking<Unit> {
+            drive.seed("/a.txt", "hello".toByteArray())
+            scan()
+            drive.createFolderFailure = RuntimeException("folder refused")
+
+            val failed = rename("/a.txt", "$dirNfd/a.txt", parents = true)
+
+            assertFalse(failed.ok(), failed.toString())
+            assertNull(db.getEntry(dirNfc), "no folder was made")
+            drive.createFolderFailure = null
+            val later = create("$dirNfc/other.txt", parents = true)
+            assertTrue(later.ok(), "the spelling was given back: $later")
+        }
+
+    @Test
+    fun `the final name of a failed rename does not keep its spelling claim though its parent does`() =
+        runBlocking<Unit> {
+            drive.seed("/a.txt", "hello".toByteArray())
+            scan()
+            drive.moveFailure = RuntimeException("move refused")
+
+            val failed = rename("/a.txt", "$dirNfd/$fileNfd", parents = true)
+
+            assertFalse(failed.ok(), failed.toString())
+            val later = create("$dirNfd/$fileNfc", parents = true)
+            assertTrue(later.ok(), "the leaf's spelling was given back: $later")
+        }
+
     // ---- open_write_begin
 
     @Test

@@ -233,7 +233,11 @@ internal class MemProvider : CloudProvider {
         return item
     }
 
+    // When set, move throws it.
+    @Volatile var moveFailure: Exception? = null
+
     override suspend fun move(fromPath: String, toPath: String): CloudItem {
+        moveFailure?.let { throw it }
         val bytes = remote.remove(fromPath) ?: error("not found: $fromPath")
         val item = items.remove(fromPath) ?: error("not found: $fromPath")
         remote[toPath] = bytes
