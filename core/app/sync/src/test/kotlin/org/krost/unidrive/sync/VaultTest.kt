@@ -131,6 +131,20 @@ class VaultTest {
     }
 
     @Test
+    fun `the X-tra marker is created owner-only`() {
+        val path = vaultFolder().resolve("vault.enc")
+        val vault = Vault(path)
+        vault.write("testpassword".toCharArray(), mapOf(Vault.XTRA_ENTRY to mapOf("passphrase" to "test-xtra-password")))
+        assertTrue(vault.carriesXtra)
+        if (Files.getFileStore(vault.xtraMarker).supportsFileAttributeView("posix")) {
+            assertEquals(
+                java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
+                Files.getPosixFilePermissions(vault.xtraMarker),
+            )
+        }
+    }
+
+    @Test
     fun `a reader of an older generation leaves the newer X-tra marker intact`() {
         val path = vaultFolder().resolve("vault.enc")
         val pass = "testpassword".toCharArray()

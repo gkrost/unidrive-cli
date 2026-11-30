@@ -2,6 +2,7 @@ package org.krost.unidrive.sync
 
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
+import org.krost.unidrive.io.createOwnerOnlyFile
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -72,7 +73,7 @@ class Vault(
     private fun syncXtraMarker(data: Map<String, Map<String, String>>) {
         runCatching {
             if (XTRA_ENTRY in data) {
-                if (!Files.exists(xtraMarker)) Files.createFile(xtraMarker)
+                if (!Files.exists(xtraMarker)) createOwnerOnlyFile(xtraMarker)
             } else {
                 Files.deleteIfExists(xtraMarker)
             }

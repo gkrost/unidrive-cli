@@ -9,6 +9,7 @@ import org.krost.unidrive.DownloadReceipt
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.io.OwnerOnly
+import org.krost.unidrive.io.createOwnerOnlyFile
 import org.krost.unidrive.io.stagingSiblingName
 import org.krost.unidrive.io.withLocalIoRetry
 import java.io.FileInputStream
@@ -20,7 +21,6 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFileAttributeView
-import java.nio.file.attribute.PosixFilePermissions
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -338,18 +338,15 @@ private suspend fun decryptStaged(
     }
 }
 
-// The empty staging file, owner-only before anything is written: POSIX file systems create it with rw------- in one
-// step (no window with wider modes), everywhere else it is created plain and restricted after (Windows: the inherited
-// ACL becomes an owner-only one, as OwnerOnlyAtomicWrite does for the engine's own files). A restriction that a file
-// system without modes or ACLs cannot make is not worth failing a download over — the file then keeps the old,
-// un-restricted behavior.
-private fun createOwnerOnlyStagingFile(staging: Path) {
-    if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
-        Files.createFile(staging, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
-    } else {
-        Files.createFile(staging)
-        runCatching { OwnerOnly.restrictFile(staging) }
-    }
+// The empty staging file, owner-only before anything is written (a decrypted file is the plaintext the layer exists to
+// keep from the cloud). It fails closed like OwnerOnlyAtomicWrite: where the restriction cannot be made (Windows without
+// a working ACL change, a file system with neither modes nor ACLs) the staging is refused rather than left readable (#1046).
+internal fun createOwnerOnlyStagingFile(
+    staging: Path,
+    restrict: (Path) -> OwnerOnly.Outcome = OwnerOnly::restrictFile,
+    posix: Boolean = FileSystems.getDefault().supportedFileAttributeViews().contains("posix"),
+) {
+    createOwnerOnlyFile(staging, restrict, posix)
 }
 
 // Best effort: the replacement takes the permissions of the file it replaces. When they cannot be read (no POSIX view,
