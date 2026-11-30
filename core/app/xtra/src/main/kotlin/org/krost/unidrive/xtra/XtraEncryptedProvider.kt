@@ -66,6 +66,9 @@ class XtraEncryptedProvider(
     private val inner: CloudProvider,
     private val strategy: XtraEncryptionStrategy,
 ) : CloudProvider by inner {
+    // Each call decrypts from its own temporary ciphertext file.
+    override val resumesDownloads: Boolean get() = false
+
     // One daemon run's refusals of other-algorithm files: the first refusal downloads, the rest fail fast.
     private val mismatchMemory = XtraAlgorithmMismatchMemory(strategy.algorithmId)
     // The provider's content hash is the ciphertext's (the strategy seals with a per-file key and an AEAD tag of

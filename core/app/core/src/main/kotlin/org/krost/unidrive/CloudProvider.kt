@@ -605,11 +605,11 @@ interface CloudProvider {
     val conditionalWrite: ConditionalWrite get() = ConditionalWrite.NONE
 
     /**
-     * #47 item 2, #9: true when a download that breaks keeps the bytes it staged and the retry asks for the rest with
+     * True when another download call for the same destination can reuse its staged bytes and ask for the rest with
      * `Range: bytes=<staged>-` ([org.krost.unidrive.http.ResumableStaging]), instead of starting from byte 0. A resuming
      * download takes a ranged body only from a 206 whose `Content-Range` starts at the staged offset and ends at the last
-     * byte; a 200 restarts it from zero, and any other 206 is asked for again without Range. False (the default): every
-     * attempt downloads the whole object and asks for no range. The conformance suite holds the declaration to that.
+     * byte; a 200 restarts it from zero, and any other 206 is asked for again without Range. False means a new call
+     * starts over; a transport may still retry internally during that call.
      */
     val resumesDownloads: Boolean get() = false
 
