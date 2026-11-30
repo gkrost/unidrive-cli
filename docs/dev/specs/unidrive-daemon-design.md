@@ -584,6 +584,13 @@ This is intentional: a single subscription mechanism, multiple event sources. Wh
 
 `safeguard.kind` is the config key of the cap that tripped: `max_delete_percentage` (more than `threshold` % of the `total` tracked entries, once over 10 deletes), `max_delete_absolute` (more than `threshold` deletes; no `total`), `max_delete_per_subtree_percent` (more than `threshold` % of the `total` entries under the top-level folder `subtree`; `/` is the group of the files at the root) and `max_delete_majority` (#1029: more than half of the `total` tracked entries at any size, two deletes at least; `threshold` is always 50; not sent when `max_delete_percentage` tripped on the same pass). A client keys on `kind` and the numbers, never on the English, and treats a `kind` it does not know as a safeguard all the same: one pass can send several of these events, one per kind that tripped.
 
+**The sync_root and scope guard warnings** (gkrost/unidrive-cli#267). Two more guards of a sync pass reach each `sync.subscribe` subscriber as a `warning` event with the engine's neutral English `message` (it names no CLI flag), a stable `token` and the guard's data under `guard`. A client keys on the `token` and `guard`, never on the English. Both are additive; they need no contract level (no verb or capability changes):
+
+| `token` | When | `guard` |
+|---|---|---|
+| `sync_root_changed_tripped` | the profile's `sync_root` differs from the root its state DB indexes (`events/warning-sync-root-changed.ndjson`). The pass aborts in every mode, dry run included; the event comes first | `stored_root`, `current_root` (strings) |
+| `scope_guard_tripped` | the profile has a persisted effective scope and the pass is an un-scoped bidirectional apply that would treat every cloud path outside it as a deletion candidate (`events/warning-scope-guard.ndjson`). A dry run only reports it; any other run aborts without this event | `persisted_scope` (array of strings) |
+
 ### 4.5 Mode-mutex amendment
 
 The `.lock.pid` sidecar wire format stays `<pid> <mode>\n`. The legal `<mode>` values become:
