@@ -179,6 +179,30 @@ class IpcContractCorpusTest {
         }
     }
 
+    // gkrost/unidrive-cli#266: the verbs whose replies the typed model (:app:ipc-model) writes. Their lines must be the corpus
+    // lines byte for byte, not only parse-equal: field order, omission and escaping are what a co-client's reader sees.
+    private val typedHydrationVerbs = listOf("hydration.mkdir", "hydration.stat", "hydration.locate")
+
+    // Verbs still built by hand whose corpus lines the handler writes byte for byte: hydration.list and view.page carry the
+    // entries the typed ListEntry now writes, the rest share no code with the typed replies but their refusals.
+    private val handBuiltHydrationVerbs =
+        listOf("hydration.list", "view.page", "hydration.rmdir", "hydration.last_synced", "hydration.matches_local", "hydration.hydrate")
+
+    private fun assertRepliesByteIdentical(verbs: List<String>) = runBlocking {
+        val handler = HydrationIpcHandler(ScriptedHydration(), handleIdRun = "0123456789ab")
+        for (verb in verbs) {
+            for ((request, expectedReply) in loadPairs(verb)) {
+                assertEquals(expectedReply, handler.handle(connectionId = "conn-contract", jsonRequest = request), "$verb reply to $request")
+            }
+        }
+    }
+
+    @Test
+    fun typed_hydration_verb_replies_are_their_corpus_lines_byte_for_byte() = assertRepliesByteIdentical(typedHydrationVerbs)
+
+    @Test
+    fun hand_built_hydration_verb_replies_stay_byte_identical() = assertRepliesByteIdentical(handBuiltHydrationVerbs)
+
     @Test
     fun daemon_verb_replies_match_corpus_over_live_socket() = runBlocking {
         val tempDir = TestScratch.directory("ipc-contract-test")
