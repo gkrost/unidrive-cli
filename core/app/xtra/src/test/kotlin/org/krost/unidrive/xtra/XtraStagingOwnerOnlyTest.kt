@@ -1,5 +1,6 @@
 package org.krost.unidrive.xtra
 
+import org.junit.Assume.assumeTrue
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.testing.TestScratch
 import java.io.IOException
@@ -35,8 +36,7 @@ class XtraStagingOwnerOnlyTest {
     fun `staging is created rw------- on POSIX`() {
         val staging = dir.resolve("posix.tmp")
         createOwnerOnlyStagingFile(staging)
-        if (Files.getFileStore(staging).supportsFileAttributeView("posix")) {
-            assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(staging))
-        }
+        assumeTrue("needs a POSIX file system", Files.getFileStore(staging).supportsFileAttributeView("posix"))
+        assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(staging))
     }
 }

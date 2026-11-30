@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.junit.Assume.assumeTrue
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.grantProblem
 import java.io.IOException
@@ -136,12 +137,11 @@ class VaultTest {
         val vault = Vault(path)
         vault.write("testpassword".toCharArray(), mapOf(Vault.XTRA_ENTRY to mapOf("passphrase" to "test-xtra-password")))
         assertTrue(vault.carriesXtra)
-        if (Files.getFileStore(vault.xtraMarker).supportsFileAttributeView("posix")) {
-            assertEquals(
-                java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
-                Files.getPosixFilePermissions(vault.xtraMarker),
-            )
-        }
+        assumeTrue("needs a POSIX file system", Files.getFileStore(vault.xtraMarker).supportsFileAttributeView("posix"))
+        assertEquals(
+            java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
+            Files.getPosixFilePermissions(vault.xtraMarker),
+        )
     }
 
     @Test

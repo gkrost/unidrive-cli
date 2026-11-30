@@ -3,6 +3,7 @@ package org.krost.unidrive.sync
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
 import org.krost.unidrive.io.createOwnerOnlyFile
+import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -18,6 +19,8 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+
+private val vaultLog = LoggerFactory.getLogger("org.krost.unidrive.sync.Vault")
 
 /**
  * Encrypted credential vault backed by AES-256-GCM.
@@ -77,7 +80,7 @@ class Vault(
             } else {
                 Files.deleteIfExists(xtraMarker)
             }
-        }
+        }.onFailure { vaultLog.warn("X-tra marker {} not kept in step with the vault: {}", xtraMarker, it.toString()) }
     }
 
     fun init(passphrase: CharArray) {

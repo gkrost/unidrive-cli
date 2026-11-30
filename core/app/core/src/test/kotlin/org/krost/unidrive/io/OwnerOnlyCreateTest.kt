@@ -1,5 +1,6 @@
 package org.krost.unidrive.io
 
+import org.junit.Assume.assumeTrue
 import org.krost.unidrive.testing.TestScratch
 import java.io.IOException
 import java.nio.file.Files
@@ -16,9 +17,8 @@ class OwnerOnlyCreateTest {
     @Test
     fun `a file is created owner-only from the first byte on POSIX`() {
         val file = createOwnerOnlyFile(dir.resolve("posix"))
-        if (Files.getFileStore(file).supportsFileAttributeView("posix")) {
-            assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(file))
-        }
+        assumeTrue("needs a POSIX file system", Files.getFileStore(file).supportsFileAttributeView("posix"))
+        assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(file))
     }
 
     @Test
