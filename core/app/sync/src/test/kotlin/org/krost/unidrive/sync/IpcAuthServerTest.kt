@@ -364,11 +364,12 @@ class IpcAuthServerTest {
         return entry.javaClass.getDeclaredMethod("getWriteMutex").apply { isAccessible = true }.invoke(entry) as Mutex
     }
 
+    // 15 s: under a parallel `check` on CI the churn's last readers ended after the earlier 5 s at least twice (#1131 follow-up).
     private fun awaitClientCount(
         server: IpcServer,
         expected: Int,
     ) {
-        val deadline = System.currentTimeMillis() + 5_000
+        val deadline = System.currentTimeMillis() + 15_000
         while (server.clientCount != expected && System.currentTimeMillis() < deadline) Thread.sleep(5)
     }
 
@@ -427,7 +428,11 @@ class IpcAuthServerTest {
             workers.forEach { it.join(60_000) }
             assertTrue(workers.none { it.isAlive }, "the connection churn ended")
             awaitClientCount(server, bystanders.size)
-            assertEquals(bystanders.size, server.clientCount, "only the churned connections left the registry")
+            assertEquals(
+                bystanders.size,
+                server.clientCount,
+                "only the churned connections left the registry; registered: ${server.clientsForTest()}",
+            )
             bystanders.forEach { assertEquals("""{"ok":true,"detail":"full status"}""", it.ask("""{"verb":"daemon.status"}""")) }
         } finally {
             bystanders.forEach { runCatching { it.close() } }
