@@ -1,6 +1,8 @@
 package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.launch
+import org.krost.unidrive.sync.RefusedRow
+import org.krost.unidrive.sync.refusedParentGone
 
 /**
  * gkrost/unidrive-cli#951: the way out of a final `parent_gone` refusal that needs no user. Observed evidence that the cloud
@@ -19,10 +21,11 @@ internal class ParentBackOffers(
     /** [paths] are the paths the enumeration just changed in state.db. */
     fun onEnumerated(paths: Set<String>) {
         offerAll(
-            paths.flatMap { path ->
-                val folder = impl.stateDb.getEntry(path)?.takeIf { it.isFolder && !it.remoteId.isNullOrEmpty() }
-                if (folder == null) emptyList() else impl.stateDb.pathsRefusedParentGone(folder.remotePath ?: folder.path)
-            },
+            impl.stateDb.refusedParentGone(
+                paths.mapNotNull { path ->
+                    impl.stateDb.getEntry(path)?.takeIf { it.isFolder && !it.remoteId.isNullOrEmpty() }?.let { it.remotePath ?: it.path }
+                },
+            ),
         )
     }
 
@@ -32,22 +35,23 @@ internal class ParentBackOffers(
     /** The provider listed the cloud folder [remotePath]: it and every folder above it exist. */
     fun onFolderListed(remotePath: String) {
         val segments = remotePath.split('/').filter { it.isNotEmpty() }
-        offerAll((1..segments.size).flatMap { impl.stateDb.pathsRefusedParentGone("/" + segments.take(it).joinToString("/")) })
+        offerAll(impl.stateDb.refusedParentGone((1..segments.size).map { "/" + segments.take(it).joinToString("/") }))
     }
 
-    private fun offerAll(refused: List<String>) {
+    private fun offerAll(refused: List<RefusedRow>) {
         if (refused.isEmpty()) return
-        impl.recoveryUploadScope.launch { refused.distinct().forEachIndexed { i, path -> offer(path, i + 1) } }
+        impl.recoveryUploadScope.launch { refused.distinctBy { it.path }.forEachIndexed { i, row -> offer(row, i + 1) } }
     }
 
     private suspend fun offer(
-        path: String,
+        row: RefusedRow,
         n: Int,
     ) {
+        val path = row.path
         val entry = impl.stateDb.getEntry(path) ?: return
         val waiting = if (entry.remoteId == null) entry.isHydrated else impl.isDirtyReplayCandidate(entry)
         if (!waiting || impl.isUploading(path) || !impl.replayable(path)) return
-        if (!impl.stateDb.clearUploadRefusal(path)) return // another event offered it first
+        if (!impl.stateDb.clearUploadRefusal(path, ifStamp = row.stamp)) return // another event offered it first, or a newer refusal replaced this one
         log.info("upload of {}: its folder exists in the cloud again, offered once", path)
         val cachePath = impl.mount.resolveCachePath(path)
         val handleId = "engine-parent-back-$n"

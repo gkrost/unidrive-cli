@@ -15,7 +15,38 @@ internal object RefusedUploadsSql {
     const val PATHS_REFUSED_PARENT_GONE =
         "SELECT path, upload_refused FROM alive_entries WHERE upload_refused IS NOT NULL AND instr(upload_refused, ?) > 0 ORDER BY +path"
 
+    /** The same question for many folders at once (an event asks for every folder above a file): one read, filtered by folder in memory. */
+    const val PARENT_GONE_ROWS =
+        "SELECT path, upload_refused FROM alive_entries WHERE upload_refused IS NOT NULL AND instr(upload_refused, '|parent_gone: ') > 0 ORDER BY +path"
+
+    /** Appended to the clear of a refusal: only when the row still carries the stamp the caller saw. */
+    const val IF_STAMP_STILL = " AND upload_refused=?"
+
     const val CREATE_INDEX =
         "CREATE INDEX IF NOT EXISTS idx_sync_entries_upload_refused " +
             "ON sync_entries(upload_refused) WHERE status='EXISTS' AND upload_refused IS NOT NULL"
+}
+
+/** A refused row as [refusedParentGone] reports it: the path and the stored refusal it was found with (the stamp a clear can be made conditional on). */
+data class RefusedRow(val path: String, val stamp: String)
+
+/**
+ * The alive rows whose upload the provider refused `parent_gone` for any of [folders], in path order, each with the stamp it
+ * carries now. One read for the whole set: [ParentBackOffers] asks for every folder above a file (or every folder an enumeration changed) at
+ * once instead of once per folder. A row belongs to a folder when the text after its first `|parent_gone: ` is that folder.
+ */
+fun StateDatabase.refusedParentGone(folders: Collection<String>): List<RefusedRow> {
+    if (folders.isEmpty()) return emptyList()
+    val wanted = folders.toHashSet()
+    return readForReport("refusedParentGone") { c ->
+        c.prepareStatement(RefusedUploadsSql.PARENT_GONE_ROWS).use { stmt ->
+            val rs = stmt.executeQuery()
+            buildList {
+                while (rs.next()) {
+                    val stamp = rs.getString(2)
+                    if (stamp.substringAfter("|parent_gone: ") in wanted) add(RefusedRow(rs.getString(1), stamp))
+                }
+            }
+        }
+    }
 }
