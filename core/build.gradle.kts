@@ -884,6 +884,11 @@ tasks.register("checkModuleEdges") {
                     violations += "$from -> $it (the shared engine core may depend only on :app:core; :app:sync and :app:hydration depend on it)"
                 }
             }
+            // gkrost/unidrive-cli#266: the typed IPC wire model is a leaf beside :app:core (its one escaper); the
+            // front-ends and the CLI depend on it, never the reverse.
+            if (from == ":app:ipc-model") {
+                (to - ":app:core").forEach { violations += "$from -> $it (the IPC wire model may depend only on :app:core)" }
+            }
             // archive#560 U3: the mirror front-end (SyncEngine, :app:sync) and the mount front-end
             // (MountEngine, :app:hydration) meet only in :app:engine-core and in the CLI that wires them.
             if (from == ":app:hydration" && ":app:sync" in to) {

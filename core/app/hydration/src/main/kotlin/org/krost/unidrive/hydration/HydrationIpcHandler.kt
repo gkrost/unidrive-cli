@@ -4,6 +4,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.LocateReply
+import org.krost.unidrive.ipc.MkdirReply
+import org.krost.unidrive.ipc.OkReply
+import org.krost.unidrive.ipc.StatReply
 import org.krost.unidrive.sync.PathNormalizer
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -602,7 +607,7 @@ class HydrationIpcHandler(
             "hydration.stat" -> {
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
                 when (val r = hydration.stat(path)) {
-                    is StatResult.Ok -> StringBuilder("""{"ok":true,"entry":""").also { sb -> appendListEntry(sb, r.entry); sb.append('}') }.toString()
+                    is StatResult.Ok -> StatReply(entry = r.entry.toWire()).encode()
                     is StatResult.Unknown -> reply(ok = false, error = r.reason)
                     is StatResult.Failed -> reply(ok = false, error = r.error.message)
                 }
@@ -615,8 +620,8 @@ class HydrationIpcHandler(
                     if (parents) hydration.mkdirParents(path) else hydration.mkdir(path)
                 } ?: return nfcWins.clashReply(rawPath(request, "path"))
                 when (r) {
-                    MkdirResult.Ok -> reply(ok = true)
-                    MkdirResult.Existed -> """{"ok":true,"existed":true}"""
+                    MkdirResult.Ok -> MkdirReply().encode()
+                    MkdirResult.Existed -> MkdirReply(existed = true).encode()
                     MkdirResult.ParentNotFound -> reply(ok = false, error = "parent_not_found")
                     is MkdirResult.Failed -> reply(ok = false, error = r.error.message)
                 }
@@ -769,7 +774,7 @@ class HydrationIpcHandler(
     }
 
     private fun reply(ok: Boolean, error: String? = null): String =
-        if (ok) """{"ok":true}""" else """{"ok":false,"error":${errorEsc(error ?: "unknown")}}"""
+        if (ok) OkReply().encode() else ErrorReply(error = UrlRedaction.redact(error ?: "unknown")).encode()
 
     // gkrost/unidrive-cli#717: `reason` and `child` ride on the not_empty refusal where the refusal knows them, so a
     // client can tell a child it never saw (never retry the delete) from a provider that still lists just-trashed
@@ -917,26 +922,7 @@ class HydrationIpcHandler(
         val ids = request.strings("remote_ids") ?: return reply(ok = false, error = "missing_remote_ids")
         if (ids.size > LOCATE_MAX_IDS) return reply(ok = false, error = "too_many_ids")
         return when (val r = hydration.locate(ids)) {
-            is LocateResult.Ok -> {
-                val sb = StringBuilder("""{"ok":true,"items":[""")
-                r.items.forEachIndexed { i, item ->
-                    if (i > 0) sb.append(',')
-                    sb.append("""{"remote_id":""").append(jsonEsc(item.remoteId)).append(""","state":""")
-                    when (val found = item.found) {
-                        is LocatedItem.Listed -> {
-                            sb.append("\"listed\",\"path\":").append(found.path?.let { jsonEsc(it) } ?: "null")
-                            found.isFolder?.let { sb.append(""","is_folder":""").append(it) }
-                        }
-                        is LocatedItem.Trashed -> {
-                            sb.append("\"trashed\"")
-                            found.isFolder?.let { sb.append(""","is_folder":""").append(it) }
-                        }
-                        LocatedItem.Unknown -> sb.append("\"unknown\"")
-                    }
-                    sb.append('}')
-                }
-                sb.append("]}").toString()
-            }
+            is LocateResult.Ok -> LocateReply(items = r.items.map { it.toWire() }).encode()
             is LocateResult.Failed -> reply(ok = false, error = r.error.message)
         }
     }

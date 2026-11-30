@@ -1,6 +1,6 @@
 package org.krost.unidrive.hydration
 
-import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.ListEntry
 
 internal fun serialiseListEntries(
     entries: List<ListResult.Entry>,
@@ -19,36 +19,38 @@ internal fun serialiseListEntries(
     return sb.toString()
 }
 
-// One entry exactly as hydration.list writes it, and hydration.stat under `entry`: the single serializer keeps
-// the two shapes identical, so a client parses both with its list-entry parser (gkrost/unidrive-cli#415). It
-// appends into the caller's builder — a listing of many rows builds one string, not one per row.
+// One entry exactly as hydration.list writes it, and hydration.stat under `entry`: the single serializer (the typed
+// [ListEntry], gkrost/unidrive-cli#266) keeps the two shapes identical, so a client parses both with its list-entry parser
+// (gkrost/unidrive-cli#415). It appends into the caller's builder, for the listing and view.page envelopes still built by hand.
 internal fun appendListEntry(
     sb: StringBuilder,
     e: ListResult.Entry,
 ) {
-    sb.append("{\"path\":").append(ndjsonString(e.path))
-        .append(",\"size\":").append(e.size)
-        .append(",\"mtime_ms\":").append(e.mtimeEpochMillis)
-        .append(",\"hydrated\":").append(e.isHydrated)
-        .append(",\"folder\":").append(e.isFolder)
-        .append(",\"remote_modified_ms\":").append(e.remoteModifiedEpochMillis?.toString() ?: "null")
-        .append(",\"remote_id\":").append(e.remoteId?.let { ndjsonString(it) } ?: "null")
-        .append(",\"etag\":").append(e.etag?.let { ndjsonString(it) } ?: "null")
-    // gkrost/unidrive-cli#171: additive, beside the etag, and only where the row names its bytes (daemon.status
-    // capability `hydration.list_content_id`).
-    if (e.contentId != null) sb.append(",\"content_id\":").append(ndjsonString(e.contentId))
-    sb.append(",\"pending_upload\":").append(e.pendingUpload)
-        .append(",\"error\":").append(e.hasError)
-    if (e.excluded) sb.append(",\"excluded\":true")
-    if (e.readOnly) sb.append(",\"read_only\":true")
-    if (e.trashRoot) sb.append(",\"trash_root\":true")
-    if (e.backupsRoot) sb.append(",\"backups_root\":true")
-    if (e.blocked != null) sb.append(",\"blocked\":").append(ndjsonString(e.blocked))
-    if (e.view != null) sb.append(",\"view\":").append(ndjsonString(e.view))
-    if (e.viewTarget != null) sb.append(",\"view_target\":").append(ndjsonString(e.viewTarget))
-    // gkrost/unidrive-cli#849: who last changed the row and when the engine saw it, only where the row says (daemon.status
-    // capability `hydration.list_changed_by`). Absent together where the engine does not know — never a wrong value.
-    if (e.changedBy != null) sb.append(",\"changed_by\":").append(ndjsonString(e.changedBy))
-    if (e.changedAtMs != null) sb.append(",\"changed_at_ms\":").append(e.changedAtMs)
-    sb.append('}')
+    sb.append(e.toWire().encode())
 }
+
+// The additive fields (content_id gkrost/unidrive-cli#171, changed_by/changed_at_ms gkrost/unidrive-cli#849, the flags and
+// view names) are left out where unset: [ListEntry] declares them with their unset value as the default.
+internal fun ListResult.Entry.toWire(): ListEntry =
+    ListEntry(
+        path = path,
+        size = size,
+        mtimeMs = mtimeEpochMillis,
+        hydrated = isHydrated,
+        folder = isFolder,
+        remoteModifiedMs = remoteModifiedEpochMillis,
+        remoteId = remoteId,
+        etag = etag,
+        contentId = contentId,
+        pendingUpload = pendingUpload,
+        error = hasError,
+        excluded = excluded,
+        readOnly = readOnly,
+        trashRoot = trashRoot,
+        backupsRoot = backupsRoot,
+        blocked = blocked,
+        view = view,
+        viewTarget = viewTarget,
+        changedBy = changedBy,
+        changedAtMs = changedAtMs,
+    )
