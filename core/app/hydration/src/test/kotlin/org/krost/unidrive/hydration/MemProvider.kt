@@ -204,7 +204,17 @@ internal class MemProvider : CloudProvider {
     // When set, createFolder throws it.
     @Volatile var createFolderFailure: Exception? = null
 
+    // Every createFolder call, in order, recorded on entry (before any gate).
+    val createdFolders = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    // When set, createFolder signals createFolderReached and suspends on createFolderRelease before making the folder.
+    @Volatile var createFolderReached: CompletableDeferred<Unit>? = null
+    @Volatile var createFolderRelease: CompletableDeferred<Unit>? = null
+
     override suspend fun createFolder(path: String): CloudItem {
+        createdFolders += path
+        createFolderReached?.complete(Unit)
+        createFolderRelease?.await()
         createFolderFailure?.let { throw it }
         val at = java.time.Instant.parse("2026-03-28T12:00:00Z")
         val item =
@@ -223,7 +233,11 @@ internal class MemProvider : CloudProvider {
         return item
     }
 
+    // When set, move throws it.
+    @Volatile var moveFailure: Exception? = null
+
     override suspend fun move(fromPath: String, toPath: String): CloudItem {
+        moveFailure?.let { throw it }
         val bytes = remote.remove(fromPath) ?: error("not found: $fromPath")
         val item = items.remove(fromPath) ?: error("not found: $fromPath")
         remote[toPath] = bytes

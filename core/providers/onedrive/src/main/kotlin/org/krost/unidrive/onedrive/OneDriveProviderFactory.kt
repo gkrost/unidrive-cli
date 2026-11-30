@@ -119,6 +119,9 @@ open class OneDriveProviderFactory(
     // gkrost/unidrive-cli#797: a token.json sealed under the vault key keeps the profile locked until vault.unlock.
     override fun needsCredentialSeal(profileDir: Path): Boolean = KeyedCredentialProtector.isSealed(profileDir.resolve("token.json"))
 
+    override fun migrateCredentialFiles(profileDir: Path) =
+        org.krost.unidrive.auth.CredentialFileMigration.migrate(profileDir, listOf("token.json", PENDING_DEVICE_FLOW_FILE), credentialProtector)
+
     override fun checkCredentialHealth(
         properties: Map<String, String?>,
         profileDir: Path,

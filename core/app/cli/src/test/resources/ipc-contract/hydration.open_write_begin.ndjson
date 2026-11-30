@@ -18,3 +18,7 @@
 {"ok":false,"error":"read_only"}
 {"verb":"hydration.open_write_begin","path":"/Recents/todo.txt"}
 {"ok":false,"error":"read_only"}
+{"verb":"hydration.open_write_begin","path":"/missing.txt","create_parents":true}
+{"ok":false,"error":"unknown_path"}
+{"verb":"hydration.open_write_begin","path":"/docs/report.txt","create_parents":true}
+{"ok":true,"cache_path":"/cache/unidrive/hydration/docs/report.txt"}

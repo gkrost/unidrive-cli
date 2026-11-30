@@ -26,8 +26,16 @@ internal object ConfigSecretMigration {
         configPath: Path,
         protector: CredentialProtector? = ConfigSecretSeal.defaultProtector(),
     ) {
-        if (protector == null) return
-        if (!Files.exists(configPath)) return
+        migrate(configPath, protector)
+    }
+
+    /** [migrateAtStart], answering whether config.toml is now as the protector wants it (false: a failure was skipped; gkrost/unidrive-cli#1016). */
+    fun migrate(
+        configPath: Path,
+        protector: CredentialProtector? = ConfigSecretSeal.defaultProtector(),
+    ): Boolean {
+        if (protector == null) return true
+        if (!Files.exists(configPath)) return true
         try {
             ConfigFileTransaction.withLock(configPath) {
                 val migrated = ConfigSecrets.migrateText(Files.readString(configPath), configPath, protector)
@@ -40,6 +48,7 @@ internal object ConfigSecretMigration {
                     log.info("Protected {} config secret field(s) at rest ({}; issue#786)", migrated.count, configPath.fileName)
                 }
             }
+            return true
         } catch (e: IOException) {
             warnSkipped(e)
         } catch (e: IllegalStateException) {
@@ -48,6 +57,7 @@ internal object ConfigSecretMigration {
         } catch (e: IllegalArgumentException) {
             warnSkipped(e)
         }
+        return false
     }
 
     private fun warnSkipped(e: Exception) {

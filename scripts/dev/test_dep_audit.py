@@ -126,6 +126,20 @@ class RenderTest(unittest.TestCase):
         self.assertIn("io.socket:socket.io-client", report.split("## Stale")[1].split("##")[0])
         self.assertNotIn("socket.io-client", report.split("## Updates")[1].split("## Toolchain")[0])
 
+    def test_a_mature_dependency_is_left_out_of_stale_and_still_named(self):
+        today = dt.date(2026, 11, 29)
+        old = today - dt.timedelta(days=500)
+        rows = [dict(g="info.picocli", a="picocli", cur="4.7.7", latest=None, level=None, ref=None, where="x", last=old),
+                dict(g="io.socket", a="socket.io-client", cur="2.1.2", latest=None, level=None, ref=None, where="x", last=old)]
+        data = self._data(rows)
+        data["successors"] = [(dict(level="mature", note="Finished."), ["info.picocli:picocli"], None)]
+        report = audit.render(data, today)
+        stale = report.split("## Stale")[1].split("##")[0]
+        self.assertNotIn("picocli", stale)
+        self.assertIn("io.socket:socket.io-client", stale)
+        self.assertIn("mature (not stale)", report)
+        self.assertIn("plus 1 marked mature", report)
+
     def test_an_unknown_latest_wrapper_and_jdk_say_so_instead_of_current(self):
         report = audit.render(self._data([], wrapper=("9.9.2", None), java=([25], None, None)), dt.date(2026, 11, 29))
         toolchain = report.split("## Toolchain")[1].split("##")[0]

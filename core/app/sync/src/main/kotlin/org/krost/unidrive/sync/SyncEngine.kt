@@ -35,6 +35,7 @@ import org.krost.unidrive.engine.NameKey
 import org.krost.unidrive.engine.RemoteEnumeration
 import org.krost.unidrive.engine.RemoteGather.RemoteMerge
 import org.krost.unidrive.engine.RemoteGather
+import org.krost.unidrive.engine.RemoteShrinkTrippedException
 import org.krost.unidrive.engine.ScanTimings
 import org.krost.unidrive.engine.ScopeState
 import org.krost.unidrive.engine.localNameIssue
@@ -1113,17 +1114,11 @@ open class SyncEngine(
         val hydratedEntryCount = db.getHydratedEntryCount()
         val localDeletesAllowed = !forceDelete && syncDirection != SyncDirection.DOWNLOAD
         if (localDeletesAllowed && hydratedEntryCount > 10 && isSyncRootEffectivelyEmpty()) {
-            val msg =
-                "Local sync_root '$syncRoot' is empty, but state DB knows " +
-                    "$hydratedEntryCount previously-hydrated entries (of " +
-                    "${db.getEntryCount()} total). sync_root probably points at " +
-                    "the wrong directory. To rehydrate from cloud, re-run with " +
-                    "--download-only. To proceed with a bidirectional sync after " +
-                    "an intentional local wipe, re-run with --force-delete."
+            val trip = EmptySyncRootTripped(syncRoot.toString(), hydratedEntryCount, db.getEntryCount())
             if (dryRun) {
-                reporter.onWarning(msg)
+                reporter.onSafeguard(trip)
             } else {
-                throw IllegalStateException(msg)
+                throw EmptySyncRootTrippedException(trip)
             }
         }
 
@@ -1282,20 +1277,18 @@ open class SyncEngine(
         // skipRemoteGather (apply mode) has no fresh listing to judge.
         val actualFullEnumeration =
             cursorState.lastGatherFull.strict ?: fullEnumerationExpected
-        val remoteShrinkWarning =
+        val remoteShrink =
             if (actualFullEnumeration && runScope.isEmpty() && !skipRemoteGather) {
                 val observedAlive = allRemoteChanges.values.count { !it.deleted }
-                remoteShrinkWarningOrNull(observedAlive, remoteGather.outsideRoot.baseline(preGatherTrackedRows))
+                RemoteGather.remoteShrinkOrNull(observedAlive, remoteGather.outsideRoot.baseline(preGatherTrackedRows))
             } else {
                 null
             }
-        if (remoteShrinkWarning != null) {
-            remoteShrinkWarning.let { msg ->
-                if (dryRun) {
-                    reporter.onWarning(msg)
-                } else {
-                    throw IllegalStateException(msg)
-                }
+        if (remoteShrink != null) {
+            if (dryRun) {
+                reporter.onSafeguard(remoteShrink)
+            } else {
+                throw RemoteShrinkTrippedException(remoteShrink)
             }
         }
         // Keep the recovery latch set until a complete full listing passes the
@@ -1305,7 +1298,7 @@ open class SyncEngine(
         // makes the same decision through the same function.
         remoteGather.settleRecoveryLatch(
             scoped = runScope.isNotEmpty() || skipRemoteGather,
-            shrinkWarning = remoteShrinkWarning,
+            shrinkWarning = remoteShrink?.message,
             fullListingFallback = fullEnumerationExpected,
         )
 

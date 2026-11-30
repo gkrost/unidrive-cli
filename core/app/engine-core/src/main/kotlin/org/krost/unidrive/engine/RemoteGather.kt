@@ -2130,18 +2130,16 @@ class RemoteGather(
          * near-empty drive is never blocked. Pure function of the two counts so the
          * threshold is unit-testable without a live gather.
          */
-        fun remoteShrinkWarningOrNull(
+        fun remoteShrinkWarningOrNull(observedAlive: Int, baseline: Int): String? = remoteShrinkOrNull(observedAlive, baseline)?.message
+
+        /** [remoteShrinkWarningOrNull] as the typed outcome (gkrost/unidrive-cli#267). */
+        fun remoteShrinkOrNull(
             observedAlive: Int,
             baseline: Int,
-        ): String? {
+        ): RemoteShrinkTripped? {
             if (baseline < ENUM_TRUST_MIN_BASELINE) return null
             if (observedAlive >= baseline * ENUM_TRUST_MIN_FRACTION) return null
-            return "Remote enumeration looks partial: a full scan observed only $observedAlive " +
-                "live remote item(s) vs $baseline previously-tracked " +
-                "(< ${(ENUM_TRUST_MIN_FRACTION * 100).toInt()}%). Refusing to reconcile to avoid " +
-                "spurious mass uploads/deletes from an incomplete listing. Do NOT use " +
-                "--force-delete (it would apply the bad plan). Re-run when the connection is " +
-                "healthy; if you really removed most remote files, rebuild with --reset."
+            return RemoteShrinkTripped(observedAlive, baseline, (ENUM_TRUST_MIN_FRACTION * 100).toInt())
         }
 
         @JvmField

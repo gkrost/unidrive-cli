@@ -552,8 +552,8 @@ class GraphApiService(
         // auth: re-resolve the item once for a fresh URL before treating it as an
         // authentication failure. Bounded to a single re-resolve (no loop).
         var authUrlReresolved = false
-        // #845: a Range request the server answered unusably is not repeated; the next attempt asks for the whole object.
-        var rangeRefused = false
+        // #845: a refused Range is not repeated; the next attempt asks for the whole object, and a second refusal ends the call.
+        var rangeRefusals = 0
         // The token a 401 refused, until the replay that answers it takes it (#215): a forced refresh is for that
         // replay alone, so a throttle of the replayed request does not make the next attempt rotate again.
         var sentToken: String? = null
@@ -565,7 +565,7 @@ class GraphApiService(
                 rejectedToken = null
                 val bearer = if (authNeeded) tokenProvider(rejected != null, rejected) else null
                 if (bearer != null) sentToken = bearer
-                val resumeFrom = if (rangeRefused) 0L else oneDriveResumeOffset(item, itemId, destPath)
+                val resumeFrom = if (rangeRefusals > 0) 0L else oneDriveResumeOffset(item, itemId, destPath)
                 val statement =
                     httpClient.prepareGet(url) {
                         if (bearer != null) bearerAuth(bearer)
@@ -592,7 +592,7 @@ class GraphApiService(
                             val waitMs = pickBackoffMsWithBody(response, body, throttleAttempts, totalThrottleWaitMs)
                             return@execute DownloadOutcome.Throttle(waitMs, response.status.value)
                         }
-                        if (org.krost.unidrive.http.discardIfRangeRefused(response.status.value, resumeFrom, destPath)) return@execute DownloadOutcome.RangeRefused.also { rangeRefused = true }
+                        if (org.krost.unidrive.http.discardIfRangeRefused(response.status.value, resumeFrom, destPath)) return@execute DownloadOutcome.RangeRefused.also { rangeRefusals++ }
                         if (!response.status.isSuccess()) {
                             throw GraphApiException(
                                 "Download failed: ${response.status} - ${readBoundedErrorBody(response)}",
@@ -603,7 +603,7 @@ class GraphApiService(
                         throttleBudget.recordSuccess()
                         val written =
                             writeOneDriveBody(response, destPath, item, itemId, resumeFrom)
-                                ?: return@execute DownloadOutcome.RangeRefused.also { rangeRefused = true }
+                                ?: return@execute DownloadOutcome.RangeRefused.also { rangeRefusals++ }
                         downloadedBytes = written
                         DownloadOutcome.Done
                     }
@@ -616,7 +616,7 @@ class GraphApiService(
                         source.held?.let { downloadUrls.putBack(it) }
                         return DownloadedFile(downloadedBytes, item)
                     }
-                    DownloadOutcome.RangeRefused -> continue
+                    DownloadOutcome.RangeRefused -> if (rangeRefusals > 1) throw PermanentDownloadFailureException("Download itemId=$itemId: the whole-object request after a refused range was answered unusably too; giving up") else continue
                     DownloadOutcome.RetryAuth -> {
                         log.info("Got 401 on download itemId={} — forcing token refresh and retrying once", itemId)
                         authRefreshed = true

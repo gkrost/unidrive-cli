@@ -32,6 +32,9 @@ import java.util.concurrent.atomic.AtomicLong
  *                         etag (gkrost/unidrive-cli#707): by the same rule, the row's etag as hydration.list hands it out for
  *                         the version served, which a client may send back as open_write's base_etag; absent otherwise.
  *                         daemon.status lists "hydration.open_read_etag" in capabilities on an engine that sends it.
+ *                         size (gkrost/unidrive-cli#445, "hydration.open_read_size" in capabilities): the length in bytes of the file at
+ *                         cache_path, measured on it when the reply is made, whatever it holds (an unsynced edit's, a kept-local copy's);
+ *                         absent only if the file cannot be measured. No other open reply carries it.
  *   open_read   reply err:{"ok":false,"error":"<message>"}
  *                         an excluded cloud item answers with the `excluded` token without a download,
  *                         even if a warm cache copy exists.
@@ -162,7 +165,10 @@ import java.util.concurrent.atomic.AtomicLong
  *               reply:    {"ok":true,"cleared":true|false}   false: there was no such refusal (idempotent)
  *               daemon.status lists "hydration.refuse_name" in capabilities on an engine that answers it.
  *
- *   create      request:  {"verb":"hydration.create",["handle_id":"...",]"path":"/foo.txt"}
+ *   create      request:  {"verb":"hydration.create",["handle_id":"...",]"path":"/foo.txt"[,"create_parents":true]}
+ *               create_parents (gkrost/unidrive-cli#445, "hydration.create_parents" in capabilities): the folders above the path are made
+ *               as mkdir with "parents":true makes them (idempotent, one run per folder); a file at or above the parent answers
+ *               {"ok":false,"error":"path_is_file"}. Without it a missing or non-folder parent is parent_not_found.
  *               (handle_id absent: the daemon issues it, as for open_write)
  *               reply:    {"ok":true,"cache_path":"/home/.../foo.txt","handle_id":"..."}
  *                         (an excluded path adds ,"excluded":true — accepted, never uploaded)
@@ -171,7 +177,8 @@ import java.util.concurrent.atomic.AtomicLong
  *                         {"ok":false,"error":"outside_scope"}      path outside the profile's sync_path set
  *                         {"ok":false,"error":"<msg>"}              EIO
  *
- *   rename      request:  {"verb":"hydration.rename","old_path":"/a","new_path":"/b"[,"replace":true]}
+ *   rename      request:  {"verb":"hydration.rename","old_path":"/a","new_path":"/b"[,"replace":true][,"create_parents":true]}
+ *               create_parents (gkrost/unidrive-cli#445): as for create, for the folders above new_path; a file in the way is path_is_file.
  *               reply:    {"ok":true}
  *                         {"ok":false,"error":"old_path_not_found"}    ENOENT
  *                         {"ok":false,"error":"new_parent_not_found"}  ENOENT
@@ -188,6 +195,7 @@ import java.util.concurrent.atomic.AtomicLong
  *                         with {"ok":false,"error":"busy"} (nothing touched):
  *                         retry after the "completed" event for that handle.
  *
+ *   open_write_begin accepts "create_parents":true (gkrost/unidrive-cli#445) and ignores it: it never makes a file or a folder.
  *   open_write_begin request: {"verb":"hydration.open_write_begin","path":"/foo"}  [,"handle_id":"wh-N"]  reply ok: {"ok":true,"cache_path":"..."}  errs: unknown_path / path_is_folder / outside_scope
  *
  *   cancel      request:  {"verb":"hydration.cancel","path":"/foo"[,"handle_id":"h1"]}
@@ -652,8 +660,9 @@ class HydrationIpcHandler(
                 val r = claimed(
                     rawPath(request, "path"),
                     { it is CreateResult.ParentNotFound || it is CreateResult.PathExists || it is CreateResult.Failed },
+                    makesParents = request.bool("create_parents") == true,
                 ) {
-                    hydration.create(connectionId, handleId, path)
+                    if (request.bool("create_parents") == true) hydration.createCreatingParents(connectionId, handleId, path) else hydration.create(connectionId, handleId, path)
                 } ?: return nfcWins.clashReply(rawPath(request, "path"))
                 when (r) {
                     is CreateResult.Ok -> {
@@ -694,8 +703,8 @@ class HydrationIpcHandler(
                 // Every non-Ok answer is a failure for the claim's ownership: OldPathNotFound,
                 // NewParentNotFound and NewPathExists are their own variants, not RenameResult.Failed
                 // members, and a rename that refused them must not leave the destination spelling claimed.
-                val r = claimed(rawPath(request, "new_path"), { it !is RenameResult.Ok }) {
-                    hydration.rename(oldPath, newPath, replace)
+                val r = claimed(rawPath(request, "new_path"), { it !is RenameResult.Ok }, makesParents = request.bool("create_parents") == true) {
+                    if (request.bool("create_parents") == true) hydration.renameCreatingParents(oldPath, newPath, replace) else hydration.rename(oldPath, newPath, replace)
                 } ?: return nfcWins.clashReply(rawPath(request, "new_path"))
                 when (r) {
                     is RenameResult.Ok -> {
@@ -781,7 +790,8 @@ class HydrationIpcHandler(
         val excluded = if (r.excluded) ""","excluded":true""" else ""
         val contentId = r.contentId?.let { ""","content_id":${jsonEsc(it)}""" } ?: ""
         val etag = r.etag?.let { ""","etag":${jsonEsc(it)}""" } ?: ""
-        return """{"ok":true,"cache_path":${jsonEsc(r.cachePath.toString())}$handle$excluded$contentId$etag}"""
+        val size = r.size?.let { ""","size":$it""" } ?: ""
+        return """{"ok":true,"cache_path":${jsonEsc(r.cachePath.toString())}$handle$excluded$contentId$etag$size}"""
     }
 
     // A client-named handle id with the prefix of the ids the daemon issues: refused, so no client can hold one.
@@ -835,21 +845,36 @@ class HydrationIpcHandler(
     // persisted when the verb succeeded ([NameSpellings.commit]) and given back when it did not, or when the verb
     // threw (a cancelled caller included), so a failed verb leaves no spelling behind. Null: the claim clashed, and
     // the verb did not run.
+    //
+    // gkrost/unidrive-cli#445: a verb that [makesParents] may fail after it made some of the folders above the path; those
+    // folders stay, so their spellings stay claimed: the folders that were not there before the verb and are there after it
+    // are committed, the rest of the claim is given back.
     private suspend fun <R> claimed(
         rawPath: String,
         failed: (R) -> Boolean,
+        makesParents: Boolean = false,
         verb: suspend () -> R,
     ): R? {
         val claim = spellings.claim(rawPath) ?: return null
+        val leaf = PathNormalizer.nfc(rawPath.trimEnd('/'))
+        val absent = if (makesParents) claim.map { it.first }.filter { it != leaf && !folderRowAt(it) }.toSet() else emptySet()
         try {
             val r = verb()
-            if (failed(r)) spellings.rollback(claim) else spellings.commit(claim)
+            if (failed(r)) {
+                val made = claim.filter { it.first in absent && folderRowAt(it.first) }
+                if (made.isNotEmpty()) spellings.commit(made)
+                spellings.rollback(claim - made.toSet())
+            } else {
+                spellings.commit(claim)
+            }
             return r
         } catch (e: CancellationException) {
             spellings.rollback(claim)
             throw e
         }
     }
+
+    private suspend fun folderRowAt(nfcPath: String): Boolean = (hydration.stat(nfcPath) as? StatResult.Ok)?.entry?.isFolder == true
 
     // The validation of a LOGICAL path at the IPC boundary, for every verb that takes one.
     // A path is a list of names separated by '/'; a `.` or `..` segment, a control

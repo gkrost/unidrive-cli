@@ -393,10 +393,13 @@ def render(data, today):
              for r in data["maven"] if r.get("last") and (today - r["last"]).days > STALE_DAYS]
     stale += [dict(name=f"crate {n}", last=i["last"], days=(today - i["last"]).days)
               for n, i in data.get("crate_info", {}).items() if (today - i["last"]).days > STALE_DAYS]
+    mature = {f for rule, found, _ in data["successors"] if rule["level"] == "mature" for f in found}
+    quiet = [r for r in stale if r["name"] in mature or r["name"].removeprefix("crate ") in mature]
+    stale = [r for r in stale if r not in quiet]  # a finished project is not an abandoned one: rules mark it "mature"
     out += ["## Summary", ""]
     counts = {k: sum(1 for r in upd if r["level"] == k) for k in LEVEL_ORDER}
     out += [f"- direct updates: {counts['major']} major, {counts['minor']} minor, {counts['release']} to a final release, {counts['patch']} patch",
-            f"- stale (no release in {STALE_DAYS} days): {len(stale)}",
+            f"- stale (no release in {STALE_DAYS} days): {len(stale)}" + (f", plus {len(quiet)} marked mature" if quiet else ""),
             f"- successor / alternative notes: {len(data['successors'])}", ""]
 
     out += ["## Updates (direct dependencies, pins, plugins, Actions)", ""]
@@ -421,7 +424,7 @@ def render(data, today):
     out += ["## Successors and alternatives", ""]
     if data["successors"]:
         for rule, found, status in data["successors"]:
-            tag = "**moved**" if rule["level"] == "moved" else "watch"
+            tag = {"moved": "**moved**", "mature": "mature (not stale)"}.get(rule["level"], "watch")
             to = f" -> `{rule['to']}`" + (f", now {status}" if status else "") if rule.get("to") else ""
             out.append(f"- {tag}: `{', '.join(found)}`{to}. {rule['note']}")
     else:

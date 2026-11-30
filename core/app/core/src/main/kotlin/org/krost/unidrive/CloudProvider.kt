@@ -614,6 +614,15 @@ interface CloudProvider {
     val conditionalWrite: ConditionalWrite get() = ConditionalWrite.NONE
 
     /**
+     * True when another download call for the same destination can reuse its staged bytes and ask for the rest with
+     * `Range: bytes=<staged>-` ([org.krost.unidrive.http.ResumableStaging]), instead of starting from byte 0. A resuming
+     * download takes a ranged body only from a 206 whose `Content-Range` starts at the staged offset and ends at the last
+     * byte; a 200 restarts it from zero, and any other 206 is asked for again without Range. False means a new call
+     * starts over; a transport may still retry internally during that call.
+     */
+    val resumesDownloads: Boolean get() = false
+
+    /**
      * gkrost/unidrive-cli#414: hands the provider what an earlier answer said about the stored object of the item [remoteId]
      * names, for the engine to seed a download with ([StoredObject]; the row in state.db kept it over a daemon restart).
      * A provider that keeps no download hint ignores it. The seed never replaces an answer of this run: the engine hands it

@@ -188,7 +188,11 @@ class IpcContractLevelTest {
                 // 20 (gkrost/unidrive-cli#1111): history.list takes `filters.superseded` (false keeps the rows no later row of the
                 // same path has superseded); an older engine ignores the member, so the capability names it.
                 setOf("capability:history.superseded.v1"),
-                // 21 (gkrost/unidrive-cli#664): trash.restore puts an item of the provider's own trash back in the folder it was
+                // 21 (gkrost/unidrive-cli#445): hydration.create and hydration.rename take `create_parents` (mkdir -p of the folders
+                // above the new path; open_write_begin accepts it and changes nothing), and the open_read ok reply carries `size`;
+                // an older engine ignores the member and omits the key, so the capabilities name them.
+                setOf("capability:hydration.create_parents", "capability:hydration.open_read_size"),
+                // 22 (gkrost/unidrive-cli#664): trash.restore puts an item of the provider's own trash back in the folder it was
                 // trashed from; the capability is listed where the provider can.
                 setOf("verb:trash.restore", "capability:trash.restore"),
             )

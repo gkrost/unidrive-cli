@@ -170,6 +170,16 @@ interface Hydration {
      */
     suspend fun mkdirParents(path: String): MkdirResult = mkdir(path)
 
+    /**
+     * gkrost/unidrive-cli#445: [create] with `"create_parents":true`. The folders above [path] are made as [mkdirParents] makes
+     * them (idempotent, one run per folder, a file in the way is `path_is_file`) where [create] answers `parent_not_found`.
+     * The default is the plain [create], for a front-end that does not make parents.
+     */
+    suspend fun createCreatingParents(connectionId: String, handleId: String, path: String): CreateResult = create(connectionId, handleId, path)
+
+    /** gkrost/unidrive-cli#445: [rename] with `"create_parents":true`, as [createCreatingParents] for the folders above [newPath]. */
+    suspend fun renameCreatingParents(oldPath: String, newPath: String, replace: Boolean = false): RenameResult = rename(oldPath, newPath, replace)
+
     /** [permanent] (archive#1178): delete for good, bypassing the provider's trash (`rm --permanent`); the provider must declare [org.krost.unidrive.Capability.PermanentDelete]. */
     suspend fun unlink(
         path: String,
@@ -271,6 +281,9 @@ sealed class OpenResult {
         // gkrost/unidrive-cli#707: open_read only. The row's write token (what hydration.list hands out as `etag`) where the bytes
         // at [cachePath] are the version the row records, by the rule of [contentId]; null otherwise, and only serialized when set.
         val etag: String? = null,
+        // gkrost/unidrive-cli#445: open_read only. The size in bytes of the file at [cachePath] as it was served, read from the file
+        // itself; null for every other open, and only serialized on the wire when set.
+        val size: Long? = null,
     ) : OpenResult()
     data class Failed(val error: HydrationError) : OpenResult()
 }

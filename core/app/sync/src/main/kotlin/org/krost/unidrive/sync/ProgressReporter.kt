@@ -1,5 +1,7 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.engine.RemoteShrinkTripped
+
 interface ProgressReporter {
     fun onScanProgress(
         phase: String,
@@ -145,6 +147,16 @@ interface ProgressReporter {
         trip: SafeguardTripped,
         deferred: Boolean,
     ) = onWarning(SafeguardText.warning(trip, deferred))
+
+    /**
+     * gkrost/unidrive-cli#267: the remote-shrink guard tripped in a dry run. Outside a dry run the pass throws
+     * [RemoteShrinkTrippedException]. The default shows the engine's neutral warning; the CLI's reporter adds its hint.
+     * A reporter that delegates or fans out must forward it, as for the deletion safeguards.
+     */
+    fun onSafeguard(trip: RemoteShrinkTripped) = onWarning(trip.message)
+
+    /** As [onSafeguard] for [RemoteShrinkTripped], for the empty-sync_root guard ([EmptySyncRootTrippedException] outside a dry run). */
+    fun onSafeguard(trip: EmptySyncRootTripped) = onWarning(trip.message)
 
     object Silent : ProgressReporter {
         override fun onScanProgress(

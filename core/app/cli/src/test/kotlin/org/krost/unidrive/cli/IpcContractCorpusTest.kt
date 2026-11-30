@@ -1899,8 +1899,9 @@ class IpcContractCorpusTest {
             downloadFailureFor(path) != null -> OpenResult.Failed(downloadFailureFor(path)!!)
             // gkrost/unidrive-cli#171: the served bytes are the version the row records, which names them (as hydration.list does).
             // gkrost/unidrive-cli#707: and the etag hydration.list gives the row, which open_write takes back as base_etag.
-            path == "/docs/report.txt" -> OpenResult.Ok(cachePathFor(path), contentId = "obj-report|42", etag = "etag-report")
-            else -> OpenResult.Ok(cachePathFor(path))
+            path == "/docs/report.txt" -> OpenResult.Ok(cachePathFor(path), contentId = "obj-report|42", etag = "etag-report", size = 42L)
+            // gkrost/unidrive-cli#445: every ok read says how long the file served is.
+            else -> OpenResult.Ok(cachePathFor(path), size = 7L)
         }
 
         override suspend fun openForWrite(connectionId: String, handleId: String, path: String, cachePath: Path, baseEtag: String?, mtimeMillis: Long?): OpenResult =
@@ -2169,6 +2170,21 @@ class IpcContractCorpusTest {
             path.startsWith("/excluded/") -> CreateResult.Ok(cachePathFor(path), handleId, excluded = true)
             path.startsWith("/outside") -> CreateResult.Failed(HydrationError.OutOfScope)
             else -> CreateResult.Ok(cachePathFor(path), handleId)
+        }
+
+        // create / rename with "create_parents":true (gkrost/unidrive-cli#445): the folders above are made where the plain verb
+        // says parent_not_found; a file at or above the parent is path_is_file; every other answer is the plain verb's.
+        override suspend fun createCreatingParents(connectionId: String, handleId: String, path: String): CreateResult = when {
+            path.startsWith("/docs/report.txt/") -> CreateResult.Failed(HydrationError.Generic("path_is_file"))
+            path.startsWith("/missing/") -> CreateResult.Ok(cachePathFor(path), handleId)
+            else -> create(connectionId, handleId, path)
+        }
+
+        override suspend fun renameCreatingParents(oldPath: String, newPath: String, replace: Boolean): RenameResult = when {
+            oldPath.startsWith("/missing") -> RenameResult.OldPathNotFound
+            newPath.startsWith("/docs/report.txt/") -> RenameResult.Failed(HydrationError.Generic("path_is_file"))
+            newPath.startsWith("/missing/") -> RenameResult.Ok
+            else -> rename(oldPath, newPath, replace)
         }
 
         override suspend fun openWriteBegin(connectionId: String, path: String, handleId: String?): OpenResult = when {

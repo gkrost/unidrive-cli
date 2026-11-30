@@ -178,9 +178,25 @@ before the vault passphrase is tried at the write, so `xtra_passphrase_mismatch`
 | `vault change-passphrase` | `--passphrase-stdin` (current), `--new-passphrase-stdin` (new) | none | `vault_absent`, `invalid_request`, `vault_bad_passphrase`, `passphrase_too_short` |
 | `vault decrypt` | `--passphrase-stdin` (vault passphrase) | `restored_profiles`; `orphans`: profile names left in the vault with no config section; `vault_deleted` | `vault_absent`, `invalid_request`, `vault_bad_passphrase`, `restore_failed` |
 | `vault forget <profile>` | `--passphrase-stdin` (vault passphrase) | `profile`; `removed`: whether the vault held an entry | `vault_absent`, `reserved_entry`, `invalid_request`, `profile_configured`, `vault_bad_passphrase` |
-| `vault seal-credentials on\|off` | `--passphrase-stdin` (vault passphrase) | `sealing`: `"on"` or `"off"` | `invalid_request` (exit 2: the state is neither; human mode's usage exit), `vault_absent`, `invalid_request`, `vault_bad_passphrase` |
+| `vault seal-credentials on\|off` | `--passphrase-stdin` (vault passphrase) | `sealing`: `"on"` or `"off"`; `profiles`: array of `{"name","files","reason"?}`; `config_secrets` (see below) | `invalid_request` (exit 2: the state is neither; human mode's usage exit), `vault_absent`, `invalid_request`, `vault_bad_passphrase` |
 | `vault xtra-set` | `--passphrase-stdin` (vault), `--xtra-passphrase-stdin` (X-tra) | `key_files_not_under_passphrase`: key file names the passphrase does not open | `vault_absent`, `invalid_request`, `xtra_passphrase_mismatch`, `vault_bad_passphrase` |
 | `vault xtra-clear` | `--passphrase-stdin` (vault) | `removed`: whether the vault held the entry | `vault_absent`, `invalid_request`, `vault_bad_passphrase` |
+
+**`seal-credentials` migrates (gkrost/unidrive-cli#1016).** After the policy is written, the same command rewrites, under the
+new policy and while it holds the vault open, every configured profile's credential files (Internxt `credentials.json`;
+OneDrive `token.json` and `device-flow.json`; Dropbox `token.json` and `pending_dropbox_flow.json`) and config.toml's
+provider secret fields, then reports what is true. Each rewrite is an atomic replace (owner-only temp file, fsync, atomic
+move), so a file that cannot be rewritten keeps its old content. `profiles` has one object per profile of config.toml, in
+file order: `name`; `files`: `"migrated"` (every file of the profile is under the policy now, or the profile keeps none),
+`"pending"` (not touched or not finished) or `"failed"` (a rewrite failed; the old file is intact); and, unless `files` is
+`"migrated"`, `reason`: `"profile_running"` (a live process holds the profile's lock, so its files are left to the daemon, which
+migrates when it next reads them after its `vault.unlock` or restart; run the command again after it stops), `"files_locked"` (a file is sealed under
+a key this process lacks), `"unknown_provider"` (the profile's `type` is not installed) or `"rewrite_failed"`. `config_secrets`
+is `"migrated"` (config.toml is as the policy wants it, or has no secret field to move) or `"pending"` (the rewrite was skipped
+after a failure). The exit code stays 0 whatever the states: the policy itself was written, so a client waits for every
+`files` to read `"migrated"` (and `config_secrets` too) before it removes Hello. The human mode prints one line per profile
+(`Profile <name>: files <state>`) and `config.toml secret fields: <state>`. Names and tokens only: no value, path or message
+from a failed rewrite appears. No IPC verb, no contract-level change.
 
 | `error` | Meaning |
 | --- | --- |

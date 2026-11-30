@@ -134,6 +134,9 @@ class InternxtProviderFactory(
     override fun needsCredentialSeal(profileDir: Path): Boolean =
         KeyedCredentialProtector.isSealed(profileDir.resolve("credentials.json"))
 
+    override fun migrateCredentialFiles(profileDir: Path) =
+        org.krost.unidrive.auth.CredentialFileMigration.migrate(profileDir, listOf("credentials.json"), credentialProtector)
+
     override fun checkCredentialHealth(
         properties: Map<String, String?>,
         profileDir: Path,

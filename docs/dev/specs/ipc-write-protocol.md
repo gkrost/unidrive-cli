@@ -221,6 +221,8 @@ errors: old_path_not_found / new_parent_not_found / new_path_exists /
         outside_scope / busy
 ```
 
+- `"create_parents":true` (gkrost/unidrive-cli#445) makes the folders above `new_path` first, as `mkdir -p` (section 3.8).
+
 - A never-uploaded source is renamed purely locally (row + cache file move);
   an uploaded source is moved in the cloud.
 - `replace:false` refuses an existing destination (`new_path_exists`) — the
@@ -318,6 +320,29 @@ path at the same time share one run, and two paths below one missing parent make
 changes: the plain verb makes one folder, and a folder that is there is the provider's answer. An engine that does not
 know the field ignores it, so a client that gets `parent_not_found` (and no `existed` on success) knows it must make the
 parents itself. Pinned by `hydration.mkdir.ndjson`.
+
+**`create_parents` on create and rename (`hydration.create_parents`, gkrost/unidrive-cli#445; `contract_level` 21).** On an
+engine that lists `hydration.create_parents` in the `daemon.status` `capabilities`, `hydration.create` and `hydration.rename`
+take `"create_parents":true`:
+
+```
+{"verb":"hydration.create","path":"/a/b/new.txt","create_parents":true}
+{"verb":"hydration.rename","old_path":"/x.txt","new_path":"/a/b/x.txt","create_parents":true}
+```
+
+The folders above the new path are made first, exactly as `hydration.mkdir` with `"parents":true` makes them (section 3.8):
+idempotent (a folder that is there is not asked of the provider), one run per folder however many calls need it at once (two
+creates under one missing parent make it once), and a file at or above the new path's parent answers `path_is_file`
+(create and rename) with nothing made below it. Then the verb runs as it does without the flag. Without the flag nothing
+changes: a missing parent is `parent_not_found` (create) / `new_parent_not_found` (rename), and so is a file in the place of
+the parent. The other refusals of the plain verb stand and are decided before any folder is made where the verb alone
+decides them (`path_exists`, `old_path_not_found`, `outside_scope`, `read_only`, `invalid_path`, `name_clash`), and a folder
+the engine cannot make answers mkdir's own token (`outside_scope`, `read_only`, a refused name). Folders made stay made if
+the verb itself then fails (mkdir -p does not roll back). An engine that does not know the member ignores it, so a client that
+gets `parent_not_found` / `new_parent_not_found` for a request that carried it makes the parents itself.
+`hydration.open_write_begin` accepts the member for symmetry and changes nothing: it opens a row that is there and answers
+`unknown_path` for one that is not, never `parent_not_found`, so there is no parent for it to make and it never creates a
+file or a folder. Pinned by `hydration.create.ndjson`, `hydration.rename.ndjson` and `hydration.open_write_begin.ndjson`.
 
 ### 3.9 Two spellings of one name (`name_clash`)
 
@@ -474,6 +499,18 @@ the provider's name for the bytes of the version the row records:
   lists the capability.
 - Nothing else in the entry changes: `etag` stays the base for `base_etag`, and `remote_modified_ms` stays the cloud
   item's modified time (after a read, those of the version the read brought down, as above).
+- **The `size` of the read (`hydration.open_read_size`, gkrost/unidrive-cli#445; `contract_level` 21).** On an engine that
+  lists `hydration.open_read_size` in the `daemon.status` `capabilities`, the `open_read` ok reply also carries `size`, a whole
+  number of bytes: `{"ok":true,"cache_path":"..."[,"content_id":"..."][,"etag":"..."],"size":N}`. It is the length of the file
+  at `cache_path`, measured on that file when the reply is made, so it is the number of bytes a client reads from the path
+  it was handed, for a warm copy and for one just downloaded alike. Unlike `etag` and `content_id` it does not depend on the
+  copy being the version the row records: a copy that holds an unsynced edit and a kept-local copy of an excluded name carry
+  it too (they carry no `etag`), and it is that edit's length. For a cloud version it is the size the placeholder is made
+  with, so a client updates the placeholder from this reply and needs no listing to learn that a file changed size (a
+  download whose length differs from the row's size is refused as an incomplete hydration, so a reply never carries a short
+  copy of a known-sized file). `open_write` and `open_write_begin` replies do not carry it. The key is absent, never `null`,
+  if the file cannot be measured; a client reads it only from an engine that lists the capability. Pinned by
+  `hydration.open_read.ndjson`.
 
 **Who last changed a row (`hydration.list_changed_by`, gkrost/unidrive-cli#849; `contract_level` 7).** On an engine that lists
 `hydration.list_changed_by` in the `daemon.status` `capabilities`, a `hydration.list` (and `hydration.stat`) file or folder
@@ -926,11 +963,12 @@ noticed at once, not when the download ends. Requests the client sends while one
 | Token | Raised by | Meaning |
 |---|---|---|
 | `unknown_path` | row-lookup verbs | no such row (ENOENT) |
-| `parent_not_found` | create, mkdir | parent row missing or not a folder |
+| `parent_not_found` | create, mkdir | parent row missing or not a folder (with `create_parents` on create, or `parents` on mkdir, only where the cloud has no folder to make it in) |
 | `path_exists` | create | row already exists (EEXIST) |
 | `new_path_exists` | rename | destination exists and replace was not asked, or it was asked and the destination or the source is a folder (replace overwrites a file with a file only); also when the provider refuses the move with HTTP 409 (the name is taken in the cloud although no row stood at it), where an older engine answered the provider's free text |
 | `old_path_not_found` / `new_parent_not_found` | rename | row/parent missing |
 | `path_is_folder` / `path_is_file` | unlink/rmdir/open_write_begin | wrong kind |
+| `path_is_file` | mkdir with `parents`, create and rename with `create_parents` | a file is at the path or above it (mkdir), or at or above the parent of the new path (create, rename); nothing was made below it (section 3.8) |
 | `not_empty` | rmdir | folder still has children (plain), or a file below holds bytes only this computer has (recursive, archive#1035) |
 | `permanent_unsupported` | unlink, rmdir | `"permanent":true` was asked (section 3.7) and the provider cannot delete for good (no permanent-delete capability); nothing was touched |
 | `conflict` | open_write | base_etag no longer matches the row |
