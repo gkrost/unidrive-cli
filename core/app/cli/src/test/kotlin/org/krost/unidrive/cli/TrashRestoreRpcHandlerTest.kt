@@ -1,6 +1,11 @@
 package org.krost.unidrive.cli
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudItem
@@ -10,7 +15,9 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.ScanContext
 import org.krost.unidrive.TrashItem
 import org.krost.unidrive.TrashRestoreOutcome
+import org.krost.unidrive.engine.EnumerationEntryPoint
 import org.krost.unidrive.hydration.HydrationEvent
+import org.krost.unidrive.sync.EnumerateResult
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -134,7 +141,7 @@ class TrashRestoreRpcHandlerTest {
     fun `a mount's follow-up enumerates before it invalidates the restored path and its folder`() =
         runTest {
             val steps = mutableListOf<String>()
-            trashRestoreFollowUp({ steps += "publish $it" }, { steps += "enumerate" })("/Docs/Projects")
+            trashRestoreFollowUp({ steps += "publish $it" }, { steps += "enumerate"; true })("/Docs/Projects")
             assertEquals(listOf("enumerate", "publish ${HydrationEvent.ViewInvalidated(listOf("/Docs/Projects", "/Docs"))}"), steps)
         }
 
@@ -143,6 +150,125 @@ class TrashRestoreRpcHandlerTest {
         assertEquals(HydrationEvent.ViewInvalidated(emptyList(), full = true), restoredInvalidation(null))
         assertEquals(HydrationEvent.ViewInvalidated(listOf("/a.txt", "/")), restoredInvalidation("/a.txt"))
     }
+
+    /** The mount's view of the drive: [state] learns the remote's rows only from an enumeration, as at the start of its pass. */
+    private class Drive : EnumerationEntryPoint {
+        val remote = mutableSetOf<String>()
+        val state = mutableSetOf<String>()
+        var passes = 0
+        var gate: CompletableDeferred<Unit>? = null
+
+        override suspend fun enumerateRemoteIntoState(reset: Boolean): EnumerateResult {
+            passes++
+            val read = remote.toSet() // the pass reads the drive when it starts
+            gate?.also { gate = null }?.await()
+            state += read
+            return EnumerateResult(ok = true)
+        }
+    }
+
+    @Test
+    fun `invalidation_waits_for_an_enumeration_that_started_after_the_restore`() =
+        runTest {
+            val drive = Drive()
+            val handler = EnumerateRpcHandler(drive, this, emit = {})
+            val seen = mutableListOf<Set<String>>() // what a client re-listing on the event sees
+            val followUp = trashRestoreFollowUp({ seen += drive.state.toSet() }, { handler.runGuarded(reset = false)?.let { it.ok && !it.skipped } == true })
+            val held = CompletableDeferred<Unit>()
+            drive.gate = held
+            launch { handler.runGuarded(reset = false) } // a pass already running: it read the drive before the restore
+            runCurrent()
+            drive.remote += "/Docs/Projects" // the restore lands
+            launch { followUp("/Docs/Projects") }
+            runCurrent()
+            assertTrue(seen.isEmpty(), "the running pass holds the slot: nothing is published")
+            held.complete(Unit) // the held pass ends having missed the row
+            runCurrent()
+            assertTrue(seen.isEmpty() && "/Docs/Projects" !in drive.state, "a pass that began before the restore does not release the invalidation")
+            advanceUntilIdle()
+            assertEquals(listOf(setOf("/Docs/Projects")), seen, "the client re-listing on the event sees the restored row")
+        }
+
+    @Test
+    fun `paused_daemon_keeps_the_refresh_pending_until_resume`() =
+        runTest {
+            val drive = Drive()
+            var paused = true
+            val handler = EnumerateRpcHandler(drive, this, emit = {}, paused = { paused })
+            val seen = mutableListOf<Set<String>>()
+            val followUp = trashRestoreFollowUp({ seen += drive.state.toSet() }, { handler.runGuarded(reset = false)?.let { it.ok && !it.skipped } == true })
+            drive.remote += "/Docs/Projects"
+            val job = launch { followUp("/Docs/Projects") }
+            advanceTimeBy(10 * 60_000L)
+            assertTrue(seen.isEmpty() && drive.passes == 0, "no enumeration starts and nothing is published while paused")
+            paused = false
+            advanceUntilIdle()
+            assertTrue(job.isCompleted)
+            assertEquals(listOf(setOf("/Docs/Projects")), seen)
+            assertEquals(1, drive.passes)
+        }
+
+    @Test
+    fun `restores_during_a_pause_share_one_refresh_and_one_invalidation`() =
+        runTest {
+            val events = mutableListOf<HydrationEvent>()
+            var paused = true
+            var passes = 0
+            val followUp = trashRestoreFollowUp({ events += it }, { if (paused) false else { passes++; true } })
+            launch { followUp("/Docs/a.txt") }
+            launch { followUp("/Docs/b.txt") }
+            launch { followUp(null) }
+            advanceTimeBy(60_000L)
+            paused = false
+            advanceUntilIdle()
+            assertEquals(1, passes)
+            assertEquals(listOf<HydrationEvent>(HydrationEvent.ViewInvalidated(emptyList(), full = true)), events)
+        }
+
+    @Test
+    fun `a_restore_during_a_running_pass_is_published_after_the_pass_that_follows_it`() =
+        runTest {
+            val events = mutableListOf<HydrationEvent>()
+            val gate = CompletableDeferred<Unit>()
+            var passes = 0
+            val followUp = trashRestoreFollowUp({ events += it }, { passes++; if (passes == 1) gate.await(); true })
+            launch { followUp("/Docs/a.txt") }
+            runCurrent()
+            launch { followUp("/Docs/b.txt") } // lands while the first pass runs: that pass may have missed it
+            runCurrent()
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(2, passes)
+            assertEquals(
+                listOf<HydrationEvent>(
+                    HydrationEvent.ViewInvalidated(listOf("/Docs/a.txt")), // /Docs is named by b as well, which the first pass may have missed
+                    HydrationEvent.ViewInvalidated(listOf("/Docs", "/Docs/b.txt")),
+                ),
+                events,
+            )
+        }
+
+    @Test
+    fun `a_failed_or_throwing_enumeration_publishes_nothing_until_one_succeeds`() =
+        runTest {
+            val events = mutableListOf<HydrationEvent>()
+            var passes = 0
+            val followUp =
+                trashRestoreFollowUp({ events += it }, {
+                    passes++
+                    when (passes) {
+                        1 -> false
+                        2 -> throw IllegalStateException("boom")
+                        else -> true
+                    }
+                })
+            launch { followUp("/Docs/a.txt") }
+            runCurrent()
+            assertTrue(events.isEmpty())
+            advanceUntilIdle()
+            assertEquals(3, passes)
+            assertEquals(listOf<HydrationEvent>(HydrationEvent.ViewInvalidated(listOf("/Docs/a.txt", "/Docs"))), events)
+        }
 
     @Test
     fun `a mirror's follow-up publishes nothing`() =
