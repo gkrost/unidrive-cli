@@ -7,6 +7,8 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
+import org.krost.unidrive.RemoteContentRefusedDownloadException
+import org.krost.unidrive.RemoteContentRefusedForVersionException
 import org.krost.unidrive.sync.FakeCloudProvider
 import java.nio.file.FileSystems
 import java.nio.file.Files
@@ -138,11 +140,23 @@ class XtraEncryptedProviderTest {
 
         val dest = tmpDir.resolve("plain.txt")
         val refused =
-            assertFailsWith<org.krost.unidrive.RemoteContentRefusedDownloadException> {
+            assertFailsWith<RemoteContentRefusedDownloadException> {
                 kotlinx.coroutines.runBlocking { xtra.download("/plain.txt", dest) }
             }
         assertEquals("not encrypted; upload it again under X-tra or turn X-tra off", refused.reason)
         assertEquals(true, refused.message!!.startsWith(refused.reason), refused.message)
+    }
+
+    @Test
+    fun `a plain remote file refusal holds for the version of the object, not for a time`() {
+        val tmpDir = TestScratch.directory("xtra-provider-test")
+        val storage = mutableMapOf<String, ByteArray>()
+        storage["/plain.txt"] = "not encrypted".toByteArray()
+        val xtra = provider(InMemoryProvider(storage), keys(tmpDir))
+
+        assertFailsWith<RemoteContentRefusedForVersionException> {
+            kotlinx.coroutines.runBlocking { xtra.download("/plain.txt", tmpDir.resolve("plain.txt")) }
+        }
     }
 
     @Test
@@ -199,7 +213,7 @@ class XtraEncryptedProviderTest {
         val previous = "the previous content".toByteArray()
         Files.write(dest, previous)
 
-        val failure = assertFailsWith<org.krost.unidrive.RemoteContentRefusedDownloadException> {
+        val failure = assertFailsWith<RemoteContentRefusedDownloadException> {
             kotlinx.coroutines.runBlocking { xtra.download("/f.bin", dest) }
         }
         assertEquals("authentication failed", failure.reason)
@@ -207,7 +221,7 @@ class XtraEncryptedProviderTest {
         assertEquals(listOf("f.bin"), Files.list(destDir).use { l -> l.map { it.fileName.toString() }.toList() }, "no staging file is left")
 
         // The WithHash variants stage the same way.
-        assertFailsWith<org.krost.unidrive.RemoteContentRefusedDownloadException> {
+        assertFailsWith<RemoteContentRefusedDownloadException> {
             kotlinx.coroutines.runBlocking { xtra.downloadWithHash("/f.bin", dest) }
         }
         assertContentEquals(previous, Files.readAllBytes(dest))
@@ -501,7 +515,7 @@ class XtraEncryptedProviderTest {
 
         val dest = tmpDir.resolve("a.bin")
         Files.write(dest, "the previous content".toByteArray())
-        val failure = assertFailsWith<org.krost.unidrive.RemoteContentRefusedDownloadException> {
+        val failure = assertFailsWith<RemoteContentRefusedDownloadException> {
             kotlinx.coroutines.runBlocking { xtra.download("/a.bin", dest) }
         }
         assertEquals("authentication failed", failure.reason)
@@ -980,7 +994,7 @@ class XtraEncryptedProviderTest {
 
         val dest = tmpDir.resolve("t.bin")
         Files.write(dest, "the previous content".toByteArray())
-        val failure = assertFailsWith<org.krost.unidrive.RemoteContentRefusedDownloadException> {
+        val failure = assertFailsWith<RemoteContentRefusedDownloadException> {
             kotlinx.coroutines.runBlocking { xtra.download("/t.bin", dest) }
         }
         assertEquals("authentication failed", failure.reason)

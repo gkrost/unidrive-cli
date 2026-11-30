@@ -38,7 +38,7 @@ object FileEvents {
         /** The local watcher handed a changed path to the next pass. */
         PICKUP("pickup"),
 
-        /** The cloud reported an item that differs from the row the engine holds (new, changed or gone). */
+        /** The cloud reported an item that differs from the row the engine holds (new, changed, gone, or renamed `from` its old path). */
         REMOTE_CHANGE("remote_change"),
 
         /** An upload is about to start: bytes is the size on disk. */

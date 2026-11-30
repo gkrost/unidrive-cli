@@ -21,7 +21,7 @@ class HydrationUploadScopeUserLaneTest {
     fun `a mount upload takes the reserved Drive slot while two poll listings hang`() =
         runBlocking<Unit> {
             val polls = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val uploads = hydrationUploadScope("qwprofile")
+            val uploads = hydrationUploadScope()
             try {
                 val budget = HttpRetryBudget(maxConcurrency = 2, reservedForUserSlots = 1, minSpacingMs = 0, stormSpacingMs = 0)
                 val hung = CompletableDeferred<Unit>()

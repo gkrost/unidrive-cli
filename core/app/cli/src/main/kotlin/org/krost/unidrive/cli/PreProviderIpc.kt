@@ -129,7 +129,7 @@ internal suspend fun servePreProviderIpc(
     // children spawned by IpcServer/HydrationIpcHandler to complete —
     // they don't. Solution: launch the long-lived children under a
     // dedicated SupervisorJob that we cancel before the scope exits.
-    // The scope inherits the daemon's logContext from start() (gkrost/unidrive-cli#225).
+    // The scope logs with the daemon's log properties (start()) (gkrost/unidrive-cli#225).
     val serveJob = SupervisorJob()
     val serveScope = serveScopeOf(kotlin.coroutines.coroutineContext, serveJob)
     // The engine's two hooks into the hydration layer (see DaemonHydrationLink). Declared outside the
