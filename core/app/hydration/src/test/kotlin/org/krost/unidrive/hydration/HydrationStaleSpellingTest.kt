@@ -174,7 +174,10 @@ class HydrationStaleSpellingTest {
 
             assertTrue(reply.contains("\"ok\":true"), reply)
             eventually("the NFC upload landed") { env.provider.objects[nfc] == "new bytes of the NFC file" }
-            eventually("the failed delete is logged") { appender.list.any { it.level == Level.WARN && it.formattedMessage.contains("#948") } }
+            // A snapshot under the appender's lock: background threads log into the root appender while this reads it.
+            eventually("the failed delete is logged") {
+                synchronized(appender) { appender.list.toList() }.any { it.level == Level.WARN && it.formattedMessage.contains("#948") }
+            }
             assertTrue(env.provider.objects.containsKey(nfd), "the old key is left where it is")
             assertEquals("new bytes of the NFC file", env.provider.objects[nfc], "the NFC file is intact")
             assertNull(env.db.getEntry(nfc)?.remotePath)
