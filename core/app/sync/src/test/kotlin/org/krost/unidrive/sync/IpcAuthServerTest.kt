@@ -4,6 +4,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -331,6 +333,7 @@ class IpcAuthServerTest {
         maxClients: Int = IpcServer.DEFAULT_MAX_CLIENTS,
         now: java.util.concurrent.atomic.AtomicLong = java.util.concurrent.atomic.AtomicLong(1_000_000L),
         onUnlink: (String) -> Unit = {},
+        failureDelayMs: Long = IpcAuth.FAILURE_DELAY_MS,
     ): IpcServer {
         IpcAuth.issue(profileDir, "p1", "test-engine")
         val auth =
@@ -340,6 +343,7 @@ class IpcAuthServerTest {
                 IpcAuth.readToken(IpcAuth.tokenFile(profileDir, IpcAuth.Scope.READ)),
                 "test-engine",
                 unauthenticatedTimeoutMs = 3_600_000,
+                failureDelayMs = failureDelayMs,
             )
         val server = IpcServer(socketPath, auth = auth, maxClients = maxClients, idleTimeoutMs = 60_000, clock = { now.get() })
         server.registerHandler("daemon.status") { _, _ -> """{"ok":true,"detail":"full status"}""" }
@@ -351,6 +355,83 @@ class IpcAuthServerTest {
         server.registerIdleExemptVerbs(listOf("hydration.list", "hydration.unlink"))
         servers.add(server)
         return server
+    }
+
+    // gkrost/unidrive-cli#1131: the write mutex of the server's only connection, to hold that connection's reply write.
+    private fun onlyConnectionWriteMutex(server: IpcServer): Mutex {
+        val clients = IpcServer::class.java.getDeclaredField("clients").apply { isAccessible = true }.get(server) as List<*>
+        val entry = clients.single()!!
+        return entry.javaClass.getDeclaredMethod("getWriteMutex").apply { isAccessible = true }.invoke(entry) as Mutex
+    }
+
+    private fun awaitClientCount(
+        server: IpcServer,
+        expected: Int,
+    ) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (server.clientCount != expected && System.currentTimeMillis() < deadline) Thread.sleep(5)
+    }
+
+    // Invariant: admission accounting ends before the requester can see the refusal. The reply write is held (the test owns the
+    // connection's write mutex), so the refusal is not observable yet; the connection must already be out of the server's books.
+    @Test
+    fun refused_handshake_releases_its_slot_before_the_refusal_reply_is_written() {
+        val server = slotServer(failureDelayMs = 0).also { it.start(scope) }
+        raw().use { ch ->
+            repeat(2) {
+                ch.ask(hello())
+                assertEquals("""{"ok":false,"error":"auth_failed"}""", ch.ask("""{"verb":"hello.proof","proof":"AAAA"}"""))
+            }
+            ch.ask(hello())
+            assertEquals(1, server.clientCount)
+            val writeMutex = onlyConnectionWriteMutex(server)
+            runBlocking { writeMutex.lock() } // the server may still be releasing it after the hello reply
+            try {
+                ch.send("""{"verb":"hello.proof","proof":"AAAA"}""") // the third failure: refused, and closed after the reply
+                awaitClientCount(server, 0)
+                assertEquals(0, server.clientCount, "the refused connection still holds its slot while its reply is not written")
+                assertEquals(0, ch.read(ByteBuffer.allocate(1)), "the refusal reply is still held back")
+            } finally {
+                writeMutex.unlock()
+            }
+            assertEquals("""{"ok":false,"error":"auth_failed"}""", ch.line())
+            assertEquals(null, ch.line(), "the server closes after the refusal")
+        }
+    }
+
+    // Invariant: taking a refused connection out of the registry removes that entry and no other, whatever connects and
+    // disconnects meanwhile (a predicate removal on the copy-on-write list is not atomic and could drop a neighbour).
+    @Test
+    fun removing_a_refused_connection_leaves_unrelated_clients_registered() {
+        val server = slotServer(maxClients = 32, failureDelayMs = 0).also { it.start(scope) }
+        val bystanders =
+            List(5) { IpcAuthClient.connect(endpoint, IpcAuth.Scope.FULL).also { it.configureBlocking(false) } }
+        try {
+            assertEquals(bystanders.size, server.clientCount)
+            val workers =
+                List(4) {
+                    thread {
+                        repeat(25) {
+                            runCatching {
+                                raw().use { ch ->
+                                    repeat(3) {
+                                        ch.ask(hello())
+                                        ch.ask("""{"verb":"hello.proof","proof":"AAAA"}""")
+                                    }
+                                }
+                            }
+                            runCatching { raw().close() } // a plain connect and disconnect beside the refusals
+                        }
+                    }
+                }
+            workers.forEach { it.join(60_000) }
+            assertTrue(workers.none { it.isAlive }, "the connection churn ended")
+            awaitClientCount(server, bystanders.size)
+            assertEquals(bystanders.size, server.clientCount, "only the churned connections left the registry")
+            bystanders.forEach { assertEquals("""{"ok":true,"detail":"full status"}""", it.ask("""{"verb":"daemon.status"}""")) }
+        } finally {
+            bystanders.forEach { runCatching { it.close() } }
+        }
     }
 
     @Test
