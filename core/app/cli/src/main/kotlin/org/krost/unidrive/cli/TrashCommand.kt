@@ -11,8 +11,11 @@ import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.RemoteItemNotFoundException
 import org.krost.unidrive.TrashEmptyOutcome
 import org.krost.unidrive.TrashItem
+import org.krost.unidrive.TrashRestoreOutcome
+import org.krost.unidrive.restoreTrashItem
 import org.krost.unidrive.io.formatSize
 import org.krost.unidrive.sync.TrashManager
 import picocli.CommandLine
@@ -118,23 +121,112 @@ class TrashListCommand : Callable<Int> {
     // ("1023 B" / "999 GiB").
 }
 
-@Command(name = "restore", description = ["Restore a trashed file"], mixinStandardHelpOptions = true)
+@Command(
+    name = "restore",
+    description = ["Restore a trashed file (local emulation); --remote puts an item of the provider's own trash back where it was"],
+    mixinStandardHelpOptions = true,
+)
 class TrashRestoreCommand : Callable<Int> {
     @ParentCommand
     lateinit var parent: TrashCommand
 
-    @Parameters(index = "0", description = ["Original path to restore"])
+    @Spec
+    lateinit var spec: CommandSpec
+
+    @Parameters(
+        index = "0",
+        description = ["Original path to restore; with --remote: the trash item's id (`trash list --remote`) or its original path"],
+    )
     lateinit var path: String
 
+    @Option(
+        names = ["--remote"],
+        description = ["Restore from the provider's own trash to the folder the item was trashed from (#664), not the local emulation"],
+    )
+    var remote: Boolean = false
+
+    @Option(names = ["-y", "--yes"], description = ["With --remote: do not ask before restoring (for scripts)"])
+    var yes: Boolean = false
+
+    @Option(
+        names = ["--json"],
+        description = ["With --remote: print the result (or the refusal) as one JSON object on stdout; never asks, so it needs --yes"],
+    )
+    var json: Boolean = false
+
+    /** The system console as the asker; a test seam, like TrashPurgeCommand's. */
+    internal var console: () -> ((String) -> Boolean)? = { systemConsoleConfirm() }
+
     override fun call(): Int {
-        val config = parent.parent.loadSyncConfig()
-        val manager = TrashManager(config.syncRoot)
-        if (manager.restore(path)) {
-            println("Restored: $path")
-            return 0
+        if (!remote) {
+            if (json || yes) throw ParameterException(spec.commandLine(), "--json/--yes answer the provider's trash; pass --remote")
+            val config = parent.parent.loadSyncConfig()
+            val manager = TrashManager(config.syncRoot)
+            if (manager.restore(path)) {
+                println("Restored: $path")
+                return 0
+            }
+            System.err.println("Not found in trash: $path")
+            return 1
         }
-        System.err.println("Not found in trash: $path")
-        return 1
+        if (json) return jsonReply { remoteRestoreJson(restoreRemote()) }
+        println("Restored: ${restoreRemote().path ?: path}")
+        return 0
+    }
+
+    /** Restores the item the argument names, behind the consent; every refusal is a [LifecycleError]. */
+    private fun restoreRemote(): TrashRestoreOutcome.Restored =
+        withRemoteTrashProvider(parent.parent, resolveFirst = json) { provider ->
+            // A provider that cannot restore is refused before any lookup or prompt can hide that behind not_in_trash or a consent.
+            if (Capability.RemoteTrashRestore !in provider.capabilities()) throw LifecycleError("remote_trash_restore_unsupported", RESTORE_UNSUPPORTED)
+            val item = if (path.startsWith("/")) byOriginalPath(provider, provider.listTrash()) else byId(provider.listTrash())
+            requireConsent("Restore the ${if (item.isFolder) "folder" else "file"} '${item.name}' from the provider's trash to the folder it was trashed from?")
+            when (val outcome = restoreTrashItem(provider, item.id)) {
+                is TrashRestoreOutcome.Restored -> outcome
+                else -> throw remoteRestoreRefusal(outcome, item)
+            }
+        }
+
+    private fun byId(items: List<TrashItem>): TrashItem =
+        items.singleOrNull { it.id == path }
+            ?: throw LifecycleError("not_in_trash", "id '$path' is not in the provider's trash; see `trash list --remote`")
+
+    // The original path names the folder the item was trashed from and its name there; the folder must be live to be found.
+    private suspend fun byOriginalPath(
+        provider: CloudProvider,
+        items: List<TrashItem>,
+    ): TrashItem {
+        val trimmed = path.trimEnd('/')
+        val parentId = liveFolderId(provider, trimmed.substringBeforeLast('/').ifEmpty { "/" })
+        val name = trimmed.substringAfterLast('/')
+        val found = items.filter { parentId != null && it.name == name && it.originalParentId == parentId }
+        if (found.size == 1) return found[0]
+        throw when {
+            parentId == null -> LifecycleError("not_in_trash", "no trash item was trashed from '$path': its folder is not live; restore that first, or name the item by id")
+            found.isEmpty() -> LifecycleError("not_in_trash", "no trash item was trashed from '$path'; see `trash list --remote`")
+            else -> LifecycleError("ambiguous_name", "${found.size} trash items were trashed from '$path' (${found.joinToString(", ") { it.id }}); restore one by id")
+        }
+    }
+
+    // The id of the live folder at [folder], null when there is none; an unreachable provider is not "no folder".
+    private suspend fun liveFolderId(
+        provider: CloudProvider,
+        folder: String,
+    ): String? =
+        try {
+            provider.getMetadata(folder).id
+        } catch (_: RemoteItemNotFoundException) {
+            null
+        }
+
+    private fun requireConsent(question: String) {
+        if (yes) return
+        val confirm =
+            (if (json) null else console()) ?: throw LifecycleError(
+                "confirmation_required",
+                "restoring from the remote trash needs a confirmation: run this on a console, or pass --yes",
+            )
+        if (!confirm(question)) throw LifecycleError("cancelled", "nothing was restored")
     }
 }
 
@@ -356,6 +448,31 @@ private fun jsonReply(block: () -> JsonObject): Int =
         val refusal = unreachableRefusal(e) ?: LifecycleError("internal_error", "unexpected failure: ${e.javaClass.simpleName}")
         emitJson(lifecycleErrorJson(refusal))
         1
+    }
+
+/** `trash restore --remote --json`: the item is back, at [Restored.path] where the provider names it. */
+internal fun remoteRestoreJson(outcome: TrashRestoreOutcome.Restored): JsonObject =
+    buildJsonObject {
+        put("ok", true)
+        put("result", outcome.wire)
+        put("path", outcome.path)
+    }
+
+private const val RESTORE_UNSUPPORTED = "the provider of this profile cannot restore from its trash; restore it in the provider's own app"
+
+/** A restore the engine or the provider refused, as the lifecycle refusal of `trash restore --remote` (#664). */
+internal fun remoteRestoreRefusal(
+    outcome: TrashRestoreOutcome,
+    item: TrashItem,
+): LifecycleError =
+    when (outcome) {
+        TrashRestoreOutcome.ParentGone ->
+            LifecycleError(outcome.wire, "the folder '${item.name}' was trashed from is trashed itself or gone; restore that folder first")
+        TrashRestoreOutcome.NameTaken ->
+            LifecycleError(outcome.wire, "an item named '${item.name}' is in the folder it was trashed from; rename or move that one first")
+        TrashRestoreOutcome.NotInTrash -> LifecycleError(outcome.wire, "'${item.name}' is no longer in the provider's trash")
+        TrashRestoreOutcome.Unsupported -> LifecycleError("remote_trash_restore_unsupported", RESTORE_UNSUPPORTED)
+        is TrashRestoreOutcome.Restored -> error("a restore is not a refusal")
     }
 
 /** `trash list --remote --json`: the items, their count and the bytes of the files whose size the provider reports. */

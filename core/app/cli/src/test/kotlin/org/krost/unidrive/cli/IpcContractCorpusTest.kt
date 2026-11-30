@@ -1,6 +1,7 @@
 package org.krost.unidrive.cli
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -18,6 +19,8 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.QuotaInfo
+import org.krost.unidrive.TrashItem
+import org.krost.unidrive.TrashRestoreOutcome
 import org.krost.unidrive.ViewKind
 import org.krost.unidrive.ViewList
 import org.krost.unidrive.ViewRef
@@ -107,7 +110,7 @@ class IpcContractCorpusTest {
             // gkrost/unidrive-cli#860: before any enumeration, so the effect of the narrowing is the empty state's.
             "scope.get", "scope.set",
             "metrics.query", "sync.subscribe", "refresh.run", "sync.enumerate",
-            "history.list", "history.subscribe", "history.retry", "history.report", "ignore.explain", "share.create",
+            "history.list", "history.subscribe", "history.retry", "history.report", "ignore.explain", "share.create", "trash.restore",
             // auth.logout deletes the corpus daemon's (absent) credential files and is idempotent; it must
             // run before daemon.shutdown, which stops the daemon the other verbs are replayed against.
             "auth.logout",
@@ -694,6 +697,65 @@ class IpcContractCorpusTest {
             db.upsertEntry(row("/sweep/c.txt", "rid-sweep-c"))
         } finally {
             db.close()
+        }
+    }
+
+    /**
+     * `sessions/trash-restore.ndjson` (gkrost/unidrive-cli#664): the `trash.restore` verb on a live mount daemon whose provider
+     * restores from its trash: `daemon.status` lists the `trash.restore` capability, a restore answers the path, a second one
+     * of the same id finds it no longer in the trash, an item whose folder is trashed is refused parent_gone and a taken name
+     * name_taken. The refusal shapes of a provider without the capability are `trash.restore.ndjson`.
+     */
+    @Test
+    fun trash_restore_session_matches_corpus_over_live_socket() = runBlocking {
+        val trash =
+            listOf(
+                TrashItem("t1", false, "a.txt", originalParentId = "old", originalParentLive = true),
+                TrashItem("t2", false, "b.txt", originalParentId = "gone", originalParentLive = false),
+                TrashItem("t3", false, "taken", originalParentId = "old", originalParentLive = true),
+            )
+        replayOneConnectionSession("trash-restore", "ipc-contract-trash-restore") { StubProvider(trashItems = trash) }
+    }
+
+    private suspend fun replayOneConnectionSession(
+        session: String,
+        scratch: String,
+        provider: () -> StubProvider,
+    ) = coroutineScope {
+        val pairs = loadSession(session)
+        val tempDir = TestScratch.directory(scratch)
+        val socketPath = tempDir.resolve("daemon.sock")
+        val runtime = DaemonRuntime(
+            profileMode = ProfileMode.MOUNT,
+            profileName = "contract_profile",
+            lockFile = tempDir.resolve(".lock"),
+            dbPath = tempDir.resolve("state.db"),
+            syncRoot = tempDir,
+            socketPath = socketPath,
+            providerFactory = { provider() },
+            providerHasQuota = false,
+        )
+        val daemonJob = launch { runtime.start() }
+        try {
+            awaitDaemonSocket(socketPath)
+            val channel = IpcAuthClient.connect(IpcEndpoint(socketPath, tempDir, "contract_profile"), IpcAuth.Scope.FULL)
+            try {
+                channel.configureBlocking(false)
+                for ((request, expectedReply) in pairs) {
+                    channel.write(ByteBuffer.wrap((request + "\n").toByteArray()))
+                    assertJsonMatches(
+                        expected = Json.parseToJsonElement(expectedReply),
+                        actual = Json.parseToJsonElement(readFirstLine(channel, timeoutMs = 5_000)),
+                        at = "$session session: reply to $request",
+                    )
+                }
+            } finally {
+                channel.close()
+            }
+        } finally {
+            runtime.close()
+            daemonJob.join()
+            runCatching { tempDir.toFile().deleteRecursively() }
         }
     }
 
@@ -2184,6 +2246,9 @@ class IpcContractCorpusTest {
         private val listViewGate: CompletableDeferred<Unit>? = null,
         // gkrost/unidrive-cli#851: when true the stub's deletes land, so the sweep session's marked unlinks answer ok.
         private val deletesLand: Boolean = false,
+        // gkrost/unidrive-cli#664: the provider's own trash, restorable (Capability.RemoteTrashRestore); null is a provider
+        // without it. An item whose name is `taken` answers a taken name.
+        private val trashItems: List<TrashItem>? = null,
     ) : CloudProvider {
         // A drive of unique names (#268: the interface default is now twins possible).
         override val allowsDuplicateNames = false
@@ -2199,7 +2264,15 @@ class IpcContractCorpusTest {
         override fun capabilities(): Set<Capability> =
             declared.map { Capability.View(it) }.toSet() +
                 (if (backups) setOf(Capability.Backups) else emptySet()) +
-                (if (shareLink != null) setOf(Capability.Share) else emptySet())
+                (if (shareLink != null) setOf(Capability.Share) else emptySet()) +
+                (if (trashItems != null) setOf(Capability.RemoteTrash, Capability.RemoteTrashRestore) else emptySet())
+
+        private val restoredTrash = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+        override suspend fun listTrash(): List<TrashItem> = trashItems?.filter { it.id !in restoredTrash } ?: super.listTrash()
+
+        override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome =
+            if (item.name == "taken") TrashRestoreOutcome.NameTaken else TrashRestoreOutcome.Restored("/Old/${item.name}").also { restoredTrash += item.id }
 
         override suspend fun share(
             path: String,

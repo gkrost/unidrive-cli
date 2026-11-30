@@ -685,8 +685,7 @@ class DaemonRuntime(
                 // modes — it needs no mount. A provider without Capability.Share answers `unsupported` and
                 // daemon.status does not list the share.create capability for it (the client's visibility gate).
                 val shareCapable = Capability.Share in provider.capabilities()
-                val shareHandler = ShareRpcHandler(provider)
-                server.registerHandler("share.create") { _, json -> shareHandler.handle(json) }
+                ShareRpcHandler(provider).let { shareHandler -> server.registerHandler("share.create") { _, json -> shareHandler.handle(json) } }
 
                 // sync.enumerate verb (mount-view-refresh-design.md §4.1), mount-only (archive#603: a mirror
                 // daemon registered its wrong_mode refusal above). The handler is constructed above
@@ -763,9 +762,10 @@ class DaemonRuntime(
                 val modeJson = ndjsonString(profileMode.wireName)
                 // gkrost/unidrive-cli#860: scope.get / scope.set; a mount daemon swaps its scope live, a mirror's stays as started.
                 val scopeRpc = registerScopeVerbs(server, engine.mountWiring.takeIf { mountMode }, scopeWriteGate, syncPaths, scopeConfig, cloud, { trash.contains(it) || backups.contains(it) || viewNamespaces.contains(it) }, { event -> runCatching { server.emit(serialiseHydrationEvent(event)) }; hydrationIpc?.dispatchEvent(event) }, serveScope, if (mountMode) ({ enumerateHandler.runGuarded(reset = false) }) else null)
+                val trashRestoreCapable = registerTrashRestoreVerb(server, provider, serveScope, { event -> runCatching { server.emit(serialiseHydrationEvent(event)) }; hydrationIpc?.dispatchEvent(event) }, if (mountMode) ({ enumerateHandler.runGuarded(reset = false)?.let { it.ok && !it.skipped } == true }) else null) // #664
                 // The history verbs' capabilities (gkrost/unidrive-cli#848) serve only where a history is open.
                 val capabilitiesJson =
-                    daemonCapabilitiesJson(profileMode, hydration != null, engine.uploadIgnore != null, viewNamespaces, shareCapable, historyOpen = transferHistory != null, vaultUnlockable = vault != null, scopeSettable = scopeRpc.isSettable, internxtPassword = vault?.internxtProfile != null)
+                    daemonCapabilitiesJson(profileMode, hydration != null, engine.uploadIgnore != null, viewNamespaces, shareCapable, historyOpen = transferHistory != null, vaultUnlockable = vault != null, scopeSettable = scopeRpc.isSettable, internxtPassword = vault?.internxtProfile != null, trashRestore = trashRestoreCapable)
 
                 // daemon.status verb (spec §4.3). protocol_version is the
                 // additive cross-repo handshake field (IPC_PROTOCOL_VERSION):
@@ -1213,7 +1213,7 @@ class DaemonRuntime(
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
         // of each level and fails when the surface changes without a raise. 8 (gkrost/unidrive-cli#851) shipped on main;
         // the history verbs (gkrost/unidrive-cli#848, merged here at their own 8) are the raise to 9 on top of it.
-        const val IPC_CONTRACT_LEVEL: Int = 21
+        const val IPC_CONTRACT_LEVEL: Int = 22
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

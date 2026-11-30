@@ -192,6 +192,9 @@ class IpcContractLevelTest {
                 // above the new path; open_write_begin accepts it and changes nothing), and the open_read ok reply carries `size`;
                 // an older engine ignores the member and omits the key, so the capabilities name them.
                 setOf("capability:hydration.create_parents", "capability:hydration.open_read_size"),
+                // 22 (gkrost/unidrive-cli#664): trash.restore puts an item of the provider's own trash back in the folder it was
+                // trashed from; the capability is listed where the provider can.
+                setOf("verb:trash.restore", "capability:trash.restore"),
             )
     }
 }

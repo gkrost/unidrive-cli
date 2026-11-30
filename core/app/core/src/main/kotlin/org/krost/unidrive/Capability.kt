@@ -36,6 +36,12 @@ sealed class Capability {
     object RemoteTrash : Capability()
 
     /**
+     * #664: the provider puts an item of its own trash back where it was trashed from ([CloudProvider.restoreTrash]).
+     * Declared beside [RemoteTrash], whose listing names the items.
+     */
+    object RemoteTrashRestore : Capability()
+
+    /**
      * The provider tells the items of the account's backup devices apart ([CloudItem.backup]) and lists them, marked, when
      * the engine asks for them ([ScanContext.backups]); without the question it leaves them out of every listing.
      */

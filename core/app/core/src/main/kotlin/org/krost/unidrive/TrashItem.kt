@@ -5,6 +5,10 @@ package org.krost.unidrive
  * own word for the item and is what [CloudProvider.purgeTrash] takes back; the rest is display material for the
  * operator. [sizeBytes] and [deletedAtMs] are null when the provider does not report them (Internxt reports no
  * size for folders).
+ *
+ * #664: [originalParentId] is the folder the item was trashed from, and [originalParentLive] whether that folder is live
+ * (not itself trashed or gone): false refuses a restore with [TrashRestoreOutcome.ParentGone] before any call, null means
+ * the provider's listing does not say and its own restore answers for the parent.
  */
 data class TrashItem(
     val id: String,
@@ -12,6 +16,8 @@ data class TrashItem(
     val name: String,
     val sizeBytes: Long? = null,
     val deletedAtMs: Long? = null,
+    val originalParentId: String? = null,
+    val originalParentLive: Boolean? = null,
 )
 
 /** What [CloudProvider.emptyTrash] did: the deletion ran inline, or the provider only enqueued it. */
