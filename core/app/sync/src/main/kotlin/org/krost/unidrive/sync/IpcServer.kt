@@ -370,6 +370,13 @@ class IpcServer(
     internal val syncSubscribersSnapshot: Set<String>
         get() = syncSubscribers.toSet()
 
+    /** The registered connections, one line each, for a test that finds one left over: whose is it, and is it stuck or slow. */
+    internal fun clientsForTest(): List<String> =
+        clients.map { e ->
+            val scope = authSessions[e.id]?.let { it.scope?.wire ?: "handshake" } ?: "no-session"
+            "${e.id} scope=$scope open=${e.channel.isOpen} since_last_request_ms=${clock() - e.lastRequestAtMs}"
+        }
+
     /**
      * `sync.subscribe` (spec docs/dev/specs/sync-progress-subscriber-set-design.md), as both hosts serve it, the daemon and
      * `unidrive sync` (gkrost/unidrive-cli#442): the client reads `{"ok":true}` as the first line, then the state dump, then the
