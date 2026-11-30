@@ -101,5 +101,10 @@ internal class StagedDownload(
         }.getOrNull()
     }
 
-    private fun sizeOrNull(p: Path): Long? = runCatching { Files.size(p) }.getOrNull()
+    // java.io.File reports a missing file as length 0 without throwing; Files.size throws NoSuchFileException on every poll (#1087).
+    private fun sizeOrNull(p: Path): Long? {
+        val f = p.toFile()
+        val length = f.length()
+        return if (length == 0L && !f.exists()) null else length
+    }
 }
