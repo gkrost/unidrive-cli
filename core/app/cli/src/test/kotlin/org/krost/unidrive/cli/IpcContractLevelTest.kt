@@ -195,6 +195,9 @@ class IpcContractLevelTest {
                 // 22 (gkrost/unidrive-cli#664): trash.restore puts an item of the provider's own trash back in the folder it was
                 // trashed from; the capability is listed where the provider can.
                 setOf("verb:trash.restore", "capability:trash.restore"),
+                // 23 (gkrost/unidrive-cli#445): daemon.status reports the uploads' width (`upload_budget`) and the server's limits
+                // (`max_clients`, `max_request_bytes`); fields of the reply, so a client sizes its connections and hand-overs from them.
+                setOf("field:daemon.status.upload_budget", "field:daemon.status.max_clients", "field:daemon.status.max_request_bytes"),
             )
     }
 }

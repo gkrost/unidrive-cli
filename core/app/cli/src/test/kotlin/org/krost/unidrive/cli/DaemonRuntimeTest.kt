@@ -968,6 +968,52 @@ class DaemonRuntimeTest {
         }
     }
 
+    // gkrost/unidrive-cli#445: daemon.status names the uploads' width and the server's limits, each read from the value the
+    // daemon enforces (the guard's transfer semaphore, the server's client cap and request bound), not a copy.
+    private fun statusOfProfile(maxTransfers: Int?): JsonObject = runBlocking {
+        val runtime = DaemonRuntime(
+            profileMode = ProfileMode.MOUNT,
+            profileName = "test_profile",
+            lockFile = lockFile,
+            dbPath = dbPath,
+            syncRoot = tempDir,
+            socketPath = socketPath,
+            providerFactory = { ProviderOfType("internxt") },
+            maxConcurrentTransfersOverride = maxTransfers,
+        )
+        val daemonJob = launch { runtime.start() }
+        awaitDaemonSocket(socketPath)
+        try {
+            Json.parseToJsonElement(sendOneRequest("""{"verb":"daemon.status"}""")).jsonObject
+        } finally {
+            runtime.close()
+            daemonJob.join()
+        }
+    }
+
+    @Test
+    fun `daemon_status upload_budget is the effective upload width of the profile`() {
+        val audited = org.krost.unidrive.ProviderRegistry.getMetadata("internxt")!!.maxConcurrentTransfers
+        assertEquals(audited, statusOfProfile(null)["upload_budget"]?.jsonPrimitive?.int, "the provider's audited cap")
+        assertEquals(1, statusOfProfile(1)["upload_budget"]?.jsonPrimitive?.int, "a profile's lower max_concurrent_transfers narrows it")
+    }
+
+    @Test
+    fun `daemon_status reports the real client cap and request bound of the server`() {
+        val reply = statusOfProfile(null)
+        assertEquals(
+            org.krost.unidrive.sync.IpcServer.MAX_REQUEST_BYTES,
+            reply["max_request_bytes"]?.jsonPrimitive?.int,
+            "max_request_bytes; got: $reply",
+        )
+        val fromEnv = System.getenv("UNIDRIVE_IPC_MAX_CLIENTS")
+        if (fromEnv == null) {
+            assertEquals(org.krost.unidrive.sync.IpcServer.DEFAULT_MAX_CLIENTS, reply["max_clients"]?.jsonPrimitive?.int, "max_clients; got: $reply")
+        } else {
+            assertTrue(reply["max_clients"]?.jsonPrimitive?.int in 4..256, "max_clients; got: $reply")
+        }
+    }
+
     // gkrost/unidrive-cli#715: daemon.status reports the byte-rate cap of the daemon's transfers: a number of KiB/s when one
     // applies, an explicit null when none does. An engine without the feature does not send the field at all.
     private fun statusWithBandwidth(maxBandwidthKib: Int?): JsonObject = runBlocking {
