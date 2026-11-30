@@ -3643,10 +3643,7 @@ class HydrationImpl(
         // Pre-flight: source must exist in state.db.
         val sourceEntry = stateDb.getEntry(oldNorm)
             ?: return RenameResult.OldPathNotFound
-
-        if (sourceEntry.isFolder && newNorm.startsWith(oldNorm.trimEnd('/') + "/")) {
-            return RenameResult.Failed(HydrationError.InvalidPath)
-        }
+        if (sourceEntry.isFolder && newNorm.startsWith(oldNorm.trimEnd('/') + "/")) return RenameResult.Failed(HydrationError.InvalidPath)
 
         // Excluded destination (archive#461 route guard): a rename MOVES the remote
         // object. Exclusion means the sync engine never plans an action for the
