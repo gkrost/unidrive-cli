@@ -118,12 +118,12 @@ jobs:
   live-onedrive:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      ONEDRIVE_REFRESH_TOKEN: ${{ secrets.UNIDRIVE_LIVE_ONEDRIVE_REFRESH_TOKEN }}
-      ONEDRIVE_CLIENT_ID: ${{ secrets.UNIDRIVE_LIVE_ONEDRIVE_CLIENT_ID }}
+    # Secrets are scoped to the steps that need them (not job env), so third-party actions never see them.
     steps:
       - name: Check for the OneDrive secret
         id: gate
+        env:
+          ONEDRIVE_REFRESH_TOKEN: ${{ secrets.UNIDRIVE_LIVE_ONEDRIVE_REFRESH_TOKEN }}
         run: |
           if [ -z "$ONEDRIVE_REFRESH_TOKEN" ]; then
             echo "::notice title=OneDrive live test skipped::Secret UNIDRIVE_LIVE_ONEDRIVE_REFRESH_TOKEN is not set."
@@ -151,6 +151,9 @@ jobs:
 
       - name: Mint an access token
         if: ${{ steps.gate.outputs.run == 'true' }}
+        env:
+          ONEDRIVE_REFRESH_TOKEN: ${{ secrets.UNIDRIVE_LIVE_ONEDRIVE_REFRESH_TOKEN }}
+          ONEDRIVE_CLIENT_ID: ${{ secrets.UNIDRIVE_LIVE_ONEDRIVE_CLIENT_ID }}
         run: scripts/ci/mint-onedrive-access-token.sh
 
       - name: OneDrive live Graph test
@@ -178,11 +181,11 @@ jobs:
   live-internxt:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      INTERNXT_CREDENTIALS_JSON: ${{ secrets.UNIDRIVE_LIVE_INTERNXT_CREDENTIALS_JSON }}
     steps:
       - name: Check for the Internxt secret
         id: gate
+        env:
+          INTERNXT_CREDENTIALS_JSON: ${{ secrets.UNIDRIVE_LIVE_INTERNXT_CREDENTIALS_JSON }}
         run: |
           if [ -z "$INTERNXT_CREDENTIALS_JSON" ]; then
             echo "::notice title=Internxt live test skipped::Secret UNIDRIVE_LIVE_INTERNXT_CREDENTIALS_JSON is not set."
@@ -211,6 +214,8 @@ jobs:
       # The test reads ~/.config/unidrive/internxt_test/credentials.json (its default profile).
       - name: Write the test profile credentials
         if: ${{ steps.gate.outputs.run == 'true' }}
+        env:
+          INTERNXT_CREDENTIALS_JSON: ${{ secrets.UNIDRIVE_LIVE_INTERNXT_CREDENTIALS_JSON }}
         run: |
           dir="$HOME/.config/unidrive/internxt_test"
           mkdir -p "$dir"

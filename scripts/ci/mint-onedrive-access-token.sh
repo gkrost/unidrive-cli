@@ -31,8 +31,8 @@ fi
 
 error="$(jq -r '.error // empty' "$response" 2>/dev/null || true)"
 if [[ "$error" == "invalid_grant" ]]; then
-    echo "::error title=Re-seed the OneDrive token::The OneDrive refresh token was rejected (invalid_grant). Re-seed the ONEDRIVE_REFRESH_TOKEN repository secret by hand: see docs/dev/nightly-live-tests.md."
-    echo "**Re-seed the OneDrive token.** The refresh token was rejected (invalid_grant); update the ONEDRIVE_REFRESH_TOKEN secret, see docs/dev/nightly-live-tests.md." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    echo "::error title=Re-seed the OneDrive token::The OneDrive refresh token was rejected (invalid_grant). Re-seed the UNIDRIVE_LIVE_ONEDRIVE_REFRESH_TOKEN repository secret by hand: see docs/dev/nightly-live-tests.md."
+    echo "**Re-seed the OneDrive token.** The refresh token was rejected (invalid_grant); update the UNIDRIVE_LIVE_ONEDRIVE_REFRESH_TOKEN secret, see docs/dev/nightly-live-tests.md." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     exit 1
 fi
 echo "::error title=OneDrive token::Token refresh failed: HTTP ${status}, error=${error:-none}."
