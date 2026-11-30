@@ -65,6 +65,14 @@ interface ProviderFactory {
     fun needsCredentialSeal(profileDir: Path): Boolean = false
 
     /**
+     * gkrost/unidrive-cli#1016: rewrites this provider's credential files in [profileDir] (token, credentials, pending
+     * sign-in) under the seal policy in force in this process, which `vault seal-credentials on|off` has installed.
+     * Default: this provider keeps no such file.
+     */
+    fun migrateCredentialFiles(profileDir: Path): org.krost.unidrive.auth.CredentialMigrationResult =
+        org.krost.unidrive.auth.CredentialMigrationResult()
+
+    /**
      * Human-readable one-liner describing the connection target for `--verbose` output.
      *
      * Implementations should include enough detail to identify *which* account/server

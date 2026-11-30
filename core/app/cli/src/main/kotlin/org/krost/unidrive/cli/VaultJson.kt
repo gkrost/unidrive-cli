@@ -270,14 +270,18 @@ internal fun vaultSealCredentialsJson(
         requireFlags(passphraseStdin, message = "--json needs --passphrase-stdin; it never prompts")
         val passphrase = requireStdinSecret("--passphrase-stdin")
         try {
-            badPassphraseAsRefusal {
-                ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
-                    vault.write(passphrase, withCredentialSeal(vault.read(passphrase), enabled))
+            val written =
+                badPassphraseAsRefusal {
+                    ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
+                        withCredentialSeal(vault.read(passphrase), enabled).also { vault.write(passphrase, it) }
+                    }
                 }
-            }
+            val (profiles, configSecrets) = migrateUnderVaultPolicy(configDir, written).toJson()
             buildJsonObject {
                 put("ok", true)
                 put("sealing", if (enabled) "on" else "off")
+                put("profiles", profiles)
+                put("config_secrets", configSecrets)
             }
         } finally {
             passphrase.fill('\u0000')

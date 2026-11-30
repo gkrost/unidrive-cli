@@ -41,6 +41,15 @@ class XtraEncryptedProviderTest {
     ): CloudProvider = XtraEncryptedProvider(XtraPlaintextListings(inner, strategy), strategy)
 
     @Test
+    fun `a fresh ciphertext stage cannot resume a previous call`() {
+        val resumable = object : CloudProvider by FakeCloudProvider() {
+            override val resumesDownloads = true
+        }
+        val wrapper = provider(resumable, lazy { error("no key needed for capabilities") })
+        assertEquals(false, wrapper.resumesDownloads)
+    }
+
+    @Test
     fun `upload encrypts and download decrypts round-trip`() {
         val tmpDir = TestScratch.directory("xtra-provider-test")
         val storage = mutableMapOf<String, ByteArray>()

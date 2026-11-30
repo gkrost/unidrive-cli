@@ -1245,6 +1245,9 @@ class OneDriveProvider(
     // #268: Graph checks If-Match as part of the content PUT, the upload session and the DELETE.
     override val conditionalWrite: ConditionalWrite get() = ConditionalWrite(upload = WriteGuard.ATOMIC, delete = WriteGuard.ATOMIC)
 
+    // #47 item 2, #9: a broken download keeps its bytes and the retry sends Range: bytes=N- to the downloadUrl (OneDriveResume).
+    override val resumesDownloads: Boolean get() = true
+
     // gkrost/unidrive-cli#233: every file a listing converts names its bytes by its content hash (CloudItem.contentId, oneDriveContentId),
     // so the once-per-profile backfill fills the rows from before the column.
     override val reportsContentIds: Boolean get() = true

@@ -3441,9 +3441,12 @@ class HydrationImpl(
     }
 
     override suspend fun create(connectionId: String, handleId: String, path: String): CreateResult =
-        handles.admit(connectionId, handleId, { CreateResult.Failed(it) }) { createAdmitted(connectionId, handleId, path) }
+        handles.admit(connectionId, handleId, { CreateResult.Failed(it) }) { createAdmitted(connectionId, handleId, path, creatingParents = false) }
 
-    private suspend fun createAdmitted(connectionId: String, handleId: String, path: String): CreateResult {
+    override suspend fun createCreatingParents(connectionId: String, handleId: String, path: String): CreateResult =
+        handles.admit(connectionId, handleId, { CreateResult.Failed(it) }) { createAdmitted(connectionId, handleId, path, creatingParents = true) }
+
+    private suspend fun createAdmitted(connectionId: String, handleId: String, path: String, creatingParents: Boolean): CreateResult {
         val normalised = path.trimEnd('/').let { if (it == "") "/" else it }
         providerRefusal(normalised)?.let { return CreateResult.Failed(it) }
         if (refusedNewName(normalised)) return CreateResult.Failed(HydrationError.InvalidPath)
@@ -3462,6 +3465,12 @@ class HydrationImpl(
             // always considered present).
             val parent = normalised.substringBeforeLast('/', missingDelimiterValue = "")
             if (parent.isNotEmpty()) {
+                // gkrost/unidrive-cli#445: "create_parents":true makes the folders above first, as mkdir -p does.
+                if (creatingParents) when (val above = makeFoldersAbove(parent)) {
+                    ParentsAbove.Ready -> Unit
+                    ParentsAbove.Missing -> return@withLock CreateResult.ParentNotFound
+                    is ParentsAbove.Refused -> return@withLock CreateResult.Failed(above.error)
+                }
                 val parentEntry = stateDb.getEntry(parent)
                     ?: return@withLock CreateResult.ParentNotFound
                 if (!parentEntry.isFolder) return@withLock CreateResult.ParentNotFound
@@ -3566,6 +3575,36 @@ class HydrationImpl(
         oldPath: String,
         newPath: String,
         replace: Boolean,
+    ): RenameResult = renameAt(oldPath, newPath, replace, creatingParents = false)
+
+    override suspend fun renameCreatingParents(
+        oldPath: String,
+        newPath: String,
+        replace: Boolean,
+    ): RenameResult = renameAt(oldPath, newPath, replace, creatingParents = true)
+
+    // The refusal of a destination whose parent is not a folder row (null: it is, or the destination is at the root). gkrost/unidrive-cli#445:
+    // "create_parents":true makes the folders above first, as mkdir -p does, so only a file in the way or a refused folder refuses.
+    private suspend fun newParentRefusal(
+        newParent: String,
+        creatingParents: Boolean,
+    ): RenameResult? {
+        if (newParent.isEmpty()) return null
+        if (creatingParents) {
+            when (val above = makeFoldersAbove(newParent)) {
+                ParentsAbove.Ready -> Unit
+                ParentsAbove.Missing -> return RenameResult.NewParentNotFound
+                is ParentsAbove.Refused -> return RenameResult.Failed(above.error)
+            }
+        }
+        return RenameResult.NewParentNotFound.takeUnless { stateDb.getEntry(newParent)?.isFolder == true }
+    }
+
+    private suspend fun renameAt(
+        oldPath: String,
+        newPath: String,
+        replace: Boolean,
+        creatingParents: Boolean,
     ): RenameResult {
         val oldNorm = oldPath.trimEnd('/').let { if (it == "") "/" else it }
         val newNorm = newPath.trimEnd('/').let { if (it == "") "/" else it }
@@ -3604,6 +3643,7 @@ class HydrationImpl(
         // Pre-flight: source must exist in state.db.
         val sourceEntry = stateDb.getEntry(oldNorm)
             ?: return RenameResult.OldPathNotFound
+        if (sourceEntry.isFolder && newNorm.startsWith(oldNorm.trimEnd('/') + "/")) return RenameResult.Failed(HydrationError.InvalidPath)
 
         // Excluded destination (archive#461 route guard): a rename MOVES the remote
         // object. Exclusion means the sync engine never plans an action for the
@@ -3627,11 +3667,7 @@ class HydrationImpl(
 
         // Pre-flight: destination parent must exist (or destination is at root).
         val newParent = newNorm.substringBeforeLast('/', missingDelimiterValue = "")
-        if (newParent.isNotEmpty()) {
-            val parentEntry = stateDb.getEntry(newParent)
-                ?: return RenameResult.NewParentNotFound
-            if (!parentEntry.isFolder) return RenameResult.NewParentNotFound
-        }
+        newParentRefusal(newParent, creatingParents)?.let { return it }
 
         // Pre-flight: destination must not exist — unless replace was asked for
         // (POSIX overwrite-if-exists, the editors' safe-save: write a temp file,

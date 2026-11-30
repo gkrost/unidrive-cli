@@ -758,8 +758,8 @@ internal fun setVaultXtraPassphrase(
  * gkrost/unidrive-cli#797 (P3): turns the vault-key seal of the credential files on or off (the Internxt mnemonic in
  * credentials.json, the OneDrive and Dropbox OAuth tokens in token.json, and their pending sign-ins). `on`
  * creates the seal key in the vault on first use; `off` keeps it, so files sealed earlier can still be read. Each
- * file is re-sealed (or, after `off`, rewritten platform-only) the next time a process that has unlocked the vault
- * reads it.
+ * file is re-sealed (or, after `off`, rewritten platform-only) by this command (#1016), except a profile a running
+ * daemon holds, which is reported pending.
  */
 @Command(
     name = "seal-credentials",
@@ -805,21 +805,22 @@ class VaultSealCredentialsCommand : java.util.concurrent.Callable<Int> {
         val passphrase =
             if (passphraseStdin) readPassphraseStdin("--passphrase-stdin") else readPassphrase("Vault passphrase: ")
         // The vault writers serialize on the config lock (vault encrypt / decrypt / forget).
-        ConfigFileTransaction.withLock(baseDir.resolve("config.toml")) {
-            vault.write(passphrase, withCredentialSeal(vault.read(passphrase), enabled))
-        }
+        val written =
+            ConfigFileTransaction.withLock(baseDir.resolve("config.toml")) {
+                withCredentialSeal(vault.read(passphrase), enabled).also { vault.write(passphrase, it) }
+            }
+        val report = migrateUnderVaultPolicy(baseDir, written)
         println(
             if (enabled) {
                 "Credential sealing is on: each credential file (Internxt credentials.json, OneDrive and Dropbox token.json) " +
-                    "is sealed the next time an unlocked unidrive reads it. " +
-                    "A running daemon picks this up at its next vault.unlock or restart."
+                    "is sealed now, per profile below. " +
+                    "A profile with a running daemon stays pending until its daemon's next vault.unlock or restart; run the command again after it stops."
             } else {
                 "Credential sealing is off: sealed credentials are rewritten with the platform protection only " +
-                    "the next time an unlocked unidrive reads them. A running daemon picks this up at its next vault.unlock or restart."
+                    "now, per profile below. A profile with a running daemon stays pending until its daemon's next vault.unlock or restart; run the command again after it stops."
             },
         )
-        // #859: the provider secret fields of config.toml follow at the daemon's next start or vault.unlock.
-        println("The secret fields in config.toml (S3 keys, password, client_id, client_secret) follow at the daemon's next start or vault.unlock.")
+        report.humanLines().forEach(::println)
         return 0
     }
 }
