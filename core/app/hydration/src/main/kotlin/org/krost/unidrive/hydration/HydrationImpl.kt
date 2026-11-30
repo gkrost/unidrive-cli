@@ -2313,8 +2313,8 @@ class HydrationImpl(
         val deferred: Int = 0, // live drive: pending uploads held back for space (local_space, remote_space), not failed
         val conflicts: Int = 0, // conflict copies made since this daemon started (not kept across a restart)
         val cloudOnly: Int = 0, // gkrost/unidrive-cli#706: file rows not hydrated (cloud-only placeholders), not pending transfers
-        // archive#1200: the attempts holding a transfer permit, by name. Read live, not from the cached snapshot.
-        val running: RunningUploads = RunningUploads(),
+        val running: RunningUploads = RunningUploads(), // archive#1200: the attempts holding a transfer permit, by name; read live, not from the cached snapshot
+        val parentGone: ParentGoneUploads = ParentGoneUploads(), // gkrost/unidrive-cli#1104: uploads whose cloud folder is gone (final refusals), top folders
     )
 
     /**
@@ -2397,7 +2397,7 @@ class HydrationImpl(
         }
         return UploadSnapshot(
             pendingPaths.size, uploadsInFlight.get(), failed, oldestSinceMs, System.currentTimeMillis(), takeBlocked(),
-            retryAt.size, retryAt.values.minOrNull(), deferred, conflictCopies.count, reuseCloudOnly ?: stateDb.cloudOnlyFiles(),
+            retryAt.size, retryAt.values.minOrNull(), deferred, conflictCopies.count, reuseCloudOnly ?: stateDb.cloudOnlyFiles(), stateDb.parentGoneUploads(skips = ::skipsReplay),
         )
     }
 

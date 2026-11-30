@@ -202,7 +202,10 @@ class IpcContractLevelTest {
                 // 24 (gkrost/unidrive-cli#445): daemon.status reports the uploads' width (`upload_budget`) and the server's limits
                 // (`max_clients`, `max_request_bytes`); fields of the reply, so a client sizes its connections and hand-overs from them.
                 setOf("field:daemon.status.upload_budget", "field:daemon.status.max_clients", "field:daemon.status.max_request_bytes"),
-                // 25 (gkrost/unidrive-cli#607): daemon.status carries `state_rows` ({live, dead}: the EXISTS and DELETED rows of
+                // 25 (gkrost/unidrive-cli#1104): daemon.status `uploads.parent_gone` {count, folders} names the uploads whose cloud
+                // folder is gone; the key is absent while there are none, so the capability names it.
+                setOf("capability:uploads.parent_gone"),
+                // 26 (gkrost/unidrive-cli#607): daemon.status carries `state_rows` ({live, dead}: the EXISTS and DELETED rows of
                 // state.db), absent where the daemon has no state.db.
                 setOf("field:daemon.status.state_rows"),
             )

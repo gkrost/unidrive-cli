@@ -22,14 +22,15 @@ internal class UploadSnapshot(
     val deferred: Int,
     val conflicts: Int,
     val cloudOnly: Int = 0,
+    val parentGone: ParentGoneUploads = ParentGoneUploads(),
 ) {
     /** The same reading, confirmed still current at [atMs]: the stamp a front-end tells fresh from frozen by. */
-    fun confirmedAt(atMs: Long) = UploadSnapshot(pending, inFlight, failed, oldestSinceMs, atMs, blocked, retrying, nextTryAtMs, deferred, conflicts, cloudOnly)
+    fun confirmedAt(atMs: Long) = UploadSnapshot(pending, inFlight, failed, oldestSinceMs, atMs, blocked, retrying, nextTryAtMs, deferred, conflicts, cloudOnly, parentGone)
 
     fun health(nowMs: Long) =
         UploadHealth(
             pending, inFlight, failed, oldestSinceMs?.let { (nowMs - it).coerceAtLeast(0) }, blocked, takenAtMs,
-            retrying, nextTryAtMs, deferred = deferred, conflicts = conflicts, cloudOnly = cloudOnly,
+            retrying, nextTryAtMs, deferred = deferred, conflicts = conflicts, cloudOnly = cloudOnly, parentGone = parentGone,
         )
 }
 
