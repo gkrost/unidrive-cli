@@ -6,7 +6,6 @@ import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.ContentProof
 import org.krost.unidrive.DownloadReceipt
-import org.krost.unidrive.ProviderException
 import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.stagingSiblingName
@@ -238,7 +237,8 @@ private suspend fun decrypt(
  * configured strategy demands a key (its unwrap or identity load is what asks for the passphrase) or reads a body
  * it did not write. Damaged header bytes are refused like a failed seal: another attempt reads the same bytes. Two
  * bytes cannot be: the magic (a file without it is not this layer's) and the algorithm id (a changed one is
- * indistinguishable from a file of the other algorithm, which must come back after a switch back).
+ * indistinguishable from a file of the other algorithm, which must come back after a switch back). A file
+ * without the magic was stored before X-tra was on (nothing re-encrypts it): a permanent refusal, never retried.
  */
 internal fun validHeaderFor(
     strategy: XtraEncryptionStrategy,
@@ -246,7 +246,7 @@ internal fun validHeaderFor(
     name: String,
 ): XtraHeader.ReadResult.Valid =
     when (result) {
-        is XtraHeader.ReadResult.NotEncrypted -> throw ProviderException("File is not XTRA-encrypted: $name")
+        is XtraHeader.ReadResult.NotEncrypted -> throw plainFileRefusal(name)
         is XtraHeader.ReadResult.Corrupted ->
             throw RemoteContentRefusedDownloadException("XTRA header corrupted: ${result.reason}: $name", "header corrupted")
         is XtraHeader.ReadResult.Valid -> result.also {
@@ -384,3 +384,11 @@ private fun sha256Of(file: Path): String {
     }
     return HexFormat.of().formatHex(digest.digest())
 }
+
+// A plain file under X-tra (#1133): the same bytes answer the same on every attempt, so it is a content refusal the
+// engines quarantine and list as failed with this reason, not a provider error they would retry.
+private fun plainFileRefusal(name: String) =
+    RemoteContentRefusedDownloadException(
+        "not encrypted; upload it again under X-tra or turn X-tra off: $name",
+        "not encrypted; upload it again under X-tra or turn X-tra off",
+    )
