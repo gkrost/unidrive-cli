@@ -382,7 +382,7 @@ class IpcAuthTest {
             setOf(
                 "hydration.hydrate", "hydration.dehydrate", "hydration.create", "hydration.open_write", "hydration.open_write_begin",
                 "hydration.close_handle", "hydration.mkdir", "hydration.unlink", "hydration.rmdir", "hydration.rename",
-                "hydration.cancel", "sync.enumerate", "hydration.matches_local", "hydration.refuse_name", "share.create", "history.retry", "history.report", "trash.restore",
+                "hydration.cancel", "sync.enumerate", "hydration.matches_local", "hydration.refuse_name", "share.create", "history.retry", "history.report", "trash.restore", "uploads.parent_gone.resolve",
             )
         val admin = setOf("daemon.shutdown", "daemon.pause", "daemon.resume", "refresh.run", "auth.logout", "auth.begin", "auth.complete", "auth.login", "auth.check", "vault.unlock", "vault.lock", "vault.internxt_password.set", "vault.internxt_password.clear", "scope.set", "presence.enroll", "presence.challenge")
         assertEquals(read, IpcAuth.VERB_CLASSES.filterValues { it == IpcAuth.VerbClass.READ }.keys)
