@@ -112,15 +112,16 @@ Corpus lines: `ipc-contract/events/warning-safeguard-majority.ndjson`, `warning-
 
 ## State dump on subscribe
 
-A `sync.subscribe` reply is followed, while a pass is running, by up to four lines synthesised from the current state, not
-by the reporter: `sync_started`, `scan_progress` (`phase`, `count`), `action_count` (`total` only, never `pre_filter_total`
+A `sync.subscribe` reply is followed, once a pass has started in this daemon (the state is kept after `sync_complete`), by up
+to four lines synthesised from the current state, not by the reporter: `sync_started`, `scan_progress` (`phase`, `count`), `action_count` (`total` only, never `pre_filter_total`
 or `filter_reason`) and `action_progress` (`index`, `total`, `action`, `path`). Same names and envelope as above; the
-members are a subset of the tables.
+members are a subset of the tables. `IpcProgressReporterSpecTest` does not cover this dump.
 
 ## Contract test
 
 `IpcProgressReporterSpecTest` (`core/app/sync`) emits every event and every `warning` variant (both ways for each optional
 member), flattens each line to `Path`/`Member` pairs, and compares them with the tables of this file: a member the reporter
-sends that no row lists, a `Req: yes` row an emission lacks, a row no emission ever carries, and an `emit(...)` name in the
-reporter's source that the test never drove each fail it. If the test is removed or loosened, the tables silently drift
+sends that no row lists, a `Req: yes` row an emission lacks, a row no emission ever carries, a member whose JSON value is not
+of the row's `Type`, and an `emit(...)` name in the reporter's source that the test never drove each fail it. The test task
+declares this file as an input, so a change to it re-runs the test. If the test is removed or loosened, the tables silently drift
 from the wire again.

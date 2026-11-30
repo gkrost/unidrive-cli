@@ -40,4 +40,9 @@ dependencies {
 
 tasks.test {
     useJUnit()
+    // IpcProgressReporterSpecTest reads this spec at runtime: a docs-only change must re-run it, not reuse a cached result.
+    inputs
+        .file(rootProject.layout.projectDirectory.file("../docs/dev/specs/sync-progress-events.md"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("syncProgressEventsSpec")
 }

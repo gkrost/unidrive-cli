@@ -4,7 +4,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.engine.RemoteShrinkTripped
@@ -109,16 +112,16 @@ class IpcProgressReporterSpecTest {
     }
 
     /** `path` of an emission: the event name, `warning[token]` for a `warning` with a token. Nested objects add `.member`. */
-    private fun flatten(line: JsonObject): Map<String, Set<String>> {
+    private fun flatten(line: JsonObject): Map<String, JsonObject> {
         val event = line.getValue("event").jsonPrimitive.content
         val root = line["token"]?.let { "$event[${it.jsonPrimitive.content}]" } ?: event
-        val out = mutableMapOf<String, Set<String>>()
+        val out = mutableMapOf<String, JsonObject>()
 
         fun walk(
             path: String,
             obj: JsonObject,
         ) {
-            out[path] = obj.keys
+            out[path] = obj
             obj.forEach { (k, v) -> if (v is JsonObject) walk("$path.$k", v) }
         }
         walk(root, line)
@@ -128,6 +131,7 @@ class IpcProgressReporterSpecTest {
     private class Row(
         val path: String,
         val member: String,
+        val type: String,
         val required: Boolean,
     )
 
@@ -138,8 +142,39 @@ class IpcProgressReporterSpecTest {
         return Files
             .readAllLines(spec.resolve("docs/dev/specs/sync-progress-events.md"))
             .filter { it.startsWith("| `") }
-            .map { line -> line.trim().trim('|').split("|").map { it.trim() } }
-            .map { Row(it[0].trim('`'), it[1].trim('`'), it[3] == "yes") }
+            .map { line -> line.trim().trim('|').split("|").map { it.trim() }.also { require(it.size >= 4) { "malformed spec table row: $line" } } }
+            .map { Row(it[0].trim('`'), it[1].trim('`'), it[2], it[3] == "yes") }
+    }
+
+    /** The members of [lines] whose JSON value is not of the spec row's `Type` (int, string, boolean, object, array of string). */
+    private fun wrongTypes(
+        rows: List<Row>,
+        lines: List<JsonObject>,
+    ): List<String> {
+        fun conforms(
+            type: String,
+            v: JsonElement,
+        ): Boolean =
+            when (type) {
+                "string" -> v is JsonPrimitive && v.isString
+                "int" -> v is JsonPrimitive && !v.isString && v.content.toLongOrNull() != null
+                "boolean" -> v is JsonPrimitive && !v.isString && v.content in setOf("true", "false")
+                "object" -> v is JsonObject
+                "array of string" -> v is JsonArray && v.all { it is JsonPrimitive && it.isString }
+                else -> error("spec Type '$type' is not one this test knows (string, int, boolean, object, array of string)")
+            }
+        val envelope = rows.filter { it.path == "*" }
+        val wrong = mutableListOf<String>()
+        for (line in lines) {
+            for ((path, obj) in flatten(line)) {
+                val own = rows.filter { it.path == path && it.member != "-" } + (if ('.' in path) emptyList() else envelope)
+                for (row in own) {
+                    val v = obj[row.member] ?: continue
+                    if (!conforms(row.type, v)) wrong += "$path.${row.member}: spec says ${row.type}, wire has $v"
+                }
+            }
+        }
+        return wrong
     }
 
     @Test
@@ -149,7 +184,8 @@ class IpcProgressReporterSpecTest {
         val specMembers = rows.filter { it.member != "-" }.groupBy { it.path }.mapValues { (_, rs) -> rs.map { it.member }.toSet() }
         val unlisted = mutableListOf<String>()
         for (line in emitEverything()) {
-            for ((path, keys) in flatten(line)) {
+            for ((path, obj) in flatten(line)) {
+                val keys = obj.keys
                 val listed = (specMembers[path] ?: emptySet()) + (if ('.' in path) emptySet() else envelope)
                 unlisted += (keys - listed).map { "$path.$it" }
             }
@@ -163,7 +199,8 @@ class IpcProgressReporterSpecTest {
         val envelope = rows.filter { it.path == "*" }.map { it.member }
         val missing = mutableListOf<String>()
         for (line in emitEverything()) {
-            for ((path, keys) in flatten(line)) {
+            for ((path, obj) in flatten(line)) {
+                val keys = obj.keys
                 val required = rows.filter { it.path == path && it.required }.map { it.member } + (if ('.' in path) emptyList() else envelope)
                 missing += (required - keys).map { "$path.$it" }
             }
@@ -174,9 +211,33 @@ class IpcProgressReporterSpecTest {
     @Test
     fun every_spec_row_is_carried_by_some_emission() {
         val rows = specRows().filter { it.path != "*" }
-        val seen = emitEverything().flatMap { flatten(it).entries }.groupBy({ it.key }, { it.value }).mapValues { (_, v) -> v.flatten().toSet() }
+        val seen = emitEverything().flatMap { flatten(it).entries }.groupBy({ it.key }, { it.value }).mapValues { (_, v) -> v.flatMap { it.keys }.toSet() }
         val stale = rows.filter { it.path !in seen || (it.member != "-" && it.member !in seen.getValue(it.path)) }.map { "${it.path}.${it.member}" }
         assertEquals(emptyList(), stale, "spec rows no emission carries (an event or member that was removed or renamed)")
+    }
+
+    @Test
+    fun every_member_an_emitted_event_carries_has_the_wire_type_its_spec_row_documents() {
+        assertEquals(emptyList(), wrongTypes(specRows(), emitEverything()), "members whose JSON type differs from the spec's Type column")
+    }
+
+    @Test
+    fun a_member_of_another_json_type_than_its_spec_row_documents_is_reported() {
+        fun line(json: String) = Json.parseToJsonElement(json).jsonObject
+        val env = """"profile":"p","timestamp":"t""""
+        val wrong =
+            wrongTypes(
+                specRows(),
+                listOf(
+                    line("""{"event":"poll_state",$env,"state":"idle","interval_s":"30","idle_cycles":4}"""),
+                    line("""{"event":"warning",$env,"message":"m","token":"scope_guard_tripped","guard":{"persisted_scope":"/Documents"}}"""),
+                    line("""{"event":"warning",$env,"message":"m","token":"scope_guard_tripped","guard":{"persisted_scope":["/a",7]}}"""),
+                ),
+            )
+        assertEquals(
+            listOf("poll_state.interval_s", "warning[scope_guard_tripped].guard.persisted_scope", "warning[scope_guard_tripped].guard.persisted_scope"),
+            wrong.map { it.substringBefore(":") },
+        )
     }
 
     @Test
