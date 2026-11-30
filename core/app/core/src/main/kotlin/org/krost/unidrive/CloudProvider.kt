@@ -6,6 +6,10 @@ interface CloudProvider {
     val id: String
     val displayName: String
 
+    /** Reads at most [length] bytes from the start of a stored file, without fetching the remaining content. */
+    suspend fun readContentPrefix(remoteId: String, remotePath: String, length: Int): ByteArray =
+        throw UnsupportedOperationException("$id does not support bounded content prefix reads")
+
     /**
      * Hands the provider's HTTP client the place to report its request attempts to (see
      * [org.krost.unidrive.http.RequestMetricsSink]); null detaches it. Only a daemon that records metrics calls this; a

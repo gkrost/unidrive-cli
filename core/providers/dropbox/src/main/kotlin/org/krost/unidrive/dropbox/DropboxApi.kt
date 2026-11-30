@@ -25,6 +25,7 @@ import io.ktor.http.contentLength
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -84,6 +85,7 @@ class DropboxApiException(
  * `retry_after` in the body). Anything else reaches the caller as it is, so a write that may have taken effect is
  * never repeated here.
  */
+@Suppress("TooManyFunctions") // The bounded content read shares this API's token, retry, and throttle budget.
 class DropboxApi(
     private val config: DropboxConfig,
     private val accessToken: suspend (forceRefresh: Boolean, rejectedToken: String?) -> String,
@@ -218,6 +220,40 @@ class DropboxApi(
                             response.headers[API_RESULT]?.let { json.parseToJsonElement(it).jsonObject }
                                 ?: throw ProviderException("Dropbox download of '$path' came without its metadata")
                         RetryOutcome.Done(meta to writeCapped(response, destination, path, meta["size"]?.jsonPrimitive?.longOrNull))
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun readPrefix(path: String, length: Int): ByteArray {
+        require(length in 1..4096)
+        return budget.retryingAuthenticated(accessToken) { token, refreshed, retries ->
+            httpClient.prepareRequest {
+                url("${config.contentBase}/files/download")
+                method = HttpMethod.Post
+                bearerAuth(token)
+                pathRoot?.let { header(PATH_ROOT, it) }
+                header(API_ARG, headerSafeJson(obj("path" to path)))
+                header("Range", "bytes=0-${length - 1}")
+            }.execute { response ->
+                when {
+                    response.status == HttpStatusCode.Unauthorized && !refreshed -> RetryOutcome.RetryAuth
+                    isThrottle(response.status) && retries < MAX_THROTTLE_ATTEMPTS ->
+                        RetryOutcome.Retry(backoffMs(response, readBoundedErrorBody(response), retries), throttle = true)
+                    response.status != HttpStatusCode.PartialContent ->
+                        throw ProviderException("Dropbox did not honor a bounded content read for '$path': ${response.status}")
+                    else -> {
+                        budget.recordSuccess()
+                        val result = ByteArray(length)
+                        val channel = response.bodyAsChannel()
+                        var read = 0
+                        while (read < length) {
+                            val n = channel.readAvailable(result, read, length - read)
+                            if (n < 0) break
+                            read += n
+                        }
+                        RetryOutcome.Done(result.copyOf(read))
                     }
                 }
             }

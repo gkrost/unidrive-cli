@@ -39,6 +39,15 @@ class S3TruncatedDownloadTest {
     private fun goodBytes() = "GOOD-BYTES-V1".toByteArray()
 
     @Test
+    fun `prefix read requests only the header range`() = runTest {
+        val fake = FakeS3()
+        fake.put("f.txt", "XTRA\u0001\u0002content")
+        val prefix = provider(fake).readContentPrefix("f.txt", "/f.txt", 6)
+        assertEquals("XTRA\u0001\u0002", String(prefix))
+        assertEquals("bytes=0-5", fake.requests.last().headers["Range"] ?: fake.requests.last().headers["range"])
+    }
+
+    @Test
     fun `a short body against a larger Content-Length fails and leaves no trace`() = runTest {
         val fake = FakeS3()
         val short = ByteArray(5)

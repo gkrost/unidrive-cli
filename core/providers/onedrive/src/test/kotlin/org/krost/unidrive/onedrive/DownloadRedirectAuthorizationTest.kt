@@ -23,6 +23,31 @@ import org.krost.unidrive.testing.TestScratch
  */
 class DownloadRedirectAuthorizationTest {
     @Test
+    fun `prefix read requests only the header range`() = runTest {
+        val seen = mutableListOf<Pair<String, String?>>()
+        val engine = MockEngine { request ->
+            seen += request.url.toString() to request.headers[HttpHeaders.Range]
+            if (request.url.host == "cdn.example.net") {
+                assertEquals(null, request.headers[HttpHeaders.Authorization])
+                respond("XTRA\u0001\u0002", HttpStatusCode.PartialContent)
+            } else {
+                respond(
+                    """{"id":"ITEM-1","name":"a.txt","size":100,"@microsoft.graph.downloadUrl":"https://cdn.example.net/blob"}""",
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }
+        }
+        val service = GraphApiService(
+            config = OneDriveConfig(),
+            httpClient = graphHttpClient(RequestMetricsTap(), OneDriveConfig.DEFAULT_USER_AGENT, engine),
+            tokenProvider = { _, _ -> "secret-token" },
+        )
+        assertEquals("XTRA\u0001\u0002", String(service.readPrefix("ITEM-1", 6)))
+        assertEquals("bytes=0-5", seen.single { it.first.contains("cdn.example.net") }.second)
+    }
+
+    @Test
     fun `a content redirect to another host is followed without the Authorization header`() =
         runTest {
             val seen = mutableListOf<Pair<String, String?>>()

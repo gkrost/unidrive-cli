@@ -191,6 +191,9 @@ class S3Provider(
         }
     }
 
+    override suspend fun readContentPrefix(remoteId: String, remotePath: String, length: Int): ByteArray =
+        api.readPrefix(keyOf(remotePath), length)
+
     override suspend fun verifyItemExists(remoteId: String): CapabilityResult<Boolean> {
         val exists =
             if (remoteId.endsWith("/")) {

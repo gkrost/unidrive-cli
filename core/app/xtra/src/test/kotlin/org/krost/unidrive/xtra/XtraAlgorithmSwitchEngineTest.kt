@@ -100,6 +100,9 @@ class XtraAlgorithmSwitchEngineTest {
         runBlocking {
             // The usual restart: the delta cursor resumes and the unchanged file is not delivered again, so the row keeps
             // the size the other algorithm's overhead gave it, and only the recovery loop (from the row) retries it.
+            // That only happens for a provider that cannot read a bounded content prefix: one that can sizes each file
+            // from its own header, so its row is right under any configured algorithm.
+            inner.prefixReadsSupported = false
             seedAgeFile("/a.txt", "hello from age")
             val stored = inner.deltaItems.single()
             mirror(aesGcm).syncOnce()

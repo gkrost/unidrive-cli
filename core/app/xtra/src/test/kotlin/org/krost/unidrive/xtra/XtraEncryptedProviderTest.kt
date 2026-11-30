@@ -915,6 +915,48 @@ class XtraEncryptedProviderTest {
         }
     }
 
+    @Test
+    fun `listings use each stored file's algorithm after a profile switch`() {
+        val dir = TestScratch.directory("xtra-mixed-listings")
+        val inner = FakeCloudProvider()
+        val source = dir.resolve("source.txt")
+        val original = "mixed algorithm content"
+        Files.writeString(source, original)
+        val aes = provider(inner, keys(dir))
+        val age = ageProvider(inner, dir)
+        kotlinx.coroutines.runBlocking {
+            aes.upload(source, "/aes.txt")
+            age.upload(source, "/age.txt")
+        }
+        val items = listOf("/aes.txt", "/age.txt").map { path ->
+            CloudItem("id-$path", path.substringAfterLast('/'), path, inner.files.getValue(path).size.toLong(), false, null, null, null, null, version = "v1")
+        }
+        inner.deltaItems = items
+        inner.childrenByParent["/"] = items
+
+        kotlinx.coroutines.runBlocking {
+            for (reader in listOf(aes, age)) {
+                assertEquals(listOf(original.length.toLong(), original.length.toLong()), reader.listChildren("/").map { it.size })
+                assertEquals(listOf(original.length.toLong(), original.length.toLong()), reader.delta(null).items.map { it.size })
+                assertEquals(original.length.toLong(), reader.getMetadata("/aes.txt").size)
+                assertEquals(original.length.toLong(), reader.getMetadata("/age.txt").size)
+            }
+        }
+        assertEquals(4, inner.prefixReads.size)
+        assertEquals(2, inner.prefixReads.count { it == ("/aes.txt" to 6) })
+        assertEquals(2, inner.prefixReads.count { it == ("/age.txt" to 6) })
+
+        kotlinx.coroutines.runBlocking { aes.upload(source, "/age.txt") }
+        val replaced = items[1].copy(size = inner.files.getValue("/age.txt").size.toLong(), version = "v2")
+        inner.deltaItems = listOf(items[0], replaced)
+        inner.childrenByParent["/"] = inner.deltaItems
+        kotlinx.coroutines.runBlocking {
+            assertEquals(original.length.toLong(), aes.getMetadata("/age.txt").size)
+            assertEquals(original.length.toLong(), age.getMetadata("/age.txt").size)
+        }
+        assertEquals(6, inner.prefixReads.size, "a new revision must re-read its header in each listing wrapper")
+    }
+
     // ── The Tink algorithm (TinkStreamingStrategy) through the same decorator ──
 
     // A Tink profile owns exactly one key material: the keyset store. The recovery test below restores it alone
@@ -1105,6 +1147,8 @@ private class InMemoryProvider(private val storage: MutableMap<String, ByteArray
     override val id = "test"
     override val displayName = "Test"
     override var isAuthenticated = true
+    override suspend fun readContentPrefix(remoteId: String, remotePath: String, length: Int): ByteArray =
+        storage.getValue(remotePath).take(length).toByteArray()
     var lastUploadIfMatch: String? = null
     var downloads = 0
         private set

@@ -19,6 +19,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.contentLength
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -201,6 +202,28 @@ class S3Api(
             encryptionKnown = true,
             proofSha256 = response.headers["x-amz-meta-unidrive-sha256-v1"],
         )
+    }
+
+    suspend fun readPrefix(key: String, length: Int): ByteArray {
+        require(length in 1..4096)
+        val response = send(HttpMethod.Get, key, headers = mapOf("Range" to "bytes=0-${length - 1}"))
+        if (response.status.value != 206) {
+            response.bodyAsChannel().cancel(java.util.concurrent.CancellationException("bounded prefix read refused"))
+            throw ProviderException("S3 did not honor a bounded content read for '$key': ${response.status}")
+        }
+        val result = ByteArray(length)
+        val channel = response.bodyAsChannel()
+        var read = 0
+        try {
+            while (read < length) {
+                val n = channel.readAvailable(result, read, length - read)
+                if (n < 0) break
+                read += n
+            }
+        } finally {
+            channel.cancel(java.util.concurrent.CancellationException("bounded prefix read complete"))
+        }
+        return result.copyOf(read)
     }
 
     // ── content ──

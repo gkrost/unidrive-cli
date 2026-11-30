@@ -257,6 +257,11 @@ class DropboxProvider(
         destination: Path,
     ): Long = fetch(apiPath(remotePath), remotePath, destination)
 
+    override suspend fun readContentPrefix(remoteId: String, remotePath: String, length: Int): ByteArray {
+        ready()
+        return api.readPrefix(if (remoteId.startsWith("id:")) remoteId else apiPath(remotePath), length)
+    }
+
     override suspend fun downloadById(
         remoteId: String,
         remotePath: String,

@@ -204,6 +204,9 @@ class OneDriveProvider(
         destination: Path,
     ): Long = downloadReading(remotePath, destination).bytes
 
+    override suspend fun readContentPrefix(remoteId: String, remotePath: String, length: Int): ByteArray =
+        graphApi.readPrefix(if (remoteId.isBlank() || remoteId.startsWith("local:")) itemAt(remotePath).id else remoteId, length)
+
     // gkrost/unidrive-cli#233: the receipt names the bytes the download read, as a listing of that item does: a file replaced since it
     // was listed is named as the version that came down, and a row never loses its name to a download that named none.
     override suspend fun downloadWithHash(
@@ -1255,11 +1258,3 @@ class OneDriveProvider(
         )
 }
 
-/**
- * The first of [candidates] that is a usable time: parsable, and after the epoch. Graph's `fileSystemInfo` holds
- * 1970-01-01 or 0001-01-01 for a client that never set the time; those, and text that is no date, are skipped.
- */
-private fun usableTime(vararg candidates: String?): Instant? =
-    candidates.firstNotNullOfOrNull { text ->
-        text?.let { runCatching { Instant.parse(it) }.getOrNull() }?.takeIf { it.isAfter(Instant.EPOCH) }
-    }

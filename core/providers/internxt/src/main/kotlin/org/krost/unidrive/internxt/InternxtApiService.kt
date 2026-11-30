@@ -1411,6 +1411,9 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             false
         }
 
+    internal suspend fun readPrefix(downloadUrl: String, cipher: javax.crypto.Cipher, length: Int): ByteArray =
+        readEncryptedPrefix(httpClient, bridgeBudget, downloadUrl, cipher, length)
+
     /**
      * Streams encrypted bytes through [cipher] to [destination], hashing plaintext before atomic publication.
      * [expectedShardHash] has no default: null publishes the content without the ciphertext check, so each caller states

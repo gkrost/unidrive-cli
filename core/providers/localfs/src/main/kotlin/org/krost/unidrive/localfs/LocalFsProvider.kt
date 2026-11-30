@@ -264,6 +264,9 @@ class LocalFsProvider(
             Files.size(destination)
         }
 
+    override suspend fun readContentPrefix(remoteId: String, remotePath: String, length: Int): ByteArray =
+        withContext(Dispatchers.IO) { Files.newInputStream(toLocal(remotePath)).use { it.readNBytes(length) } }
+
     /**
      * gkrost/unidrive-cli#580: a localfs item has no content hash ([CloudItem.hash] is null), but its bytes are one read away, so the
      * proof is the comparison itself: the sizes, then the bytes. It lets the engine tell the file a killed upload had already put

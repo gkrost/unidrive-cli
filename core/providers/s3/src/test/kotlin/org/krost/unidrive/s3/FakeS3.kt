@@ -190,6 +190,12 @@ class FakeS3(
             }
             r.method == HttpMethod.Get -> {
                 val obj = objects[r.key] ?: return error(404, "NoSuchKey")
+                val range = r.headers["Range"] ?: r.headers["range"]
+                if (range != null) {
+                    val last = range.removePrefix("bytes=0-").toInt()
+                    val bytes = obj.bytes!!.take(last + 1).toByteArray()
+                    return respond(bytes, HttpStatusCode.PartialContent, headersOf("Content-Range", "bytes 0-${bytes.size - 1}/${obj.size}"))
+                }
                 respond(obj.bytes!!, HttpStatusCode.OK, headersOf("Content-Length", obj.size.toString()))
             }
             r.method == HttpMethod.Delete -> {

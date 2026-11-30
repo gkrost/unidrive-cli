@@ -647,6 +647,22 @@ class InternxtProvider(
         return downloadWithFileUuid(metadata.id, remotePath, destination).bytesWritten
     }
 
+    override suspend fun readContentPrefix(remoteId: String, remotePath: String, length: Int): ByteArray {
+        val file = api.fileHints.get(remoteId) ?: currentFileMeta(remoteId, remotePath)
+        if ((file.encryptVersion ?: "03-aes") != "03-aes") throw ProviderException("Unsupported encryptVersion for $remotePath")
+        val bucket = file.bucket ?: throw ProviderException("File has no bucket: $remotePath")
+        val fileId = file.fileId ?: throw ProviderException("File has no fileId: $remotePath")
+        val bridge = api.getBridgeFileInfo(bucket, fileId)
+        val index = InternxtCrypto.hexToBytes(bridge.index)
+        if (index.size != 32) throw ProviderException("Malformed Internxt encryption index for $remotePath")
+        val shards = bridge.shards.filter { it.url.isNotBlank() }
+        if (shards.size != 1) throw ProviderException("Expected one Internxt shard for $remotePath")
+        val credentials = authService.getValidCredentials()
+        val fileKey = crypto.deriveFileKey(crypto.deriveBucketKey(seedFor(credentials.mnemonic), bucket), index)
+        val cipher = crypto.createContentDecryptCipher(fileKey, index.copyOfRange(0, 16))
+        return api.readPrefix(shards.single().url, cipher, length)
+    }
+
     override suspend fun downloadWithHash(
         remotePath: String,
         destination: Path,

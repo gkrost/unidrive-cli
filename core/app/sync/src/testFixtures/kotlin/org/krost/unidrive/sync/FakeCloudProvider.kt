@@ -79,6 +79,17 @@ class FakeCloudProvider : CloudProvider {
     val uploadThrowByPath = mutableMapOf<String, Throwable>()
     val deletedPaths: MutableList<String> = syncList()
     val files: MutableMap<String, ByteArray> = java.util.concurrent.ConcurrentHashMap()
+    val prefixReads: MutableList<Pair<String, Int>> = syncList()
+
+    // false stands in for a provider without a bounded content read (the interface default throws).
+    var prefixReadsSupported = true
+
+    override suspend fun readContentPrefix(remoteId: String, remotePath: String, length: Int): ByteArray {
+        if (!prefixReadsSupported) throw UnsupportedOperationException("$id does not support bounded content prefix reads")
+        prefixReads.add(remotePath to length)
+        val data = files.getValue(remotePath)
+        return data.copyOfRange(0, minOf(length, data.size))
+    }
 
     // archive#123: created-folder order, captured under the bounded-concurrency
     // create-folder run. Thread-safe because createFolder runs from

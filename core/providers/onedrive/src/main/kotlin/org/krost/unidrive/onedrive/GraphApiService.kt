@@ -466,6 +466,16 @@ class GraphApiService(
         destPath: Path,
     ): Long = downloadFileResumable(itemId, destPath).bytes
 
+    suspend fun readPrefix(itemId: String, length: Int): ByteArray {
+        require(length in 1..4096)
+        val item = fetchItem(itemId)
+        refuseIfMalware(item, itemId)
+        refuseIfPackage(item, itemId)
+        val url = item.downloadUrl ?: "${itemUrl(itemId)}/content"
+        val bearer = if (item.downloadUrl == null) tokenProvider(false, null) else null
+        return readGraphPrefix(httpClient, url, bearer, length, itemId)
+    }
+
     // An item OneDrive flagged as malicious is never fetched: the refusal is permanent (the row is quarantined, not retried)
     // and says the cloud refuses the content, not that the file is gone. Graph marks such an item with the `malware`
     // facet; a content request for one may also answer 403 with the error code `malwareDetected` (that shape is unverified).

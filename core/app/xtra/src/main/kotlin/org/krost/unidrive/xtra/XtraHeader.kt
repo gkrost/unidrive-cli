@@ -17,6 +17,9 @@ object XtraHeader {
     private val MAGIC = "XTRA".toByteArray()
     private const val VERSION: Byte = 0x01
 
+    fun algorithmId(prefix: ByteArray): Byte? =
+        if (prefix.size >= 6 && prefix.copyOfRange(0, 4).contentEquals(MAGIC) && prefix[4] == VERSION) prefix[5] else null
+
     sealed class ReadResult {
         data class Valid(
             val algorithmId: Byte,

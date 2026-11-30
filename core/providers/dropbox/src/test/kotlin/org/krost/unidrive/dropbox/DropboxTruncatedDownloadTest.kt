@@ -38,6 +38,18 @@ class DropboxTruncatedDownloadTest {
     private fun goodBytes() = "GOOD-BYTES-V1".toByteArray()
 
     @Test
+    fun `prefix read requests only the header range`() = runTest {
+        val fake = FakeDropbox()
+        fake.on("files/download") { call ->
+            assertEquals("bytes=0-5", call.headers[HttpHeaders.Range])
+            FakeDropbox.Answer(status = 206, bytes = "XTRA\u0001\u0002".toByteArray())
+        }
+        val prefix = provider(fake).readContentPrefix("id:1", "/f.txt", 6)
+        assertEquals("XTRA\u0001\u0002", String(prefix))
+        assertEquals(1, fake.callsTo("files/download").size)
+    }
+
+    @Test
     fun `a short body against a larger Content-Length fails and leaves no trace`() = runTest {
         val fake = FakeDropbox()
         fake.json("files/get_metadata", FakeDropbox.file("/f.txt", "id:1"))

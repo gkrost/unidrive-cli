@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.HttpHeaders
 import io.ktor.http.headersOf
 import io.ktor.utils.io.toByteArray
 import kotlinx.coroutines.CompletableDeferred
@@ -30,6 +31,29 @@ import kotlin.test.assertTrue
 import org.krost.unidrive.testing.TestScratch
 
 class InternxtApiServiceTest {
+    @Test
+    fun `prefix read decrypts only the requested shard range`() = kotlinx.coroutines.test.runTest {
+        val key = ByteArray(32)
+        val iv = ByteArray(16)
+        val encrypt = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding").apply {
+            init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.IvParameterSpec(iv))
+        }
+        val stored = encrypt.doFinal("XTRA\u0001\u0002body".toByteArray())
+        val engine = MockEngine { request ->
+            assertEquals("bytes=0-5", request.headers[HttpHeaders.Range])
+            respond(stored.copyOf(6), HttpStatusCode.PartialContent)
+        }
+        val service = InternxtApiService(
+            InternxtConfig(credentialProtector = null),
+            credentialsProvider = { _, _ -> error("no credentials needed") },
+            httpClient = HttpClient(engine),
+        )
+        val decrypt = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding").apply {
+            init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.IvParameterSpec(iv))
+        }
+        assertEquals("XTRA\u0001\u0002", String(service.readPrefix("https://example.test/shard", decrypt, 6)))
+    }
+
     // One instance for the wire-model tests: building a Json per use is slow and the compiler says so.
     private val lenientJson = Json { ignoreUnknownKeys = true }
 
