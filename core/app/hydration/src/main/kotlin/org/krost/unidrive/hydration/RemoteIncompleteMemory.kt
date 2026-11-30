@@ -2,6 +2,7 @@ package org.krost.unidrive.hydration
 
 import org.krost.unidrive.PermanentDownloadFailureException
 import org.krost.unidrive.RemoteContentRefusedDownloadException
+import org.krost.unidrive.RemoteContentRefusedForVersionException
 import org.krost.unidrive.RemoteIncompleteDownloadException
 import org.krost.unidrive.sync.model.SyncEntry
 import java.time.Instant
@@ -25,7 +26,8 @@ import java.util.concurrent.ConcurrentHashMap
  * gkrost/unidrive-cli#438: the engine's own integrity check (`verify_integrity`) refusing the bytes against the row's
  * recorded hash is remembered the same way, with no [ttlMs]: the same version reads the same bytes, so only a new version
  * of the row (a changed hash, version token or content id, which a cloud file that changed while it was read brings with
- * the next listing) asks again.
+ * the next listing) asks again. A provider's [RemoteContentRefusedForVersionException] (a plain file under X-tra) is kept the
+ * same way.
  */
 internal class RemoteIncompleteMemory(
     @Volatile var ttlMs: Long = DEFAULT_TTL_MS,
@@ -110,7 +112,8 @@ internal class RemoteIncompleteMemory(
                 is RemoteContentRefusedDownloadException -> Refusal.ContentRefused(refusal.reason)
                 else -> return false
             }
-        seen[id] = Seen(remembered, clock(), versionOf(entry), untilVersionChanges)
+        val bound = untilVersionChanges || refusal is RemoteContentRefusedForVersionException
+        seen[id] = Seen(remembered, clock(), versionOf(entry), bound)
         return warned.add(id)
     }
 
