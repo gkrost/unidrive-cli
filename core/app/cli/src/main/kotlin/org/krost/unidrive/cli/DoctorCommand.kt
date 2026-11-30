@@ -21,7 +21,9 @@ import org.krost.unidrive.sync.StateDbCorruptException
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.UploadRefusals
+import org.krost.unidrive.sync.deadLiveGauge
 import org.krost.unidrive.sync.hydratedFiles
+import org.krost.unidrive.sync.summary
 import org.krost.unidrive.sync.downloadQuarantinedPaths
 import org.krost.unidrive.sync.writeUploadFailedPaths
 import picocli.CommandLine.Command
@@ -184,6 +186,7 @@ class DoctorCommand : Runnable {
                                 checkLocalOrphans(db, syncRoot, full, excludePatterns)
                             }
                         results += checkEffectiveScope(db)
+                        results += CheckResult("state-rows", Severity.OK, db.deadLiveGauge().summary(), emptyList())
                         results += checkQuotaFreshness(db, now)
                         results += checkWriteUploadFailures(db, mode, full)
                         results += checkUnresolvableRows(db, mode, full)
