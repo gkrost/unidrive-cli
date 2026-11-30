@@ -212,6 +212,20 @@ class HydrationCreateParentsTest {
     // ---- rename
 
     @Test
+    fun `a move into the source folder cannot create destination parents`() =
+        runBlocking<Unit> {
+            drive.seedFolder("/docs")
+            scan()
+
+            val reply = rename("/docs", "/docs/new/moved", parents = true)
+
+            assertEquals("invalid_path", reply.error(), reply.toString())
+            assertTrue(drive.createdFolders.isEmpty())
+            assertTrue(isFolderRow("/docs"))
+            assertNull(db.getEntry("/docs/new"))
+        }
+
+    @Test
     fun `rename with create_parents makes the chain above the new path and moves the file`() =
         runBlocking<Unit> {
             drive.seed("/a.txt", "hello".toByteArray())
