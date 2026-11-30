@@ -23,13 +23,13 @@ class LogLevelPolicyTest {
     /** The shipped logback.xml, its log folder in [dir] and its level definer replaced by the fixed [level] (an env var cannot be set in a test). */
     private fun shipped(
         dir: Path,
-        level: String,
+        level: String?,
     ): LoggerContext {
         val xml = javaClass.classLoader.getResourceAsStream("logback.xml")!!.use { String(it.readBytes(), Charsets.UTF_8) }
         val config =
             xml
                 .replace(Regex("""<property name="LOG_DIR"[^>]*/>"""), """<property name="LOG_DIR" value="${dir.toString().replace('\\', '/')}"/>""")
-                .replace(Regex("""<define name="UNIDRIVE_LEVEL"[^>]*/>"""), """<property name="UNIDRIVE_LEVEL" value="$level"/>""")
+                .let { if (level == null) it else it.replace(Regex("""<define name="UNIDRIVE_LEVEL"[^>]*/>"""), """<property name="UNIDRIVE_LEVEL" value="$level"/>""") }
         assertNotEquals(xml, config, "precondition: the shipped file was rewritten")
         val context = LoggerContext().also { it.setMDCAdapter(LogbackMDCAdapter()) }
         JoranConfigurator().also { it.context = context }.doConfigure(ByteArrayInputStream(config.toByteArray(Charsets.UTF_8)))
@@ -53,7 +53,44 @@ class LogLevelPolicyTest {
         assertEquals("WARN", LogLevelPolicy.resolve(" WARN "))
         assertEquals("INFO", LogLevelPolicy.resolve(null), "unset is the default")
         assertEquals("INFO", LogLevelPolicy.resolve("  "), "blank is the default")
-        assertEquals(LogLevelPolicy.resolve(System.getenv(LogLevelPolicy.ENV)), LogLevelPolicy.Definer().propertyValue, "logback.xml reads the environment")
+    }
+
+    @Test
+    fun `the Definer of the shipped logback xml is loaded by Joran and sets the level from the environment`() {
+        val dir = TestScratch.directory("unidrive-loglevel")
+        try {
+            val context = shipped(dir, null)
+            val expected = Level.toLevel(LogLevelPolicy.resolve(System.getenv(LogLevelPolicy.ENV)))
+            assertEquals(expected, context.getLogger("org.krost.unidrive").level, "the unmodified define element resolved")
+            context.stop()
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a request WARN stays in the engine log and the profile log and out of requests log at every level`() {
+        val dir = TestScratch.directory("unidrive-loglevel")
+        try {
+            for (value in listOf("WARN", "INFO", "DEBUG")) {
+                val context = shipped(dir, value)
+                context.getLogger(requestLogger).warn("shared-warn-$value req=XYZ abandoned")
+                context.stop()
+                assertTrue("shared-warn-$value" in text(dir, "unidrive."), "engine log keeps the request WARN at $value")
+                assertFalse("shared-warn-$value" in text(dir, "requests."), "requests.log takes no WARN at $value")
+
+                val owned = shipped(dir, value)
+                LogOwnership.claim(owned, dir, "r$value")
+                owned.getLogger(requestLogger).warn("owned-warn-$value")
+                owned.getLogger(requestLogger).debug("owned-debug-$value")
+                owned.stop()
+                val own = text(dir, "unidrive-r$value")
+                assertTrue("owned-warn-$value" in own, "profile log keeps the request WARN at $value")
+                assertFalse("owned-debug-$value" in own, "profile log takes no request DEBUG line at $value")
+            }
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
     }
 
     @Test

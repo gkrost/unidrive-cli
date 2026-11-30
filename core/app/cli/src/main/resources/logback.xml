@@ -43,6 +43,7 @@
     <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <!-- No <file>: in prudent mode the live file IS the dated one, unidrive.<yyyy-MM-dd>.log. -->
         <prudent>true</prudent>
+        <filter class="org.krost.unidrive.cli.RequestLineFilter"/>
         <!-- UD-251: no ThresholdFilter here: the level is the `org.krost.unidrive` logger's
              (UNIDRIVE_LOG_LEVEL, INFO by default), so DEBUG events reach disk when it is debug. -->
         <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
@@ -61,11 +62,18 @@
     </appender>
 
     <!-- gkrost/unidrive-cli#37: one request and one response line per HTTP call (~140 requests a minute while a mount
-         hydrates) go to their own small file, and only at DEBUG. additivity is off, so they never reach unidrive.log
-         or a profile's own log. The logger takes the level of the policy below: no line is made at INFO or WARN.
+         hydrates) go to their own small file, and only at DEBUG. The RequestId logger stays additive, because its WARN
+         lines (abandoned, failed or slow request) are engine events that belong in the engine log and the profile log;
+         RequestLineFilter on those appenders keeps its DEBUG lines out, and the filter below keeps its WARN lines out
+         of requests.log. The logger takes the level of the policy below: no line is made at INFO or WARN.
          prudent mode like the shared file (several processes write it), time-based, two days, 20 MB in all. -->
     <appender name="REQUESTS" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <prudent>true</prudent>
+        <filter class="ch.qos.logback.classic.filter.LevelFilter">
+            <level>DEBUG</level>
+            <onMatch>ACCEPT</onMatch>
+            <onMismatch>DENY</onMismatch>
+        </filter>
         <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
             <fileNamePattern>${LOG_DIR}/requests.%d{yyyy-MM-dd}.log</fileNamePattern>
             <maxHistory>2</maxHistory>
@@ -81,7 +89,7 @@
          The profile's own log (LogOwnership) hangs on the root logger, so it follows this level too. -->
     <define name="UNIDRIVE_LEVEL" class="org.krost.unidrive.cli.LogLevelPolicy$Definer"/>
     <logger name="org.krost.unidrive" level="${UNIDRIVE_LEVEL}"/>
-    <logger name="org.krost.unidrive.http.RequestId" additivity="false">
+    <logger name="org.krost.unidrive.http.RequestId">
         <appender-ref ref="REQUESTS"/>
     </logger>
     <logger name="io.ktor" level="WARN"/>
