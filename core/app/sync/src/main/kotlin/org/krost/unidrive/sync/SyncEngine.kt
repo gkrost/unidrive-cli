@@ -890,20 +890,17 @@ open class SyncEngine(
     }
 
     /**
-     * Runs [block] with [scanId] as the `scan` MDC key. gkrost/unidrive-cli#225: a daemon's pass runs in a coroutine that
-     * carries the daemon's MDC in an [kotlinx.coroutines.slf4j.MDCContext], which puts its map back on every resume, so a
-     * bare MDC.put would be gone after the first suspension: the id joins that map instead (the same one element, so no
-     * cost per resume beyond what the daemon pays already). Without one (`unidrive sync`, which dropped MDCContext for its
-     * cost, UD-254a) the id goes into the thread's MDC as before, and the prior value comes back afterwards.
+     * Runs [block] with [scanId] as the `scan` MDC key. A daemon's pass runs in a coroutine that carries [PerScanMdc] (or
+     * an MDCContext), and a bare MDC.put would be gone after the first suspension: the id goes into an MDCContext for the
+     * pass instead (gkrost/unidrive-cli#1121: the daemon's build and profile are logback properties, not MDC keys, so
+     * that map holds the scan alone). Without either (`unidrive sync`, which dropped MDCContext for its cost, UD-254a)
+     * the id goes into the thread's MDC as before, and the prior value comes back afterwards.
      */
     private suspend fun <T> withScanMdc(
         scanId: String,
         block: suspend () -> T,
     ): T {
-        val carried = currentCoroutineContext()[kotlinx.coroutines.slf4j.MDCContext]
-        if (carried != null) {
-            return withContext(kotlinx.coroutines.slf4j.MDCContext(carried.contextMap.orEmpty() + ("scan" to scanId))) { block() }
-        }
+        PerScanMdc.scanContext(currentCoroutineContext(), scanId)?.let { return withContext(it) { block() } }
         val priorScanMdc = org.slf4j.MDC.get("scan")
         org.slf4j.MDC.put("scan", scanId)
         try {

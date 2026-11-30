@@ -9,13 +9,13 @@
     <conversionRule conversionWord="msg" class="org.krost.unidrive.cli.RedactingMessageConverter"/>
     <conversionRule conversionWord="ex" class="org.krost.unidrive.cli.RedactingThrowableConverter"/>
 
-    <!-- UD-212: %X{profile:-*} renders the MDC `profile` key, with `*` as the fallback when
-         no profile is active (e.g. startup, before resolveCurrentProfile() runs).
-         UD-234: %X{build:_dashes_} renders the short git sha captured at build time
-         (populated from BuildInfo.COMMIT in Main.main). Lets end-users copy a log snippet
-         and know which build produced it. The literal fallback in the pattern below is
-         a run of dashes matching the scan-slot convention (XML comments forbid the
-         two-dash sequence, so it can only be written outside this comment). -->
+    <!-- gkrost/unidrive-cli#1121: %property{profile} and %property{build} print the profile and the short git sha of
+         the process (UD-212, UD-234), two values that never change within it. The process puts them into this logger
+         context once (stampLogProperty: Main, and DaemonRuntime.start), so a line written by any thread carries them
+         without a per-coroutine MDC copy. The values below are what a line shows before that: no profile active
+         yet (startup), a run of dashes for the build (the scan-slot convention). %X{scan:...} stays an MDC key: it changes. -->
+    <property scope="context" name="profile" value="*"/>
+    <property scope="context" name="build" value="--------"/>
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <!-- stderr, never stdout: commands with a machine-readable JSON output print
              exactly one document on stdout, and a log line in front of it breaks the parse. -->
@@ -30,7 +30,7 @@
                  Windows produces 'ÔåÉ' mojibake for '←'). Console rendering still
                  depends on the user's terminal codepage; Windows needs `chcp 65001`. -->
             <charset>UTF-8</charset>
-            <pattern>%d{HH:mm:ss.SSS} %-5level [%X{build:--------}] [%X{profile:-*}] [%X{scan:--------}] %logger{36} - %msg%n%ex</pattern>
+            <pattern>%d{HH:mm:ss.SSS} %-5level [%property{build}] [%property{profile}] [%X{scan:--------}] %logger{36} - %msg%n%ex</pattern>
         </encoder>
     </appender>
 
@@ -57,7 +57,7 @@
                  landed in the file as cp437 bytes on Windows and could not be
                  recovered by any UTF-8-aware viewer. -->
             <charset>UTF-8</charset>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{build:--------}] [%X{profile:-*}] [%X{scan:--------}] [%thread] %logger{36} - %msg%n%ex</pattern>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%property{build}] [%property{profile}] [%X{scan:--------}] [%thread] %logger{36} - %msg%n%ex</pattern>
         </encoder>
     </appender>
 
@@ -81,7 +81,7 @@
         </rollingPolicy>
         <encoder>
             <charset>UTF-8</charset>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{build:--------}] [%X{profile:-*}] [%X{scan:--------}] [%thread] %logger{36} - %msg%n%ex</pattern>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%property{build}] [%property{profile}] [%X{scan:--------}] [%thread] %logger{36} - %msg%n%ex</pattern>
         </encoder>
     </appender>
 
