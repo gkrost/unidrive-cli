@@ -66,6 +66,9 @@ open class DropboxProviderFactory(
     override fun needsCredentialSeal(profileDir: Path): Boolean =
         org.krost.unidrive.auth.KeyedCredentialProtector.isSealed(profileDir.resolve(DropboxAuth.TOKEN_FILE))
 
+    override fun migrateCredentialFiles(profileDir: Path) =
+        org.krost.unidrive.auth.CredentialFileMigration.migrate(profileDir, listOf(DropboxAuth.TOKEN_FILE, PENDING_FLOW_FILE), credentialProtector)
+
     // archive#866: the no-redirect code flow. `auth begin` hands out the authorize url and keeps the PKCE
     // verifier as a pending flow in the profile folder; `auth complete --code-stdin` exchanges the
     // code the user pasted. Dropbox has no device-code flow, so there is nothing to poll: one call.
