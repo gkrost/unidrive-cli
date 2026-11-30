@@ -443,4 +443,26 @@ class IpcProgressReporterTest {
             events.forEach { assertFalse("--" in it["message"]!!.jsonPrimitive.content, it.toString()) }
             client.close()
         }
+
+    @Test
+    fun the_sync_root_changed_and_scope_warnings_carry_their_stable_tokens() =
+        runTest {
+            server = IpcServer(socketPath)
+            server!!.start(backgroundScope)
+
+            val client = connectClient()
+            awaitClientCount(server!!)
+            subscribeSync(client)
+
+            val reporter = IpcProgressReporter(server!!, "personal")
+            reporter.onSafeguard(SyncRootChangedTripped("/home/u/Old", "/home/u/OneDrive"))
+            reporter.onSafeguard(ScopeGuardTripped(listOf("/Documents", "/Photos")))
+
+            val events = readLines(client, minLines = 2).map { parseJson(it) }.filter { it["event"]!!.jsonPrimitive.content == "warning" }
+            assertEquals(listOf("sync_root_changed_tripped", "scope_guard_tripped"), events.map { it["token"]!!.jsonPrimitive.content })
+            assertEquals("""{"stored_root":"/home/u/Old","current_root":"/home/u/OneDrive"}""", events[0]["guard"].toString())
+            assertEquals("""{"persisted_scope":["/Documents","/Photos"]}""", events[1]["guard"].toString())
+            events.forEach { assertFalse("--" in it["message"]!!.jsonPrimitive.content, it.toString()) }
+            client.close()
+        }
 }

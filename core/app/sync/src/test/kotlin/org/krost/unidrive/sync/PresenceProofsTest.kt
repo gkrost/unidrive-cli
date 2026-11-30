@@ -1,5 +1,8 @@
 package org.krost.unidrive.sync
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -50,14 +53,17 @@ class PresenceProofsTest {
     private fun proofs(
         policy: PresencePolicy = PresencePolicy.DESTRUCTIVE,
         vault: Boolean = true,
+        backoff: GuessBackoff = GuessBackoff(0),
+        matches: (CharArray) -> Boolean = { it.concatToString() == passphrase },
     ) = PresenceProofs(
         anchorFile = dir.resolve(PresenceProofs.ANCHOR_FILE),
         profileName = "p1",
         policy = policy,
-        passphraseMatches = if (vault) ({ it.concatToString() == passphrase }) else null,
+        passphraseMatches = if (vault) matches else null,
         nonces = { ByteArray(PresenceProofs.NONCE_BYTES).also { java.nio.ByteBuffer.wrap(it).putInt(++counter) } },
         nowNanos = { now * 1_000_000 },
         failureDelayMs = 0,
+        backoff = backoff,
     )
 
     private fun keyPair(): KeyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
@@ -85,8 +91,9 @@ class PresenceProofsTest {
         p: PresenceProofs,
         target: String,
         params: JsonObject,
+        caller: String = "",
     ): String {
-        val reply = obj(p.challenge("""{"verb":"presence.challenge","target":"$target","params_hash":"${PresenceProofs.paramsHash(params)}"}"""))
+        val reply = obj(p.challenge("""{"verb":"presence.challenge","target":"$target","params_hash":"${PresenceProofs.paramsHash(params)}"}""", caller))
         assertEquals(true, reply["ok"]?.jsonPrimitive?.content?.toBoolean(), "challenge refused: $reply")
         return reply.getValue("nonce").jsonPrimitive.content
     }
@@ -97,8 +104,9 @@ class PresenceProofsTest {
         key: KeyPair,
         target: String = "auth.logout",
         params: JsonObject = JsonObject(emptyMap()),
+        caller: String = "",
     ): String {
-        val nonce = challenge(p, target, params)
+        val nonce = challenge(p, target, params, caller)
         val signature = sign(key, PresenceProofs.message("p1", target, PresenceProofs.paramsHash(params), nonce))
         return """{"nonce":"$nonce","signature":"$signature"}"""
     }
@@ -382,6 +390,91 @@ class PresenceProofsTest {
             val first = proof(p, key)
             repeat(PresenceProofs.MAX_OUTSTANDING) { challenge(p, "auth.logout", JsonObject(emptyMap())) }
             assertEquals("presence_invalid", error(p.gate("auth.logout", """{"verb":"auth.logout","presence":$first}""")), "the oldest nonce was dropped")
+        }
+
+    @Test
+    fun a_callers_outstanding_nonce_survives_another_caller_issuing_100_challenges() =
+        runTest {
+            val p = proofs()
+            val key = keyPair()
+            enrolled(p, key)
+            val first = proof(p, key, caller = "A")
+            repeat(100) { challenge(p, "auth.logout", JsonObject(emptyMap()), caller = "B") }
+            assertNull(p.gate("auth.logout", """{"verb":"auth.logout","presence":$first}"""), "B's challenges evict only B's own nonces")
+        }
+
+    @Test
+    fun a_callers_challenge_past_its_quota_evicts_its_own_oldest() =
+        runTest {
+            val p = proofs()
+            val key = keyPair()
+            enrolled(p, key)
+            val oldest = proof(p, key, caller = "A")
+            val second = proof(p, key, caller = "A")
+            val other = proof(p, key, caller = "B")
+            repeat(PresenceProofs.MAX_OUTSTANDING - 1) { challenge(p, "auth.logout", JsonObject(emptyMap()), caller = "A") }
+            assertEquals("presence_invalid", error(p.gate("auth.logout", """{"verb":"auth.logout","presence":$oldest}""")), "A's 33rd drops A's oldest")
+            assertNull(p.gate("auth.logout", """{"verb":"auth.logout","presence":$second}"""), "and only that one")
+            assertNull(p.gate("auth.logout", """{"verb":"auth.logout","presence":$other}"""), "B's nonce is untouched")
+        }
+
+    @Test
+    fun the_nonce_table_as_a_whole_is_bounded() =
+        runTest {
+            val p = proofs()
+            val key = keyPair()
+            enrolled(p, key)
+            val first = proof(p, key, caller = "c0")
+            repeat(PresenceProofs.MAX_OUTSTANDING_TOTAL - 1) { challenge(p, "auth.logout", JsonObject(emptyMap()), caller = "c${it + 1}") }
+            assertNull(p.gate("auth.logout", """{"verb":"auth.logout","presence":$first}"""), "the table holds MAX_OUTSTANDING_TOTAL")
+            val second = proof(p, key, caller = "x")
+            repeat(PresenceProofs.MAX_OUTSTANDING_TOTAL) { challenge(p, "auth.logout", JsonObject(emptyMap()), caller = "d$it") }
+            assertEquals("presence_invalid", error(p.gate("auth.logout", """{"verb":"auth.logout","presence":$second}""")), "past it the oldest of all goes")
+        }
+
+    @Test
+    fun wrong_enrollment_passphrases_grow_the_delay_and_the_right_one_resets_it() =
+        runTest {
+            val waits = mutableListOf<Long>()
+            val p = proofs(backoff = GuessBackoff(delayFn = { waits += it }))
+            repeat(3) { assertEquals("vault_bad_passphrase", error(p.enroll(enrollRequest(p, keyPair(), passphrase = "wrong")))) }
+            assertEquals(listOf(250L, 500L, 1_000L), waits)
+            assertEquals(true, obj(p.enroll(enrollRequest(p, keyPair(), passphrase = passphrase)))["ok"]?.jsonPrimitive?.content?.toBoolean())
+            assertEquals(3, waits.size, "the right passphrase answers without a delay")
+        }
+
+    @Test
+    fun an_enrollment_passphrase_check_waits_while_another_verbs_wrong_guess_serves_its_delay() =
+        runTest {
+            val release = CompletableDeferred<Unit>()
+            val backoff = GuessBackoff(delayFn = { release.await() })
+            var checks = 0
+            val p = proofs(backoff = backoff, matches = { checks++; false })
+            val request = enrollRequest(p, keyPair(), passphrase = "wrong")
+            val unlockGuess = launch { backoff.oneAtATime { backoff.failed("vault.unlock") } }
+            runCurrent()
+            val enroll = launch { p.enroll(request) }
+            runCurrent()
+            assertEquals(0, checks, "the enrollment's check queues behind the vault.unlock guess's delay")
+            release.complete(Unit)
+            unlockGuess.join()
+            enroll.join()
+            assertEquals(1, checks)
+        }
+
+    @Test
+    fun the_served_challenge_waits_out_the_delay_of_a_wrong_guess_and_only_then() =
+        runTest {
+            var nanos = 0L
+            val waits = mutableListOf<Long>()
+            val p = proofs(backoff = GuessBackoff(delayFn = { waits += it }, nowNanos = { nanos }))
+            val request = """{"verb":"presence.challenge","target":"auth.logout","params_hash":"${PresenceProofs.paramsHash(JsonObject(emptyMap()))}"}"""
+            p.challengeVerb(request, "A")
+            assertEquals(emptyList(), waits, "no wrong guess, no wait")
+            p.enroll(enrollRequest(p, keyPair(), passphrase = "wrong"))
+            nanos += 100 * 1_000_000L
+            assertEquals(true, obj(p.challengeVerb(request, "B"))["ok"]?.jsonPrimitive?.content?.toBoolean())
+            assertEquals(listOf(250L, 150L), waits, "another caller's challenge waits what is left of the 250 ms")
         }
 
     // ── the anchor ─────────────────────────────────────────────────────────────────────────────

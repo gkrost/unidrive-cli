@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.junit.Assume.assumeTrue
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.grantProblem
 import java.io.IOException
@@ -128,6 +129,19 @@ class VaultTest {
         assertEquals(mapOf("new" to mapOf("k2" to "v2")), read)
         assertFalse(read.containsKey("old"))
         Files.deleteIfExists(path)
+    }
+
+    @Test
+    fun `the X-tra marker is created owner-only`() {
+        val path = vaultFolder().resolve("vault.enc")
+        val vault = Vault(path)
+        vault.write("testpassword".toCharArray(), mapOf(Vault.XTRA_ENTRY to mapOf("passphrase" to "test-xtra-password")))
+        assertTrue(vault.carriesXtra)
+        assumeTrue("needs a POSIX file system", Files.getFileStore(vault.xtraMarker).supportsFileAttributeView("posix"))
+        assertEquals(
+            java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
+            Files.getPosixFilePermissions(vault.xtraMarker),
+        )
     }
 
     @Test

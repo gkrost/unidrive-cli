@@ -880,6 +880,7 @@ fun main(rawArgs: Array<String>) {
     // commit. WARN if the build was made from a dirty worktree so users
     // don't file bug reports against transient WIP state.
     val log = org.slf4j.LoggerFactory.getLogger("org.krost.unidrive.cli.Main")
+    LogLevelPolicy.warnIfUnknown(log)
     log.info("unidrive {} starting (built {})", BuildInfo.versionString(), BuildInfo.BUILD_INSTANT)
     if (BuildInfo.DIRTY) {
         log.warn(

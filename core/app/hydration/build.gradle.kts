@@ -15,6 +15,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     // gkrost/unidrive-cli#223: the request reader and the reply writer of HydrationIpcHandler (it hand-wrote both).
     implementation(libs.kotlinx.serialization.json)
+    // gkrost/unidrive-cli#266: the typed replies (the ok/error reply, mkdir, stat, locate so far).
+    implementation(project(":app:ipc-model"))
 
     // slf4j-api for the upload-failure WARN line (same route app:sync takes).
     implementation(libs.slf4j.api)

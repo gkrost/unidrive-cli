@@ -4,6 +4,8 @@ import org.krost.unidrive.engine.RemoteShrinkTripped
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.sync.EmptySyncRootTripped
 import org.krost.unidrive.sync.ProgressReporter
+import org.krost.unidrive.sync.ScopeGuardTripped
+import org.krost.unidrive.sync.SyncRootChangedTripped
 import java.util.Locale
 
 class CliProgressReporter(
@@ -197,6 +199,10 @@ class CliProgressReporter(
         }
     }
 
+    override fun onScopeSkipped(count: Int) {
+        println("$count local ${if (count == 1) "entry" else "entries"} outside the scope ignored")
+    }
+
     override fun onActionProgress(
         index: Int,
         total: Int,
@@ -278,6 +284,11 @@ class CliProgressReporter(
     override fun onSafeguard(trip: RemoteShrinkTripped) = onWarning(GuardCliText.message(trip))
 
     override fun onSafeguard(trip: EmptySyncRootTripped) = onWarning(GuardCliText.message(trip))
+
+    // The sync_root-changed abort prints its text as the `Sync error:` line, so a WARN line as well would say it twice.
+    override fun onSafeguard(trip: SyncRootChangedTripped) = Unit
+
+    override fun onSafeguard(trip: ScopeGuardTripped) = onWarning(GuardCliText.message(trip))
 
     // UD-757: format M:SS for under one hour, H:MM:SS above. Shared by both
     // the elapsed and ETA segments of the scan-progress line so the two
