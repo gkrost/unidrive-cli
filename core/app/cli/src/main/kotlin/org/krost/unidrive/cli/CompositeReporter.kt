@@ -42,6 +42,8 @@ internal class CompositeReporter(
         filterReason: String?,
     ) = delegates.forEach { it.onActionCount(total, preFilterTotal, filterReason) }
 
+    override fun onScopeSkipped(count: Int) = delegates.forEach { it.onScopeSkipped(count) }
+
     override fun onActionProgress(
         index: Int,
         total: Int,

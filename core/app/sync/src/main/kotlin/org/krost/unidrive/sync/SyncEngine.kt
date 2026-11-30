@@ -1452,6 +1452,7 @@ open class SyncEngine(
                 null
             }
         reporter.onActionCount(actions.size, allActions.size, filterReason)
+        if (scanner.lastScopeSkipped > 0) reporter.onScopeSkipped(scanner.lastScopeSkipped)
 
         if (actions.isEmpty()) {
             // UD-260: promote pending cursor (see promotePendingCursor for the

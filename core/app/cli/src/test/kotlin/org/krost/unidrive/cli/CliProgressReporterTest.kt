@@ -628,4 +628,15 @@ class CliProgressReporterTest {
         assertFalse("SECRET" in output, output)
         assertTrue("[url=https://x/y?<redacted>, request_timeout=600000 ms]" in output, output)
     }
+
+    // gkrost/unidrive-cli#1030
+    @Test
+    fun the_scope_hint_names_the_count_of_ignored_local_entries() {
+        CliProgressReporter().onScopeSkipped(7)
+
+        assertTrue(
+            captured.toString(Charsets.UTF_8).contains("7 local entries outside the scope ignored"),
+            "got: ${captured.toString(Charsets.UTF_8)}",
+        )
+    }
 }

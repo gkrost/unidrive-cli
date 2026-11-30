@@ -197,6 +197,10 @@ class CliProgressReporter(
         }
     }
 
+    override fun onScopeSkipped(count: Int) {
+        println("$count local entries outside the scope ignored")
+    }
+
     override fun onActionProgress(
         index: Int,
         total: Int,
