@@ -42,6 +42,7 @@ import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.StateDbCorruptException
 import org.krost.unidrive.sync.StateDbRecovery
 import org.krost.unidrive.sync.SyncEngine
+import org.krost.unidrive.sync.deadLiveStatusJson
 import org.krost.unidrive.sync.maintainAtStart
 import org.krost.unidrive.telemetry.TransferHistory
 import org.krost.unidrive.sync.ignore.IgnoreSettings
@@ -935,7 +936,7 @@ class DaemonRuntime(
                         .put("download_stall_timeout", downloadStallTimeoutJson(downloadStallTimeout))
                         // ipc (gkrost/unidrive-cli#460): the requests each verb's handler served since the daemon started, so a
                         // client's change of verbs can be checked on a live daemon. Additive, read-only, always present.
-                        .put("ipc", ipcStatusJson(server.requestCounts()).toString())
+                        .put("ipc", ipcStatusJson(server.requestCounts()).toString()).put("state_rows", db?.deadLiveStatusJson())
                         .render()
                 }
 
@@ -1213,7 +1214,7 @@ class DaemonRuntime(
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
         // of each level and fails when the surface changes without a raise. 8 (gkrost/unidrive-cli#851) shipped on main;
         // the history verbs (gkrost/unidrive-cli#848, merged here at their own 8) are the raise to 9 on top of it.
-        const val IPC_CONTRACT_LEVEL: Int = 22
+        const val IPC_CONTRACT_LEVEL: Int = 23
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

@@ -195,6 +195,9 @@ class IpcContractLevelTest {
                 // 22 (gkrost/unidrive-cli#664): trash.restore puts an item of the provider's own trash back in the folder it was
                 // trashed from; the capability is listed where the provider can.
                 setOf("verb:trash.restore", "capability:trash.restore"),
+                // 23 (gkrost/unidrive-cli#607): daemon.status carries `state_rows` ({live, dead}: the EXISTS and DELETED rows of
+                // state.db), absent where the daemon has no state.db.
+                setOf("field:daemon.status.state_rows"),
             )
     }
 }

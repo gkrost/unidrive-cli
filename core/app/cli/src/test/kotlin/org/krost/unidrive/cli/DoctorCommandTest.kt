@@ -7,6 +7,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.sync.model.EntryStatus
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import picocli.CommandLine
@@ -995,5 +996,21 @@ class DoctorCommandTest {
         assertEquals("1.0 GiB", method.invoke(cmd, 1024L * 1024 * 1024))
         assertEquals("1024.0 GiB", method.invoke(cmd, 1024L * 1024 * 1024 * 1024))
         assertEquals("-5000 B", method.invoke(cmd, -5000L))
+    }
+
+    @Test
+    fun `state-rows line gives the live and dead counts of the profile without touching state_db`() {
+        seedDb { db ->
+            repeat(3) { cloudRow(db, "/live-$it", "l$it") }
+            repeat(5) { cloudRow(db, "/dead-$it", "d$it") }
+            db.recovery.allEntriesAnyStatus().filter { it.path.startsWith("/dead-") }.forEach { db.upsertEntry(it.copy(status = EntryStatus.DELETED)) }
+        }
+        val before = Files.readAllBytes(dbPath)
+
+        val line = result(runDoctor(), "state-rows")
+
+        assertEquals(DoctorCommand.Severity.OK, line.severity)
+        assertTrue("3 live, 5 dead" in line.summary && "1.67 dead per live row" in line.summary, line.summary)
+        assertTrue(before.contentEquals(Files.readAllBytes(dbPath)), "doctor opened state.db read-only")
     }
 }
