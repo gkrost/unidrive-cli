@@ -157,6 +157,20 @@ can be deleted once no daemon of an older build runs.
 - **Default:** `%LOCALAPPDATA%` + `/unidrive/diagnostics` on Windows,
   `~/.local/share/unidrive/diagnostics` on Linux. Created on start.
 
+### `UNIDRIVE_LOG_LEVEL`
+
+`warn`, `info` or `debug` (case-insensitive): the level of the engine's own
+(`org.krost.unidrive`) log lines in `unidrive.log` and in a daemon's
+`unidrive-<profile>.log`. An unset or blank value is `info`; any other value is
+`info` too, with one warning line at start.
+- **Default:** `info`. A DEBUG session (a capture harness, the Windows client's
+  `EngineHost`, a repro run) sets `UNIDRIVE_LOG_LEVEL=debug`.
+- The per-request lines (`org.krost.unidrive.http.RequestId`, one for each
+  request and each response) are written only at `debug`, and only to
+  `requests.<yyyy-MM-dd>.log` in the log folder (2 days, 20 MB in all), not to
+  the engine log.
+- **Code:** `LogLevelPolicy.kt`, `core/app/cli/src/main/resources/logback.xml`.
+
 ### `UNIDRIVE_COROUTINE_DEBUG`
 
 `1` (any non-blank value other than `0`) arms the daemon's coroutine-dump

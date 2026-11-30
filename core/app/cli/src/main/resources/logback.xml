@@ -43,9 +43,8 @@
     <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
         <!-- No <file>: in prudent mode the live file IS the dated one, unidrive.<yyyy-MM-dd>.log. -->
         <prudent>true</prudent>
-        <!-- UD-251: no ThresholdFilter here. `org.krost.unidrive` logger is set
-             to DEBUG below so scan-progress and similar DEBUG events still
-             reach disk; a threshold of INFO would silently drop them. -->
+        <!-- UD-251: no ThresholdFilter here: the level is the `org.krost.unidrive` logger's
+             (UNIDRIVE_LOG_LEVEL, INFO by default), so DEBUG events reach disk when it is debug. -->
         <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
             <fileNamePattern>${LOG_DIR}/unidrive.%d{yyyy-MM-dd}.log</fileNamePattern>
             <maxHistory>5</maxHistory>
@@ -61,7 +60,30 @@
         </encoder>
     </appender>
 
-    <logger name="org.krost.unidrive" level="DEBUG"/>
+    <!-- gkrost/unidrive-cli#37: one request and one response line per HTTP call (~140 requests a minute while a mount
+         hydrates) go to their own small file, and only at DEBUG. additivity is off, so they never reach unidrive.log
+         or a profile's own log. The logger takes the level of the policy below: no line is made at INFO or WARN.
+         prudent mode like the shared file (several processes write it), time-based, two days, 20 MB in all. -->
+    <appender name="REQUESTS" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <prudent>true</prudent>
+        <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/requests.%d{yyyy-MM-dd}.log</fileNamePattern>
+            <maxHistory>2</maxHistory>
+            <totalSizeCap>20MB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <charset>UTF-8</charset>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{build:--------}] [%X{profile:-*}] [%X{scan:--------}] [%thread] %logger{36} - %msg%n%ex</pattern>
+        </encoder>
+    </appender>
+
+    <!-- gkrost/unidrive-cli#37: UNIDRIVE_LOG_LEVEL=warn|info|debug, INFO when unset or unknown (see LogLevelPolicy).
+         The profile's own log (LogOwnership) hangs on the root logger, so it follows this level too. -->
+    <define name="UNIDRIVE_LEVEL" class="org.krost.unidrive.cli.LogLevelPolicy$Definer"/>
+    <logger name="org.krost.unidrive" level="${UNIDRIVE_LEVEL}"/>
+    <logger name="org.krost.unidrive.http.RequestId" additivity="false">
+        <appender-ref ref="REQUESTS"/>
+    </logger>
     <logger name="io.ktor" level="WARN"/>
 
     <root level="WARN">
