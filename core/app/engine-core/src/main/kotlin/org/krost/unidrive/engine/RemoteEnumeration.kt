@@ -430,6 +430,8 @@ class RemoteEnumeration(
                 merges.forEach { addAll(it.changedPaths) }
             }
         val allMoves = folderMoves + merges.flatMap { it.moved }
+        // gkrost/unidrive-cli#630: the renames the cloud made, read from the merged rows before anything else moves them.
+        val renames = RemoteRenames.of(allMoves, db)
         movedView =
             allMoves.map {
                 RemoteMerge.Move(applyReverseTop(it.from, canonicalToLocalTop), applyReverseTop(it.to, canonicalToLocalTop))
@@ -535,16 +537,7 @@ class RemoteEnumeration(
         val upserted = upsertedViewPaths.size
         if (upserted > 0 || reaped > 0) {
             val changedPaths: Set<String> = (upsertedViewPaths + reapedViewPaths).also { reapGuards.onPathsChanged(it) }
-            val tally = FileEventTally()
-            for (path in changedPaths) {
-                if (tally.mayLogRemoteChange()) {
-                    FileEvents.event(FileEvents.Phase.REMOTE_CHANGE, path, tally = tally,
-                        extra = listOf("state" to if (path in reapedViewPaths) "deleted" else "changed"))
-                } else {
-                    tally.record(FileEvents.Phase.REMOTE_CHANGE, null, null, null)
-                }
-            }
-            FileEvents.summary("mount-enumeration", tally)
+            logRemoteChanges(changedPaths, reapedViewPaths, renames, log)
             gather.invalidateView(changedPaths, false, movedView)
         }
         val recoveryPending = db.getSyncState(RemoteGather.INCOMPLETE_ENUMERATION_KEY)?.equals("true", ignoreCase = true) == true

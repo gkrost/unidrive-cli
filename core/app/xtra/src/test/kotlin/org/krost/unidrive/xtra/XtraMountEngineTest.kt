@@ -117,31 +117,56 @@ class XtraMountEngineTest {
             assertEquals(5L, listedSize("/a.txt"))
         }
 
-    // gkrost/unidrive-cli#1133: a remote that already held a plain file when X-tra went on. The refusal is permanent
-    // and shown to the client as content_refused with the reason; the refused row is remembered, so a second read does
-    // not hit the provider again, and the encrypted file next to it still decrypts.
+    // gkrost/unidrive-cli#1133: a remote that already held a plain file when X-tra went on. Seeds it beside the listing, as
+    // the cloud would hold it: uploaded under the inner provider, bypassing the cipher.
+    private fun seedPlain(path: String) {
+        val plainFile = base.resolve("plain-src")
+        Files.writeString(plainFile, "this file was stored before X-tra was switched on")
+        val plain = runBlocking { inner.upload(plainFile, path) }
+        inner.deltaItems = inner.deltaItems + plain
+    }
+
+    private fun downloadCalls() = inner.downloadByPathCalls.size + inner.downloadByIdCalls.size
+
     @Test
-    fun `a plain remote file is refused as content_refused and not retried while an encrypted one decrypts`() =
+    fun `a plain remote file is refused to the client as content_refused with the reason`() =
         runBlocking {
-            seed("/enc.txt", "hello")
-            val plainFile = base.resolve("plain-src")
-            Files.writeString(plainFile, "this file was stored before X-tra was switched on")
-            val plain = runBlocking { inner.upload(plainFile, "/plain.txt") }
-            inner.deltaItems = inner.deltaItems + plain
+            seedPlain("/plain.txt")
             scan()
 
             val refused = openRead("/plain.txt")
+
             assertEquals("false", refused.getValue("ok").jsonPrimitive.content, refused.toString())
             assertEquals(
                 "content_refused: not encrypted; upload it again under X-tra or turn X-tra off",
                 refused.getValue("error").jsonPrimitive.content,
             )
-            val downloads = inner.downloadByPathCalls.size + inner.downloadByIdCalls.size
+        }
+
+    @Test
+    fun `a refused plain remote file is not read from the provider again`() =
+        runBlocking {
+            seedPlain("/plain.txt")
+            scan()
+            openRead("/plain.txt")
+            val downloads = downloadCalls()
+
             val again = openRead("/plain.txt")
+
             assertEquals("false", again.getValue("ok").jsonPrimitive.content, again.toString())
-            assertEquals(downloads, inner.downloadByPathCalls.size + inner.downloadByIdCalls.size, "a refused file is not retried")
+            assertEquals(downloads, downloadCalls(), "a refused file is not retried")
+        }
+
+    @Test
+    fun `an encrypted file next to a refused plain one still decrypts`() =
+        runBlocking {
+            seed("/enc.txt", "hello")
+            seedPlain("/plain.txt")
+            scan()
+            openRead("/plain.txt")
 
             val good = openRead("/enc.txt")
+
             assertEquals("true", good.getValue("ok").jsonPrimitive.content, good.toString())
             assertEquals("hello", Files.readString(Path.of(good.getValue("cache_path").jsonPrimitive.content)))
         }

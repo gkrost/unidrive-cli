@@ -199,7 +199,10 @@ class IpcContractLevelTest {
                 // (keyset on path) with `next_cursor` while more follow; a request without them answers the whole folder as before,
                 // and an older engine ignores the members, so the capability names them.
                 setOf("capability:hydration.list_paging"),
-                // 24 (gkrost/unidrive-cli#607): daemon.status carries `state_rows` ({live, dead}: the EXISTS and DELETED rows of
+                // 24 (gkrost/unidrive-cli#445): daemon.status reports the uploads' width (`upload_budget`) and the server's limits
+                // (`max_clients`, `max_request_bytes`); fields of the reply, so a client sizes its connections and hand-overs from them.
+                setOf("field:daemon.status.upload_budget", "field:daemon.status.max_clients", "field:daemon.status.max_request_bytes"),
+                // 25 (gkrost/unidrive-cli#607): daemon.status carries `state_rows` ({live, dead}: the EXISTS and DELETED rows of
                 // state.db), absent where the daemon has no state.db.
                 setOf("field:daemon.status.state_rows"),
             )

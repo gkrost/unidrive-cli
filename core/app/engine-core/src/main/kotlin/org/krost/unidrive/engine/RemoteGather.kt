@@ -1379,6 +1379,7 @@ class RemoteGather(
         data class Move(
             val from: String,
             val to: String,
+            val parked: Boolean = false,
         )
     }
 
@@ -1984,7 +1985,7 @@ class RemoteGather(
             return
         }
         val cacheFrom = move.reportedAt
-        moved += RemoteMerge.Move(cacheFrom, park)
+        moved += RemoteMerge.Move(cacheFrom, park, parked = true)
         retargetReported(pending, cacheFrom, park)
         landed += park
     }

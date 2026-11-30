@@ -35,7 +35,7 @@ class IpcServer(
     // null (no handshake) is for the unit tests of the bare server only.
     private val auth: IpcAuth? = null,
     // How many connections are served at once; one more is refused with too_many_clients.
-    internal val maxClients: Int = readMaxClientsFromEnv(),
+    val maxClients: Int = readMaxClientsFromEnv(),
     // A connection that sent no request for this long is closed (0 = never); see idleExpired.
     private val idleTimeoutMs: Long = readIdleTimeoutFromEnv(),
     // Monotonic milliseconds for the idle timeout; injectable so tests move time instead of waiting.
@@ -917,12 +917,12 @@ class IpcServer(
     companion object {
         // Connection cap (UNIDRIVE_IPC_MAX_CLIENTS, docs/env-vars.md): 32 by default; unset,
         // unparseable or <= 0 gives the default, other values are clamped to 4..256.
-        internal const val DEFAULT_MAX_CLIENTS = 32
+        const val DEFAULT_MAX_CLIENTS = 32
         private const val MIN_MAX_CLIENTS = 4
         private const val MAX_MAX_CLIENTS = 256
 
         // Pure function for testing the parse + clamp without touching System.getenv.
-        internal fun parseMaxClients(raw: String?): Int {
+        fun parseMaxClients(raw: String?): Int {
             val n = raw?.trim()?.toIntOrNull() ?: return DEFAULT_MAX_CLIENTS
             return if (n <= 0) DEFAULT_MAX_CLIENTS else n.coerceIn(MIN_MAX_CLIENTS, MAX_MAX_CLIENTS)
         }
@@ -959,7 +959,7 @@ class IpcServer(
 
         // gkrost/unidrive-cli#794: how often a running server checks that its socket file is still there.
         const val SOCKET_WATCH_INTERVAL_MS = 5_000L
-        private const val MAX_REQUEST_BYTES = 64 * 1024
+        const val MAX_REQUEST_BYTES = 64 * 1024
         private const val TRANSPORT_POOL_SIZE = 4
         internal const val TRANSPORT_SHUTDOWN_WAIT_MS = 5_000L
 

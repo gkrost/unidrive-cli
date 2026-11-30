@@ -1062,8 +1062,8 @@ class MountEngine private constructor(
                 path,
             )
             // gkrost/unidrive-cli#414: the item is re-pointed at another id, so the row's stored object (the stale id's)
-            // is dropped: a stored object seeds only the id whose answer named it.
-            return Fetched(Transfers.downloadByIdOrPathWithHash(provider, item.copy(id = live.id, size = live.size, storedObject = null), remotePath, staged, tally = tally, retryHistory = downloadEventRetries), live)
+            // is dropped: a stored object seeds only the id whose answer named it. Its refusal is remembered under the row's old id, so for the TTL only (#1157).
+            return Fetched(refusedForTtlOnly { Transfers.downloadByIdOrPathWithHash(provider, item.copy(id = live.id, size = live.size, storedObject = null), remotePath, staged, tally = tally, retryHistory = downloadEventRetries) }, live)
         }
     }
 

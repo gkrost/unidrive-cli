@@ -7,6 +7,7 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.ContentProof
 import org.krost.unidrive.DownloadReceipt
 import org.krost.unidrive.RemoteContentRefusedDownloadException
+import org.krost.unidrive.RemoteContentRefusedForVersionException
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.createOwnerOnlyFile
 import org.krost.unidrive.io.stagingSiblingName
@@ -383,9 +384,10 @@ private fun sha256Of(file: Path): String {
 }
 
 // A plain file under X-tra (#1133): the same bytes answer the same on every attempt, so it is a content refusal the
-// engines quarantine and list as failed with this reason, not a provider error they would retry.
+// engines quarantine and list as failed with this reason, not a provider error they would retry; the mount remembers it
+// until the object's version changes, so an unchanged plain object is not downloaded again after a time limit.
 private fun plainFileRefusal(name: String) =
-    RemoteContentRefusedDownloadException(
+    RemoteContentRefusedForVersionException(
         "not encrypted; upload it again under X-tra or turn X-tra off: $name",
         "not encrypted; upload it again under X-tra or turn X-tra off",
     )
