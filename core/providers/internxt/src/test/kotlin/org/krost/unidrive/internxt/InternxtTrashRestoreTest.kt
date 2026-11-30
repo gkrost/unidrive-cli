@@ -200,6 +200,17 @@ class InternxtTrashRestoreTest {
         }
 
     @Test
+    fun `failed root lookup after the move leaves a successful restore`() =
+        runTest {
+            seedTrashedFolderWithContent()
+            val provider = provider()
+            val item = provider.listTrash().single { it.id == "projects" }
+            val outcome = restoreInternxtTrashItem(provider.api, item) { error("root lookup failed") }
+            assertEquals(TrashRestoreOutcome.Restored(null), outcome)
+            assertEquals(listOf("folder projects -> docs"), patches)
+        }
+
+    @Test
     fun `the provider declares the restore capability`() {
         assertTrue(Capability.RemoteTrashRestore in provider().capabilities())
     }

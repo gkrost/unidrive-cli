@@ -9,7 +9,8 @@ import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
-import org.krost.unidrive.ProviderException
+import org.krost.unidrive.AuthenticationException
+import org.krost.unidrive.RemoteItemNotFoundException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.ScanContext
 import org.krost.unidrive.TrashItem
@@ -89,7 +90,7 @@ class TrashRestoreRemoteCliTest {
         }
 
         override suspend fun getMetadata(path: String): CloudItem =
-            if (path == "/Docs") CloudItem("docs", "Docs", "/Docs", 0, true, null, null, null, null) else throw ProviderException("not found: $path")
+            if (path == "/Docs") CloudItem("docs", "Docs", "/Docs", 0, true, null, null, null, null) else throw RemoteItemNotFoundException("not found: $path")
 
         override suspend fun quota(): QuotaInfo = error("not used")
         override suspend fun listChildren(path: String): List<CloudItem> = error("not used")
@@ -172,6 +173,17 @@ class TrashRestoreRemoteCliTest {
         assertEquals(1, run(provider, "--remote", "/Gone/Projects", "--yes", "--json"))
         assertEquals("not_in_trash", reply().str("error"))
         assertTrue(provider.restored.isEmpty())
+    }
+
+    @Test
+    fun `metadata that requires sign-in preserves the authentication error`() {
+        val trash = RestoreProvider(listOf(inDocs))
+        val provider = object : CloudProvider by trash {
+            override suspend fun getMetadata(path: String): CloudItem = throw AuthenticationException("sign in")
+        }
+        assertEquals(1, run(provider, "--remote", "/Docs/Projects", "--yes", "--json"))
+        assertEquals("auth_required", reply().str("error"))
+        assertTrue(trash.restored.isEmpty())
     }
 
     @Test

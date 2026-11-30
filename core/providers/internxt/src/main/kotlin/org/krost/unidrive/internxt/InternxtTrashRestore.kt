@@ -4,7 +4,6 @@ import kotlinx.coroutines.CancellationException
 import org.krost.unidrive.TrashItem
 import org.krost.unidrive.TrashRestoreOutcome
 import org.krost.unidrive.internxt.InternxtProvider.Companion.sanitizeName
-import org.krost.unidrive.internxt.model.InternxtFolder
 import org.krost.unidrive.internxt.model.InternxtTrashRow
 import org.krost.unidrive.internxt.model.tryParseInternxtInstant
 
@@ -64,18 +63,19 @@ internal suspend fun restoreInternxtTrashItem(
     }
     // The folder is live again: a path walk or a create's 409 recovery must not wait it out as one this provider trashed.
     if (item.isFolder) api.trashedFolders.forget(item.id)
-    val parentPath = buildFolderPathFetching(parent, HashMap(), rootUuid(), HashSet(), { folderOrNull(api, it) })
+    val parentPath = restoredParentPath(api, parent, rootUuid)
     return TrashRestoreOutcome.Restored(parentPath?.let { "$it/${item.name}" })
 }
 
 // The folder's meta for the path of the restored item; a folder that cannot be read leaves the path unnamed.
 @Suppress("TooGenericExceptionCaught", "SwallowedException") // any failure only costs the path; the restore has landed
-private suspend fun folderOrNull(
+private suspend fun restoredParentPath(
     api: InternxtApiService,
-    uuid: String,
-): InternxtFolder? =
+    parent: String,
+    rootUuid: suspend () -> String,
+): String? =
     try {
-        api.getFolderMeta(uuid)
+        buildFolderPathFetching(parent, HashMap(), rootUuid(), HashSet(), api::getFolderMeta)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

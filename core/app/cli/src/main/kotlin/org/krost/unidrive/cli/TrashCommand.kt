@@ -11,6 +11,7 @@ import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.RemoteItemNotFoundException
 import org.krost.unidrive.TrashEmptyOutcome
 import org.krost.unidrive.TrashItem
 import org.krost.unidrive.TrashRestoreOutcome
@@ -212,8 +213,7 @@ class TrashRestoreCommand : Callable<Int> {
     ): String? =
         try {
             provider.getMetadata(folder).id
-        } catch (e: ProviderException) {
-            if (unreachableCause(e) != null) throw e
+        } catch (_: RemoteItemNotFoundException) {
             null
         }
 
