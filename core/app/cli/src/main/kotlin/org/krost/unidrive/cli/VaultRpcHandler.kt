@@ -4,6 +4,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonPrimitive
+import org.krost.unidrive.sync.GuessBackoff
 
 /**
  * The IPC handlers for `vault.unlock` and `vault.lock` (issue#796, decisions D2 and D6). Both are
@@ -33,9 +34,11 @@ import kotlinx.serialization.json.JsonPrimitive
 internal class VaultRpcHandler(
     // Null where vault.enc does not exist: both verbs answer vault_absent, nothing else runs.
     private val vault: DaemonVault?,
-    // The wrong-passphrase delay; a seam so tests do not wait.
-    private val failureDelayMs: Long = FAILURE_DELAY_MS,
-    private val delayFn: suspend (Long) -> Unit = { delay(it) },
+    // The first wrong-passphrase delay; a seam so tests do not wait.
+    failureDelayMs: Long = FAILURE_DELAY_MS,
+    delayFn: suspend (Long) -> Unit = { delay(it) },
+    // The daemon's one growing delay for wrong passphrases, shared with presence.enroll (gkrost/unidrive-cli#1046 item 1).
+    private val backoff: GuessBackoff = GuessBackoff(failureDelayMs, delayFn),
 ) {
     /**
      * What to pause when [lockVerb] locks a running daemon, and what to resume when [unlockVerb]
@@ -62,7 +65,7 @@ internal class VaultRpcHandler(
         try {
             val gate = this.gate ?: return VAULT_ABSENT
             val reply = unlockWithGate(gate, passphrase)
-            if (reply == BAD_PASSPHRASE) delayFn(failureDelayMs)
+            if (reply == BAD_PASSPHRASE) backoff.failed("vault.unlock") else if (reply == OK) backoff.succeeded()
             return reply
         } finally {
             passphrase.fill('\u0000')
@@ -125,7 +128,7 @@ internal class VaultRpcHandler(
                 password !is JsonPrimitive || !password.isString || password.content.isEmpty() -> INVALID_PASSWORD
                 else -> null
             }
-        return rewriteVerb(body, refusal) { profile, data ->
+        return rewriteVerb(INTERNXT_PASSWORD_SET, body, refusal) { profile, data ->
             withVaultInternxtPassword(data, profile, requireNotNull(email), (password as JsonPrimitive).content)
         } ?: OK
     }
@@ -133,7 +136,7 @@ internal class VaultRpcHandler(
     /** `vault.internxt_password.clear {passphrase}` (gkrost/unidrive-cli#861): removes the entry; `removed` says whether there was one. */
     suspend fun internxtPasswordClearVerb(jsonRequest: String): String {
         var removed = false
-        return rewriteVerb(jsonRequest.asJsonObjectOrNull(), refusal = null) { profile, data ->
+        return rewriteVerb(INTERNXT_PASSWORD_CLEAR, jsonRequest.asJsonObjectOrNull(), refusal = null) { profile, data ->
             removed = internxtPasswordSection(profile) in data
             withoutVaultInternxtPassword(data, profile)
         } ?: """{"ok":true,"removed":$removed}"""
@@ -142,6 +145,7 @@ internal class VaultRpcHandler(
     // One vault rewrite of the internxt_password verbs under the transition mutex: null when it was written, else the
     // refusal line. [refusal] is the request's own refusal, answered after the passphrase and the vault are checked.
     private suspend fun rewriteVerb(
+        verb: String,
         body: kotlinx.serialization.json.JsonObject?,
         refusal: String?,
         change: (String, Map<String, Map<String, String>>) -> Map<String, Map<String, String>>,
@@ -161,7 +165,7 @@ internal class VaultRpcHandler(
                         is VaultUnlockOutcome.Failed -> WRITE_FAILED
                     }
                 }
-            if (reply == BAD_PASSPHRASE) delayFn(failureDelayMs)
+            if (reply == BAD_PASSPHRASE) backoff.failed(verb) else if (reply == null) backoff.succeeded()
             return reply
         } finally {
             passphrase.fill('\u0000')
@@ -169,7 +173,7 @@ internal class VaultRpcHandler(
     }
 
     companion object {
-        /** The wrong-passphrase delay (the IPC handshake's failure delay, applied to the verb). */
+        /** The first wrong-passphrase delay (the IPC handshake's failure delay); it doubles per wrong guess in a row ([GuessBackoff]). */
         const val FAILURE_DELAY_MS: Long = 250L
 
         private const val OK = """{"ok":true}"""

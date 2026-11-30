@@ -1,6 +1,5 @@
 package org.krost.unidrive.sync
 
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -89,11 +88,14 @@ class PresenceProofs(
     private val nonces: () -> ByteArray = { IpcAuth.randomBytes(NONCE_BYTES) },
     // A monotonic clock: a step of the wall clock neither extends nor cuts the 60 s of a nonce.
     private val nowNanos: () -> Long = System::nanoTime,
-    // The wrong-passphrase delay of a first enrollment, as vault.unlock's.
-    private val failureDelayMs: Long = FAILURE_DELAY_MS,
+    // The first wrong-passphrase delay of a first enrollment, as vault.unlock's.
+    failureDelayMs: Long = FAILURE_DELAY_MS,
     private val grantProblem: (Path) -> String? = { OwnerOnly.grantProblem(it) },
+    // The daemon's one growing delay for wrong passphrases, shared with vault.unlock (gkrost/unidrive-cli#1046 item 1).
+    private val backoff: GuessBackoff = GuessBackoff(failureDelayMs),
 ) {
     private class Issued(
+        val caller: String,
         val target: String,
         val paramsHash: String,
         val expiresAtNanos: Long,
@@ -118,8 +120,24 @@ class PresenceProofs(
     /** The `presence` member of `daemon.status`: the policy of this run and whether an anchor is enrolled. */
     fun statusJson(): String = """{"policy":"${policy.wire}","enrolled":$enrolled}"""
 
-    /** `presence.challenge`. */
-    fun challenge(jsonRequest: String): String {
+    /** `presence.challenge` as the daemon serves it: after what is left of the wrong-passphrase delay ([GuessBackoff.awaitQuiet]). */
+    suspend fun challengeVerb(
+        jsonRequest: String,
+        caller: String,
+    ): String {
+        backoff.awaitQuiet()
+        return challenge(jsonRequest, caller)
+    }
+
+    /**
+     * `presence.challenge` for [caller] (the IPC connection). Each caller has its own quota of [MAX_OUTSTANDING] nonces, and a
+     * new one drops only that caller's oldest (gkrost/unidrive-cli#1046 item 3); past [MAX_OUTSTANDING_TOTAL] in all the oldest
+     * of any caller goes, which bounds the table against a caller that opens connection after connection.
+     */
+    fun challenge(
+        jsonRequest: String,
+        caller: String = "",
+    ): String {
         val body = parseObject(jsonRequest)
         val target = body?.string("target")?.takeIf { TARGET.matches(it) } ?: return INVALID_TARGET
         val paramsHash = body.string("params_hash")?.takeIf { IpcAuth.decode(it)?.size == HASH_BYTES } ?: return INVALID_PARAMS_HASH
@@ -127,8 +145,10 @@ class PresenceProofs(
         synchronized(issued) {
             val now = nowNanos()
             issued.values.removeIf { it.expiresAtNanos - now <= 0 }
-            while (issued.size >= MAX_OUTSTANDING) issued.remove(issued.keys.first())
-            issued[nonce] = Issued(target, paramsHash, now + NONCE_TTL_MS * NANOS_PER_MS)
+            val own = issued.entries.filter { it.value.caller == caller }.map { it.key }
+            own.take((own.size - MAX_OUTSTANDING + 1).coerceAtLeast(0)).forEach { issued.remove(it) }
+            while (issued.size >= MAX_OUTSTANDING_TOTAL) issued.remove(issued.keys.first())
+            issued[nonce] = Issued(caller, target, paramsHash, now + NONCE_TTL_MS * NANOS_PER_MS)
         }
         return """{"ok":true,"nonce":"$nonce","expires_in_ms":$NONCE_TTL_MS}"""
     }
@@ -191,9 +211,10 @@ class PresenceProofs(
             // A vault that vanished or cannot be read since the daemon started is no vault: a worded refusal, not a thrown handler.
             val ok = try { matches(passphrase) } catch (_: IOException) { return VAULT_ABSENT }
             if (!ok) {
-                delay(failureDelayMs)
+                backoff.failed(ENROLL)
                 return BAD_PASSPHRASE
             }
+            backoff.succeeded()
         } else {
             val anchorSignature = body.string("anchor_signature") ?: return refusal(PRESENCE_REQUIRED, ENROLL, enrolled = true)
             verifyOrInvalid(current, message(profileName, ENROLL, paramsHash, nonce), anchorSignature)?.let { return refusal(it, ENROLL) }
@@ -277,6 +298,7 @@ class PresenceProofs(
         const val NONCE_BYTES: Int = 32
         const val NONCE_TTL_MS: Long = 60_000
         const val MAX_OUTSTANDING: Int = 32
+        const val MAX_OUTSTANDING_TOTAL: Int = 1024
         const val FAILURE_DELAY_MS: Long = 250
         const val MIN_RSA_BITS: Int = 2048
         private const val HASH_BYTES = 32

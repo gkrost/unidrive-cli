@@ -70,6 +70,52 @@ class VaultRpcHandlerTest {
     }
 
     @Test
+    fun `wrong passphrases in a row grow the delay up to 30 s and a right one resets it`() = runBlocking {
+        val gate = lockedGate()
+        val waits = mutableListOf<Long>()
+        val handler =
+            VaultRpcHandler(
+                VaultDaemon(gate, { pass -> if (String(pass) == GOOD) VaultUnlockOutcome.Ok(emptyMap()) else VaultUnlockOutcome.BadPassphrase }, null),
+                delayFn = { waits += it },
+            )
+        repeat(9) { assertEquals("vault_bad_passphrase", errorOf(handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"guess$it"}"""))) }
+        assertEquals(listOf(250L, 500L, 1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L), waits)
+        assertEquals("""{"ok":true}""", handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"$GOOD"}"""))
+        assertEquals(9, waits.size, "the right passphrase answers without a delay")
+        handler.lockVerb()
+        handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"wrong"}""")
+        assertEquals(250L, waits.last(), "the success reset the streak")
+    }
+
+    @Test
+    fun `a right passphrase answers without any delay`() = runBlocking {
+        val delayed = AtomicLong(-1)
+        val handler = handler(lockedGate(), delayed = delayed) { VaultUnlockOutcome.Ok(emptyMap()) }
+        assertEquals("""{"ok":true}""", handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"$GOOD"}"""))
+        assertEquals(-1L, delayed.get(), "no delay on the success path")
+    }
+
+    @Test
+    fun `the vault rewrite verbs share the growing delay with vault unlock`() = runBlocking {
+        val gate = VaultGate.unlocked()
+        val waits = mutableListOf<Long>()
+        val vault =
+            DaemonVault(
+                gate = gate,
+                unlockAttempt = { VaultUnlockOutcome.BadPassphrase },
+                dropData = {},
+                internxtProfile = "work",
+                rewrite = { _, _ -> VaultUnlockOutcome.BadPassphrase },
+            )
+        val handler = VaultRpcHandler(vault, delayFn = { waits += it })
+        handler.internxtPasswordClearVerb("""{"passphrase":"a"}""")
+        handler.internxtPasswordSetVerb("""{"passphrase":"b","email":"e@x","password":"p"}""")
+        handler.lockVerb()
+        handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"c"}""")
+        assertEquals(listOf(250L, 500L, 1_000L), waits)
+    }
+
+    @Test
     fun `a failed vault read is a fixed refusal without the exception text`() = runBlocking {
         val handler = handler(lockedGate()) { VaultUnlockOutcome.Failed("damaged file at C:/x/vault.enc") }
         val reply = handler.unlockVerb("""{"verb":"vault.unlock","passphrase":"p"}""")
