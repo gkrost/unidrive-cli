@@ -32,17 +32,16 @@ internal class RemoteRenames(
         val folder: Boolean,
     )
 
-    // Where a row that moved during the pass was before it, and the paths it passed through (the `from` of each of its moves).
+    // Where a row that moved during the pass was before it, the paths it passed through (the `from` of each of its moves), and
+    // whether its last move (or its folder's) was the allocator's own parking step (RemoteMerge.Move.parked).
     private class Trail(
         val origin: String,
         val via: List<String>,
+        val parked: Boolean = false,
     )
 
     companion object {
         private val NONE = RemoteRenames(emptyList(), emptySet())
-
-        // The parking names of a swap or a blocked folder rename (MergeDisplacement, RemoteGather.freeParkPath).
-        private val PARKED = Regex("""\.unidrive-rename(\.\d+)?(/|$)""")
 
         /** The renames [moves] (in the order the pass applied them) amount to; [db] holds the merged rows. */
         fun of(
@@ -59,7 +58,7 @@ internal class RemoteRenames(
             val candidates =
                 at.mapNotNull { (path, trail) ->
                     val row = rows[path] ?: return@mapNotNull null
-                    if (row.remoteId == null || PlacedNamespace.isRootId(row.remoteId) || PARKED.containsMatchIn(path)) return@mapNotNull null
+                    if (row.remoteId == null || PlacedNamespace.isRootId(row.remoteId) || trail.parked) return@mapNotNull null
                     if (roots.any { covers(it, path) || covers(it, trail.origin) } || sameCloudPath(trail.origin, row)) return@mapNotNull null
                     Rename(trail.origin, path, row.isFolder) to (listOf(path, trail.origin) + trail.via).filter { it == path || it !in rows }
                 }
@@ -77,10 +76,10 @@ internal class RemoteRenames(
             for (move in moves) {
                 if (move.from == move.to) continue
                 val below = at.subMap("${move.from}/", true, "${move.from}0", false)
-                val carried = below.map { (path, trail) -> move.to + path.removePrefix(move.from) to trail }
+                val carried = below.map { (path, trail) -> move.to + path.removePrefix(move.from) to Trail(trail.origin, trail.via, move.parked) }
                 below.clear()
                 val own = at.remove(move.from) ?: originOf(at, move.from)
-                at[move.to] = Trail(own.origin, own.via + move.from)
+                at[move.to] = Trail(own.origin, own.via + move.from, move.parked)
                 for ((path, trail) in carried) at[path] = trail
             }
             return at

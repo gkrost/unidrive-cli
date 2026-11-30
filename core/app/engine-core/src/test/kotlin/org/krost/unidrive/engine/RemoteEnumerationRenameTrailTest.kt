@@ -13,6 +13,7 @@ import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.ScanContext
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
@@ -62,7 +63,7 @@ class RemoteEnumerationRenameTrailTest {
         tmp.toFile().deleteRecursively()
     }
 
-    private fun enumeration() =
+    private fun enumeration(localTopAliases: (Map<String, CloudItem>) -> Map<String, String> = { emptyMap() }) =
         RemoteEnumeration(
             gather =
                 RemoteGather(
@@ -79,6 +80,7 @@ class RemoteEnumerationRenameTrailTest {
                         ),
                     options = RemoteGather.Options(providerId = "test"),
                     listener = object : RemoteGather.Listener {},
+                    localTopAliases = localTopAliases,
                     log = enumerationLogger,
                 ),
             db = db,
@@ -276,6 +278,90 @@ class RemoteEnumerationRenameTrailTest {
             assertEquals(listOf("rename seen in the cloud: file /a.txt -> /b.txt"), infoRenames())
             assertTrue(messages().any { it.startsWith("file_summary scan=mount-enumeration remote_changes=1 ") }, messages().joinToString("\n"))
         }
+
+    @Test
+    fun `a rename in the cloud to a name ending in the parking suffix is a rename, the suffix being a name like any other`() =
+        runTest {
+            listTree(file("1", "/notes"))
+
+            deliver(file("1", "/notes.unidrive-rename"))
+
+            assertEquals(listOf("file_event phase=remote_change path=\"/notes.unidrive-rename\" state=renamed from=/notes kind=file"), remoteChanges())
+        }
+
+    @Test
+    fun `a rename inside a cloud folder whose name ends in the parking suffix is a rename`() =
+        runTest {
+            listTree(folder("d", "/d.unidrive-rename"), file("1", "/d.unidrive-rename/a.txt"))
+
+            deliver(file("1", "/d.unidrive-rename/b.txt"))
+
+            assertEquals(
+                listOf("file_event phase=remote_change path=\"/d.unidrive-rename/b.txt\" state=renamed from=/d.unidrive-rename/a.txt kind=file"),
+                remoteChanges(),
+            )
+        }
+
+    @Test
+    fun `a rename under a top-level folder the mirror shows under a local alias is named by the same paths as its changed lines`() =
+        runTest {
+            val aliased = { _: Map<String, CloudItem> -> mapOf("Bilder" to "Pictures") }
+            provider.fullListing = false
+            provider.items = listOf(folder("p", "/Bilder"), file("1", "/Bilder/a.jpg"))
+            assertTrue(enumeration(aliased).enumerate(reset = false).ok)
+            appender.list.clear()
+
+            provider.items = listOf(file("1", "/Bilder/b.jpg"))
+            assertTrue(enumeration(aliased).enumerate(reset = false).ok)
+
+            assertEquals("1", db.getEntry("/Pictures/b.jpg")?.remoteId)
+            assertEquals(listOf("file_event phase=remote_change path=\"/Pictures/b.jpg\" state=renamed from=/Pictures/a.jpg kind=file"), remoteChanges())
+        }
+
+    private fun row(
+        path: String,
+        id: String,
+        remotePath: String? = null,
+    ) = SyncEntry(
+        path = path,
+        remotePath = remotePath,
+        remoteId = id,
+        remoteHash = "h",
+        remoteSize = 7,
+        remoteModified = null,
+        localMtime = null,
+        localSize = null,
+        isFolder = false,
+        isPinned = false,
+        isHydrated = false,
+        lastSynced = Instant.parse("2026-11-11T09:00:00Z"),
+    )
+
+    @Test
+    fun `a row that ended at the allocator's parking step is no rename`() {
+        db.upsertEntry(row("/a.txt.unidrive-rename", "1"))
+
+        val renames = RemoteRenames.of(listOf(RemoteGather.RemoteMerge.Move("/a.txt", "/a.txt.unidrive-rename", parked = true)), db)
+
+        assertEquals(emptyList(), renames.renames.map { it.from to it.to })
+    }
+
+    @Test
+    fun `a twin whose decoration came or went while its cloud path stayed is no rename`() {
+        db.upsertEntry(row("/top (dup-bbbbbbbb).txt", "1", remotePath = "/top.txt"))
+        db.upsertEntry(row("/other.txt", "2"))
+
+        val renames =
+            RemoteRenames.of(
+                listOf(
+                    RemoteGather.RemoteMerge.Move("/top.txt", "/top (dup-bbbbbbbb).txt"),
+                    RemoteGather.RemoteMerge.Move("/other (dup-cccccccc).txt", "/other.txt"),
+                ),
+                db,
+            )
+
+        assertEquals(emptyList(), renames.renames.map { it.from to it.to })
+    }
 
     private class StableIdProvider : CloudProvider {
         override val allowsDuplicateNames = false
