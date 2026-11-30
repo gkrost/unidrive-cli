@@ -15,7 +15,9 @@ import java.util.Base64
  * Keyset on path: every page lists the folder afresh and keeps the entries whose path sorts after the last path the
  * previous page answered. A row created or deleted between two pages moves no other row from one page to another, so an
  * unchanged row is answered exactly once; a row created before the cursor's path is not answered (it is in the next
- * listing), one after it is.
+ * listing), one after it is. The paths of one listing are unique (live state rows have a unique index on path, a view
+ * names its entries apart with `ViewNames.assign`), and the filter relies on it: two entries of one path would be
+ * dropped at a page boundary.
  *
  * The cursor is opaque to a client: base64url of the format version, the folder it pages and the last path answered. A
  * cursor that does not decode, of another version, or of another folder is refused with [INVALID_CURSOR] before the
