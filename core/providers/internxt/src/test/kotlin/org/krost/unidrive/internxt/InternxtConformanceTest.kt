@@ -15,6 +15,8 @@ import io.ktor.http.headersOf
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.testing.CloudProviderConformanceTest
+import org.krost.unidrive.testing.RangeReply
+import org.krost.unidrive.testing.ResumeBackend
 import java.nio.file.Files
 import java.nio.file.Path
 import org.krost.unidrive.testing.TestScratch
@@ -72,6 +74,8 @@ class InternxtConformanceTest : CloudProviderConformanceTest() {
         folderFilesJson = fileMetaByUuid.values.joinToString(",", "[", "]")
         return provider.getMetadata(path)
     }
+
+    override fun newResumeBackend(reply: RangeReply): ResumeBackend = InternxtResumeBackend.create(reply)
 
     override fun localFile(content: String): Path =
         TestScratch.file("conformance-local", ".txt").also { Files.writeString(it, content) }

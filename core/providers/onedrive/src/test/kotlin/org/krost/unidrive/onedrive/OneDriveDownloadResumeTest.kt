@@ -18,6 +18,7 @@ import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Assume.assumeTrue
+import org.krost.unidrive.PermanentDownloadFailureException
 import org.krost.unidrive.QuickXorHash
 import org.krost.unidrive.testing.TestScratch
 import java.io.IOException
@@ -282,6 +283,34 @@ class OneDriveDownloadResumeTest {
             assertEquals(3, contentRequests.size, "$contentRequests")
             assertNull(contentRequests[2], "after an unusable answer the next request carries no Range")
             assertContentEquals(content, Files.readAllBytes(destination))
+            service.close()
+        }
+
+    @Test
+    fun `whole_object_retry_after_refused_range_is_bounded`() =
+        runTest {
+            // Every content request is answered with a 206 whose Content-Range is not the object's: the retry without Range too.
+            onContent = { _, _ -> rangedBody(content, from = 0, totalOverride = content.size + 1) }
+            val service = newService()
+
+            assertFailsWith<PermanentDownloadFailureException> { service.downloadFile(itemId, destination) }
+
+            assertTrue(contentRequests.size <= 2, "one refused answer and one whole-object retry, no more: $contentRequests")
+            service.close()
+        }
+
+    @Test
+    fun `destination_survives_when_whole_object_retry_also_returns_unusable_range`() =
+        runTest {
+            val previous = ByteArray(123) { 9 }
+            onContent = { _, _ -> rangedBody(content, from = 0, totalOverride = content.size + 1) }
+            val service = newService()
+            Files.write(destination, previous)
+
+            assertFailsWith<PermanentDownloadFailureException> { service.downloadFile(itemId, destination) }
+
+            assertContentEquals(previous, Files.readAllBytes(destination), "the existing destination is not replaced by a failed download")
+            assertEquals(listOf("f.bin"), folder(), "the normal partial cleanup leaves no partial or record behind")
             service.close()
         }
 

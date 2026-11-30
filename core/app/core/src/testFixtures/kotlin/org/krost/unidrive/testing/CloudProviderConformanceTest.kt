@@ -11,14 +11,18 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.RemoteConflictException
 import org.krost.unidrive.UnsupportedCapabilityException
 import org.krost.unidrive.ViewKind
+import org.krost.unidrive.http.ResumableStaging
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -91,6 +95,12 @@ abstract class CloudProviderConformanceTest {
 
     /** Removes the stored credentials (and only the stored ones), so nothing is left to reload. */
     protected open fun clearStoredCredentials() {}
+
+    /**
+     * A provider over a content host that answers by [script] (its first body breaks), for the resume contracts (#47 item 2,
+     * #9); null when the module wires none. A provider that declares [CloudProvider.resumesDownloads] must wire one.
+     */
+    protected open fun newResumeBackend(reply: RangeReply): ResumeBackend? = null
 
     /** A stale-token refusal: the typed conflict, or the provider's own HTTP 412 Precondition Failed. */
     private fun isStaleTokenRefusal(e: Throwable): Boolean =
@@ -391,6 +401,110 @@ abstract class CloudProviderConformanceTest {
                 assertTrue(second.items.any { it.path == a.path }, "the surviving item is still listed")
             } finally {
                 provider.close()
+            }
+        }
+
+    // ── download resume (#47 item 2, #9) ──────────────────────────────────────
+
+    /** Downloads the backend's item to a fresh destination, calling once more when the first call fails (the engine's retry). */
+    private suspend fun resumeDownload(backend: ResumeBackend): Path {
+        val destination = TestScratch.directory("conformance-resume").resolve("resumed.bin")
+        val partial = destination.resolveSibling(destination.fileName.toString() + ResumableStaging.PARTIAL_SUFFIX)
+        backend.script.stagedBytes = { if (Files.exists(partial)) Files.size(partial) else null }
+        val first = runCatching { backend.provider.downloadById(backend.remoteId, backend.remotePath, destination) }
+        if (first.isFailure) backend.provider.downloadById(backend.remoteId, backend.remotePath, destination)
+        assertContentEquals(backend.expected, Files.readAllBytes(destination), "the download yields the object, byte for byte")
+        return destination
+    }
+
+    private fun rangeFrom(header: String): Long = header.removePrefix("bytes=").removeSuffix("-").toLong()
+
+    @Test
+    fun `a provider that declares resumable downloads wires a resume backend`() {
+        val provider = newProvider()
+        try {
+            if (!provider.resumesDownloads) return
+            assertNotNull(newResumeBackend(RangeReply.HONOUR)?.also { it.provider.close() }, "the declaration needs the backend its contracts run on")
+        } finally {
+            provider.close()
+        }
+    }
+
+    @Test
+    fun `a provider that declares no resume asks for no range after a broken body`() =
+        runBlocking<Unit> {
+            val backend = newResumeBackend(RangeReply.HONOUR) ?: return@runBlocking
+            try {
+                if (backend.provider.resumesDownloads) return@runBlocking
+                resumeDownload(backend)
+                val ranged = backend.script.ranges.filterNotNull()
+                assertTrue(ranged.isEmpty(), "a provider that resumes must declare resumesDownloads: it asked for $ranged")
+            } finally {
+                backend.provider.close()
+            }
+        }
+
+    @Test
+    fun `a declared resume continues at the staged offset`() =
+        runBlocking<Unit> {
+            val backend = newResumeBackend(RangeReply.HONOUR) ?: return@runBlocking
+            try {
+                if (!backend.provider.resumesDownloads) return@runBlocking
+                resumeDownload(backend)
+                val ranges = backend.script.ranges
+                assertNull(ranges.first(), "the first request asks for the whole object: $ranges")
+                val at = ranges.indexOfFirst { it != null }
+                assertTrue(at > 0, "the retry after the broken body asks for a range: $ranges")
+                val staged = assertNotNull(backend.script.stagedAtRequest[at], "a partial was staged before the ranged request")
+                assertTrue(staged > 0L, "the broken body left bytes staged")
+                assertEquals(staged, rangeFrom(ranges[at]!!), "the range starts at the bytes already staged: $ranges")
+                assertEquals(at + 1, ranges.size, "the ranged answer completed the download: $ranges")
+            } finally {
+                backend.provider.close()
+            }
+        }
+
+    @Test
+    fun `a declared resume falls back to the whole body when the server ignores Range`() =
+        runBlocking<Unit> {
+            val backend = newResumeBackend(RangeReply.WHOLE_BODY) ?: return@runBlocking
+            try {
+                if (!backend.provider.resumesDownloads) return@runBlocking
+                val destination = resumeDownload(backend)
+                assertTrue(backend.script.ranges.any { it != null }, "the retry asked for a range: ${backend.script.ranges}")
+                assertEquals(backend.expected.size.toLong(), Files.size(destination), "the 200 body replaced the prefix, not appended to it")
+            } finally {
+                backend.provider.close()
+            }
+        }
+
+    @Test
+    fun `a declared resume refuses a 206 whose Content-Range starts elsewhere`() =
+        runBlocking<Unit> {
+            val backend = newResumeBackend(RangeReply.WRONG_START) ?: return@runBlocking
+            try {
+                if (!backend.provider.resumesDownloads) return@runBlocking
+                resumeDownload(backend)
+                val ranges = backend.script.ranges
+                val at = ranges.indexOfFirst { it != null }
+                assertTrue(at > 0 && ranges.drop(at + 1).any { it == null }, "the mismatched range is asked for again without Range: $ranges")
+            } finally {
+                backend.provider.close()
+            }
+        }
+
+    @Test
+    fun `a declared resume refuses a 206 whose Content-Range ends short`() =
+        runBlocking<Unit> {
+            val backend = newResumeBackend(RangeReply.SHORT_END) ?: return@runBlocking
+            try {
+                if (!backend.provider.resumesDownloads) return@runBlocking
+                resumeDownload(backend)
+                val ranges = backend.script.ranges
+                val at = ranges.indexOfFirst { it != null }
+                assertTrue(at > 0 && ranges.drop(at + 1).any { it == null }, "the short range is asked for again without Range: $ranges")
+            } finally {
+                backend.provider.close()
             }
         }
 

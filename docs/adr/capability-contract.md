@@ -25,7 +25,7 @@ delete, the remote trash, delta with shared items, ...).
 
 **Tier 2: behaviour descriptors, members of `CloudProvider`.** How a verb every adapter has behaves on this drive:
 `deltaIsFullListing`, `allowsDuplicateNames`, `caseSensitivity`, `hashAlgorithm()`, `reportsItemVersions`,
-`reportsContentIds`, and `conditionalWrite`. A descriptor is a value, not a set member, because it has more than two
+`reportsContentIds`, `conditionalWrite` and `resumesDownloads`. A descriptor is a value, not a set member, because it has more than two
 answers or qualifies a verb rather than naming one.
 
 3. **A safety-relevant descriptor defaults to the safe side.** An adapter that declares nothing is taken to have the
@@ -38,10 +38,17 @@ answers or qualifies a verb rather than naming one.
    token, then writes; a concurrent write in between is not caught) or `NONE` (ignored). Declared today: OneDrive and
    Dropbox atomic for both; S3 upload atomic on AWS, emulated elsewhere, delete emulated; Internxt upload emulated,
    delete none (it trashes); localfs none.
+5. **`resumesDownloads`** (#47 item 2, #9, #41) declares whether a download that breaks keeps the bytes it staged and the
+   retry asks for the rest with `Range: bytes=<staged>-` (`ResumableStaging` in `:app:core`), instead of starting from
+   byte 0. The offset is the length of the staged partial, so it is not a parameter of `download`. A ranged body is taken
+   only from a 206 whose `Content-Range` starts at that offset and ends at the last byte; a 200 restarts from zero and any
+   other 206 is asked for again without Range. Default `false`: every attempt downloads the whole object. Declared today:
+   OneDrive (against `@microsoft.graph.downloadUrl`) and Internxt (the signed shard URL, AES-CTR continued at the offset).
 
 **The conformance suite holds both tiers to the behaviour.** `CloudProviderConformanceTest` (`:app:core` testFixtures)
-runs in every provider module: an undeclared capability answers `Unsupported`, and a declared write guard refuses a
-stale token while an undeclared one writes. The declaration is the provider's, not a knob of its test module.
+runs in every provider module: an undeclared capability answers `Unsupported`, a declared write guard refuses a
+stale token while an undeclared one writes, and a declared resume continues at the staged offset, takes a 200 whole and
+refuses a mismatched or short `Content-Range`, while an undeclared one asks for no range. The declaration is the provider's, not a knob of its test module.
 
 The `CapabilityRequired` annotations on `:app:sync` tools that this ADR first proposed were never built and are dropped:
 callers test `Capability.X in provider.capabilities()` or read the descriptor where they branch.
