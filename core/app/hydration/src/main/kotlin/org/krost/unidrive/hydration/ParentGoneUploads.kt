@@ -20,9 +20,9 @@ data class ParentGoneUploads(
 
 const val PARENT_GONE_FOLDERS_CAP = 10
 
-/** Taken with the upload snapshot (one aggregate query), never per status request. */
-internal fun StateDatabase.parentGoneUploads(cap: Int = PARENT_GONE_FOLDERS_CAP): ParentGoneUploads {
-    val counts = parentGoneRefusalCounts()
+/** Taken with the upload snapshot (one aggregate query), never per status request. [skips] names the paths the mount keeps local: not in the queue, so not counted. */
+internal fun StateDatabase.parentGoneUploads(cap: Int = PARENT_GONE_FOLDERS_CAP, skips: (String) -> Boolean = { false }): ParentGoneUploads {
+    val counts = parentGoneRefusalCounts(skips)
     val top = counts.map { ParentGoneFolder(it.key, it.value) }.sortedWith(compareBy({ -it.count }, { it.path })).take(cap)
     return ParentGoneUploads(counts.values.sum(), top)
 }

@@ -2397,7 +2397,7 @@ class HydrationImpl(
         }
         return UploadSnapshot(
             pendingPaths.size, uploadsInFlight.get(), failed, oldestSinceMs, System.currentTimeMillis(), takeBlocked(),
-            retryAt.size, retryAt.values.minOrNull(), deferred, conflictCopies.count, reuseCloudOnly ?: stateDb.cloudOnlyFiles(), stateDb.parentGoneUploads(),
+            retryAt.size, retryAt.values.minOrNull(), deferred, conflictCopies.count, reuseCloudOnly ?: stateDb.cloudOnlyFiles(), stateDb.parentGoneUploads(skips = ::skipsReplay),
         )
     }
 

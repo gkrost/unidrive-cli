@@ -1,12 +1,16 @@
 package org.krost.unidrive.hydration
 
 import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.sync.ignore.IgnoreSettings
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
+import java.nio.file.Files
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 /**
  * gkrost/unidrive-cli#1104: the final `parent_gone` refusals as one state for `daemon.status` (`uploads.parent_gone`): a count and
@@ -113,5 +117,38 @@ class ParentGoneUploadsTest {
         } finally {
             db.close()
         }
+    }
+
+    private fun HydrationTestEnv.refusedRow(path: String, folder: String) {
+        stateDb.upsert(row(path))
+        assertTrue(stateDb.markUploadRefused(path, "$stamp|${Long.MAX_VALUE}|parent_gone: $folder"))
+    }
+
+    private fun parentGoneOf(env: HydrationTestEnv) = assertNotNull(runBlocking { env.hydration.uploadHealthSnapshot(waitMs = 5_000) }).parentGone
+
+    @Test
+    fun `a refusal under an ignored folder leaves the count when the rule appears and returns when it goes`() {
+        val env = HydrationTestEnv(ignore = IgnoreSettings())
+        env.stateDb.insertFolderEntry("/proj")
+        env.stateDb.insertFolderEntry("/proj/build")
+        env.refusedRow("/proj/build/out.bin", "/proj/build")
+        env.refusedRow("/proj/src.txt", "/proj")
+        assertEquals(2, parentGoneOf(env).count, "before the rule both uploads wait")
+
+        env.syncEngine.seedCacheContent("/proj/.unidrive.ignore", "build/\n")
+        env.hydration.mount.ignoreRuleFileWritten("/proj/.unidrive.ignore")
+        assertEquals(ParentGoneUploads(1, listOf(ParentGoneFolder("/proj", 1))), parentGoneOf(env), "the ignored subtree is no queued work")
+
+        Files.writeString(env.syncEngine.resolveCachePath("/proj/.unidrive.ignore"), "# nothing ignored\n")
+        env.hydration.mount.ignoreRuleFileWritten("/proj/.unidrive.ignore")
+        assertEquals(2, parentGoneOf(env).count, "the rule is gone: the uploads are owed again")
+    }
+
+    @Test
+    fun `a refusal outside the standing scope is not counted`() {
+        val env = HydrationTestEnv(syncPaths = listOf("/in"))
+        env.refusedRow("/in/a.txt", "/in")
+        env.refusedRow("/out/b.txt", "/out")
+        assertEquals(ParentGoneUploads(1, listOf(ParentGoneFolder("/in", 1))), parentGoneOf(env))
     }
 }
