@@ -15,8 +15,10 @@ import kotlin.test.assertTrue
  * 500/502/504 can come from a gateway whose origin already committed the write, and repeating a
  * create that makes a second file must not blind-fire. The calls whose repeat is reconciled or writes
  * the same bytes keep the full set: the two permanent deletes (a repeat's 404 is already-gone), the two
- * PUT overwrites, and the trash (a 400 that follows a 5xx of the same call means the earlier attempt
- * committed).
+ * PUT overwrites, the trash (a 400 that follows a 5xx of the same call means the earlier attempt
+ * committed), and the two folder creates — their repeat's 409 is adopted by the caller's
+ * createFolderPastTrashLag, which takes the one live folder of the name (#1209). Only the file create
+ * still defers a 500/502/504 to the caller's reconcile.
  */
 class InternxtWriteLadderRetryTest {
     private fun service(engine: MockEngine): InternxtApiService =
@@ -163,6 +165,131 @@ class InternxtWriteLadderRetryTest {
             try {
                 api.deleteFile("file-uuid-1")
                 assertEquals(2, requests.get(), "the delete was retried once and answered already-gone")
+            } finally {
+                api.close()
+            }
+        }
+
+    // #1209: the folder create retries the full transient set. A 500 and a 502 whose origins did not
+    // commit are answered by the third attempt.
+    @Test
+    fun `create_folder_retries_server_errors_then_succeeds`() =
+        runTest {
+            val requests = java.util.concurrent.atomic.AtomicInteger(0)
+            val engine =
+                MockEngine { request ->
+                    assertTrue(request.url.toString().endsWith("/drive/folders"), request.url.toString())
+                    assertEquals(io.ktor.http.HttpMethod.Post, request.method)
+                    when (requests.incrementAndGet()) {
+                        1 -> respond("""{"statusCode":500,"message":"injected"}""", HttpStatusCode.InternalServerError, headersOf("Content-Type", "application/json"))
+                        2 -> respond("""{"statusCode":502,"message":"injected"}""", HttpStatusCode.BadGateway, headersOf("Content-Type", "application/json"))
+                        else -> respond("""{"uuid":"folder-new","plainName":"Ladder"}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+                    }
+                }
+            val api = service(engine)
+            try {
+                val folder = api.createFolder("parent-uuid", "Ladder", "enc-name")
+                assertEquals("folder-new", folder.uuid)
+                assertEquals(3, requests.get(), "both 5xx were retried")
+            } finally {
+                api.close()
+            }
+        }
+
+    // #1209: a 502 whose origin DID commit the create, then the answer a repeat gets for the committed
+    // name (409). The caller's ladder adopts the one live folder of that name: the create succeeds with
+    // the committed folder, no error. If the ladder loses retryServerErrors, the 502 surfaces instead.
+    @Test
+    fun `create_folder_committed_then_502_adopts_on_409`() =
+        runTest {
+            val tmp = org.krost.unidrive.testing.TestScratch.directory("ud-create-ladder-")
+            try {
+                val requests = java.util.concurrent.atomic.AtomicInteger(0)
+                val engine =
+                    MockEngine { request ->
+                        val path = request.url.encodedPath
+                        when {
+                            request.method == io.ktor.http.HttpMethod.Post && path.endsWith("/drive/folders") ->
+                                when (requests.incrementAndGet()) {
+                                    // The origin committed the folder, the gateway lost the answer.
+                                    1 -> respond("""{"statusCode":502,"message":"injected"}""", HttpStatusCode.BadGateway, headersOf("Content-Type", "application/json"))
+                                    // The repeat finds the committed name.
+                                    else -> respond("""{"message":"Folder already exists","statusCode":409}""", HttpStatusCode.Conflict, headersOf("Content-Type", "application/json"))
+                                }
+                            request.method == io.ktor.http.HttpMethod.Get && path == "/drive/folders/content/root-folder-uuid" ->
+                                respond(
+                                    """{"children":[{"uuid":"folder-committed","plainName":"Adopted","parentUuid":"root-folder-uuid","status":"EXISTS"}],"files":[]}""",
+                                    HttpStatusCode.OK,
+                                    headersOf("Content-Type", "application/json"),
+                                )
+                            else -> error("unexpected request: ${request.method.value} $path")
+                        }
+                    }
+                val provider = rootedInternxtProvider(tmp, engine)
+                try {
+                    val item = provider.createFolder("/Adopted")
+                    assertEquals("folder-committed", item.id, "the committed folder is adopted, not re-created")
+                    assertEquals(2, requests.get(), "the create was retried once after the 502")
+                } finally {
+                    provider.close()
+                }
+            } finally {
+                tmp.toFile().deleteRecursively()
+            }
+        }
+
+    // #1209 baseline: a non-retryable answer (a 400 or a first-attempt 409) surfaces unretried — the
+    // widened set of the folder creates must not swallow permanent refusals.
+    @Test
+    fun `create_folder_permament_4xx_fails_fast`() =
+        runTest {
+            for (status in listOf(HttpStatusCode.BadRequest, HttpStatusCode.Conflict)) {
+                val requests = java.util.concurrent.atomic.AtomicInteger(0)
+                val engine =
+                    MockEngine { request ->
+                        assertTrue(request.url.toString().endsWith("/drive/folders"), request.url.toString())
+                        requests.incrementAndGet()
+                        respond(
+                            """{"statusCode":${status.value},"message":"injected"}""",
+                            status,
+                            headersOf("Content-Type", "application/json"),
+                        )
+                    }
+                val api = service(engine)
+                try {
+                    val e = assertFailsWith<InternxtApiException> { api.createFolder("parent-uuid", "Ladder", "enc-name") }
+                    assertEquals(status.value, e.statusCode, "$status surfaces as itself")
+                    assertEquals(1, requests.get(), "$status is answered once, never retried")
+                } finally {
+                    api.close()
+                }
+            }
+        }
+
+    // #1209: the bulk create carries the same ladder — a 502 that did not commit is retried and the
+    // second attempt answers the batch.
+    @Test
+    fun `createFoldersBatch retries a 502 and answers the batch`() =
+        runTest {
+            val requests = java.util.concurrent.atomic.AtomicInteger(0)
+            val engine =
+                MockEngine { request ->
+                    assertTrue(request.url.toString().endsWith("/drive/folders"), request.url.toString())
+                    assertEquals(io.ktor.http.HttpMethod.Post, request.method)
+                    when (requests.incrementAndGet()) {
+                        1 -> respond("""{"statusCode":502,"message":"injected"}""", HttpStatusCode.BadGateway, headersOf("Content-Type", "application/json"))
+                        else -> respond(
+                            """{"result":[{"uuid":"folder-b1","plainName":"B1"},{"uuid":"folder-b2","plainName":"B2"}]}""",
+                            HttpStatusCode.OK,
+                            headersOf("Content-Type", "application/json"),
+                        )
+                    }
+                }
+            val api = service(engine)
+            try {
+                val folders = api.createFoldersBatch("parent-uuid", listOf("B1" to "enc-1", "B2" to "enc-2"))
+                assertEquals(listOf("folder-b1", "folder-b2"), folders.map { it.uuid })
+                assertEquals(2, requests.get(), "the batch was retried once")
             } finally {
                 api.close()
             }
