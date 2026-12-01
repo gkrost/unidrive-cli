@@ -200,4 +200,87 @@ class DaemonRunRecordTest {
         assertTrue(warns.any { it.contains("could not be written") })
         assertEquals(1, Files.list(file.parent).use { it.count() }) // no temp file left behind
     }
+
+    // ── issue#37: the stop line names the client that asked ─────────────────────────────────────
+
+    @Test
+    fun `a daemon_shutdown stop line names the client that asked and its scope`() {
+        val file = dir().resolve("daemon.run")
+        val r = record(file).also { it.begin() }
+        r.requestedBy = { "mount-app (scope full)" }
+        assertEquals(7, r.around { 7 })
+        assertEquals(1, stopLines().size)
+        assertTrue(stopLines().single().contains("daemon.shutdown"), stopLines().toString())
+        assertTrue(stopLines().single().contains("asked by mount-app (scope full)"), stopLines().toString())
+    }
+
+    @Test
+    fun `a daemon_shutdown stop line without a known client keeps the plain reason`() {
+        val file = dir().resolve("daemon.run")
+        val r = record(file).also { it.begin() }
+        r.around { 7 }
+        assertTrue(stopLines().single().contains("daemon.shutdown (or the end of the run)"))
+        assertFalse(stopLines().single().contains("asked by"), stopLines().toString())
+    }
+
+    // ── issue#37: the run record's last seen ─────────────────────────────────────────────────────
+
+    @Test
+    fun `a touched run record carries the last-seen time and the next start reports it`() {
+        val file = dir().resolve("daemon.run")
+        val r = record(file).also { it.begin() }
+        assertFalse(Files.readAllLines(file).any { it.startsWith("last_seen=") }, "a fresh record has no last seen yet")
+        r.touch()
+        assertTrue(Files.readAllLines(file).any { it.startsWith("last_seen=") }, Files.readAllLines(file).toString())
+        record(file, pid = 1).begin() // the killed previous run is unclean: one warn line
+        assertEquals(1, warns.size)
+        assertTrue(warns.single().startsWith("the previous daemon did not stop in order"), warns.toString())
+        assertTrue(warns.single().contains("last seen 2026-12-01T10:00:00Z"), warns.toString())
+    }
+
+    @Test
+    fun `a run alive for one touch interval has a last-seen time in its record`() {
+        val file = dir().resolve("daemon.run")
+        val r = record(file)
+        r.touchEvery(50) // a daemon thread: the touches are no-ops until begin, and after the stop
+        r.begin()
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!Files.readAllLines(file).any { it.startsWith("last_seen=") } && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20)
+        }
+        assertTrue(Files.readAllLines(file).any { it.startsWith("last_seen=") }, "the periodic touch fired within one interval")
+        r.requested()
+    }
+
+    @Test
+    fun `a touch after the stop was seen does not overwrite the stop's outcome`() {
+        val file = dir().resolve("daemon.run")
+        val r = record(file).also { it.begin() }
+        r.requested()
+        r.touch()
+        val lines = Files.readAllLines(file)
+        assertTrue(lines.contains("clean=true"), lines.toString())
+        assertFalse(lines.any { it.startsWith("last_seen=") }, "the settled stop write carries no last seen")
+        assertEquals(1, stopLines().size)
+    }
+
+    @Test
+    fun `a missing, corrupt or unwritable run record never breaks the touch`() {
+        // unwritable: the record's folder is missing; begin, touch and stop all degrade to warn lines
+        val gone = dir().resolve("missing-folder").resolve("daemon.run")
+        val unwritable = record(gone)
+        unwritable.begin()
+        unwritable.touch() // must not throw
+        unwritable.requested()
+        assertFalse(Files.exists(gone))
+        assertEquals(1, stopLines().size)
+        assertTrue(warns.all { it.contains("could not be written") || it.contains("could not be touched") }, warns.toString())
+        // corrupt: a record of garbage is reported and replaced; the touch leaves it parseable
+        val file = dir().resolve("daemon.run")
+        Files.write(file, byteArrayOf(0, -1, -2, 0x3d, 10))
+        val corrupt = record(file).also { it.begin() }
+        corrupt.touch()
+        assertTrue(Files.readAllLines(file).contains("clean=false"))
+        assertTrue(Files.readAllLines(file).any { it.startsWith("last_seen=") })
+    }
 }

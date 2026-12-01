@@ -96,6 +96,8 @@ internal class PreProviderHooks(
     val close: () -> Unit,
     /** Suspends until the daemon's shutdown was requested (`daemon.shutdown` or a stop). */
     val awaitShutdown: suspend () -> Unit,
+    /** issue#37: names the client that asked for the shutdown over IPC (its name and scope), for the stop line; null where the connection has neither. */
+    val noteShutdownRequester: (String?) -> Unit,
 )
 
 internal suspend fun servePreProviderIpc(
@@ -167,6 +169,11 @@ internal suspend fun servePreProviderIpc(
     server.registerHandler(PresenceProofs.CHALLENGE) { connId, json -> presence.challengeVerb(json, connId) }
     server.registerHandler(PresenceProofs.ENROLL) { _, json -> presence.enroll(json) }
     server.registerHandler("daemon.shutdown") { connId, _ ->
+        // issue#37: the stop line names the client that asked — its identity and scope. Both are read here,
+        // while the connection's session still exists; the close follows the reply. The name is the one the
+        // handshake carried (unverified, like the sign-out line's), for the log only.
+        val askedBy = server.clientOf(connId)?.let { client -> "$client (scope ${server.scopeOf(connId) ?: "unknown"})" }
+        hooks.noteShutdownRequester(askedBy)
         server.scheduleAfterReply(connId) { hooks.close() }
         """{"ok":true}"""
     }
