@@ -72,8 +72,9 @@ class TrashRestoreRpcHandler(
 private val log = LoggerFactory.getLogger("org.krost.unidrive.cli.TrashRestoreRpcHandler")
 
 /**
- * Registers `trash.restore` on [server] for every provider (one without the capability answers `unsupported`) and answers
- * whether `daemon.status` lists the capability. After a restore a mount daemon ([enumerate] non-null) enumerates until a pass that began
+ * Registers `trash.restore` and `trash.list` on [server] for every provider (one without the capability answers `unsupported`)
+ * and answers the capabilities `daemon.status` lists: `trash.restore` where the provider declares
+ * [Capability.RemoteTrashRestore], `trash.list` where it declares [Capability.RemoteTrash]. After a restore a mount daemon ([enumerate] non-null) enumerates until a pass that began
  * after the restore has succeeded, so the restored rows land in the state, then publishes `view.invalidated` for the restored
  * path and its folder (see [trashRestoreFollowUp]); a mirror daemon learns the restore at its next reconcile.
  */
@@ -83,10 +84,16 @@ internal fun registerTrashRestoreVerb(
     serveScope: CoroutineScope,
     publish: (HydrationEvent) -> Unit,
     enumerate: (suspend () -> Boolean)?,
-): Boolean {
+): List<String> {
     val handler = TrashRestoreRpcHandler(provider, afterRestore = trashRestoreFollowUp(publish, enumerate), launcher = serveScope)
     server.registerHandler(TrashRestoreRpcHandler.VERB) { _, json -> handler.handle(json) }
-    return Capability.RemoteTrashRestore in provider.capabilities()
+    val lister = TrashListRpcHandler(provider)
+    server.registerHandler(TrashListRpcHandler.VERB) { _, json -> lister.handle(json) }
+    val capabilities = provider.capabilities()
+    return listOfNotNull(
+        TrashRestoreRpcHandler.VERB.takeIf { Capability.RemoteTrashRestore in capabilities },
+        TrashListRpcHandler.VERB.takeIf { Capability.RemoteTrash in capabilities },
+    )
 }
 
 /**

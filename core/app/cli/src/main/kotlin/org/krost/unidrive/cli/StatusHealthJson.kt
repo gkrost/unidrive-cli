@@ -444,7 +444,8 @@ internal fun ipcStatusJson(requestCounts: Map<String, Long>): JsonObject =
  * `history.order.v1` and `history.retry.v1` (gkrost/unidrive-cli#848): `history.list` takes an `order` member, and a
  * failed upload row can be queued again through `history.retry` — where a history is open to serve them from.
  * `hydration.queued_handle` (gkrost/unidrive-cli#445): the `queued` event names the handle, and `uploading` at 0 bytes marks the start.
- * `trash.restore` (gkrost/unidrive-cli#664): the daemon's provider puts an item of its own trash back where it was.
+ * `trash.restore` (gkrost/unidrive-cli#664): the daemon's provider puts an item of its own trash back where it was;
+ * `trash.list` (the same issue): it lists its own trash by original path.
  */
 @Suppress("LongParameterList") // one flag per optional capability group
 internal fun daemonCapabilitiesJson(
@@ -462,8 +463,8 @@ internal fun daemonCapabilitiesJson(
     scopeSettable: Boolean = false,
     // gkrost/unidrive-cli#861: an Internxt daemon keeps its sign-in in the vault and signs an expired session in again.
     internxtPassword: Boolean = false,
-    // gkrost/unidrive-cli#664: the provider restores an item of its own trash (trash.restore).
-    trashRestore: Boolean = false,
+    // gkrost/unidrive-cli#664: the capabilities of the provider's own trash: trash.restore (it restores an item) and trash.list (it lists its trash by path).
+    trashVerbs: List<String> = emptyList(),
 ): String =
     (
         profileMode.capabilities + NOTIFICATIONS_STATUS_CAPABILITY +
@@ -472,7 +473,7 @@ internal fun daemonCapabilitiesJson(
             (if (uploadIgnore) listOf(IGNORE_EXPLAIN_BATCH_CAPABILITY) else emptyList()) +
             (if (viewNamespaces.isEmpty()) emptyList() else listOf("views", "view_page")) +
             (if (shareCapable) listOf(SHARE_CREATE_CAPABILITY) else emptyList()) +
-            (if (trashRestore) listOf(TrashRestoreRpcHandler.VERB) else emptyList()) +
+            trashVerbs +
             listOf(ScopeRpcHandler.GET) + (if (scopeSettable) listOf(ScopeRpcHandler.SET) else emptyList()) +
             (if (vaultUnlockable) listOf(VAULT_UNLOCK_CAPABILITY, VAULT_XTRA_CAPABILITY) else emptyList()) +
             (if (vaultUnlockable && internxtPassword) listOf(VAULT_INTERNXT_PASSWORD_CAPABILITY) else emptyList())
