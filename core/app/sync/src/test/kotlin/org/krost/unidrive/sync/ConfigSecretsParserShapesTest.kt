@@ -51,7 +51,7 @@ class ConfigSecretsParserShapesTest {
             config(
                 "[providers.p]\ntype = \"s3\"\naccess_key_id = \"synthetic-id\"\nsecret_access_key = 'synthetic-secret'\n",
             )
-        assertEquals("synthetic-secret", SyncConfig.parseRaw(text).providers.getValue("p")!!.secret_access_key)
+        assertEquals("synthetic-secret", SyncConfig.parseRaw(text).providers.getValue("p").secret_access_key)
 
         val migrated = assertNotNull(ConfigSecrets.migrateText(text, path, FakeProtector()))
 
@@ -64,7 +64,7 @@ class ConfigSecretsParserShapesTest {
             config(
                 "[providers.p]\ntype = \"s3\"\naccess_key_id = \"synthetic-id\"\n\"secret_access_key\" = \"synthetic-secret\"\n",
             )
-        assertEquals("synthetic-secret", SyncConfig.parseRaw(text).providers.getValue("p")!!.secret_access_key)
+        assertEquals("synthetic-secret", SyncConfig.parseRaw(text).providers.getValue("p").secret_access_key)
 
         val migrated = assertNotNull(ConfigSecrets.migrateText(text, path, FakeProtector()))
 
@@ -86,12 +86,12 @@ class ConfigSecretsParserShapesTest {
     @Test
     fun `an uppercase Unicode escape protects the parsed value, not the escape spelling`() {
         val (path, text) = config("[providers.p]\ntype = \"webdav\"\npassword = \"prefix-\\U0001F600\"\n")
-        val original = SyncConfig.parseRaw(text).providers.getValue("p")!!.password
+        val original = SyncConfig.parseRaw(text).providers.getValue("p").password
         assertEquals("prefix-\uD83D\uDE00", original)
 
         val protector = FakeProtector()
         val migrated = assertNotNull(ConfigSecrets.migrateText(text, path, protector))
-        val decoded = ConfigSecrets.decode(SyncConfig.parseRaw(migrated.text).providers.getValue("p")!!, "p", path, protector)
+        val decoded = ConfigSecrets.decode(SyncConfig.parseRaw(migrated.text).providers.getValue("p"), "p", path, protector)
 
         assertEquals(original, decoded!!.password, "the protected value decodes to what the parser read, not to the escape spelling")
     }
@@ -102,7 +102,7 @@ class ConfigSecretsParserShapesTest {
             config(
                 "[providers.p]\ntype = \"webdav\"\npassword = \"\"\"line-one\nline-two\"\"\"\n",
             )
-        assertEquals("line-one\nline-two", SyncConfig.parseRaw(text).providers.getValue("p")!!.password)
+        assertEquals("line-one\nline-two", SyncConfig.parseRaw(text).providers.getValue("p").password)
 
         val refusal = assertFailsWith<IllegalArgumentException> { ConfigSecrets.migrateText(text, path, FakeProtector()) }
 

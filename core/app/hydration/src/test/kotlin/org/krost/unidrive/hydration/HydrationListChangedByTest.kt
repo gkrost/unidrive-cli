@@ -46,7 +46,7 @@ class HydrationListChangedByTest {
         val entry = listed.entries.single { it.path == "/f.txt" }
         assertEquals("remote", entry.changedBy)
         assertNotNull(entry.changedAtMs)
-        assertTrue(entry.changedAtMs!! in before..after, "when the delivery was merged, got ${entry.changedAtMs}")
+        assertTrue(entry.changedAtMs in before..after, "when the delivery was merged, got ${entry.changedAtMs}")
         db.close()
     }
 

@@ -91,7 +91,7 @@ class ConfigSecretAtRestTest {
         val onDisk = Files.readString(configPath)
         assertFalse("round-trip-secret" in onDisk, "the secret must not be on disk as plaintext")
         val parsed = SyncConfig.parseRaw(onDisk)
-        assertEquals("round-trip-secret", ConfigSecrets.decode(parsed.providers.getValue("bench")!!, "bench", configPath, protector)!!.secret_access_key)
+        assertEquals("round-trip-secret", ConfigSecrets.decode(parsed.providers.getValue("bench"), "bench", configPath, protector)!!.secret_access_key)
     }
 
     @Test
@@ -136,7 +136,7 @@ class ConfigSecretAtRestTest {
         val parsed = SyncConfig.parseRaw(onDisk)
         assertEquals(
             "round-trip-secret",
-            ConfigSecrets.decode(parsed.providers.getValue("bench")!!, "bench", configPath, protector)!!.secret_access_key,
+            ConfigSecrets.decode(parsed.providers.getValue("bench"), "bench", configPath, protector)!!.secret_access_key,
         )
     }
 
@@ -172,7 +172,7 @@ class ConfigSecretAtRestTest {
             assertFalse("round-trip-secret" in onDisk, "a protector exists: the secret must not be plaintext")
             assertEquals(
                 "round-trip-secret",
-                ConfigSecrets.decode(SyncConfig.parseRaw(onDisk).providers.getValue("bench")!!, "bench", configPath)!!.secret_access_key,
+                ConfigSecrets.decode(SyncConfig.parseRaw(onDisk).providers.getValue("bench"), "bench", configPath)!!.secret_access_key,
             )
         }
     }
@@ -199,7 +199,7 @@ class ConfigSecretAtRestTest {
         assertFalse("round-trip-secret" in onDisk)
         assertEquals(
             "round-trip-secret",
-            ConfigSecrets.decode(SyncConfig.parseRaw(onDisk).providers.getValue("bench")!!, "bench", configPath, protector)!!.secret_access_key,
+            ConfigSecrets.decode(SyncConfig.parseRaw(onDisk).providers.getValue("bench"), "bench", configPath, protector)!!.secret_access_key,
         )
 
         // Second start: the config is already protected, nothing is rewritten.
@@ -244,8 +244,8 @@ class ConfigSecretAtRestTest {
 
         val filtered = filterVaultedLines(configLines, vaulted)
         val remaining = SyncConfig.parseRaw(filtered.joinToString("\n"))
-        assertNull(remaining.providers.getValue("bench")!!.secret_access_key, "the field is cut out")
-        assertNull(remaining.providers.getValue("bench")!!.access_key_id)
+        assertNull(remaining.providers.getValue("bench").secret_access_key, "the field is cut out")
+        assertNull(remaining.providers.getValue("bench").access_key_id)
     }
 
     @Test
@@ -260,7 +260,7 @@ class ConfigSecretAtRestTest {
         assertFalse("round-trip-secret" in onDisk)
         assertEquals(
             "round-trip-secret",
-            ConfigSecrets.decode(SyncConfig.parseRaw(onDisk).providers.getValue("bench")!!, "bench", configPath, protector)!!.secret_access_key,
+            ConfigSecrets.decode(SyncConfig.parseRaw(onDisk).providers.getValue("bench"), "bench", configPath, protector)!!.secret_access_key,
         )
     }
 }

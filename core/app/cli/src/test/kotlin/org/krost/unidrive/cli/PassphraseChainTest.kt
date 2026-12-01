@@ -46,7 +46,7 @@ class PassphraseChainTest {
     fun `the environment variable wins`() {
         val r = chain(env = mapOf("UNIDRIVE_VAULT_PASS" to "env-pass"))
         assertTrue(r is PassphraseResolution.Secret)
-        assertEquals("env-pass", String((r as PassphraseResolution.Secret).chars))
+        assertEquals("env-pass", String(r.chars))
     }
 
     @Test
@@ -67,7 +67,7 @@ class PassphraseChainTest {
                 ),
             )
         assertTrue(r is PassphraseResolution.Secret)
-        assertEquals("systemd-pass", String((r as PassphraseResolution.Secret).chars), "the line terminator is trimmed")
+        assertEquals("systemd-pass", String(r.chars), "the line terminator is trimmed")
     }
 
     @Test
@@ -83,7 +83,7 @@ class PassphraseChainTest {
             UnlockHelper.Result.Secret("helper-pass".toCharArray())
         })
         assertTrue(r is PassphraseResolution.Secret)
-        assertEquals("helper-pass", String((r as PassphraseResolution.Secret).chars))
+        assertEquals("helper-pass", String(r.chars))
         assertEquals("vault", kindSeen[0])
         assertEquals(dir.resolve(KEYRING_FILE_NAME), keyringSeen[0], "the keyring path is the config dir's file")
     }
@@ -95,7 +95,7 @@ class PassphraseChainTest {
         setPosixPermissionsIfSupported(helperPath)
         val r = chain(helperValue = helperPath.toString(), helper = { _, _, _ -> UnlockHelper.Result.Soft("declined") })
         assertTrue(r is PassphraseResolution.Secret, "the console answers after the decline")
-        assertEquals("typed-pass", String((r as PassphraseResolution.Secret).chars))
+        assertEquals("typed-pass", String(r.chars))
     }
 
     @Test
@@ -105,7 +105,7 @@ class PassphraseChainTest {
         setPosixPermissionsIfSupported(helperPath)
         val r = chain(helperValue = helperPath.toString(), helper = { _, _, _ -> UnlockHelper.Result.Soft("locked_out") }, consolePresent = false)
         assertTrue(r is PassphraseResolution.Refused)
-        assertTrue((r as PassphraseResolution.Refused).detail.contains("locked_out"), "the helper's reason is in the message")
+        assertTrue(r.detail.contains("locked_out"), "the helper's reason is in the message")
         assertFalse(r.consoleWasPresent)
     }
 
@@ -116,7 +116,7 @@ class PassphraseChainTest {
         setPosixPermissionsIfSupported(helperPath)
         val r = chain(helperValue = helperPath.toString(), helper = { _, _, _ -> UnlockHelper.Result.Hard("witness_mismatch") })
         assertTrue(r is PassphraseResolution.Refused)
-        assertTrue((r as PassphraseResolution.Refused).detail.contains("witness_mismatch"))
+        assertTrue(r.detail.contains("witness_mismatch"))
     }
 
     @Test
@@ -124,7 +124,7 @@ class PassphraseChainTest {
         val helperPath = dir.resolve("gone").resolve("helper.exe")
         val r = chain(helperValue = helperPath.toString(), consolePresent = true)
         assertTrue(r is PassphraseResolution.Refused)
-        assertTrue((r as PassphraseResolution.Refused).detail.contains(helperPath.toString()))
+        assertTrue(r.detail.contains(helperPath.toString()))
         assertTrue(r.detail.contains("missing"), "the message says what is wrong with the configured helper")
     }
 
@@ -137,21 +137,21 @@ class PassphraseChainTest {
         Files.setPosixFilePermissions(helperPath, PosixFilePermissions.fromString("rwxrwxrwx"))
         val r = chain(helperValue = helperPath.toString(), consolePresent = true)
         assertTrue(r is PassphraseResolution.Refused)
-        assertTrue((r as PassphraseResolution.Refused).detail.contains("helper_untrusted"), r.detail)
+        assertTrue(r.detail.contains("helper_untrusted"), r.detail)
     }
 
     @Test
     fun `a relative helper path is refused, never resolved`() {
         val r = chain(helperValue = "helper.exe", consolePresent = true)
         assertTrue(r is PassphraseResolution.Refused)
-        assertTrue((r as PassphraseResolution.Refused).detail.contains("absolute"))
+        assertTrue(r.detail.contains("absolute"))
     }
 
     @Test
     fun `no source at all is refused with what the operator can set`() {
         val r = chain(consolePresent = false)
         assertTrue(r is PassphraseResolution.Refused)
-        val detail = (r as PassphraseResolution.Refused).detail
+        val detail = r.detail
         assertTrue(detail.contains("unidrive-vault-pass"), detail)
         assertTrue(detail.contains("unlock_helper"), detail)
     }
@@ -160,6 +160,6 @@ class PassphraseChainTest {
     fun `a console prompt that is cut off is consoleWasPresent`() {
         val r = chain(consolePassword = null)
         assertTrue(r is PassphraseResolution.Refused)
-        assertTrue((r as PassphraseResolution.Refused).consoleWasPresent)
+        assertTrue(r.consoleWasPresent)
     }
 }

@@ -53,12 +53,12 @@ class RefreshableTokenLatchTest {
             // The deadline fires: the first caller gets the retryable failure, not a cancellation and not the raw
             // TimeoutCancellationException that would be read as "cancelled by the user".
             val failure = firstOutcome.await()
+            assertFalse(failure is kotlinx.coroutines.CancellationException, "not a cancellation")
             assertTrue(
                 failure is org.krost.unidrive.TransientNetworkException,
                 "the latch deadline must surface as a retryable failure; got ${failure?.javaClass?.name}",
             )
-            assertFalse(failure is kotlinx.coroutines.CancellationException, "not a cancellation")
-            assertTrue(failure?.message?.contains("timed out") == true, "message names the timeout: ${failure?.message}")
+            assertTrue(failure.message?.contains("timed out") == true, "message names the timeout: ${failure.message}")
 
             assertEquals("second", withTimeout(10_000) { second.await() })
         }

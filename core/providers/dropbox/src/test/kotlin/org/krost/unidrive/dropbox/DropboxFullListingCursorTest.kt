@@ -37,7 +37,7 @@ class DropboxFullListingCursorTest {
             val fake = scripted()
             val provider = FakeDropbox.provider(fake, dir)
 
-            val handed = provider.delta(null).cursor!!
+            val handed = provider.delta(null).cursor
             val first = provider.delta(handed)
             val again = provider.delta(handed)
 
@@ -49,7 +49,7 @@ class DropboxFullListingCursorTest {
     @Test
     fun `a mid-walk cursor resumed by a fresh provider still reads as a full listing`() =
         runTest {
-            val handed = FakeDropbox.provider(scripted(), dir).delta(null).cursor!!
+            val handed = FakeDropbox.provider(scripted(), dir).delta(null).cursor
             val fake = scripted()
 
             val resumed = FakeDropbox.provider(fake, dir).delta(handed)
@@ -65,7 +65,7 @@ class DropboxFullListingCursorTest {
             fake.json("files/list_folder/continue", page(deleted("/gone.txt"), cursor = "k3"))
             val provider = FakeDropbox.provider(fake, dir)
 
-            val last = provider.delta(provider.delta(null).cursor!!)
+            val last = provider.delta(provider.delta(null).cursor)
             val incremental = provider.delta(last.cursor)
 
             assertEquals("k2", last.cursor)

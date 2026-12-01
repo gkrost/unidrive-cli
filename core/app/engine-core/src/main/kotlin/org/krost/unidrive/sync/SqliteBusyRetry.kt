@@ -48,7 +48,7 @@ internal fun <T> retryOnSqliteBusy(
             if (!busy) throw e
             if (first == null) firstFailure = e else first.addSuppressed(e)
             attemptsLeft -= 1
-            if (attemptsLeft == 0) throw (firstFailure ?: e)
+            if (attemptsLeft == 0) throw firstFailure
             sleeper(SQLITE_BUSY_BACKOFF_MS)
         }
     }

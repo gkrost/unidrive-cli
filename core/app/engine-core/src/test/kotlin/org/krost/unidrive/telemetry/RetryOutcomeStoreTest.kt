@@ -121,6 +121,6 @@ class RetryOutcomeStoreTest {
         val read = reader.retryOutcome("00000000-0000-0000-0000-000000000001")
         reader.close()
         assertTrue(read?.errorToken == "busy", "the refusal is what the file answers")
-        assertFalse(read?.accepted ?: true)
+        assertFalse(read.accepted)
     }
 }

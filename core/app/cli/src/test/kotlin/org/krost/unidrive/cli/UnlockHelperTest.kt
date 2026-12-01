@@ -48,7 +48,7 @@ class UnlockHelperTest {
     fun `a secret reply decodes the base64`() {
         val r = UnlockHelper.parse("""{"secret":"${Base64.getEncoder().encodeToString("unlocked!".toByteArray())}"}""".toByteArray())
         assertTrue(r is UnlockHelper.Result.Secret)
-        assertEquals("unlocked!", String((r as UnlockHelper.Result.Secret).chars))
+        assertEquals("unlocked!", String(r.chars))
     }
 
     @Test
@@ -122,7 +122,7 @@ class UnlockHelperTest {
     fun `a helper that cannot start is spawn_failed`() {
         val r = UnlockHelper.run(dir.resolve("nope").resolve("helper.exe"), "vault", keyring)
         assertTrue(r is UnlockHelper.Result.Hard)
-        assertEquals("spawn_failed", (r as UnlockHelper.Result.Hard).code)
+        assertEquals("spawn_failed", r.code)
     }
 
     @Test
@@ -131,7 +131,7 @@ class UnlockHelperTest {
         val verdict = dir.resolve("fake-secret.env")
         val r = UnlockHelper.run(fake("secret", verdict), "vault", keyring)
         assertTrue(r is UnlockHelper.Result.Secret, "the fake answers a secret")
-        assertEquals("fake-unlocked-pass", String((r as UnlockHelper.Result.Secret).chars))
+        assertEquals("fake-unlocked-pass", String(r.chars))
         // The child environment carried neither passphrase variable (#785): the fake's verdict file
         // names what it saw of both, and the good case is both empty.
         assertEquals(",", Files.readString(verdict).trim(), "UNIDRIVE_VAULT_PASS and UNIDRIVE_XTRA_PASS, both empty")
@@ -143,7 +143,7 @@ class UnlockHelperTest {
         assertTrue(UnlockHelper.run(fake("decline", null), "vault", keyring) is UnlockHelper.Result.Soft)
         val mismatch = UnlockHelper.run(fake("witness", null), "vault", keyring)
         assertTrue(mismatch is UnlockHelper.Result.Hard)
-        assertEquals("witness_mismatch", (mismatch as UnlockHelper.Result.Hard).code)
+        assertEquals("witness_mismatch", mismatch.code)
     }
 
     /**
@@ -217,7 +217,7 @@ private class OpenStdoutProcess(
 object FakeUnlockHelper {
     @JvmStatic
     fun main(args: Array<String>) {
-        val request = readLine() ?: return
+        val request = readlnOrNull() ?: return
         // The fake answers on the shape it advertises; a wrong request is a refusal either way.
         require(request.startsWith("{\"op\":\"unlock\"")) { "unexpected request: $request" }
         args.getOrNull(1)?.let { verdict ->

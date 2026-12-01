@@ -132,7 +132,7 @@ class ConfigSecretsTest {
 
     @Test
     fun `legacy plaintext values pass through decode unchanged`() {
-        val rp = SyncConfig.parseRaw(plaintextConfig).providers.getValue("bench")!!
+        val rp = SyncConfig.parseRaw(plaintextConfig).providers.getValue("bench")
         val decoded = ConfigSecrets.decode(rp, "bench", configPath, FakeProtector())!!
         assertEquals("AKIDEXAMPLE123456", decoded.access_key_id)
         assertEquals("round-trip-secret", decoded.secret_access_key)
@@ -142,7 +142,7 @@ class ConfigSecretsTest {
     fun `protected values decode to their plaintext`() {
         val protector = FakeProtector()
         val reference = protector.protect(ConfigSecrets.identity(configPath), "round-trip-secret")
-        val rp = SyncConfig.parseRaw(plaintextConfig).providers.getValue("bench")!!.copy(secret_access_key = reference)
+        val rp = SyncConfig.parseRaw(plaintextConfig).providers.getValue("bench").copy(secret_access_key = reference)
 
         val decoded = ConfigSecrets.decode(rp, "bench", configPath, protector)!!
 
@@ -156,7 +156,7 @@ class ConfigSecretsTest {
         val protector = FakeProtector()
         val reference = protector.protect(ConfigSecrets.identity(configPath), "round-trip-secret")
         protector.makeUndecodable(reference)
-        val rp = SyncConfig.parseRaw(plaintextConfig).providers.getValue("bench")!!.copy(secret_access_key = reference)
+        val rp = SyncConfig.parseRaw(plaintextConfig).providers.getValue("bench").copy(secret_access_key = reference)
 
         val e = assertFailsWith<CredentialProtectionException> { ConfigSecrets.decode(rp, "bench", configPath, protector) }
         assertContains(e.message!!, "secret_access_key")
@@ -169,14 +169,14 @@ class ConfigSecretsTest {
         val otherConfig = dir.resolve("other").also { Files.createDirectories(it) }.resolve("config.toml")
         val protector = FakeProtector()
         val reference = protector.protect(ConfigSecrets.identity(otherConfig), "someone-elses-secret")
-        val rp = SyncConfig.parseRaw(plaintextConfig).providers.getValue("bench")!!.copy(secret_access_key = reference)
+        val rp = SyncConfig.parseRaw(plaintextConfig).providers.getValue("bench").copy(secret_access_key = reference)
 
         assertFailsWith<CredentialProtectionException> { ConfigSecrets.decode(rp, "bench", configPath, protector) }
     }
 
     @Test
     fun `decode without a protector is the identity, and absent fields stay absent`() {
-        val rp = SyncConfig.parseRaw(plaintextConfig).providers.getValue("web")!!
+        val rp = SyncConfig.parseRaw(plaintextConfig).providers.getValue("web")
         assertEquals("", ConfigSecrets.decode(rp, "web", configPath, null)?.password, "an empty value passes through as itself")
         assertNull(ConfigSecrets.decode(rp, "web", configPath, null)?.secret_access_key, "an absent field stays absent")
     }
@@ -193,10 +193,10 @@ class ConfigSecretsTest {
         assertFalse("AKIDEXAMPLE123456" in protected)
         // ...and decode back to them, line by line preserved elsewhere.
         val parsed = SyncConfig.parseRaw(protected)
-        assertEquals("round-trip-secret", ConfigSecrets.decode(parsed.providers.getValue("bench")!!, "bench", configPath, protector)!!.secret_access_key)
-        assertEquals("s3", parsed.providers.getValue("bench")!!.type)
-        assertEquals("unidrive-cli-bench", parsed.providers.getValue("bench")!!.bucket)
-        assertEquals("Bench", parsed.providers.getValue("bench")!!.label)
+        assertEquals("round-trip-secret", ConfigSecrets.decode(parsed.providers.getValue("bench"), "bench", configPath, protector)!!.secret_access_key)
+        assertEquals("s3", parsed.providers.getValue("bench").type)
+        assertEquals("unidrive-cli-bench", parsed.providers.getValue("bench").bucket)
+        assertEquals("Bench", parsed.providers.getValue("bench").label)
         assertContains(protected.lines(), "# a comment between the fields must survive")
         // The empty password is not protected (nothing to protect).
         assertTrue("password = \"\"" in protected)
@@ -287,7 +287,7 @@ class ConfigSecretsTest {
         assertTrue(migrated.text.contains("unidrive-dpapi-v1:"))
 
         val parsed = SyncConfig.parseRaw(migrated.text)
-        assertEquals("round-trip-secret", ConfigSecrets.decode(parsed.providers.getValue("bench")!!, "bench", configPath, protector)!!.secret_access_key)
+        assertEquals("round-trip-secret", ConfigSecrets.decode(parsed.providers.getValue("bench"), "bench", configPath, protector)!!.secret_access_key)
         assertEquals(migrated.text, ConfigSecrets.protectText(migrated.text, configPath, protector), "second pass must not change protected values")
     }
 }
