@@ -114,8 +114,4 @@ class XtraAgeKeyStore(
         }
         if (createNew) createKeyFileExclusively(keyPath, blob, verify) else OwnerOnlyAtomicWrite.replace(keyPath, blob, verify = verify)
     }
-
-
-
-
 }

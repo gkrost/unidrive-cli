@@ -104,10 +104,6 @@ class XtraTinkKeyStore(
         if (createNew) createKeyFileExclusively(keyPath, blob, verify) else OwnerOnlyAtomicWrite.replace(keyPath, blob, verify = verify)
     }
 
-
-
-
-
     companion object {
         // Tink resolves keyset parameters and primitives through its registry. Registering when the class loads
         // (not in generate) is what lets a later process — the daemon after setup — load, list and decrypt.

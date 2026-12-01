@@ -71,7 +71,12 @@ class XtraKeyManager(private val keyPath: Path) {
         val pkcs8Bytes = VaultEnvelope.XTRA_RSA.open(parsed, VaultEnvelope.XTRA_RSA.key(passphrase, parsed))
 
         val kf = KeyFactory.getInstance("RSA")
-        val priv = kf.generatePrivate(PKCS8EncodedKeySpec(pkcs8Bytes))
+        val priv =
+            try {
+                kf.generatePrivate(PKCS8EncodedKeySpec(pkcs8Bytes))
+            } finally {
+                pkcs8Bytes.fill(0)
+            }
         privateKey = priv
         publicKey = publicOf(priv)
         loadedFile = blob
@@ -149,17 +154,18 @@ class XtraKeyManager(private val keyPath: Path) {
         val verify = { tmp: Path ->
             val onDisk = Files.readAllBytes(tmp)
             check(onDisk.contentEquals(blob)) { "The new key file is truncated; the old one was kept." }
-            check(VaultEnvelope.XTRA_RSA.open(VaultEnvelope.XTRA_RSA.parse(onDisk), sealed.key).contentEquals(pkcs8Bytes)) {
-                "The new key file is not what was written or does not decrypt; the old one was kept."
+            val verified = VaultEnvelope.XTRA_RSA.open(VaultEnvelope.XTRA_RSA.parse(onDisk), sealed.key)
+            try {
+                check(verified.contentEquals(pkcs8Bytes)) {
+                    "The new key file is not what was written or does not decrypt; the old one was kept."
+                }
+            } finally {
+                verified.fill(0)
             }
         }
         if (createNew) createKeyFileExclusively(keyPath, blob, verify) else OwnerOnlyAtomicWrite.replace(keyPath, blob, verify = verify)
         return blob
     }
-
-
-
-
 }
 
 // The OAEP parameters the class KDoc names: an explicit spec, because OAEPParameterSpec.DEFAULT would silently

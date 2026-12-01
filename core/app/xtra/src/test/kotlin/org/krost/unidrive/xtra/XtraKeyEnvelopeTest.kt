@@ -201,6 +201,18 @@ class XtraKeyEnvelopeTest {
     }
 
     @Test
+    fun `a key file presented as a vault file is refused by name`() {
+        for (kind in kinds) {
+            val (_, blob) = written(kind)
+            val vaultFile = TestScratch.directory("xtra-envelope-as-vault").resolve("vault.enc")
+            Files.write(vaultFile, blob)
+            val e = assertFailsWith<IllegalStateException>(kind.name) { Vault(vaultFile).read(pass) }
+            assertContains(e.message.orEmpty(), "X-tra")
+            assertContains(e.message.orEmpty(), "not a Vault file")
+        }
+    }
+
+    @Test
     fun `a vault file presented as a key file is refused by name`() {
         val vaultFile = TestScratch.directory("xtra-envelope-vault").resolve("vault.enc")
         Vault(vaultFile).write(pass, emptyMap())
