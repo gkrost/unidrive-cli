@@ -1,6 +1,6 @@
 # Dev plan: typed IPC model (#266) and the engine split (#265)
 
-> **Status: plan of 2026-12-01, for review.** Measured at `origin/main` `c8a20563` (2026-12-01); `main` has since taken #1215 (a mkdir retry in `HydrationImpl.kt`, +73 lines), so line numbers in that one file may be a few off. Nothing in the code has been changed for this plan.
+> **Status: plan of 2026-12-01, for review.** Measured at `origin/main` `c8a20563` (2026-12-01); `main` has since taken #1215 and #1217 (the mount's mkdir retry and the provider's rename retry, both in `HydrationImpl.kt`, +73 lines; its size baseline 4245 → 4316), so line numbers in that one file may be a few off. Nothing in the code has been changed for this plan.
 
 Two issues from the architecture review of 2026-10-31, both P2 and `ready for development`, both decided by the owner on 2026-11-21 (questionnaire index #870):
 
@@ -86,7 +86,7 @@ This plan is for coding agents working in parallel. It gives the slices, what ea
 | detekt | manual (`./gradlew detekt`): LongMethod 120, LongParameterList 8 / 10, ComplexMethod 30, LargeClass 1000 | not in `check` |
 | flaky policy | a flaky test is quarantined with `@Category(FlakyTests::class)` + `@Flaky(issue, reason, firstFailure)`; never deleted or loosened | `docs/dev/testing-flaky-policy.md` |
 
-Size baselines that matter here: `SyncEngine.kt` 5297, `DaemonRuntime.kt` 1234 (zero headroom) and `DaemonRuntime::lifecycle` 806, `HydrationIpcHandler.kt` 1073 (zero headroom) and `dispatch` 277, `IpcServer.kt` 1120 and `start` 135, `RefreshRpcHandler::handle` 121, `HydrationImpl.kt` 4245, `MountEngine.kt` 2433.
+Size baselines that matter here: `SyncEngine.kt` 5297, `DaemonRuntime.kt` 1234 (zero headroom) and `DaemonRuntime::lifecycle` 806, `HydrationIpcHandler.kt` 1073 (zero headroom) and `dispatch` 277, `IpcServer.kt` 1120 and `start` 135, `RefreshRpcHandler::handle` 121, `HydrationImpl.kt` 4316, `MountEngine.kt` 2433.
 
 Test counts on the last recorded run (PR #1138): `:app:ipc-model` 11, `:app:hydration` 1,256, `:app:cli` 2,192 (36 skipped), `:app:xtra` 626, `:providers:onedrive` 170.
 
