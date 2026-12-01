@@ -1048,7 +1048,9 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
     ): List<InternxtFolder> {
         require(items.isNotEmpty()) { "createFoldersBatch requires at least one item" }
         require(items.size <= 5) { "POST /folders bulk form is server-capped at 5; got ${items.size}" }
-        return retryOnTransient {
+        // Same ladder as [createFolder]: the retry after a committed answer is reconciled by the caller
+        // (the bulk 409 falls back to the serial createFolder and its 409 dance, #1209).
+        return retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 val answer =
                     budgeted(driveBudget) {
@@ -1108,7 +1110,9 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         plainName: String,
         encryptedName: String,
     ): InternxtFolder =
-        retryOnTransient {
+        // A 500/502/504 may follow a create the server already committed; the retry is reconciled by
+        // createFolderPastTrashLag, which adopts the one live folder of the name on 409 (#1209).
+        retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 val answer =
                     budgeted(driveBudget) {
@@ -2117,8 +2121,8 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
      * The retry ladder of the calls that WRITE (create, replace, rename, move, delete, trash): by default it retries a
      * refused answer that cannot have committed ([RETRYABLE_WRITE_STATUSES], 429 and 503) and nothing else. A 500/502/504
      * can come from a gateway whose origin already committed the write — repeating a create makes a second file, repeating a
-     * trash surfaces a 400 for items that are already trashed — so for the creates those statuses reach the caller, which
-     * reconciles (see the create collision and keep-overwritten handling in the provider). A network error without a status (a connection
+     * trash surfaces a 400 for items that are already trashed — so for the file create those statuses reach the caller,
+     * which reconciles (see the create collision and keep-overwritten handling in the provider). A network error without a status (a connection
      * that closes before any response byte) is deliberately NOT retried here, for the same reason: the request may have
      * reached the server and taken effect. This is the matrix row "Network error" of [HttpRetryBudget]: the send loops of
      * Graph, Dropbox and S3 do the same. The enumeration GETs ([authenticatedGetReply]) are the exception on purpose: a
@@ -2126,8 +2130,11 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
      *
      * The calls whose repeat is reconciled or writes the same bytes pass [retryServerErrors] and retry the full set: the
      * two PUT overwrites (replace, shard) repeat their identical body, the two permanent deletes already answer a repeat's
-     * 404 as already-gone inside the call, and [trashItems] — the routine delete, with no reconcile behind it — answers a
-     * 400 that follows a 5xx of the same call as "an earlier attempt committed".
+     * 404 as already-gone inside the call, [trashItems] — the routine delete, with no reconcile behind it — answers a
+     * 400 that follows a 5xx of the same call as "an earlier attempt committed", and the two folder creates ([createFolder],
+     * [createFoldersBatch]) reconcile their repeat in the caller: [createFolderPastTrashLag] adopts the one live folder of
+     * the name when the retry answers 409 (#1209), and the bulk 409 falls back to that same serial dance. Only the file
+     * create still defers a 500/502/504 to the caller's reconcile.
      */
     internal suspend fun <T> retryOnTransient(
         retryServerErrors: Boolean = false,
