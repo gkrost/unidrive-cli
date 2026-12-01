@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.http.Priority
 import kotlinx.coroutines.slf4j.MDCContext
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.DeleteRequest
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.io.ByteUnit
 import org.krost.unidrive.io.formatSizePrecise
@@ -492,11 +493,16 @@ class RelocateCommand : Runnable {
         val failures = mutableListOf<String>()
         val confirmedGone = mutableSetOf<String>()
         var deletedFiles = 0
-        for (entry in manifest.entries.values) {
-            if (!inSubtree(entry.sourcePath, boundaryRoot)) continue
-            if (deleteByIdReporting(provider, entry.sourceId, entry.sourcePath, "file", failures)) {
+        // #972: the files go to the provider as one batch (it chunks as its API allows); each keeps its own answer.
+        val files = manifest.entries.values.filter { inSubtree(it.sourcePath, boundaryRoot) }
+        val answers = provider.deleteMany(files.map { DeleteRequest(it.sourceId, it.sourcePath, isFolder = false) })
+        files.forEachIndexed { i, entry ->
+            val failure = answers[i]
+            if (failure == null) {
                 deletedFiles++
                 confirmedGone.add(entry.sourceId)
+            } else {
+                failures.add("file ${entry.sourcePath}: ${failure.message}")
             }
         }
         val folders =

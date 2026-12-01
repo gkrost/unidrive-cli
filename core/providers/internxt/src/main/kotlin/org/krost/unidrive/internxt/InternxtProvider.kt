@@ -46,7 +46,7 @@ class InternxtProvider(
     credentials: InternxtCredentials? = null,
     // Tests hand in a crypto that counts its seed derivations; production uses the default one.
     private val crypto: InternxtCrypto = InternxtCrypto(),
-) : CloudProvider, TypedDeleteProvider, BatchDeleteProvider,
+) : CloudProvider, TypedDeleteProvider,
     org.krost.unidrive.RequestStatusReporting {
     override val id = "internxt"
     override val displayName = "Internxt Drive"
@@ -242,6 +242,7 @@ class InternxtProvider(
             Capability.QuotaExact,
             Capability.FastBootstrap,
             Capability.PermanentDelete,
+            Capability.BatchDelete,
             Capability.RemoteTrash,
             Capability.RemoteTrashRestore,
             Capability.Backups,

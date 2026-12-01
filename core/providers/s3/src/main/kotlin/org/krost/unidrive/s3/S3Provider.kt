@@ -13,6 +13,8 @@ import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CaseSensitivity
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.DeleteRequest
+import org.krost.unidrive.deleteOneCatching
 import org.krost.unidrive.ConditionalWrite
 import org.krost.unidrive.WriteGuard
 import org.krost.unidrive.ContentProof
@@ -89,7 +91,7 @@ class S3Provider(
     // #268: a key names one object.
     override val allowsDuplicateNames: Boolean get() = false
 
-    override fun capabilities(): Set<Capability> = setOf(Capability.Delta, Capability.Share, Capability.VerifyItem, Capability.PermanentDelete, Capability.ImplicitFolders)
+    override fun capabilities(): Set<Capability> = setOf(Capability.Delta, Capability.Share, Capability.VerifyItem, Capability.PermanentDelete, Capability.BatchDelete, Capability.ImplicitFolders)
 
     override fun hashAlgorithm(): HashAlgorithm = HashAlgorithm.Md5Hex
 
@@ -654,6 +656,10 @@ class S3Provider(
     override suspend fun deletePermanently(remotePath: String) {
         delete(remotePath, null)
     }
+
+    // #972: the file keys of the batch go up to 1,000 per DeleteObjects call ([deleteFileKeys]); a folder id still deletes its tree.
+    override suspend fun deleteMany(items: List<DeleteRequest>): List<Throwable?> =
+        deleteFileKeys(api, items, log) { item -> deleteOneCatching(item) }
 
     // The default goes by the path (delete without a guard), which would take the folder path for a gone file: go by the id.
     override suspend fun deletePermanentlyById(

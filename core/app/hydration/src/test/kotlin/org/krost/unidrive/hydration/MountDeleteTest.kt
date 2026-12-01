@@ -5,7 +5,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
-import org.krost.unidrive.BatchDeleteProvider
+import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeleteRequest
 import org.krost.unidrive.TypedDeleteProvider
@@ -64,8 +64,10 @@ class MountDeleteTest {
         )
     }
 
-    private class GatedBatchProvider(inner: CloudProvider) :
-        CloudProvider by inner, BatchDeleteProvider, TypedDeleteProvider {
+    private class GatedBatchProvider(private val inner: CloudProvider) :
+        CloudProvider by inner, TypedDeleteProvider {
+        override fun capabilities() = inner.capabilities() + Capability.BatchDelete
+
         val leadingCalls = CompletableDeferred<Unit>()
         val nextBatch = CompletableDeferred<Unit>()
         val dispatched = mutableListOf<List<String>>()
@@ -145,6 +147,54 @@ class MountDeleteTest {
             provider.leadingCalls.complete(Unit)
             provider.nextBatch.complete(Unit)
         }
+    }
+
+    // gkrost/unidrive-cli#972: the window calls CloudProvider.deleteMany once for the deletes that wait in it.
+    @Test
+    fun `the deletes waiting in one window reach deleteMany as a single call`() = runTest {
+        val provider = GatedBatchProvider(fake)
+        val mount = mount(provider)
+        val waiting = listOf("/w1", "/w2", "/w3")
+        try {
+            listOf("/leading-a", "/leading-b").forEach { path ->
+                track(path)
+                launch { mount.deleteRemote(path) }
+            }
+            runCurrent()
+            waiting.forEach { path ->
+                track(path)
+                launch { mount.deleteRemote(path) }
+            }
+            runCurrent()
+            provider.leadingCalls.complete(Unit)
+            provider.nextBatch.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf(waiting), provider.dispatched.drop(2), "one deleteMany call for the whole window")
+            waiting.forEach { assertNull(db.getEntry(it)) }
+        } finally {
+            provider.leadingCalls.complete(Unit)
+            provider.nextBatch.complete(Unit)
+        }
+    }
+
+    // gkrost/unidrive-cli#972: without the capability the window is not used; each delete goes by its own deleteById.
+    @Test
+    fun `a provider without the BatchDelete capability is never asked deleteMany`() = runTest {
+        val asked = mutableListOf<String>()
+        val single =
+            object : CloudProvider by fake {
+                override suspend fun deleteMany(items: List<DeleteRequest>): List<Throwable?> {
+                    asked += items.map { it.remotePath }
+                    return items.map { null }
+                }
+            }
+        val mount = mount(single)
+        track("/a.txt")
+        mount.deleteRemote("/a.txt")
+
+        assertEquals(emptyList(), asked)
+        assertNull(db.getEntry("/a.txt"))
     }
 
     @Test
