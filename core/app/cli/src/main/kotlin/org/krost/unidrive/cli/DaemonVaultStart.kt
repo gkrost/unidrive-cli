@@ -70,7 +70,11 @@ internal fun Main.resolveDaemonVaultStart(
     }
 }
 
-/** The chain resolution with the start's own `[general]` (the same as [vaultPassphraseResolution], parameterised). */
+/**
+ * The chain resolution with the start's own `[general]` (the same as [vaultPassphraseResolution], parameterised). The
+ * sources are [Main.passphraseSourcesFactory]'s (the real environment, helper and console unless a test replaces them),
+ * so a test can show that a headless start never reads a console (#1176).
+ */
 private fun Main.vaultPassphraseResolutionFor(general: org.krost.unidrive.sync.RawGeneral): PassphraseResolution =
     resolvePassphrase(
         secretKind = "vault",
@@ -79,6 +83,7 @@ private fun Main.vaultPassphraseResolutionFor(general: org.krost.unidrive.sync.R
         configDir = baseConfigDir,
         helperConfig = general.unlock_helper,
         prompt = "Vault passphrase: ",
+        sources = passphraseSourcesFactory(),
     )
 
 /** The vault read of a daemon start: the same verdicts as [loadVaultData]'s, with the data returned instead of cached. */
