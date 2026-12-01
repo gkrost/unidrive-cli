@@ -74,7 +74,7 @@ class AuthBeginCommand : Callable<Int> {
                 target,
                 viaDaemon = { endpoint -> askDaemonToSignIn(target, endpoint, buildJsonObject { put("verb", AuthLoginRpcHandler.BEGIN) }) },
             ) {
-                runBlocking(Priority.Foreground) { beginSignIn(target, factory) }
+                authCmd.parent.signInSealed(target, openVault = false) { runBlocking(Priority.Foreground) { beginSignIn(target, factory) } }
             }
         }
 }

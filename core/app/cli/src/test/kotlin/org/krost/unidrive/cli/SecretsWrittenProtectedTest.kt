@@ -352,6 +352,20 @@ class SecretsWrittenProtectedTest {
         assertContains(warning, "vault.unlock")
     }
 
+    // Review of #1196: `auth begin` stores no credential, so it asks for no vault passphrase (no unlock prompt).
+    @Test
+    fun `auth begin does not open the vault`() {
+        onedriveProfile()
+        vaultWithSealingOn()
+        sealedFileOfAnotherProfile()
+
+        val reply = run("auth", "begin", "--profile", "od", "--json")
+
+        assertEquals("handle-1", reply.getValue("handle").jsonPrimitive.content, reply.toString())
+        assertEquals(0, passphraseAsked, "no passphrase source was asked")
+        assertNull(CredentialSeal.current())
+    }
+
     @Test
     fun `a sign-in with a vault whose sealing is off writes no warning and prompts nobody`() {
         onedriveProfile()

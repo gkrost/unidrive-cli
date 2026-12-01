@@ -38,6 +38,7 @@ internal enum class VaultOpening(val why: String?) {
     NO_SOURCE("no vault passphrase source answered (UNIDRIVE_VAULT_PASS, the systemd credential, the unlock helper)"),
     WRONG_PASSPHRASE("the vault passphrase given here was refused (check UNIDRIVE_VAULT_PASS or the systemd credential)"),
     UNREADABLE("the vault could not be read"),
+    NOT_ASKED("`auth begin` does not open the vault: it stores no credential, only the pending sign-in"),
 }
 
 /**
@@ -215,9 +216,11 @@ internal fun pendingFlowProtection(profileDir: Path): AtRestProtection? =
  */
 internal fun Main.signInSealed(
     target: ProfileTarget,
+    // false for `auth begin`: no credential to seal, so no unlock prompt for it; its pending sign-in is still reported.
+    openVault: Boolean = true,
     step: () -> JsonObject,
 ): JsonObject {
-    val opening = openVaultForSealing()
+    val opening = if (openVault) openVaultForSealing() else VaultOpening.NOT_ASKED
     val expected = sealingExpected()
     val reply = step()
     val notes =
