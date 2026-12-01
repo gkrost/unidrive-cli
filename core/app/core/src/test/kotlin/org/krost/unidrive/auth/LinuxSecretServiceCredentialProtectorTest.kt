@@ -132,6 +132,28 @@ class LinuxSecretServiceCredentialProtectorTest {
         assertTrue(error is CredentialBackendUnavailableException, "a timeout may pass: it is a temporary failure")
     }
 
+    // #1174: the Linux at-rest default asks this before it writes to the store; the probe reads and writes nothing.
+    @Test
+    fun `the reachability probe tells a store that answers from one that cannot be asked`() {
+        assertTrue(LinuxSecretServiceCredentialProtector(executable.toString()).isReachable(), "no such entry is an answer")
+        assertFalse(LinuxSecretServiceCredentialProtector(dir.resolve("no-such-tool").toString()).isReachable(), "secret-tool missing")
+        Files.createFile(unavailable)
+        assertFalse(LinuxSecretServiceCredentialProtector(executable.toString()).isReachable(), "no D-Bus session")
+        assertFalse(Files.list(state).use { it.findAny().isPresent }, "the probe stores nothing")
+    }
+
+    @Test
+    fun `without a Secret Service the at-rest default keeps the value as it is, with one the store holds it`() {
+        val reachable = LinuxAtRestCredentialProtector(LinuxSecretServiceCredentialProtector(executable.toString()))
+        val reference = reachable.protect("/profile/token.json", "refresh-token-secret")
+        assertTrue(reference.startsWith(LinuxSecretServiceCredentialProtector.STORED_PREFIX))
+        assertEquals("refresh-token-secret", reachable.decode("/profile/token.json", reference).plaintext)
+
+        Files.createFile(unavailable)
+        val absent = LinuxAtRestCredentialProtector(LinuxSecretServiceCredentialProtector(executable.toString()))
+        assertEquals("other-secret", absent.protect("/profile/token.json", "other-secret"))
+    }
+
     @Test
     fun `delete succeeds repeatedly when no item matches`() {
         val protector = LinuxSecretServiceCredentialProtector(executable.toString())

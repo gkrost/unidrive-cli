@@ -1,5 +1,7 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.auth.CredentialBackendUnavailableException
+import org.krost.unidrive.auth.CredentialData
 import org.krost.unidrive.auth.CredentialProtectionException
 import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.auth.CredentialLockedException
@@ -11,10 +13,10 @@ import java.nio.file.Path
  * `access_key_id`, `secret_access_key`, `password`, `client_id`, `client_secret` — the same set the
  * vault moves ([Vault.SENSITIVE_FIELDS]).
  *
- * On a host with a native protector (Windows DPAPI; the macOS Keychain) these fields are written as the
- * protector's on-disk reference instead of plaintext, exactly like the credential files already are, and
- * decoded again on read. On hosts without one (Linux/Android) every function here is the identity: the
- * current plaintext behavior is unchanged. Legacy plaintext values stay readable everywhere — decode
+ * On a host with a native protector (Windows DPAPI; the macOS Keychain; on Linux the Secret Service where one
+ * answers, #1175) these fields are written as the protector's on-disk reference instead of plaintext, exactly
+ * like the credential files already are, and decoded again on read. Where nothing protects them (Android, a
+ * Linux host with no Secret Service and no vault seal) they stay plaintext. Legacy plaintext values stay readable everywhere — decode
  * tolerates them — so a config written by an older version works until the first-start migration
  * ([migrateText], wired in by the CLI's daemon/sync start paths) rewrites the values in place.
  *
@@ -82,15 +84,12 @@ object ConfigSecrets {
                         "the $field of profile '$profileName' in config.toml is sealed under the vault key; unlock the vault first (vault.unlock)",
                     )
                 } catch (e: CredentialProtectionException) {
-                    throw CredentialProtectionException(
-                        "the $field of profile '$profileName' in config.toml could not be decrypted " +
-                            "(${e.message}); it is not treated as a missing credential — fix or re-add it",
-                        e,
-                    )
+                    throw undecodable(e, field, profileName)
                 }
-            if (data.protected) return data.plaintext
-            // A platform-only value read with sealing on decodes as unprotected (so a migration re-seals it), but it decoded.
+            // Another platform's reference that this protector passed through as it is (#1175: on Linux the at-rest default
+            // reads a value as protected where no Secret Service answers), whether it reads as protected or not.
             if (knownReference && data.plaintext == value) foreign(field)
+            // A platform-only value read with sealing on decodes as unprotected (so a migration re-seals it), but it decoded.
             return data.plaintext
         }
 
@@ -245,7 +244,8 @@ object ConfigSecrets {
                 val decodes = runCatching { protector.decode(id, now ?: "") }.getOrNull()
                 val ok =
                     when {
-                        existing == null -> now == original // not this protector's to touch; it must be untouched
+                        // Not this protector's to touch (undecodable, or another platform's reference): it must be untouched.
+                        existing == null || isForeignReference(original, existing) -> now == original
                         existing.protected -> decodes?.protected == true && decodes.plaintext == existing.plaintext
                         else -> decodes?.protected == true && decodes.plaintext == existing.plaintext
                     }
@@ -287,9 +287,11 @@ object ConfigSecrets {
                 // read path to report; rewriting it would throw away the only copy.
                 return null
             }
-        if (data.protected) return null
+        if (data.protected || isForeignReference(plain, data)) return null
         // The decoded text, not the stored one: a re-seal (#797) rewrites a value another layer protected.
         val reference = protector.protect(id, data.plaintext)
+        // The protector found nothing better than the value itself (no Secret Service answered, #1175): nothing changes.
+        if (reference == plain) return null
         rewritten += Triple(profileName, field, data.plaintext)
         return "$lead$field = \"${escapeTomlValue(reference)}\""
     }
@@ -345,3 +347,32 @@ object ConfigSecrets {
         }
     }
 }
+
+/** [value] is another platform's reference that the protector read back as itself, not a secret it can protect. */
+private fun isForeignReference(
+    value: String,
+    data: CredentialData,
+): Boolean = data.plaintext == value && CredentialProtectors.REFERENCE_PREFIXES.any { value.startsWith(it) }
+
+/**
+ * The failure to decode [field] of [profileName], named, never as a missing credential. A store that cannot be asked now
+ * (a locked keyring, #1175) stays a [CredentialBackendUnavailableException]: it may answer later.
+ */
+private fun undecodable(
+    e: CredentialProtectionException,
+    field: String,
+    profileName: String,
+): CredentialProtectionException =
+    if (e is CredentialBackendUnavailableException) {
+        CredentialBackendUnavailableException(
+            "the $field of profile '$profileName' in config.toml is kept in the Secret Service, which cannot be " +
+                "asked now (${e.message}); unlock the user keyring and retry",
+            e,
+        )
+    } else {
+        CredentialProtectionException(
+            "the $field of profile '$profileName' in config.toml could not be decrypted " +
+                "(${e.message}); it is not treated as a missing credential — fix or re-add it",
+            e,
+        )
+    }
