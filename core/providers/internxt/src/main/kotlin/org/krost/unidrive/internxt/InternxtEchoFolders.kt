@@ -11,7 +11,7 @@ import java.text.Normalizer
 // newest folder (one made through the mount, say) is inside the window of every later poll and was delivered again each
 // time, with a folder-content request for the trash check. A delivered folder is such an echo when it is live, was last
 // changed no later than the cursor the engine stored (the pass that moved the cursor there already delivered it), and
-// state.db tracks it as this very folder: same name, same parent, not in the trash. A row that differs in any of these is
+// state.db tracks it as this very folder: same name, same parent, same modification time, not in the trash. A row that differs in any of these is
 // a change (a rename or move whose `updatedAt` lies in the rewound seam) and stays. A row past the cursor is new to the
 // engine whatever it holds, so the trash check of the lagging index (#14) still sees every row once, when it first arrives.
 internal fun echoedFolders(
@@ -37,7 +37,11 @@ private fun holds(
     rootUuid: String,
     mnemonic: String?,
 ): Boolean =
-    row.isFolder && !row.trashed && !row.deleted &&
-        row.parentId.takeIf { it != rootUuid } == folder.parentUuid.takeIf { it != rootUuid } &&
-        Normalizer.normalize(row.name, Normalizer.Form.NFC) ==
-        Normalizer.normalize(folderToCloudItem(folder, "/", mnemonic).name, Normalizer.Form.NFC)
+    folderToCloudItem(folder, "/", mnemonic).let { incoming ->
+        row.isFolder && !row.trashed && !row.deleted &&
+            row.parentId.takeIf { it != rootUuid } == folder.parentUuid.takeIf { it != rootUuid } &&
+            Normalizer.normalize(row.name, Normalizer.Form.NFC) == Normalizer.normalize(incoming.name, Normalizer.Form.NFC) &&
+            // The engine compares and stores the modification time in milliseconds; a late touch inside the rewind window
+            // changes only this, and the row the engine holds would stay behind it.
+            row.modified?.toEpochMilli() == incoming.modified?.toEpochMilli()
+    }
