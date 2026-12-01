@@ -329,7 +329,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
     }
 
     private val json = InternxtJson
-    private val baseUrl = InternxtConfig.API_BASE_URL
+    private val baseUrl = config.apiBaseUrl
 
     // UD-205: read-heavy provider operations are a known dedup target.
     // Concurrent sync-engine coroutines descending overlapping subtrees can
