@@ -216,8 +216,6 @@ class PresenceProofsTest {
             val key = keyPair()
             enrolled(p, key)
             val bound = JsonObject(mapOf("count" to JsonPrimitive(2), "items_hash" to JsonPrimitive(hashTwoItems)))
-            val otherList = JsonObject(mapOf("count" to JsonPrimitive(2), "items_hash" to JsonPrimitive(hashOneItem)))
-            val otherCount = JsonObject(mapOf("count" to JsonPrimitive(3), "items_hash" to JsonPrimitive(hashTwoItems)))
             // A proof for one list never authorises the begin of another one, nor of another count.
             val forOther =
                 """{"verb":"deletes.sweep_begin","count":2,"items_hash":"$hashOneItem","presence":${proof(p, key, "deletes.sweep_begin", bound)}}"""

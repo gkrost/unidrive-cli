@@ -295,7 +295,7 @@ class DeleteSweepAuthorizationsTest {
             )
             // And it does not open without the key in the process (a locked start): no sweep is resumed, fail closed.
             CredentialSeal.clear()
-            val auth = DeleteSweepAuthorizations(record).authoriseDelete("unlink", "/a.txt", false, false, false, sweepId, marked = false, needsSweep = true)
+            val auth = DeleteSweepAuthorizations(record).authoriseDelete(DeleteSweepAuthorizations.DeleteFacts("unlink", "/a.txt", recursive = false, discardLocal = false, permanent = false), sweepId, marked = false, needsSweep = true)
             assertEquals("sweep_unknown", (auth as DeleteSweepAuthorizations.DeleteSweepAuth.Refused).token, "a record the process cannot open approves nothing")
         } finally {
             CredentialSeal.clear()

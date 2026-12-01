@@ -5,8 +5,8 @@
     <ID>ComplexCondition:HydrationIpcHandler.kt$HydrationIpcHandler$emptyInside || segment == "." || segment == ".." || segment.length &gt; MAX_SEGMENT_UTF16_UNITS || segment.any { it &lt; ' ' }</ID>
     <ID>CyclomaticComplexMethod:HydrationImpl.kt$HydrationImpl$override suspend fun rename( oldPath: String, newPath: String, replace: Boolean, ): RenameResult</ID>
     <ID>CyclomaticComplexMethod:HydrationImpl.kt$HydrationImpl$suspend fun replayPendingUploads(): Int</ID>
-    <ID>CyclomaticComplexMethod:HydrationIpcHandler.kt$HydrationIpcHandler$private suspend fun dispatch( connectionId: String, verb: String, request: HydrationRequest, ): String</ID>
-    <ID>LongMethod:HydrationIpcHandler.kt$HydrationIpcHandler$private suspend fun dispatch( connectionId: String, verb: String, request: HydrationRequest, ): String</ID>
+    <ID>CyclomaticComplexMethod:HydrationIpcHandler.kt$HydrationIpcHandler$private suspend fun dispatch( connectionId: String, verb: String, request: HydrationRequest, line: String, ): String</ID>
+    <ID>LongMethod:HydrationIpcHandler.kt$HydrationIpcHandler$private suspend fun dispatch( connectionId: String, verb: String, request: HydrationRequest, line: String, ): String</ID>
     <ID>NestedBlockDepth:HydrationEventTest.kt$HydrationEventTest$@Test fun `every event kind serialises with balanced braces and brackets`()</ID>
     <ID>NestedBlockDepth:HydrationImpl.kt$HydrationImpl$private fun listCacheFiles(checkCancelled: () -&gt; Unit = {}): List&lt;CacheFile&gt;</ID>
     <ID>NestedBlockDepth:HydrationImpl.kt$HydrationImpl$suspend fun sweepCache(): CacheEvictionReport</ID>

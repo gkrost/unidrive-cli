@@ -877,7 +877,7 @@ class HydrationIpcHandler(
     private fun sweepAuth(op: String, path: String, request: HydrationRequest, recursive: Boolean, discardLocal: Boolean, permanent: Boolean): DeleteSweepAuth {
         val sweepId = request.string("sweep_id")
         val marked = (request.count("sweep_total", 0, 1..DeleteSweepProgress.SWEEP_TOTAL_MAX) ?: 0) > 0
-        return sweeps?.authoriseDelete(op, path, recursive, discardLocal, permanent, sweepId, marked, markedDeleteNeedsSweep)
+        return sweeps?.authoriseDelete(DeleteSweepAuthorizations.DeleteFacts(op, path, recursive, discardLocal, permanent), sweepId, marked, markedDeleteNeedsSweep)
             ?: if (markedDeleteNeedsSweep && marked && sweepId == null) DeleteSweepAuth.Refused(DeleteSweepAuthorizations.SWEEP_REQUIRED) else DeleteSweepAuth.Approved(null)
     }
 

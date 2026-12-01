@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import org.krost.unidrive.auth.CredentialProtector
+import org.krost.unidrive.auth.CredentialProtectionException
 import org.krost.unidrive.auth.CredentialProtectors
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
 import org.krost.unidrive.io.ndjsonString
@@ -76,6 +77,15 @@ class DeleteSweepAuthorizations(
             permanent: Boolean,
         ): Boolean = this.op == op && this.path == path && this.recursive == recursive && this.discardLocal == discardLocal && this.permanent == permanent
     }
+
+    /** The delete as the request will run it: the verb, the path and every flag, exactly what an approved item must match. */
+    data class DeleteFacts(
+        val op: String,
+        val path: String,
+        val recursive: Boolean,
+        val discardLocal: Boolean,
+        val permanent: Boolean,
+    )
 
     /** What a guarded delete may do after the sweep check: run the delete ([Approved]), answer `spent:true` ([SpentAlready]), or the refusal. */
     sealed interface DeleteSweepAuth {
@@ -178,11 +188,7 @@ class DeleteSweepAuthorizations(
      */
     @Synchronized
     fun authoriseDelete(
-        op: String,
-        path: String,
-        recursive: Boolean,
-        discardLocal: Boolean,
-        permanent: Boolean,
+        delete: DeleteFacts,
         sweepId: String?,
         marked: Boolean,
         needsSweep: Boolean,
@@ -194,7 +200,7 @@ class DeleteSweepAuthorizations(
         val current = live(sweepId) ?: return DeleteSweepAuth.Refused(SWEEP_UNKNOWN)
         if (!current.sealed) return DeleteSweepAuth.Refused(SWEEP_NOT_SEALED)
         val item =
-            current.items.firstOrNull { it.matches(op, path, recursive, discardLocal, permanent) }
+            current.items.firstOrNull { it.matches(delete.op, delete.path, delete.recursive, delete.discardLocal, delete.permanent) }
                 ?: return DeleteSweepAuth.Refused(SWEEP_ITEM_UNKNOWN)
         return if (item.spent) DeleteSweepAuth.SpentAlready else DeleteSweepAuth.Approved(item)
     }
@@ -295,7 +301,7 @@ class DeleteSweepAuthorizations(
         val record =
             try {
                 sealer.decode(file.toString(), stored).plaintext
-            } catch (e: Exception) {
+            } catch (e: CredentialProtectionException) {
                 // Sealed under the vault key with the vault locked (or a damaged file): no sweep is resumed, fail closed.
                 log.warn("deletes.sweep: {} does not open ({}); no sweep is resumed", file, e.javaClass.simpleName)
                 return null
@@ -346,7 +352,7 @@ class DeleteSweepAuthorizations(
 
         private fun errorReply(token: String): String = """{"ok":false,"error":"$token"}"""
 
-        private fun parseObject(line: String): JsonObject? = runCatching { Json.parseToJsonElement(line) as? JsonObject }.getOrNull()
+        private val BOOLEAN_FLAGS = listOf("recursive", "discard_local", "permanent")
 
         /**
          * The canonical text of [element]: no whitespace, object members sorted by name (UTF-16 code units, as RFC 8785),
@@ -368,9 +374,14 @@ class DeleteSweepAuthorizations(
 
         private fun encode(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 
+        // base64url's alphabet: ASCII letters and digits, plus '-' and '_'.
+        private fun isHashChar(c: Char): Boolean = (c.isLetterOrDigit() && c.code < 128) || c == '-' || c == '_'
+
+
         /** The bytes of an unpadded base64url text, or null unless [text] is exactly the encoding of them. */
         private fun decodeHash(text: String): ByteArray? {
-            if (text.isEmpty() || text.length > 512 || text.any { !(it.isLetterOrDigit() && it.code < 128) && it != '-' && it != '_' }) return null
+            if (text.isEmpty() || text.length > 512) return null
+            if (text.any { !isHashChar(it) }) return null
             val bytes = runCatching { Base64.getUrlDecoder().decode(text) }.getOrNull() ?: return null
             return bytes.takeIf { encode(it) == text }
         }
@@ -396,26 +407,27 @@ class DeleteSweepAuthorizations(
                 val op = obj.stringOf("op")?.takeIf { it == OP_UNLINK || it == OP_RMDIR } ?: return null
                 val path = obj.stringOf("path")?.takeIf(::validPath) ?: return null
                 // A flag that is present but not a boolean refuses the list: the hash binds what was sent, the match runs what was meant.
-                if (obj.presentButNotBool("recursive") || obj.presentButNotBool("discard_local") || obj.presentButNotBool("permanent")) return null
+                for (flag in BOOLEAN_FLAGS) {
+                    if (obj[flag] != null && (obj[flag] as? JsonPrimitive)?.booleanOrNull == null) return null
+                }
                 items += entry to SweepItem(op, path, obj.boolOf("recursive"), obj.boolOf("discard_local"), obj.boolOf("permanent"), spent = false)
             }
             return items
         }
 
-        private fun JsonObject.presentButNotBool(key: String): Boolean = this[key] != null && (this[key] as? JsonPrimitive)?.booleanOrNull == null
-
-        // The same rule the hydration verbs apply to a path (HydrationIpcHandler.requireLogicalPath): an approved list
-        // holds only paths a delete could name.
-        private fun validPath(path: String): Boolean {
-            val segments = path.split('/')
-            for ((i, segment) in segments.withIndex()) {
-                val emptyInside = segment.isEmpty() && i != 0 && i != segments.lastIndex
-                if (emptyInside || segment == "." || segment == ".." || segment.length > MAX_SEGMENT_UTF16_UNITS || segment.any { it < ' ' }) return false
-            }
-            return true
-        }
-
-        // The longest name NTFS and the common Linux file systems hold (HydrationIpcHandler.MAX_SEGMENT_UTF16_UNITS).
-        private const val MAX_SEGMENT_UTF16_UNITS = 255
     }
+}
+
+private fun parseObject(line: String): JsonObject? = runCatching { Json.parseToJsonElement(line) as? JsonObject }.getOrNull()
+
+/** The same rule the hydration verbs apply to a path (HydrationIpcHandler.requireLogicalPath): an approved list holds only paths a delete could name. */
+private fun validPath(path: String): Boolean {
+    val segments = path.split('/')
+    for ((i, segment) in segments.withIndex()) {
+        val emptyInside = segment.isEmpty() && i != 0 && i != segments.lastIndex
+        if (emptyInside || segment == "." || segment == "..") return false
+        // The longest name NTFS and the common Linux file systems hold (HydrationIpcHandler.MAX_SEGMENT_UTF16_UNITS).
+        if (segment.length > 255 || segment.any { it < ' ' }) return false
+    }
+    return true
 }
