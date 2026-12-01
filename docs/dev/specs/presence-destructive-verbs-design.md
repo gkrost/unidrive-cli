@@ -1,0 +1,253 @@
+# Presence-guarded destructive verbs — Design
+
+**Status:** Design, not implemented. gkrost/unidrive-cli#798 (next batch). Client counterpart: gkrost/unidrive-windows#1409.
+CLI-side guards: gkrost/unidrive-cli#1013.
+**Verified against:** main `a5124792` (2026-12-01). Every `file:line` below is from that commit.
+**Owner decisions it builds on:** 2026-11-27 (issue #798): this batch guards profile remove, trash empty/purge, send held
+deletes and X-tra export-key; `relocate --delete-source` and vault re-key come later. 2026-12-01: design the IPC verbs first.
+
+## 1. Where things stand
+
+- The presence mechanism exists: `presence.enroll`, `presence.challenge`, the gate and the anchor
+  (`core/app/sync/src/main/kotlin/org/krost/unidrive/sync/PresenceProofs.kt`, spec `docs/dev/specs/ipc-authentication.md`
+  section 4a). The gate runs after the scope check (`IpcAuth.kt:131`), finds the proof in the request's `presence` member
+  and checks the nonce entry against verb and `params_hash` (`PresenceProofs.kt:160-174`, `:245-255`). A nonce lives 60 s
+  (`PresenceProofs.kt:302`) and is spent by every check (`:257`).
+- `params_hash` covers the whole request except `verb` and `presence` (`PresenceProofs.kt:313`, `:346-349`). Any member a
+  verb adds is bound by the proof automatically; the design work is choosing members so that the bound request names
+  exactly one target.
+- The signed message carries the profile name (`PresenceProofs.kt:335-341`), so a proof never crosses profiles.
+- `require_presence = "destructive"` guards `IpcAuth.PRESENCE_DESTRUCTIVE_VERBS = setOf("auth.logout")`
+  (`IpcAuth.kt:271-278`; its KDoc says the other destructive actions are CLI-only). `admin` guards every ADMIN-class verb
+  (`PresenceProofs.kt:47-49`); an unlisted verb is ADMIN (`IpcAuth.kt:280`).
+- None of the four actions is an IPC verb today:
+  - `profile remove` is `ProfileRemover.remove` (`core/app/cli/.../cli/ProfileRemove.kt:218-323`). It refuses a profile a
+    daemon holds unless `--stop` (`:110-121`), then asks the daemon to shut down and waits up to 15 s (`:166-185`), then
+    takes the profile lock itself (`:249-254`). It never deletes the sync root or mount root (`:60-62`).
+  - `trash purge --remote` builds its own provider without the profile lock (`TrashCommand.kt:26-36`, `:393-426`), and calls
+    `emptyTrash()` for `--all` or `purgeTrash(items)` for `--id`/`--path` (`:330-343`). Only Internxt declares
+    `Capability.RemoteTrash` (`InternxtProvider.kt:248`; OneDrive declares only `RemoteTrashRestore`,
+    `OneDriveProvider.kt:85-86`), and Internxt refuses a selective purge fail-closed (`InternxtProvider.kt:2858-2869`).
+    So **only "empty the whole trash" works on any provider today.**
+  - `xtra export-key` copies the key file as stored, which opens only under its passphrase, to `<dir>/<key file name>`,
+    owner-only and create-new (`XtraCommand.kt:248-278`, comment at `:269-271`; `createOwnerOnlyExclusively`,
+    `core/app/xtra/.../XtraKeyFiles.kt:48-68`). `export-age` is different: it writes the age identity in clear
+    (`XtraCommand.kt:466-467`).
+  - Held deletes: the Windows client writes the user's answer into its hold record (`.writes.decision` /
+    `BulkDeleteHeldRecord`, client side), and the mount host drains its journal with ordinary `hydration.unlink` /
+    `hydration.rmdir`, one per item, each marked `sweep_total` (`HydrationIpcHandler.kt:626-654`, `:847-853`).
+    `DeleteSweepProgress` counts these marks for `daemon.status` `delete_sweep`: in memory, one sweep at a time, a new
+    total starts a new sweep with a fresh UUID, and a sweep with no landing for 10 min is forgotten
+    (`DeleteSweepProgress.kt:60-70`, `:76-83`, `:112`). The hold itself is the client's (`mount-delete-queue-design.md:55`).
+- The Windows client reaches the three non-delete actions by spawning the CLI: `trash purge --remote --all --yes --json`
+  (`AccountRowViewModel.EmptyTrash.cs:10`, `AccountProfileRowViewModel.EmptyTrash.cs:9` in unidrive-windows), and
+  `profile remove` and `xtra export-key` likewise. No IPC call is involved.
+- Contract level on main: 29 (`DaemonRuntime.kt:1217`). A request is at most 64 KiB (`IpcServer.kt:969`).
+
+## 2. Two ways to put the guard on
+
+**(A) New IPC verbs** (section 3): the daemon serves each action and its gate checks the proof.
+
+**(B) CLI-side guard (#1013)**: the CLI gets a proof from the unlock helper's `sign` op
+(`unlock-helper-protocol.md:97-149`, proposed, not implemented) and checks it against `presence.anchor` before it acts. With
+no daemon there is no nonce issuer; the CLI picks a fresh random nonce itself and is also the verifier, so an old signature
+is useless to it. A CLI proof cannot be replayed into a daemon either: its nonce is one the daemon never issued
+(`presence_invalid`, `PresenceProofs.kt:251`). Held deletes stay an IPC matter in (B) too, see section 4.
+
+| | (A) IPC verbs | (B) CLI guard (#1013) |
+|---|---|---|
+| Who is stopped | a holder of the IPC token alone. But today that holder **cannot do these three actions at all**: (A) adds them to what the token reaches, then guards them | a caller that can drive the CLI but not the profile's files; same-user processes are outside both (ipc-authentication.md, Limits) |
+| Works without a running daemon | no. Removing a stopped profile, or exporting with no daemon up, still needs the CLI | yes |
+| Covers CLI users | no (needs #1013 anyway) | yes |
+| Engine work | four handlers, a self-removing daemon (3.1), a file-writing daemon (3.3) | one proof step in three commands, the `sign` op client in the CLI |
+| Client work (unidrive-windows) | replace the three shell-outs with challenge, sign and verb (the `auth.logout` flow it has), and keep the CLI path as a fallback for a stopped daemon | keep the shell-outs; make sure an unlock helper is configured; map the new refusal tokens (`presence_declined`, `presence_unavailable`, ...) from the CLI's JSON |
+| Prompt | the client's own Hello prompt, worded by the client | the helper's prompt, worded from the message the CLI hands it |
+| Internxt trash | the daemon's live provider, no second session | a second provider instance, as today |
+
+**Recommendation: (B) for profile remove, trash empty and export-key; the engine-checked sweep (4a) for held deletes.**
+The three actions already run through the CLI on the client, (B) is needed for CLI users anyway, and (A) would widen
+what a stolen token reaches only to narrow it again. Held deletes already flow over IPC, so their guard belongs where the
+deletes are executed. The IPC verbs of section 3 are specified in full so the owner can choose (A) for any of them; if
+chosen, each lands as below.
+
+## 3. The IPC verbs (option A)
+
+All four are ADMIN class (full scope; covered by `require_presence = "admin"` without further change) and join
+`PRESENCE_DESTRUCTIVE_VERBS`. Each adds a capability to `daemon.status` and takes the next free contract level when it
+lands (one level if they land together). Under policy `off` they run without a proof, as `auth.logout` does. Refusals of
+the gate are the existing `presence_required` / `presence_invalid` / `presence_expired` (ipc-authentication.md section 4a).
+
+### 3.1 `profile.remove`
+
+| | |
+|---|---|
+| Request | `{"verb":"profile.remove","profile":"<name>","keep_data":false,"force_pending":false,"presence":{…}}` |
+| Reply | the object `profile remove --json` prints (`ProfileRemove.kt:353-390`), with `daemon_stopped:true` |
+| Errors | `wrong_profile` (not this daemon's profile), `invalid_keep_data` / `invalid_force_pending` (not a boolean), `uploads_pending` (with `pending`, `failed`, `paths`, as `ProfileRemove.kt:150-161`), `state_unreadable`, `config_invalid`, `config_write_failed` |
+| Capability | `profile.remove` |
+| `params_hash` binds | `profile`, `keep_data`, `force_pending`. A proof for `keep_data:true` cannot remove the data; a proof without `force_pending` cannot pass pending uploads. `profile` is required (also in the signed message) so the request reads unambiguously in logs. |
+
+**Who removes the daemon's own profile.** The daemon holds the profile lock (`ProfileRemove.kt:192-197`), and the CLI
+path removes only after the holder is gone. Three choices:
+
+1. Refuse (`daemon_running`): useless to a client whose daemon is always up.
+2. A daemon of another profile removes this one: cross-profile authority; rejected.
+3. **The daemon removes itself (recommended).** After the gate: run the pending check while it still serves (refusing
+   leaves everything as it was); stop accepting requests and stop its sync / mount work the way `daemon.shutdown` does;
+   then, still holding the lock, run the removal body of `ProfileRemover.remove` (`:268-311`) with the lock passed in
+   instead of taken; write the reply; then delete its socket and token files and exit. The removal needs a refactor that
+   lets the body run under a caller-held lock.
+
+Hazards: a crash between the reply and the socket deletion leaves a dead socket, which `holderOf` already reads as free
+(`ProfileRemove.kt:202-211`). The vault entry is dropped with the daemon's unlocked vault if it has one; otherwise it is
+kept with the existing warning (`:461-497`), never a prompt. The client must unregister its own sync root before or after;
+the engine never touches it. A hydration cache with unsent edits is kept, as on the CLI (`:277-278`, `:430-436`).
+Idempotence: a second request finds no daemon; the client reports the profile gone, or falls back to the CLI if the
+config section is still there.
+
+### 3.2 `trash.empty` (and `trash.purge`, shape only)
+
+| | |
+|---|---|
+| Request | `{"verb":"trash.empty","expected_count":N,"presence":{…}}` (`expected_count` optional) |
+| Reply | `{"ok":true,"result":"emptied"\|"queued","count":N}`, as `trash purge --remote --all --json` (`TrashCommand.kt:512-538`) |
+| Errors | `unsupported` (no `Capability.RemoteTrash`; checked first, as `TrashListRpcHandler.kt:48`), `trash_changed` (with `count`: the listing does not hold `expected_count` items; nothing was deleted), `invalid_expected_count`, `auth_required`, `provider_error` (redacted) |
+| Capability | `trash.empty`, listed only where the provider declares `Capability.RemoteTrash` |
+| `params_hash` binds | `expected_count` when sent. Without it the proof binds "empty whatever is in the trash now" |
+
+`expected_count` ties the approval to what the user saw: the client shows N items from `trash.list`, the proof covers N,
+and the daemon lists again before it empties. It narrows the race, it does not close it (an item trashed between the
+listing and the provider call goes too; Internxt empties server-side, `InternxtProvider.kt:2855-2856`). Partial failure:
+`emptyTrash` is one provider call; `queued` is reported as such (Internxt above 10,000 items, `CloudProvider.kt:294-299`).
+Idempotent: an empty trash answers `emptied` with `count` 0. The daemon keeps no rows for trashed items
+(`TrashCommand.kt:33-35`), so nothing in the state changes; a quota refresh afterwards is useful.
+
+`trash.purge {"ids":[…]}` (selected items) would bind the exact `ids` array (the client sends it sorted and without
+duplicates; a different order is a different hash and simply needs its own proof). No provider can serve it today
+(Internxt refuses, `InternxtProvider.kt:2858-2869`). **Recommendation: do not build it until a provider can.**
+
+### 3.3 `xtra.export_key`
+
+| | |
+|---|---|
+| Request | `{"verb":"xtra.export_key","directory":"<absolute path>","algorithm":"aes-gcm-sym"\|"aes-gcm","presence":{…}}` (`algorithm` optional, default as `XtraAlgorithm.keyVerbDefault`) |
+| Reply | `{"ok":true,"path":"<directory>/<key file name>","algorithm":"aes-gcm-sym"}` |
+| Errors | `invalid_directory` (not absolute, missing, not a folder), `inside_sync_root`, `invalid_algorithm`, `no_key`, `exists` (create-new refused), `write_failed` |
+| Capability | `xtra.export_key` |
+| `params_hash` binds | `directory` and `algorithm`: a proof for `D:\Backup` cannot write to a share, and a proof for one key file cannot export the other |
+
+**No key material in the reply.** The daemon writes the file with `createOwnerOnlyExclusively` (owner-only, never
+overwrite) to the directory the client chose; the caller picks the directory only, never the file name. Why not bytes in
+the reply: even the wrapped key file is everything an offline passphrase guess needs, and replies reach places files do
+not (client logs, the MCP bridge that relays IPC). Why not a wrapped export under a new export passphrase: the file is
+already wrapped by the X-tra passphrase (`XtraCommand.kt:269-271`), and a second wrapping would make `import-key` need a
+second format. The new check is `inside_sync_root`: a directory under any profile's sync root or mount root is refused,
+or the key would be uploaded next to the data it protects (the CLI does not check this today; #1013 should add it too).
+`export-age`, which writes the clear identity, is out of this batch.
+
+The key is the installation's, not the profile's; any daemon of the installation can serve the verb.
+
+### 3.4 Held deletes
+
+See section 4. Verbs: `deletes.sweep_begin` (guarded), `deletes.sweep_add`, `deletes.sweep_cancel`, and a `sweep_id`
+member on `hydration.unlink` / `hydration.rmdir`. Capability `deletes.sweep_guard`.
+
+## 4. The held-delete drain
+
+**Honest limit first.** Ordinary deletes stay unguarded (owner requirement). A token holder can therefore send unmarked
+`hydration.unlink` requests for the same paths, and no drain guard stops that. What a drain guard buys is that the
+approved release and the deletes actually sent are the same, checked by the component that deletes. It is not a defence
+against a stolen token, and the engine has no mass-delete ceiling of its own (`mount-delete-queue-design.md:119`).
+
+### 4a. Sweep token (recommended)
+
+1. The client, right after the user approves the release, asks `presence.challenge` and the prompt, then sends
+   `{"verb":"deletes.sweep_begin","count":N,"items_hash":"<h>","presence":{…}}`. Reply
+   `{"ok":true,"sweep_id":"<id>"}`. `params_hash` binds `count` and `items_hash`.
+2. The item list cannot fit one request (64 KiB, `IpcServer.kt:969`), so it follows in pages, unguarded:
+   `{"verb":"deletes.sweep_add","sweep_id":"…","items":[{"op":"unlink"|"rmdir","path":"/a","recursive":…,"discard_local":…,"permanent":…}, …]}`.
+   `items_hash` is SHA-256 over the canonical text of each item (section 4a of ipc-authentication.md), one per line,
+   in order. When `count` items have arrived and their hash equals `items_hash`, the sweep is sealed
+   (`{"ok":true,"sealed":true}`); a mismatch is `sweep_mismatch` and the sweep is dropped.
+3. Each delete carries `sweep_id` and its own flags. The engine runs it only if the sweep is sealed and an unspent item
+   matches `op`, `path` and every flag exactly; otherwise `sweep_item_unknown` (nothing deleted). The flags are part of the
+   item, so a proof for trashing cannot authorise `permanent` or `discard_local`.
+4. Ok: the item is spent and counted. Error (`busy`, `not_empty`, ...): the item stays owed and may be retried with the
+   same `sweep_id`. A spent item sent again answers `{"ok":true,"spent":true}` without running the delete (the ok reply
+   was lost; a new file at that path must not be deleted).
+5. `daemon.status` `delete_sweep`: the sealed sweep starts `DeleteSweepProgress` with `total = count` and reports the
+   begin's `sweep_id` instead of a fresh UUID (`DeleteSweepProgress.kt:69`); remaining and the quiet expiry are unchanged.
+   `sweep_total` stays accepted: with `sweep_id` it is redundant and ignored; without it, under `destructive`, a marked
+   delete is refused `sweep_required` (so a client that forgot the guard fails closed); under `off` it works as today.
+6. Lifetime: in memory, one sweep at a time (as the tracker). A new `sweep_begin` drops the previous one.
+   `deletes.sweep_cancel {sweep_id}` drops it (unguarded: it can only reduce deleting). A sweep with no landing for
+   `SWEEP_QUIET_MS` (10 min, `DeleteSweepProgress.kt:112`) expires; a daemon restart loses it. **Resume** = a new
+   `sweep_begin` over the items still owed in the client's journal, with a new prompt. No proof outlives the process.
+7. Progress events: none new. `delete_sweep` already carries what a progress bar needs.
+
+Errors added: `sweep_mismatch`, `sweep_unknown` (no live sweep with that id, including after expiry or restart),
+`sweep_not_sealed`, `sweep_item_unknown`, `sweep_required`, `invalid_items`, `invalid_count`.
+
+### 4b. `deletes.send` with the list (not recommended)
+
+One guarded verb that carries the list and drains it in the engine. Rejected: the drain runs minutes to hours (a large
+recursive rmdir measured about 1.3 entries/s, `DeleteSweepProgress.kt:107-110`), so it needs its own progress events,
+cancel and per-item results, and refusals such as `not_empty` with `remote_unobserved` need the client to re-list and
+reconcile (ipc-write-protocol.md section 3.7), which would move into the engine. It also moves the client's journal and
+retry logic into the engine, against the split in `mount-delete-queue-design.md:55`.
+
+### 4c. Client-side proof on the decision write
+
+The UI signs the decision record, and the mount host verifies it against `presence.anchor` before it drains; the engine
+changes nothing. Cheapest, but the verifier is the client checking itself, and the deletes sent are not bound to the
+approval. Acceptable only if the owner rules engine changes for the drain out.
+
+**Client changes (unidrive-windows#1409).** 4a: the UI does challenge, prompt and `sweep_begin` when the user releases
+the hold and writes `sweep_id` into the decision record; the host sends `sweep_add` pages, then the journal's deletes with
+`sweep_id`; on `sweep_unknown` it begins again over what is owed (one more prompt). 4c: the UI signs the record, the
+host verifies.
+
+## 5. Test plan
+
+One named test per invariant (engine side; `PresenceProofsTest`, the handler tests, `IpcContractCorpusTest`,
+`IpcContractLevelTest`):
+
+| Invariant | Test |
+|---|---|
+| each new verb is in `PRESENCE_DESTRUCTIVE_VERBS` and ADMIN class | `destructive_table_lists_the_new_verbs_as_admin` |
+| no handler runs before the gate refuses | `guarded_verb_handler_is_not_called_without_proof` |
+| a proof for one target never authorises another | `profile_remove_proof_does_not_cover_other_flags`, `export_key_proof_does_not_cover_other_directory`, `trash_empty_proof_does_not_cover_other_expected_count`, `sweep_proof_does_not_cover_other_items_hash` |
+| a spent proof is refused | `replayed_proof_is_presence_invalid` (per verb, in the corpus) |
+| removal leaves the sync root and keeps a cache with unsent edits | `profile_remove_over_ipc_keeps_sync_root_and_unsent_cache` |
+| the reply of a self-removal is written before the socket goes | `profile_remove_replies_before_socket_and_tokens_are_deleted` |
+| a refused removal leaves the daemon serving | `profile_remove_refusal_keeps_daemon_running` |
+| `trash.empty` deletes nothing when the count moved | `trash_empty_refuses_changed_count_before_provider_call` |
+| no key bytes in any reply | `export_key_reply_carries_no_key_material` |
+| export never overwrites and never lands in a synced folder | `export_key_is_create_new`, `export_key_refuses_sync_root` |
+| a sweep is unusable until sealed and hash-checked | `sweep_rejects_deletes_before_seal`, `sweep_mismatch_drops_sweep` |
+| only listed items with identical flags run | `sweep_refuses_unlisted_path`, `sweep_refuses_item_with_other_flags` |
+| a spent item is not deleted twice | `sweep_spent_item_answers_ok_without_delete` |
+| a failed item stays owed and retries | `sweep_failed_item_stays_owed` |
+| `delete_sweep` reports the begin's id and counts | `delete_sweep_status_uses_sweep_id_and_count` |
+| ordinary deletes stay unguarded under `destructive` | `unmarked_unlink_and_rmdir_need_no_proof` |
+| a marked delete without `sweep_id` fails closed under `destructive` | `sweep_total_without_sweep_id_is_sweep_required` |
+| the contract level was raised with the surface | `IpcContractLevelTest` (existing) |
+
+Corpus sessions (`core/app/cli/src/test/resources/ipc-contract/sessions/`), fixed keys and signatures like
+`presence-destructive.ndjson`, each with four exchanges: refused without proof, served with proof, replay refused, proof
+for a different target refused: `presence-profile-remove.ndjson`, `presence-trash-empty.ndjson`,
+`presence-xtra-export-key.ndjson`, `presence-delete-sweep.ndjson` (the last also: delete before seal, unlisted path, spent
+item). For (B), the CLI tests are #1013's: refused when `sign` answers `declined` / `unavailable`, refused on a signature
+that does not verify under the anchor, served on a valid one, never served under a soft-unavailable helper.
+
+## 6. Open questions for the owner
+
+1. **(A) or (B) for profile remove, trash empty, export-key?** Recommendation: (B) via #1013; keep section 3 on file.
+2. **Held deletes: sweep token (4a), `deletes.send` (4b) or client-side proof (4c)?** Recommendation: 4a.
+3. **If (A): may the daemon remove its own profile and exit (3.1 option 3)?** Recommendation: yes; refusing is useless to the client.
+4. **Build `trash.purge` (selected items) now?** Recommendation: no, no provider can serve it; `trash.empty` only.
+5. **Require `expected_count` on `trash.empty`?** Recommendation: optional on the wire, always sent by the client.
+6. **Refuse an export directory inside a sync root, in both (A) and #1013?** Recommendation: yes.
+7. **Should a sweep survive a daemon restart?** Recommendation: no; resume with a new prompt over what is owed.
+8. **Does the unlock helper's `sign` key equal the enrolled anchor**, so (B) can verify against `presence.anchor`?
+   Recommendation: yes, one key per profile; confirm with unidrive-windows#1409 before #1013 is built.
