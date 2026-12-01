@@ -9,8 +9,8 @@ import org.krost.unidrive.engine.RemoteGather
 import org.krost.unidrive.sync.ProcessLock
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.SyncConfig
-import org.krost.unidrive.telemetry.HistoryFileMigration
 import org.krost.unidrive.sync.isValidProfileName
+import org.krost.unidrive.telemetry.HistoryFileMigration
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.Files
@@ -155,7 +155,7 @@ internal object ProfileStateResetter {
         }
         val aliveRemoved = if (all) alive else 0L
         // The staged scan and the history go whole: the next scan stages again, the history starts empty. An old telemetry.db (#1181) goes too.
-        deleteFile(Measured(profileDir.resolve(HistoryFileMigration.LEGACY_NAME)), warnings)
+        SqliteFiles.deleteWithSides(profileDir.resolve(HistoryFileMigration.LEGACY_NAME), warnings)
         val reports =
             listOf(
                 FileReport(STATE_FILE, state.bytes, SqliteFiles.sizeWithSides(stateDb), state.rows, SqliteFiles.countRows(stateDb)),
@@ -290,24 +290,31 @@ internal object ProfileStateResetter {
         measured: Measured,
         warnings: MutableList<String>,
     ): FileReport {
+        SqliteFiles.deleteWithSides(measured.file, warnings)
+        val after = SqliteFiles.sizeWithSides(measured.file)
+        val rowsAfter = if (after == 0L) measured.rows?.let { 0L } else SqliteFiles.countRows(measured.file)
+        return FileReport(measured.file.fileName.toString(), measured.bytes, after, measured.rows, rowsAfter)
+    }
+}
+
+/** Plain JDBC looks at SQLite files of a stopped profile: sizes with their sidecars, row counts, one connection. */
+internal object SqliteFiles {
+    val SIDE_SUFFIXES = listOf("", "-wal", "-shm")
+
+    /** Deletes [file] and its SQLite sidecars without measuring them (a file nobody reports on). */
+    fun deleteWithSides(
+        file: Path,
+        warnings: MutableList<String>,
+    ) {
         for (suffix in SIDE_SUFFIXES) {
-            val target = measured.file.resolveSibling(measured.file.fileName.toString() + suffix)
+            val target = file.resolveSibling(file.fileName.toString() + suffix)
             try {
                 Files.deleteIfExists(target)
             } catch (e: IOException) {
                 warnings += "${target.fileName}: could not be deleted (${e.javaClass.simpleName})"
             }
         }
-        val after = SqliteFiles.sizeWithSides(measured.file)
-        val rowsAfter = if (after == 0L) measured.rows?.let { 0L } else SqliteFiles.countRows(measured.file)
-        return FileReport(measured.file.fileName.toString(), measured.bytes, after, measured.rows, rowsAfter)
     }
-
-}
-
-/** Plain JDBC looks at SQLite files of a stopped profile: sizes with their sidecars, row counts, one connection. */
-internal object SqliteFiles {
-    val SIDE_SUFFIXES = listOf("", "-wal", "-shm")
 
     /** The size of [file] with its `-wal` and `-shm`; 0 for a file that is not there. */
     fun sizeWithSides(file: Path): Long =

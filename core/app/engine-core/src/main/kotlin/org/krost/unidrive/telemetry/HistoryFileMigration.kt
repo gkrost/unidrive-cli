@@ -33,7 +33,7 @@ object HistoryFileMigration {
         val new = dir.resolve(CURRENT_NAME)
         if (!Files.exists(old)) return new
         if (Files.exists(new)) {
-            log.info("Both {} and {} exist in the profile folder; using {} and leaving {} untouched", LEGACY_NAME, CURRENT_NAME, CURRENT_NAME, LEGACY_NAME)
+            log.warn("Both {} and {} exist in the profile folder; using {}, and {} is ignored from now on", LEGACY_NAME, CURRENT_NAME, CURRENT_NAME, LEGACY_NAME)
             return new
         }
         val moved = mutableListOf<Pair<Path, Path>>()
