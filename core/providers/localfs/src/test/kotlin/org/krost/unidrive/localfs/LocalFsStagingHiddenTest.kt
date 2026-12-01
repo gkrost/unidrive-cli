@@ -72,4 +72,54 @@ class LocalFsStagingHiddenTest {
             assertEquals(expected, p.delta(null).items.map { it.path }.sorted())
             assertEquals(expected, p.listChildren("/").map { it.path }.sorted())
         }
+
+    @Test
+    fun an_upload_into_a_staging_shaped_name_is_refused_and_leaves_nothing_behind() =
+        runTest {
+            val root = TestScratch.directory("localfs-staging-upload-refused")
+            val src = root.resolveSibling(root.fileName.toString() + "-src.bin")
+            Files.writeString(src, "payload")
+            val p = LocalFsProvider(root)
+            p.authenticate()
+
+            assertFailsWith<org.krost.unidrive.ProviderException> { p.upload(src, "/$staging", null, null, null) }
+            assertTrue(Files.notExists(root.resolve(staging)))
+            assertEquals(emptyList(), p.delta(null).items.map { it.path })
+        }
+
+    @Test
+    fun a_rename_into_a_staging_shaped_name_is_refused_and_the_source_stays() =
+        runTest {
+            val root = TestScratch.directory("localfs-staging-move-refused")
+            Files.writeString(root.resolve("a.bin"), "x")
+            val p = LocalFsProvider(root)
+            p.authenticate()
+
+            assertFailsWith<org.krost.unidrive.ProviderException> { p.move("/a.bin", "/$staging") }
+            assertTrue(Files.exists(root.resolve("a.bin")))
+            assertTrue(Files.notExists(root.resolve(staging)))
+            assertEquals(listOf("/a.bin"), p.delta(null).items.map { it.path })
+        }
+
+    @Test
+    fun a_staging_shaped_symlink_is_reported_alike_by_delta_listChildren_and_getMetadata() =
+        runTest {
+            val root = TestScratch.directory("localfs-staging-symlink")
+            Files.writeString(root.resolve("target.bin"), "x")
+            val link = root.resolve(staging)
+            try {
+                Files.createSymbolicLink(link, root.resolve("target.bin"))
+            } catch (_: UnsupportedOperationException) {
+                return@runTest
+            } catch (_: java.io.IOException) {
+                return@runTest
+            }
+            val p = LocalFsProvider(root)
+            p.authenticate()
+
+            val expected = listOf("/target.bin", "/$staging").sorted()
+            assertEquals(expected, p.delta(null).items.map { it.path }.sorted())
+            assertEquals(expected, p.listChildren("/").map { it.path }.sorted())
+            assertEquals("/$staging", p.getMetadata("/$staging").path)
+        }
 }
