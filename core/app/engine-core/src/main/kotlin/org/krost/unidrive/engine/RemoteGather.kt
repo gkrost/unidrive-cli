@@ -239,6 +239,13 @@ class RemoteGather(
     // Rebuilt by every gather: the collision exists for as long as the twins do.
     private val collidedPaths: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    // gkrost/unidrive-cli#1220: the cloud ids a restore-suspected warning has already named (see
+    // [ownDeletesRemoved], the merge's hold-back of the lagging-listing suppression). In-memory for the
+    // lifetime of the engine, like [recentlyUploaded]; each mount-side merge drops the entries whose id
+    // is no longer in the fresh-receipt set (the window lapsed, the row was resurrected or purged), so a
+    // re-delete inside the window warns again. A restart warns once more (conservative).
+    private val restoreSuspectedWarned: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     // archive#491: remote id -> the item's path as the provider spells it, for the items whose spelling is not NFC
     // ([resolveItemPath] keys them in NFC). Two such items can meet at one NFC key (an NFC/NFD pair, U+212B next to
     // U+00C5); the rows of a collision keep their item's own spelling as their remote path, so a drive that addresses
@@ -2031,18 +2038,41 @@ class RemoteGather(
     // archive#1199: for the mount's merge ([mount]), the delivery without the items its own delete has just removed: a
     // provider whose listing lags a trash (Internxt's /files shows it for an hour or more) still returns them. An item
     // is held back when its cloud id belongs to a row tombstoned within [LAGGING_LISTING_WINDOW] and no alive row has it.
+    //
+    // gkrost/unidrive-cli#1220: such a hold-back is also what a provider-trash restore looks like, and the per-item
+    // DEBUG line above it was all an operator got. So the first pass whose delivery an id is held back by warns once
+    // for it, aggregated into one line with the count and the first paths; the warned entries whose id has left the
+    // fresh-receipt set are dropped each merge, so a restore that is deleted again warns again. The hold-back itself
+    // is unchanged: the item still waits for the window to lapse, and the merge then resurrects the row as ever.
     private fun ownDeletesRemoved(
         delivery: Map<String, CloudItem>,
         mount: Boolean,
     ): Map<String, CloudItem> {
         if (!mount) return delivery
         val recentlyDeleted = db.recovery.recentlyDeletedRemoteIds(Instant.now().minus(LAGGING_LISTING_WINDOW))
+        restoreSuspectedWarned.removeIf { it !in recentlyDeleted }
         if (recentlyDeleted.isEmpty()) return delivery
-        return delivery.filter { (path, item) ->
-            val lagging = item.id in recentlyDeleted && db.getEntryByRemoteId(item.id) == null
-            if (lagging) log.debug("#1199: skipped {}: the mount deleted this item (id {}) a moment ago and the listing still shows it", path, item.id)
-            !lagging
+        val heldBack = mutableListOf<Pair<String, CloudItem>>()
+        val kept =
+            delivery.filter { (path, item) ->
+                val lagging = item.id in recentlyDeleted && db.getEntryByRemoteId(item.id) == null
+                if (lagging) {
+                    log.debug("#1199: skipped {}: the mount deleted this item (id {}) a moment ago and the listing still shows it", path, item.id)
+                    heldBack += path to item
+                }
+                !lagging
+            }
+        val newlySuspected = heldBack.filter { restoreSuspectedWarned.add(it.second.id) }
+        if (newlySuspected.isNotEmpty()) {
+            log.warn(
+                "#1220: restore suspected for {} item(s) the mount recently deleted and the provider still lists; " +
+                    "they reappear after the listing-lag window ({}) unless the provider deleted them again: {}",
+                newlySuspected.size,
+                "${LAGGING_LISTING_WINDOW.toHours()}h",
+                newlySuspected.take(RESTORE_SUSPECTED_PATHS_SHOWN).joinToString(", ") { it.first },
+            )
         }
+        return kept
     }
 
     // archive#601: the lagging-delta parent guard. Internxt does not cascade a folder's
@@ -2089,6 +2119,9 @@ class RemoteGather(
          * restore. Internxt's /files status lags a trash by 60 minutes or more (mount-view-refresh-design.md 3.2).
          */
         val LAGGING_LISTING_WINDOW: java.time.Duration = java.time.Duration.ofHours(2)
+
+        /** The paths one restore-suspected warning names at most (gkrost/unidrive-cli#1220); the count is exact whatever the cap. */
+        const val RESTORE_SUSPECTED_PATHS_SHOWN: Int = 5
 
         /** A provider gather was incomplete; the next run must recover from a full listing. */
         const val INCOMPLETE_ENUMERATION_KEY = "incomplete_enumeration_recovery_required"
