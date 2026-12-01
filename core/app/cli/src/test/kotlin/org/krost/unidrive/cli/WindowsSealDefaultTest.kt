@@ -2,6 +2,7 @@ package org.krost.unidrive.cli
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -32,12 +33,14 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * #1176: the Windows default of credential sealing (docs/dev/specs/windows-credential-sealing-design.md). Sealing is on
- * when Windows Hello is enrolled, and the default lives in the enrollment path: the client's enrollment runs `vault init`,
- * writes `[general] unlock_helper`, then `vault seal-credentials on`. An install without Hello keeps the platform
- * protection (DPAPI on Windows) and never waits for a prompt. Temp config dirs only; the unlock helper is a stand-in
- * answered through [PassphraseSources], so no helper process, Hello prompt or console is involved. Runs in the
- * `windows-security` job, where the platform layer is real DPAPI.
+ * #1176: the engine's contract for the Windows default of credential sealing
+ * (docs/dev/specs/windows-credential-sealing-design.md). Sealing is on when Windows Hello is enrolled, and the default
+ * lives in the client's enrollment, which runs `vault init`, writes `[general] unlock_helper`, then
+ * `vault seal-credentials on`. These tests pin what the engine does for those commands and afterwards, with profiles or
+ * without; they do not pin the client. An install without Hello keeps the platform protection (DPAPI on Windows), and a
+ * start with no console never waits for a prompt. Temp config dirs only; the unlock helper is a stand-in answered through
+ * [PassphraseSources], so no helper process or Hello prompt is involved. Runs in the `windows-security` job, where the
+ * platform layer is real DPAPI.
  */
 class WindowsSealDefaultTest {
     private lateinit var dir: Path
@@ -77,41 +80,58 @@ class WindowsSealDefaultTest {
 
     private val config: Path get() = dir.resolve("config.toml")
 
-    // A TOML literal string: the helper path is written as is, backslashes and all.
-    private fun writeGeneral(withHelper: Boolean) = Files.writeString(config, "[general]\n" + if (withHelper) "unlock_helper = '$helper'\n" else "")
+    // A TOML literal string: the helper path is written as is, backslashes and all. Profiles already in config.toml stay.
+    private fun writeGeneral(withHelper: Boolean) {
+        val profiles = if (Files.exists(config)) Files.readString(config).substringAfter("\n[", "").let { if (it.isEmpty()) "" else "\n[$it" } else ""
+        Files.writeString(config, "[general]\n" + (if (withHelper) "unlock_helper = '$helper'\n" else "") + profiles)
+    }
 
     private fun addOneDriveProfile(name: String) =
         Files.writeString(
             config,
-            Files.readString(config) + "\n[providers.$name]\ntype = \"onedrive\"\nmode = \"mirror\"\nsync_root = '${dir.resolve("sync-$name")}'\n",
+            (if (Files.exists(config)) Files.readString(config) else "[general]\n") + "\n[providers.$name]\ntype = \"onedrive\"\nmode = \"mirror\"\nsync_root = '${dir.resolve("sync-$name")}'\n",
         )
 
-    /** The engine side of a first-run Hello enrollment on a fresh install, in the client's order. */
-    private fun enrollHello(sealOn: Boolean = true) {
+    /**
+     * The engine commands of a Hello enrollment, in the order the Windows client runs them (the client's behaviour, not
+     * engine code): `vault init`, the `[general] unlock_helper` entry, `vault seal-credentials on`. Returns the answer's
+     * `profiles`.
+     */
+    private fun enrollHello(sealOn: Boolean = true): List<JsonObject> {
         assertEquals(0, run("vault", "init", "--passphrase-stdin").first, "vault init")
         writeGeneral(withHelper = true)
-        if (!sealOn) return
+        if (!sealOn) return emptyList()
         val (code, out) = run("vault", "seal-credentials", "on", "--passphrase-stdin", "--json")
         assertEquals(0, code, out)
         val json = Json.parseToJsonElement(out.trim()).jsonObject
         assertEquals("on", json.getValue("sealing").jsonPrimitive.content)
-        assertEquals(0, json.getValue("profiles").jsonArray.size, "a first-run enrollment comes before any profile")
         assertEquals("migrated", json.getValue("config_secrets").jsonPrimitive.content)
+        return json.getValue("profiles").jsonArray.map { it.jsonObject }
     }
+
+    private fun List<JsonObject>.files(name: String): Pair<String, String?> =
+        single { it.getValue("name").jsonPrimitive.content == name }.let {
+            it.getValue("files").jsonPrimitive.content to it["reason"]?.jsonPrimitive?.content
+        }
 
     private class Asked {
+        val env = mutableListOf<String>()
         var helper = 0
-        var console = 0
+        var consoleRead = 0
     }
 
-    /** The sources of a run with no environment, no console that can be read, and a helper that answers [helperAnswer]. */
+    /**
+     * The sources of a run with no environment value and a helper that answers [helperAnswer]. A [console] that is not null
+     * is an attached console that answers it; null is no console at all (headless, as for a service).
+     */
     private fun sources(
         asked: Asked,
+        console: CharArray? = null,
         helperAnswer: () -> UnlockHelper.Result,
     ) = PassphraseSources(
-        env = { null },
-        consolePresent = { false },
-        consoleRead = { asked.console++; error("a headless run must never read a console") },
+        env = { asked.env += it; null },
+        consolePresent = { console != null },
+        consoleRead = { asked.consoleRead++; console },
         helper = { _, _, _ -> asked.helper++; helperAnswer() },
     )
 
@@ -138,7 +158,7 @@ class WindowsSealDefaultTest {
 
     @Test
     fun `the enrollment's engine commands on a fresh install leave sealing on before any profile exists`() {
-        enrollHello()
+        assertEquals(emptyList(), enrollHello(), "a first-run enrollment comes before any profile")
         assertEquals("true", sealSection()?.get("enabled"), "the vault holds the seal policy, on")
     }
 
@@ -165,18 +185,33 @@ class WindowsSealDefaultTest {
     }
 
     @Test
-    fun `an install without Hello keeps the platform protection and its daemon start asks no passphrase source`() {
-        writeGeneral(withHelper = false)
+    fun `enrolling on an install with profiles seals a stopped profile now and a running one at its next vault-opening read`() {
+        addOneDriveProfile("idle")
+        addOneDriveProfile("busy")
+        for (name in listOf("idle", "busy")) assertFalse(firstSignInWrite(name).startsWith(KeyedCredentialProtector.PREFIX), "$name: written before Hello")
+        // A lock sidecar that cannot be read counts as a live holder (profileLockHolder): the daemon of "busy" runs.
+        Files.writeString(dir.resolve("busy").resolve(".lock.pid"), "not a pid")
+        val profiles = enrollHello()
+        assertEquals("migrated" to null, profiles.files("idle"))
+        assertEquals("pending" to "profile_running", profiles.files("busy"))
+        assertTrue(KeyedCredentialProtector.isSealed(dir.resolve("idle").resolve("token.json")), "the stopped profile is sealed by the command")
+        assertFalse(KeyedCredentialProtector.isSealed(dir.resolve("busy").resolve("token.json")), "the running profile's file is left to its daemon")
+        // The daemon stops; the next process that opens the vault and reads the token rewrites it sealed.
+        Files.delete(dir.resolve("busy").resolve(".lock.pid"))
+        openVaultThroughHelper(Asked())
+        OAuthService(OneDriveConfig(tokenPath = dir.resolve("busy"), credentialProtector = CredentialProtectors.sealableAtRestDefault())).use {
+            assertEquals("refresh-secret", runBlocking { it.loadToken() }?.refreshToken)
+        }
+        assertTrue(KeyedCredentialProtector.isSealed(dir.resolve("busy").resolve("token.json")), "sealed at its next vault-opening read")
+    }
+
+    @Test
+    fun `an install without Hello and without a vault writes the first credential with the platform protection only`() {
         addOneDriveProfile("od")
-        val asked = Asked()
-        val main =
-            Main().apply {
-                configDir = dir.toString()
-                passphraseSourcesFactory = { sources(asked) { error("no helper is configured") } }
-            }
+        val main = Main().apply { configDir = dir.toString() }
         val profile = ProfileInfo("od", "onedrive", dir.resolve("sync-od"), RawProvider(type = "onedrive"))
+        // No vault.enc: the start is Ready before any passphrase source is consulted (existing behaviour, pinned here).
         assertIs<DaemonVaultStart.Ready>(main.resolveDaemonVaultStart(profile, main.rawGeneral()))
-        assertEquals(0, asked.helper + asked.console, "no vault: nothing is asked")
         assertNull(CredentialSeal.current())
         val stored = firstSignInWrite("od")
         assertFalse(stored.startsWith(KeyedCredentialProtector.PREFIX), "not sealed")
@@ -186,24 +221,59 @@ class WindowsSealDefaultTest {
     }
 
     @Test
-    fun `a headless daemon start of a sealed profile starts locked when no source answers and never reads a console`() {
+    fun `a headless start with a vault but no Hello and no source consults the chain and runs unsealed`() {
+        // A vault made for `vault encrypt` or the X-tra passphrase: no unlock helper, no seal decision, no console.
+        assertEquals(0, run("vault", "init", "--passphrase-stdin").first, "vault init")
+        writeGeneral(withHelper = false)
+        addOneDriveProfile("od")
+        val asked = Asked()
+        val main =
+            Main().apply {
+                configDir = dir.toString()
+                passphraseSourcesFactory = { sources(asked) { error("no helper is configured") } }
+            }
+        val profile = ProfileInfo("od", "onedrive", dir.resolve("sync-od"), RawProvider(type = "onedrive"))
+        assertIs<DaemonVaultStart.Ready>(main.resolveDaemonVaultStart(profile, main.rawGeneral()), "nothing of the profile is in the vault")
+        assertTrue("UNIDRIVE_VAULT_PASS" in asked.env, "the start consulted the passphrase chain")
+        assertEquals(0, asked.helper, "no helper is configured")
+        assertNull(CredentialSeal.current())
+        assertFalse(firstSignInWrite("od").startsWith(KeyedCredentialProtector.PREFIX), "not sealed")
+    }
+
+    private fun sealedProfileStart(
+        asked: Asked,
+        console: CharArray?,
+    ): DaemonVaultStart {
         enrollHello()
         addOneDriveProfile("od")
         // Sealed earlier, by a process that had the key.
         Files.createDirectories(dir.resolve("od"))
         Files.writeString(dir.resolve("od").resolve("token.json"), KeyedCredentialProtector.PREFIX + "c2VhbGVk")
         val profile = ProfileInfo("od", "onedrive", dir.resolve("sync-od"), RawProvider(type = "onedrive"))
-        // Hello with no interactive session: the helper answers `unavailable` (a soft code, unlock-helper-protocol.md).
-        val asked = Asked()
         val main =
             Main().apply {
                 configDir = dir.toString()
-                passphraseSourcesFactory = { sources(asked) { UnlockHelper.Result.Soft("unavailable") } }
+                // Hello with no interactive session: the helper answers `unavailable` (a soft code, unlock-helper-protocol.md).
+                passphraseSourcesFactory = { sources(asked, console) { UnlockHelper.Result.Soft("unavailable") } }
             }
-        val start = assertIs<DaemonVaultStart.Locked>(main.resolveDaemonVaultStart(profile, main.rawGeneral()))
+        return main.resolveDaemonVaultStart(profile, main.rawGeneral())
+    }
+
+    @Test
+    fun `a headless daemon start of a sealed profile starts locked when no source answers and no console is attached`() {
+        val asked = Asked()
+        val start = assertIs<DaemonVaultStart.Locked>(sealedProfileStart(asked, console = null))
         assertEquals(1, asked.helper, "the helper was asked once")
-        assertEquals(0, asked.console, "no console was read")
         assertTrue(start.reason.contains("unavailable"), start.reason)
         assertNull(CredentialSeal.current(), "locked: no seal key in the process")
+    }
+
+    @Test
+    fun `a daemon start with a console attached asks there after the helper's unavailable`() {
+        val asked = Asked()
+        assertIs<DaemonVaultStart.Ready>(sealedProfileStart(asked, console = pass.toCharArray()))
+        assertEquals(1, asked.helper)
+        assertEquals(1, asked.consoleRead, "a start with a console falls through to its prompt: that is not headless")
+        assertEquals(true, CredentialSeal.current()?.enabled, "the typed passphrase opened the vault and its seal key")
     }
 }
