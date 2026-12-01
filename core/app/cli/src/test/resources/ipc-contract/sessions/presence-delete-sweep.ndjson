@@ -20,6 +20,8 @@
 {"ok":true}
 {"verb":"hydration.unlink","path":"/sweep/a.txt","sweep_id":"SWEEP-ID"}
 {"ok":true,"spent":true}
+{"verb":"hydration.unlink","path":"/sweep/a.txt","sweep_id":"SWEEP-ID","permanent":true}
+{"ok":false,"error":"sweep_item_unknown"}
 {"verb":"hydration.rmdir","path":"/sweep/b.txt","recursive":true,"sweep_id":"SWEEP-ID"}
 {"ok":false,"error":"sweep_item_unknown"}
 {"verb":"hydration.unlink","path":"/sweep/c.txt","sweep_id":"SWEEP-ID"}
