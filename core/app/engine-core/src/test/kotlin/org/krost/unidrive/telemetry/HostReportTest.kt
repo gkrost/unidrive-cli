@@ -53,7 +53,7 @@ class HostReportTest {
     @BeforeTest
     fun setUp() {
         dir = TestScratch.directory("host-report-test")
-        db = dir.resolve("telemetry.db")
+        db = dir.resolve("history.db")
     }
 
     @AfterTest

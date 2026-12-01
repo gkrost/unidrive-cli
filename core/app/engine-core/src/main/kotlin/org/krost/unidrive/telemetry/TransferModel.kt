@@ -1,6 +1,6 @@
 package org.krost.unidrive.telemetry
 
-/** What a logical transfer did to the cloud item; the wire value is what `telemetry.db` stores. */
+/** What a logical transfer did to the cloud item; the wire value is what `history.db` stores. */
 enum class TransferDirection(
     val wire: String,
 ) {

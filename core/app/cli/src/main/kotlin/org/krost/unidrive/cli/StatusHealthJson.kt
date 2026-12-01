@@ -459,7 +459,7 @@ internal fun daemonCapabilitiesJson(
     viewNamespaces: ViewNamespaces,
     shareCapable: Boolean,
     // gkrost/unidrive-cli#848: the history verbs serve only where a history is open (a mirror records none, and a
-    // mount whose telemetry.db did not open answers unavailable, so neither advertises the capabilities).
+    // mount whose history.db did not open answers unavailable, so neither advertises the capabilities).
     historyOpen: Boolean = false,
     // issue#796: the vault verbs exist (vault.enc present); `vault.unlock` and `vault.lock` answer.
     vaultUnlockable: Boolean = false,

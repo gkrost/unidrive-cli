@@ -87,7 +87,7 @@ class ProfileResetStateTest {
     private val root: Path get() = dir.resolve("roots").resolve("emptied")
     private val stateDb: Path get() = profileDir.resolve("state.db")
     private val staging: Path get() = profileDir.resolve("scan-staging.db")
-    private val telemetry: Path get() = profileDir.resolve("telemetry.db")
+    private val telemetry: Path get() = profileDir.resolve("history.db")
 
     private fun toml(p: Path) = p.toString().replace('\\', '/')
 
@@ -190,7 +190,7 @@ class ProfileResetStateTest {
     ) {
         assertEquals(stateBytes, Files.size(stateDb), "state.db must be as it was")
         assertEquals(stagingBytes, Files.size(staging), "scan-staging.db must be as it was")
-        assertEquals(telemetryBytes, Files.size(telemetry), "telemetry.db must be as it was")
+        assertEquals(telemetryBytes, Files.size(telemetry), "history.db must be as it was")
         assertEquals(3_001, rowCount("SELECT COUNT(*) FROM sync_entries WHERE status='DELETED'"))
         assertTrue(Files.exists(root.resolve("my-document.txt")))
     }
@@ -287,7 +287,7 @@ class ProfileResetStateTest {
         assertTrue(Files.size(stateDb) < s / 4, "state.db must shrink: $s -> ${Files.size(stateDb)}")
         // the staged scan and the history are rebuilt by the next run: the files are gone
         assertFalse(Files.exists(staging), "scan-staging.db must be removed")
-        assertFalse(Files.exists(telemetry), "telemetry.db must be removed")
+        assertFalse(Files.exists(telemetry), "history.db must be removed")
         assertFalse(Files.exists(profileDir.resolve("scan-staging.db-wal")))
         // the user's tree is never touched
         assertEquals("precious", Files.readString(root.resolve("my-document.txt")))
@@ -303,7 +303,7 @@ class ProfileResetStateTest {
         assertEquals(g, stagingReport.getValue("bytes_before").jsonPrimitive.long)
         assertEquals(0L, stagingReport.getValue("bytes_after").jsonPrimitive.long)
         assertEquals(2_000L, stagingReport.getValue("rows_removed").jsonPrimitive.long)
-        val telemetryReport = files.getValue("telemetry.db").jsonObject
+        val telemetryReport = files.getValue("history.db").jsonObject
         assertEquals(t, telemetryReport.getValue("bytes_before").jsonPrimitive.long)
         assertEquals(2_000L, telemetryReport.getValue("rows_removed").jsonPrimitive.long)
     }

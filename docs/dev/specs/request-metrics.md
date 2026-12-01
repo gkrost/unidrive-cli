@@ -5,7 +5,7 @@ What the engine records about its provider HTTP requests, where it keeps it, and
 run and a mirror daemon record nothing and pay nothing.
 
 The log lines of the request-id plugin (`→ req=…`, `← req=…`) are unchanged. The metrics are a second consumer of
-the same plugin, kept in the profile's `telemetry.db`.
+the same plugin, kept in the profile's `history.db`.
 
 ## What is recorded: one row per request attempt
 
@@ -61,7 +61,7 @@ rows) and again when a query asks, so the open minute is included. The roll-up o
 
 ## Storage, retention and the shared budget
 
-The tables `request_attempts` and `request_rollups` live in the profile's `telemetry.db`, schema step 2 (a file at
+The tables `request_attempts` and `request_rollups` live in the profile's `history.db`, schema step 2 (a file at
 step 1 gains them and keeps its `transfers`, which this feature never touches). Writing uses the history's pattern:
 a bounded queue (20 000 attempts), one writer thread, batches in one transaction. A full queue or a failed write
 drops the attempts and counts them; the request never waits. A gap is marked in the file (`metrics_incomplete_since`).

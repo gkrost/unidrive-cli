@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
  */
 class HydrationSpaceHistoryTest {
     private val dir = TestScratch.directory("ud-space-history")
-    private val history: TransferHistory = TransferHistory.open("p1", dir.resolve("telemetry.db"))
+    private val history: TransferHistory = TransferHistory.open("p1", dir.resolve("history.db"))
 
     @AfterTest
     fun tearDown() {

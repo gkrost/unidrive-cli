@@ -76,7 +76,7 @@ data class HistoryPage(
 )
 
 /**
- * The read side of a profile's `telemetry.db`: its own read-only connection, never the writer's. WAL lets it read while
+ * The read side of a profile's `history.db`: its own read-only connection, never the writer's. WAL lets it read while
  * the writer commits; a reader waits for a lock at most the store's `busy_timeout`. A reader is cheap to keep: a
  * request takes it for the length of one query and is served in turn with the others.
  *

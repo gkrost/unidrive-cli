@@ -122,7 +122,7 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
     default; otherwise `default_profile` is cleared. Refused while a daemon holds the profile (`--stop` asks it to stop
     first) and while uploads are on their way (`--force-pending`). The sync root and mount root are never deleted.
   - `reset-state` shrinks a stopped profile's state after its account was emptied or changed: it drops the `DELETED`
-    tombstones, rewrites `state.db`, and deletes `scan-staging.db` and `telemetry.db`. Offline: no daemon, no cloud call.
+    tombstones, rewrites `state.db`, and deletes `scan-staging.db` and `history.db`. Offline: no daemon, no cloud call.
 - `backup` — backup profiles (`add`, `list`)
 - `logout` — sign out: remove stored credentials and revoke the token where the provider has a revoke call (Dropbox; for the others only the local credentials go, and the output says so); the sync state is kept (`--delete-state` removes it), and a running daemon performs the sign-out over IPC (`--json` for front-ends)
 

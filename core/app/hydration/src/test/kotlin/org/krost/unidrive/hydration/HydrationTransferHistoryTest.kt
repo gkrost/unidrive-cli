@@ -30,12 +30,12 @@ import org.krost.unidrive.testing.TestScratch
  * operation is queued, `started_at` when it holds a transfer permit, `finished_at` at the end. A retry is
  * not a second row; the start-up replay and an identical-bytes skip are recorded like any other upload.
  *
- * The history is real (its own temp `telemetry.db`, read back over JDBC); the clock is a counter shared by
+ * The history is real (its own temp `history.db`, read back over JDBC); the clock is a counter shared by
  * the wall and the monotonic reading, so the order of the three instants is exact.
  */
 class HydrationTransferHistoryTest {
     private val dir: Path = TestScratch.directory("ud-hydration-history")
-    private val dbPath: Path = dir.resolve("telemetry.db")
+    private val dbPath: Path = dir.resolve("history.db")
     private val ticks = AtomicLong(1_000)
 
     private fun tick(): Long = ticks.addAndGet(10)

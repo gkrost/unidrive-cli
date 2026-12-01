@@ -18,6 +18,7 @@ import org.krost.unidrive.sync.IpcEndpoint
 import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
+import org.krost.unidrive.telemetry.HistoryFileMigration
 import org.krost.unidrive.telemetry.TransferHistory
 import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
@@ -34,7 +35,7 @@ import kotlin.test.assertTrue
 import org.krost.unidrive.testing.TestScratch
 
 /**
- * archive#652: a mount daemon records its transfers in `telemetry.db` beside `state.db`, and the file is flushed and closed
+ * archive#652: a mount daemon records its transfers in `history.db` beside `state.db`, and the file is flushed and closed
  * on the way out. A mirror daemon keeps none. A history that cannot be opened is never a reason to stop serving.
  */
 class DaemonTransferHistoryTest {
@@ -52,7 +53,7 @@ class DaemonTransferHistoryTest {
         runCatching { tempDir.toFile().deleteRecursively() }
     }
 
-    private val historyFile: Path get() = tempDir.resolve("telemetry.db")
+    private val historyFile: Path get() = tempDir.resolve("history.db")
 
     private fun runtime(
         mode: ProfileMode,
@@ -103,7 +104,7 @@ class DaemonTransferHistoryTest {
     }
 
     @Test
-    fun `a mount daemon records a download in telemetry db beside state db`() = runBlocking {
+    fun `a mount daemon records a download in history db beside state db`() = runBlocking {
         seedColdFile("/a.txt", size = 5)
         val runtime = runtime(ProfileMode.MOUNT)
         val daemonJob = launch { runtime.start() }
@@ -170,6 +171,62 @@ class DaemonTransferHistoryTest {
             daemonJob.join()
         }
         assertFalse(Files.exists(historyFile))
+    }
+
+    private fun oldHistoryWithOneRow() {
+        val old = tempDir.resolve("telemetry.db")
+        TransferHistory.open("test_profile", old).close()
+        DriverManager.getConnection("jdbc:sqlite:$old").use { c ->
+            c.createStatement().use {
+                it.execute(
+                    "INSERT INTO transfers (operation_id, profile, direction, path, queued_at, result) " +
+                        "VALUES ('old-1', 'test_profile', 'upload', '/old.txt', ${System.currentTimeMillis()}, 'success')",
+                )
+            }
+        }
+    }
+
+    // gkrost/unidrive-cli#1181
+    @Test
+    fun `a daemon start renames an old telemetry db to history db and keeps its rows`() = runBlocking {
+        oldHistoryWithOneRow()
+        val runtime = runtime(ProfileMode.MOUNT)
+        val daemonJob = launch { runtime.start() }
+        awaitDaemonSocket(socketPath, daemonJob)
+        try {
+            assertTrue(exchange("""{"verb":"daemon.status"}""").contains(""""ok":true"""))
+        } finally {
+            runtime.close()
+            daemonJob.join()
+        }
+        assertFalse(Files.exists(tempDir.resolve("telemetry.db")), "the old name is gone")
+        assertEquals(listOf(Triple("upload", "/old.txt", "success")), rows())
+    }
+
+    // gkrost/unidrive-cli#1181
+    @Test
+    fun `a rename that fails leaves the old file readable and the daemon still serves`() = runBlocking {
+        seedColdFile("/a.txt", size = 5)
+        oldHistoryWithOneRow()
+        val runtime = runtime(ProfileMode.MOUNT)
+        runtime.resolveHistoryFile = { dir -> HistoryFileMigration.resolve(dir) { _, _ -> throw java.io.IOException("simulated") } }
+        val daemonJob = launch { runtime.start() }
+        awaitDaemonSocket(socketPath, daemonJob)
+        try {
+            assertEquals("""{"ok":true}""", exchange("""{"verb":"hydration.hydrate","path":"/a.txt"}"""))
+        } finally {
+            runtime.close()
+            daemonJob.join()
+        }
+        assertFalse(Files.exists(historyFile), "no empty new history beside the stranded old one")
+        DriverManager.getConnection("jdbc:sqlite:${tempDir.resolve("telemetry.db")}").use { c ->
+            c.createStatement().use { st ->
+                st.executeQuery("SELECT path FROM transfers").use { rs ->
+                    val paths = buildList { while (rs.next()) add(rs.getString(1)) }
+                    assertTrue("/old.txt" in paths, "the old rows are still there: $paths")
+                }
+            }
+        }
     }
 
     @Test

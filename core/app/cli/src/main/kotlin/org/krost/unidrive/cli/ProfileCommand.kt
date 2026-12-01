@@ -658,7 +658,7 @@ class ProfileRemoveCommand : Callable<Int> {
     name = "reset-state",
     description = [
         "Reset the state of a stopped profile whose account was emptied or changed (gkrost/unidrive-cli#863): drops the " +
-            "DELETED tombstones of state.db and rewrites it, and deletes scan-staging.db and telemetry.db. " +
+            "DELETED tombstones of state.db and rewrites it, and deletes scan-staging.db and history.db. " +
             "Works on the profile's own files only: no daemon is started, no cloud call is made, and the sync root " +
             "and mount root are never touched. Refused while a daemon or another unidrive process holds the profile, " +
             "while uploads never reached the cloud, and while a rename, replace or upload operation is on record. " +
@@ -714,7 +714,7 @@ class ProfileResetStateCommand : Callable<Int> {
                     {
                         ask(
                             "Reset the state of profile '$name'? Tombstones are dropped${if (all) ", and so are the alive rows" else ""}; " +
-                                "scan-staging.db and telemetry.db are deleted.",
+                                "scan-staging.db and history.db are deleted.",
                         )
                     }
                 }

@@ -5,7 +5,7 @@ import org.krost.unidrive.http.RequestAttempt
 import java.sql.Connection
 
 /**
- * The request-attempt tables of `telemetry.db` (schema step 2), as SQL over a connection the
+ * The request-attempt tables of `history.db` (schema step 2), as SQL over a connection the
  * [TelemetryStore] owns. The `transfers` table is not touched here.
  *
  * - `request_attempts`: one row per HTTP request attempt. Endpoint class, outcome class, timings, bytes, retry number.

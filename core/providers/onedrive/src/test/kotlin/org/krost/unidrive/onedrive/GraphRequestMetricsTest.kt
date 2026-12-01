@@ -157,7 +157,7 @@ class GraphRequestMetricsTest {
     @Test
     fun `naming and queueing an attempt costs a request well under one percent`() {
         val dir = TestScratch.directory("graph-metrics-cost")
-        val history = TransferHistory.open("p1", dir.resolve("telemetry.db"))
+        val history = TransferHistory.open("p1", dir.resolve("history.db"))
         try {
             val iterations = 200_000
             val recorder = history.requestMetrics(RequestMetricsConfig(queueCapacity = 2 * iterations))
@@ -186,7 +186,7 @@ class GraphRequestMetricsTest {
     @Test
     fun `a request through the client with the recorder attached, against one without`() {
         val dir = TestScratch.directory("graph-metrics-overhead")
-        val history = TransferHistory.open("p1", dir.resolve("telemetry.db"))
+        val history = TransferHistory.open("p1", dir.resolve("history.db"))
         try {
             val recorder = history.requestMetrics()
             val without = RequestMetricsTap()

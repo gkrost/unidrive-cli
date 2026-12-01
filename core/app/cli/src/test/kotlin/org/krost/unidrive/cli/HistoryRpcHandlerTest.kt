@@ -50,7 +50,7 @@ class HistoryRpcHandlerTest {
     @BeforeTest
     fun setUp() {
         dir = TestScratch.directory("history-rpc-test")
-        db = dir.resolve("telemetry.db")
+        db = dir.resolve("history.db")
     }
 
     @AfterTest

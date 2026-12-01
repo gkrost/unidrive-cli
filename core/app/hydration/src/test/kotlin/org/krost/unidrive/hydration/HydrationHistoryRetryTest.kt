@@ -26,7 +26,7 @@ import kotlin.test.assertNotNull
 class HydrationHistoryRetryTest {
     private val path = "/docs/f.txt"
 
-    private fun openHistory(): TransferHistory = TransferHistory.open("p1", TestScratch.directory("retry-history").resolve("telemetry.db"))
+    private fun openHistory(): TransferHistory = TransferHistory.open("p1", TestScratch.directory("retry-history").resolve("history.db"))
 
     // The rows of [path] as the file holds them (through the history's own reader), after the writer thread has
     // committed every snapshot handed to it: a read without the flush races the writer and finds rows missing.
@@ -328,7 +328,7 @@ class HydrationHistoryRetryTest {
 
     @Test
     fun `the answer survives a restart of the history`() = runTest {
-        val dbPath = TestScratch.directory("retry-history-reopen").resolve("telemetry.db")
+        val dbPath = TestScratch.directory("retry-history-reopen").resolve("history.db")
         val first = TransferHistory.open("p1", dbPath)
         val env = HydrationTestEnv(
             recoveryUploadScope = this,

@@ -54,7 +54,7 @@ class HistoryReaderTest {
     @BeforeTest
     fun setUp() {
         dir = TestScratch.directory("history-reader-test")
-        db = dir.resolve("telemetry.db")
+        db = dir.resolve("history.db")
     }
 
     @AfterTest
