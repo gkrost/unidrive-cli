@@ -13,6 +13,9 @@ import java.util.UUID
 class FakeKeychainProtector : CredentialProtector {
     val items = mutableMapOf<String, String>()
 
+    /** The next this many [discard] calls fail (a locked store); [Int.MAX_VALUE] makes every one fail. */
+    var failDiscards: Int = 0
+
     override fun protect(id: String, plaintext: String): String {
         val revision = UUID.randomUUID().toString()
         items[revision] = plaintext
@@ -28,6 +31,10 @@ class FakeKeychainProtector : CredentialProtector {
     override fun delete(id: String) = items.clear()
 
     override fun discard(id: String, reference: String) {
+        if (failDiscards > 0) {
+            if (failDiscards != Int.MAX_VALUE) failDiscards--
+            throw CredentialProtectionException("fake keychain discard failed (test)")
+        }
         if (reference.startsWith(PREFIX)) items.remove(reference.removePrefix(PREFIX))
     }
 

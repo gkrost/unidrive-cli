@@ -40,6 +40,7 @@ public class CredentialStore<T>(
     private val json = Json { ignoreUnknownKeys = true }
 
     private val file: Path get() = dir.resolve(fileName)
+    private val superseded = SupersededReferences(dir, fileName)
 
     // Test seam: a file that vanishes between the exists() check and the read throws java.nio's NoSuchFileException,
     // which a test cannot provoke deterministically otherwise.
@@ -69,6 +70,7 @@ public class CredentialStore<T>(
      */
     public fun load(migrate: Boolean): T? {
         if (!Files.exists(file)) return null
+        if (migrate && protector != null && superseded.pending().isNotEmpty()) settleSuperseded(protector, null)
 
         return try {
             // windows#454 item 3: a locked file (an antivirus, a backup tool) is not "not signed in" — it is an I/O
@@ -168,11 +170,7 @@ public class CredentialStore<T>(
             })
             committed = true
             OwnerOnly.requireFile(file)
-            if (backend != null && previousReference != null) {
-                // The prior version may be bound to either spelling (see candidateIds): discard under each.
-                val discarded = candidateIds().map { candidate -> runCatching { backend.discard(candidate, previousReference) } }
-                if (discarded.none { it.isSuccess }) log.warn("Could not remove the prior protected credential version for {}", file)
-            }
+            if (backend != null) settleSuperseded(backend, previousReference)
         } finally {
             if (!committed && backend != null) {
                 val reference = onDisk
@@ -180,6 +178,23 @@ public class CredentialStore<T>(
             }
         }
     }
+
+    // #1182: the prior version is discarded under each spelling it may be bound to (an absent entry counts as settled for that
+    // spelling, a failure does not); a reference with any unsettled spelling is kept
+    // pending and retried by every later write and start, never the live reference.
+    private fun settleSuperseded(
+        backend: CredentialProtector,
+        previousReference: String?,
+    ) {
+        val live = runCatching { Files.readString(file) }.getOrNull()
+        superseded.settle(previousReference, live) { reference ->
+            val attempts = candidateIds().map { id -> runCatching { backend.discard(id, reference) } }
+            attempts.all { it.isSuccess }.also { if (!it) log.warn("Could not remove a superseded protected credential version for {}", file) }
+        }
+    }
+
+    /** The superseded platform entries of this file whose removal has not succeeded yet (#1182). */
+    public fun supersededPending(): Int = superseded.pending().size
 
     /**
      * gkrost/unidrive-cli#1016: rewrites the file under the protection the protector now asks for, without parsing it
@@ -201,6 +216,7 @@ public class CredentialStore<T>(
     /** Delete the credential file if it exists. No-op otherwise. */
     public fun delete() {
         protector?.let { p -> candidateIds().forEach { p.delete(it) } }
+        superseded.clear()
         Files.deleteIfExists(file)
     }
 
