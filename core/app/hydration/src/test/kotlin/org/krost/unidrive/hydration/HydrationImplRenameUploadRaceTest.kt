@@ -147,7 +147,7 @@ class HydrationImplRenameUploadRaceTest {
         }
     }
 
-    private val busy = RenameResult.Failed(HydrationError.Generic("busy"))
+    private val busy = RenameResult.Failed(HydrationError.Busy)
 
     @Test
     fun `replace is refused as busy while the source upload is queued and works once it landed`() = runTest {

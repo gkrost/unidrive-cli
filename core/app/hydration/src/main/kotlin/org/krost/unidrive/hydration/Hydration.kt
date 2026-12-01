@@ -118,7 +118,7 @@ interface Hydration {
      * [LocatedItem.Unknown]. The default fails the whole request for a front-end without a cloud behind it.
      */
     suspend fun locate(remoteIds: List<String>): LocateResult =
-        LocateResult.Failed(HydrationError.Generic("not_supported"))
+        LocateResult.Failed(HydrationError.NotSupported)
 
     /**
      * Whether the plain file [localPath] holds exactly the bytes of the cloud copy of [path], proven WITHOUT downloading that copy
@@ -142,7 +142,7 @@ interface Hydration {
     suspend fun refuseName(
         path: String,
         sibling: String?,
-    ): RefuseNameResult = RefuseNameResult.Failed(HydrationError.Generic("not_supported"))
+    ): RefuseNameResult = RefuseNameResult.Failed(HydrationError.NotSupported)
 
     /**
      * The clash of [path] is over (one of the two files was renamed or deleted): its refusal goes. A row that was only the refusal is

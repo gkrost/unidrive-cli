@@ -285,6 +285,71 @@ sealed interface HydrationError {
         override val message: String = PERMANENT_UNSUPPORTED_TOKEN
     }
 
+    /**
+     * The path is held by an upload that is queued or in flight (the rename guard's block list, an async read
+     * still pending under the same handle id): answering open_read, open_write, open_write_begin, create,
+     * hydrate, dehydrate, unlink, rmdir or a replace-rename would race the bytes still moving, so the verb is
+     * refused and nothing is touched. The client retries once the upload's `completed` event has arrived.
+     * Its [message] is the STABLE wire token `busy`, matched EXACTLY (==) by the mount crate's
+     * `ipc_error_to_errno` to answer EBUSY. Changing this string breaks that cross-repo contract.
+     */
+    data object Busy : HydrationError {
+        override val message: String = BUSY_TOKEN
+    }
+
+    /**
+     * A file stands at the path a folder is asked for (mkdir of a taken name, or a parent above it made by
+     * `parents`/`create_parents`). Its [message] is the STABLE wire token `path_is_file`, matched EXACTLY by
+     * the mount crate. Changing this string breaks that cross-repo contract.
+     */
+    data object PathIsFile : HydrationError {
+        override val message: String = PATH_IS_FILE_TOKEN
+    }
+
+    /**
+     * A folder stands at the path a file is asked for (open_write_begin on a folder, unlink of a folder).
+     * Its [message] is the STABLE wire token `path_is_folder`, matched EXACTLY by the mount crate.
+     * Changing this string breaks that cross-repo contract.
+     */
+    data object PathIsFolder : HydrationError {
+        override val message: String = PATH_IS_FOLDER_TOKEN
+    }
+
+    /**
+     * The `local_path` of hydration.matches_local is not an absolute path (archive#1219). Its [message] is
+     * the STABLE wire token `invalid_local_path`. Changing this string breaks that cross-repo contract.
+     */
+    data object InvalidLocalPath : HydrationError {
+        override val message: String = INVALID_LOCAL_PATH_TOKEN
+    }
+
+    /**
+     * The `local_path` of hydration.matches_local cannot be read (a missing file, an I/O error; archive#1219).
+     * Its [message] is the STABLE wire token `local_file_unreadable`. Changing this string breaks that
+     * cross-repo contract.
+     */
+    data object LocalFileUnreadable : HydrationError {
+        override val message: String = LOCAL_FILE_UNREADABLE_TOKEN
+    }
+
+    /**
+     * The front-end has no state or no cloud behind the verb (the [Hydration] interface defaults of locate and
+     * refuse_name), so the request cannot be answered at all. Its [message] is the STABLE wire token
+     * `not_supported`. Changing this string breaks that cross-repo contract.
+     */
+    data object NotSupported : HydrationError {
+        override val message: String = NOT_SUPPORTED_TOKEN
+    }
+
+    /**
+     * The connection's admission limit is reached: the open would exceed the handles one connection may hold,
+     * so it is refused before anything is opened and the client closes a handle first. Its [message] is the
+     * STABLE wire token `too_many_handles`. Changing this string breaks that cross-repo contract.
+     */
+    data object TooManyHandles : HydrationError {
+        override val message: String = TOO_MANY_HANDLES_TOKEN
+    }
+
     companion object {
         /** Wire token for [ReadOnly]; shared verbatim with the clients. */
         const val READ_ONLY_TOKEN = "read_only"
@@ -348,5 +413,26 @@ sealed interface HydrationError {
 
         /** Wire token for [Paused]. */
         const val PAUSED_TOKEN = "paused"
+
+        /** Wire token for [Busy]; matched exactly (==) by the mount crate for EBUSY. */
+        const val BUSY_TOKEN = "busy"
+
+        /** Wire token for [PathIsFile]. */
+        const val PATH_IS_FILE_TOKEN = "path_is_file"
+
+        /** Wire token for [PathIsFolder]. */
+        const val PATH_IS_FOLDER_TOKEN = "path_is_folder"
+
+        /** Wire token for [InvalidLocalPath]; the matches_local `local_path`. */
+        const val INVALID_LOCAL_PATH_TOKEN = "invalid_local_path"
+
+        /** Wire token for [LocalFileUnreadable]; the matches_local `local_path`. */
+        const val LOCAL_FILE_UNREADABLE_TOKEN = "local_file_unreadable"
+
+        /** Wire token for [NotSupported]; a front-end without the state or cloud the verb needs. */
+        const val NOT_SUPPORTED_TOKEN = "not_supported"
+
+        /** Wire token for [TooManyHandles]. */
+        const val TOO_MANY_HANDLES_TOKEN = "too_many_handles"
     }
 }
