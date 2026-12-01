@@ -19,7 +19,8 @@ class DaemonRunRecordTest {
     private fun record(
         file: Path,
         pid: Long = 4242,
-    ) = DaemonRunRecord(file, pid, { Instant.parse("2026-12-01T10:00:00Z") }, { infos += it }, { warns += it })
+        beforeCommit: (Path) -> Unit = {},
+    ) = DaemonRunRecord(file, pid, { Instant.parse("2026-12-01T10:00:00Z") }, { infos += it }, { warns += it }, beforeCommit)
 
     private fun dir(): Path = Files.createTempDirectory("daemon-run-record")
 
@@ -121,5 +122,82 @@ class DaemonRunRecordTest {
         OwnerOnly.requireDirectory(d)
         record(file).also { it.begin() }.requested()
         assertNull(OwnerOnly.ownerProblem(file))
+        assertEquals(OwnerOnly.Outcome.Unchanged, OwnerOnly.restrictFile(file)) // the mode, not only the owner
+    }
+
+    @Test
+    fun `a shutdown whose cleanup did not finish in time is recorded as unclean`() {
+        val file = dir().resolve("daemon.run")
+        val r = record(file).also { it.begin() }
+        var seenWhileWaiting: List<String> = emptyList()
+        r.onShutdownSignal {
+            seenWhileWaiting = Files.readAllLines(file) // the cleanup is still running: nothing marked yet
+            false
+        }
+        assertTrue(seenWhileWaiting.contains("clean=false"))
+        assertEquals(1, stopLines().size)
+        val lines = Files.readAllLines(file)
+        assertTrue(lines.contains("clean=false") && lines.contains("fatal=shutdown timed out"), lines.toString())
+        record(file, pid = 1).begin()
+        assertEquals(1, warns.size)
+        assertTrue(warns.single().contains("ended with shutdown timed out"), warns.toString())
+    }
+
+    @Test
+    fun `a shutdown whose cleanup finished is recorded as clean only after the wait`() {
+        val file = dir().resolve("daemon.run")
+        val r = record(file).also { it.begin() }
+        var seenWhileWaiting: List<String> = emptyList()
+        r.onShutdownSignal {
+            seenWhileWaiting = Files.readAllLines(file)
+            true
+        }
+        assertTrue(seenWhileWaiting.contains("clean=false"), seenWhileWaiting.toString())
+        assertTrue(Files.readAllLines(file).contains("clean=true"))
+        record(file, pid = 1).begin()
+        assertTrue(warns.isEmpty(), warns.toString())
+    }
+
+    @Test
+    fun `a fatal stop is not overwritten as clean by the hook that follows`() {
+        val file = dir().resolve("daemon.run")
+        val r = record(file).also { it.begin() }
+        assertFailsWith<IllegalStateException> { r.around { throw IllegalStateException("boom") } }
+        r.onShutdownSignal { true }
+        assertTrue(Files.readAllLines(file).contains("clean=false"))
+    }
+
+    @Test
+    fun `concurrent writes from the serve thread and the hook leave a parseable record`() {
+        val file = dir().resolve("daemon.run")
+        val r = record(file).also { it.begin() }
+        r.signalled()
+        val start = java.util.concurrent.CountDownLatch(1)
+        val threads =
+            (0 until 8).map { i ->
+                Thread {
+                    start.await()
+                    repeat(25) { r.settled(clean = i % 2 == 0) }
+                }.also { it.start() }
+            }
+        start.countDown()
+        threads.forEach { it.join() }
+        val lines = Files.readAllLines(file)
+        assertEquals(listOf("pid", "started", "clean"), lines.map { it.substringBefore('=') }, lines.toString())
+        assertTrue(lines.last() == "clean=true" || lines.last() == "clean=false")
+        assertTrue(warns.isEmpty(), warns.toString())
+    }
+
+    @Test
+    fun `a failed write leaves the previous record intact`() {
+        val file = dir().resolve("daemon.run")
+        var fail = false
+        val r = record(file, beforeCommit = { if (fail) throw java.io.IOException("disk full") }).also { it.begin() }
+        val before = Files.readAllBytes(file)
+        fail = true
+        r.requested()
+        assertTrue(before.contentEquals(Files.readAllBytes(file)))
+        assertTrue(warns.any { it.contains("could not be written") })
+        assertEquals(1, Files.list(file.parent).use { it.count() }) // no temp file left behind
     }
 }

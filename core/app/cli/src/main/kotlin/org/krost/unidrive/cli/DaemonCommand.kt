@@ -292,7 +292,7 @@ class DaemonRunCommand : Runnable {
 
         // Install SIGTERM handler that signals graceful shutdown. It must wait for the main
         // thread's cleanup: the JVM halts once all hooks return.
-        Runtime.getRuntime().addShutdownHook(Thread { runRecord.signalled(); runtime.shutdownAndWait() })
+        Runtime.getRuntime().addShutdownHook(Thread { runRecord.onShutdownSignal { runtime.shutdownAndWait() } })
 
         try {
             runRecord.around { runBlocking { runtime.start() } }
