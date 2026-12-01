@@ -102,6 +102,20 @@ enum class IpcErrorTokens(
     // The generic answer where the provider's own code failed: the redacted text is `message` (level 31).
     ProviderError("provider_error", false),
 
+    // The held-delete sweep token (gkrost/unidrive-cli#798, ipc-write-protocol.md section 3.11): the sweep's own
+    // verbs' refusals, and the sweep check of a delete that carries a `sweep_id` (a marked delete without one
+    // answers SweepRequired under `require_presence = "destructive"`).
+    SweepRequired("sweep_required", false),
+    SweepUnknown("sweep_unknown", false),
+    SweepNotSealed("sweep_not_sealed", false),
+    SweepItemUnknown("sweep_item_unknown", false),
+    SweepMismatch("sweep_mismatch", false),
+    SweepStoreFailed("sweep_store_failed", false),
+    InvalidItems("invalid_items", false),
+    InvalidCount("invalid_count", false),
+    InvalidItemsHash("invalid_items_hash", false),
+    MissingSweepId("missing_sweep_id", false),
+
     // The `refresh.done` / `enumerate.done` terminal events' other tokens (unidrive-daemon-design.md section 4.2).
     EngineGuard("engine_guard", false),
     Shutdown("shutdown", false),
