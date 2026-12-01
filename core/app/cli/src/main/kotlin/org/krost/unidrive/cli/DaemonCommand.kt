@@ -231,6 +231,7 @@ class DaemonRunCommand : Runnable {
         }
 
         maxBandwidthKib?.takeIf { it < 0 }?.let { throw picocli.CommandLine.ParameterException(spec.commandLine(), "--max-bandwidth-kib must be 0 or more (got $it)") }
+        val runRecord = DaemonRunRecord(parent.providerConfigDir().resolve(DaemonRunRecord.FILE_NAME))
         val runtime = DaemonRuntime(
             profileName = profile.name,
             lockFile = lockFile,
@@ -266,6 +267,7 @@ class DaemonRunCommand : Runnable {
             credentialHealthCheck = { parent.checkCredentialHealth(profile, lockFile.parent, useVault = false) },
             afterProfileLockAcquired = {
                 SyncEngine.migrateLegacyHydrationCacheRoot(SyncEngine.defaultHydrationCacheRoot(), profile.name)
+                runRecord.begin() // #37: with the profile lock held, so a refused second start leaves the record alone
             },
             // archive#578: the --upload-concurrency flag's override of the profile's upload_concurrency key;
             // null leaves the key in force. Applied to the provider right after construction.
@@ -290,12 +292,10 @@ class DaemonRunCommand : Runnable {
 
         // Install SIGTERM handler that signals graceful shutdown. It must wait for the main
         // thread's cleanup: the JVM halts once all hooks return.
-        Runtime.getRuntime().addShutdownHook(Thread {
-            runtime.shutdownAndWait()
-        })
+        Runtime.getRuntime().addShutdownHook(Thread { runRecord.signalled(); runtime.shutdownAndWait() })
 
         try {
-            runBlocking { runtime.start() }
+            runRecord.around { runBlocking { runtime.start() } }
         } catch (_: IpcAuth.StartupRefused) {
             // The IPC token files could not be written or verified: the daemon never runs without its
             // IPC. The reason is already on stderr and in the log, as one line.
