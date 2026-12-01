@@ -94,4 +94,47 @@ class CredentialStoreSupersededTest {
         assertTrue(live in protector.items)
         assertEquals(setOf(live), protector.items.keys)
     }
+
+    /** A keychain whose entry is bound to one id: a discard under another id finds nothing (success), under [failId] throws while [failing]. */
+    private class IdBoundKeychain(
+        private val owner: String,
+    ) : CredentialProtector {
+        val items = mutableMapOf<String, String>()
+        var failing = false
+
+        override fun protect(id: String, plaintext: String): String {
+            val revision = java.util.UUID.randomUUID().toString()
+            items[revision] = plaintext
+            return FakeKeychainProtector.PREFIX + revision
+        }
+
+        override fun decode(id: String, stored: String): CredentialData =
+            CredentialData(items[stored.removePrefix(FakeKeychainProtector.PREFIX)] ?: throw CredentialProtectionException("none"), true)
+
+        override fun delete(id: String) = Unit
+
+        override fun discard(id: String, reference: String) {
+            if (id != owner) return
+            if (failing) throw CredentialProtectionException("transient (test)")
+            items.remove(reference.removePrefix(FakeKeychainProtector.PREFIX))
+        }
+    }
+
+    @Test
+    fun `an absent entry under one id does not settle a transient failure under the other id`() {
+        val real = java.nio.file.Files.createDirectories(dir.resolve("real"))
+        val link = java.nio.file.Files.createSymbolicLink(dir.resolve("link"), real)
+        val keychain = IdBoundKeychain(owner = real.toRealPath().resolve("credentials.json").toString())
+        fun linked() = CredentialStore(link, "credentials.json", Sample.serializer(), protector = keychain)
+        linked().save(Sample("one"))
+        keychain.failing = true
+        linked().save(Sample("two"))
+        assertEquals(2, keychain.items.size)
+
+        keychain.failing = false
+        linked().save(Sample("three"))
+
+        assertEquals(1, keychain.items.size)
+        assertEquals(Sample("three"), linked().load())
+    }
 }

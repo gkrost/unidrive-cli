@@ -179,7 +179,8 @@ public class CredentialStore<T>(
         }
     }
 
-    // #1182: the prior version is discarded under each spelling it may be bound to; one that cannot be removed is kept
+    // #1182: the prior version is discarded under each spelling it may be bound to (an absent entry counts as settled for that
+    // spelling, a failure does not); a reference with any unsettled spelling is kept
     // pending and retried by every later write and start, never the live reference.
     private fun settleSuperseded(
         backend: CredentialProtector,
@@ -188,7 +189,7 @@ public class CredentialStore<T>(
         val live = runCatching { Files.readString(file) }.getOrNull()
         superseded.settle(previousReference, live) { reference ->
             val attempts = candidateIds().map { id -> runCatching { backend.discard(id, reference) } }
-            attempts.any { it.isSuccess }.also { if (!it) log.warn("Could not remove a superseded protected credential version for {}", file) }
+            attempts.all { it.isSuccess }.also { if (!it) log.warn("Could not remove a superseded protected credential version for {}", file) }
         }
     }
 

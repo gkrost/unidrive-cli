@@ -13,12 +13,16 @@ import java.nio.file.Path
 internal class SupersededReferences(
     dir: Path,
     fileName: String,
+    private val readLines: (Path) -> List<String> = Files::readAllLines,
 ) {
     private val file: Path = dir.resolve("$fileName.superseded")
 
-    fun pending(): List<String> =
+    fun pending(): List<String> = readPending() ?: emptyList()
+
+    /** The pending references; empty when the sidecar is absent, null when it exists but cannot be read (its entries are unknown). */
+    private fun readPending(): List<String>? =
         if (Files.exists(file)) {
-            runCatching { Files.readAllLines(file).filter { it.isNotBlank() } }.getOrDefault(emptyList())
+            runCatching { readLines(file).filter { it.isNotBlank() } }.getOrNull()
         } else {
             emptyList()
         }
@@ -32,8 +36,15 @@ internal class SupersededReferences(
         live: String?,
         discard: (String) -> Boolean,
     ) {
-        val before = pending()
-        val candidates = (before + listOfNotNull(added?.takeIf(::looksLikeReference))).distinct().filter { it != live }
+        val before = readPending()
+        val addedReference = added?.takeIf(::looksLikeReference)
+        if (before == null) {
+            // Unreadable sidecar: its earlier entries are unknown, so the file stays untouched (never deleted, never
+            // overwritten with only the new reference) and the next write or start retries once it can be read.
+            if (addedReference != null && addedReference != live) runCatching { discard(addedReference) }
+            return
+        }
+        val candidates = (before + listOfNotNull(addedReference)).distinct().filter { it != live }
         val remaining = candidates.filterNot { runCatching { discard(it) }.getOrDefault(false) }
         runCatching {
             if (remaining.isEmpty()) {
