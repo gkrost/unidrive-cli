@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.http.Priority
 import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.CapabilityResult
+import org.krost.unidrive.ShareInfo
 import picocli.CommandLine
 import picocli.CommandLine.ArgGroup
 import picocli.CommandLine.Command
@@ -18,8 +19,10 @@ class ShareCommand : Runnable {
     @ParentCommand
     lateinit var parent: Main
 
-    @Parameters(index = "0", description = ["Remote path to share"])
-    lateinit var path: String
+    // gkrost/unidrive-cli#1207: `share --list` alone lists the links the provider can list account-wide, so <path>
+    // is optional for it; share creation and --revoke still need one and run() refuses the combination below.
+    @Parameters(index = "0", arity = "0..1", description = ["Remote path to share (optional with --list)"])
+    var path: String? = null
 
     @Option(
         names = ["-e", "--expiry"],
@@ -57,6 +60,9 @@ class ShareCommand : Runnable {
 
     override fun run() {
         expiryProblem(expiryHours)?.let { throw CommandLine.ParameterException(spec.commandLine(), it) }
+        if (path == null && !listShares) {
+            throw CommandLine.ParameterException(spec.commandLine(), "the <path> argument is required unless --list is given")
+        }
         runBlocking(Priority.Foreground) {
             val provider =
                 try {
@@ -77,36 +83,41 @@ class ShareCommand : Runnable {
                 provider.authenticateOrSignIn()
                 when {
                     listShares -> {
-                        when (val result = provider.listShares(path)) {
-                            is CapabilityResult.Success -> {
-                                val shares = result.value
-                                if (shares.isEmpty()) {
-                                    println("No active share links for: $path")
-                                } else {
-                                    println("%-36s  %-6s  %-14s  %-4s  %-20s  %s".format("ID", "Type", "Scope", "Pwd", "Expiry", "URL"))
-                                    println("-".repeat(120))
-                                    for (s in shares) {
-                                        println(
-                                            "%-36s  %-6s  %-14s  %-4s  %-20s  %s".format(
-                                                s.id,
-                                                s.type,
-                                                s.scope,
-                                                if (s.hasPassword) "yes" else "no",
-                                                s.expiration ?: "-",
-                                                s.url,
-                                            ),
-                                        )
+                        val target = path
+                        if (target == null) {
+                            when (val result = provider.listAllShares()) {
+                                is CapabilityResult.Success -> {
+                                    val shares = result.value
+                                    if (shares.isEmpty()) {
+                                        println("No active share links")
+                                    } else {
+                                        printShareTable(shares)
                                     }
                                 }
+                                is CapabilityResult.Unsupported -> {
+                                    System.err.println("Unsupported: ${result.reason}")
+                                    System.exit(1)
+                                }
                             }
-                            is CapabilityResult.Unsupported -> {
-                                System.err.println("Unsupported: ${result.reason}")
-                                System.exit(1)
+                        } else {
+                            when (val result = provider.listShares(target)) {
+                                is CapabilityResult.Success -> {
+                                    val shares = result.value
+                                    if (shares.isEmpty()) {
+                                        println("No active share links for: $target")
+                                    } else {
+                                        printShareTable(shares)
+                                    }
+                                }
+                                is CapabilityResult.Unsupported -> {
+                                    System.err.println("Unsupported: ${result.reason}")
+                                    System.exit(1)
+                                }
                             }
                         }
                     }
                     revokeId != null -> {
-                        when (val result = provider.revokeShare(path, revokeId!!)) {
+                        when (val result = provider.revokeShare(path!!, revokeId!!)) {
                             is CapabilityResult.Success -> println("Share link revoked: $revokeId")
                             is CapabilityResult.Unsupported -> {
                                 System.err.println("Unsupported: ${result.reason}")
@@ -115,7 +126,7 @@ class ShareCommand : Runnable {
                         }
                     }
                     else -> {
-                        when (val result = provider.share(path, expiryHours, password)) {
+                        when (val result = provider.share(path!!, expiryHours, password)) {
                             is CapabilityResult.Success -> println(result.value)
                             is CapabilityResult.Unsupported -> {
                                 System.err.println("Unsupported: ${result.reason}")
@@ -142,3 +153,20 @@ class ShareCommand : Runnable {
  * `expiryHours <= 0` that way); some accounts allow only links without one, and a provider's own error advice names it.
  */
 internal fun expiryProblem(expiryHours: Int): String? = if (expiryHours < 0) "--expiry must be 0 (no expiry) or more hours (got $expiryHours)" else null
+
+private fun printShareTable(shares: List<ShareInfo>) {
+    println("%-36s  %-6s  %-14s  %-4s  %-20s  %s".format("ID", "Type", "Scope", "Pwd", "Expiry", "URL"))
+    println("-".repeat(120))
+    for (s in shares) {
+        println(
+            "%-36s  %-6s  %-14s  %-4s  %-20s  %s".format(
+                s.id,
+                s.type,
+                s.scope,
+                if (s.hasPassword) "yes" else "no",
+                s.expiration ?: "-",
+                s.url,
+            ),
+        )
+    }
+}

@@ -527,6 +527,14 @@ interface CloudProvider {
     suspend fun listShares(path: String): CapabilityResult<List<ShareInfo>> =
         CapabilityResult.Unsupported(Capability.ListShares, "Provider does not support listing share links")
 
+    /**
+     * gkrost/unidrive-cli#1207: every active share link of the account, not one path's — `share --list` without a
+     * path asks for them. A provider that can only list the links of one path answers Unsupported, and the CLI then
+     * refuses the path-less `share --list` with this reason instead of a bare usage error.
+     */
+    suspend fun listAllShares(): CapabilityResult<List<ShareInfo>> =
+        CapabilityResult.Unsupported(Capability.ListShares, "Provider does not support listing share links across the account; give a path to list the links of one item")
+
     /** Revoke a share link by permission ID. */
     suspend fun revokeShare(
         path: String,

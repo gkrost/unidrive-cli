@@ -1,5 +1,6 @@
 package org.krost.unidrive.cli
 
+import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudItem
@@ -10,6 +11,7 @@ import org.krost.unidrive.ShareInfo
 import picocli.CommandLine
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -150,11 +152,12 @@ class ShareCommandTest {
     // ── path parameter ─────────────────────────────────────────────────────────
 
     @Test
-    fun `share command requires a path positional parameter`() {
+    fun `share command has an optional path positional parameter at index 0`() {
         val shareCmd = cmd.subcommands["share"]!!
         val positionals = shareCmd.commandSpec.positionalParameters()
         assertTrue(positionals.isNotEmpty(), "share command should have at least one positional parameter")
         assertEquals(0, positionals[0].index().min(), "path should be the first positional parameter")
+        assertEquals(1, positionals[0].arity().max(), "path should be optional (arity 0..1) so --list works without it")
     }
 
     // ── UD-243: --list and --revoke are mutually exclusive ─────────────────────
@@ -208,7 +211,7 @@ class ShareCommandTest {
      * authentication assertion reads [calls]: `authenticate` must be its first
      * entry, because the provider only loads its token in [authenticate].
      */
-    private class AuthOrderingFake : CloudProvider {
+    private open class AuthOrderingFake : CloudProvider {
         val calls = mutableListOf<String>()
 
         override val id = "fake"
@@ -320,4 +323,113 @@ class ShareCommandTest {
         runShareAgainstFake(provider, "/f.txt", "--revoke", "abc")
         assertEquals("authenticate", provider.calls.firstOrNull(), "--revoke must authenticate first")
     }
+
+    // ── gkrost/unidrive-cli#1207: --list works without a path ──────────────────
+
+    private fun shareInfo(
+        id: String,
+        url: String,
+    ) = ShareInfo(id = id, url = url, type = "view", scope = "anonymous")
+
+    /** A provider that answers the account-wide listing `share --list` without a path asks for. */
+    private class AccountListingFake(
+        private val links: List<ShareInfo>,
+    ) : AuthOrderingFake() {
+        override suspend fun listAllShares(): CapabilityResult<List<ShareInfo>> {
+            calls += "listAllShares"
+            return CapabilityResult.Success(links)
+        }
+    }
+
+    private fun runShareCapturingStdout(
+        provider: AuthOrderingFake,
+        vararg args: String,
+    ): String {
+        val main =
+            object : Main() {
+                override fun createProvider(): CloudProvider = provider
+            }
+        val parsed = CommandLine(main).parseArgs("share", *args)
+        val share = parsed.subcommand()!!.commandSpec().userObject() as ShareCommand
+        val originalOut = System.out
+        val buf = java.io.ByteArrayOutputStream()
+        System.setOut(java.io.PrintStream(buf, true, Charsets.UTF_8))
+        try {
+            share.run()
+        } finally {
+            System.setOut(originalOut)
+        }
+        return buf.toString(Charsets.UTF_8)
+    }
+
+    @Test
+    fun `share --list alone is accepted without a path`() {
+        assertEquals(0, parseShareExitCode("--list"), "--list alone should parse cleanly now that the path is optional")
+    }
+
+    @Test
+    fun `creating a share without a path ends with a usage error naming the argument`() {
+        val cli = CommandLine(Main())
+        val errBuf = java.io.StringWriter()
+        cli.err = java.io.PrintWriter(errBuf)
+        assertEquals(2, cli.execute("share", "--expiry", "24"))
+        assertTrue(errBuf.toString().contains("<path>"), errBuf.toString())
+    }
+
+    @Test
+    fun `--revoke without a path ends with a usage error naming the argument`() {
+        val cli = CommandLine(Main())
+        val errBuf = java.io.StringWriter()
+        cli.err = java.io.PrintWriter(errBuf)
+        assertEquals(2, cli.execute("share", "--revoke", "abc"))
+        assertTrue(errBuf.toString().contains("<path>"), errBuf.toString())
+    }
+
+    @Test
+    fun `share --list without a path lists the account's links`() {
+        val provider =
+            AccountListingFake(
+                listOf(
+                    shareInfo("id-one", "https://links.example.invalid/one"),
+                    shareInfo("id-two", "https://links.example.invalid/two"),
+                ),
+            )
+        val out = runShareCapturingStdout(provider, "--list")
+        assertEquals(
+            listOf("authenticate", "listAllShares"),
+            provider.calls,
+            "the path-less list asks the account-wide listing, after authenticating",
+        )
+        assertTrue(out.contains("https://links.example.invalid/one"), out)
+        assertTrue(out.contains("https://links.example.invalid/two"), out)
+        assertTrue(out.contains("ID"), out)
+        assertTrue(out.contains("URL"), out)
+    }
+
+    @Test
+    fun `share --list without a path and no links says there are none`() {
+        val provider = AccountListingFake(emptyList())
+        val out = runShareCapturingStdout(provider, "--list")
+        assertEquals(listOf("authenticate", "listAllShares"), provider.calls)
+        assertTrue(out.contains("No active share links"), out)
+    }
+
+    @Test
+    fun `share --list with a path still asks for that path only`() {
+        val provider = AuthOrderingFake()
+        runShareCapturingStdout(provider, "/f.txt", "--list")
+        assertEquals(
+            listOf("authenticate", "listShares"),
+            provider.calls,
+            "the with-path list must stay the path-scoped call",
+        )
+    }
+
+    @Test
+    fun `a provider without an account-wide listing answers the typed refusal for a path-less list`() =
+        runBlocking {
+            val refusal = assertIs<CapabilityResult.Unsupported>(AuthOrderingFake().listAllShares())
+            assertEquals(Capability.ListShares, refusal.capability)
+            assertTrue(refusal.reason.contains("path"), refusal.reason)
+        }
 }
