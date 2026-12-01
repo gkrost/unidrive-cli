@@ -104,7 +104,7 @@ internal suspend fun resolveInternxtTrashPaths(
             api.getFolderMeta(uuid)
         } catch (e: CancellationException) {
             throw e
-        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+        } catch (@Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception) {
             null
         }
     }
