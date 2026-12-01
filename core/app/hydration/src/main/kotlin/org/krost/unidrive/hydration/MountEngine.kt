@@ -835,7 +835,7 @@ class MountEngine private constructor(
             // from it — this is the read that a daemon restart has no listing ahead of it.
             storedObject = entry.downloadHint,
         )
-        Files.createDirectories(cachePath.parent)
+        org.krost.unidrive.io.ensureDirectory(cachePath.parent)
         // archive#318: download to a temp sibling and atomically swap it in, so a handle
         // already reading the old cache keeps its inode instead of having the file
         // truncated under it by TRUNCATE_EXISTING (silent short/garbage reads).
@@ -1846,7 +1846,7 @@ class MountEngine private constructor(
     ): Boolean {
         val target = resolveCachePath(copyPath)
         try {
-            Files.createDirectories(target.parent)
+            org.krost.unidrive.io.ensureDirectory(target.parent)
             Files.move(cachePath, target)
         } catch (e: java.io.IOException) {
             log.warn("uploadFromCache: the cache copy of the kept copy '{}' could not be moved there ({})", copyPath, e.message)
