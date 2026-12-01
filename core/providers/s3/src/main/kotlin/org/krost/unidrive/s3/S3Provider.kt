@@ -676,13 +676,17 @@ class S3Provider(
     ) {
         var failed = 0
         for (batch in keys.chunked(S3Api.MAX_BATCH_DELETE)) {
+            val (inBody, alone) = batch.partition(S3Keys::isXmlSafe)
+            // A key XML cannot carry goes through a single DELETE.
+            alone.forEach { api.delete(it) }
+            if (inBody.isEmpty()) continue
             failed +=
                 try {
-                    api.deleteMany(batch).size
+                    api.deleteMany(inBody).size
                 } catch (e: S3Exception) {
                     // A vendor without DeleteObjects: one call per key.
-                    log.info("Batch delete refused ({}); deleting {} key(s) one by one", e.code, batch.size)
-                    batch.forEach { api.delete(it) }
+                    log.info("Batch delete refused ({}); deleting {} key(s) one by one", e.code, inBody.size)
+                    inBody.forEach { api.delete(it) }
                     0
                 }
         }
