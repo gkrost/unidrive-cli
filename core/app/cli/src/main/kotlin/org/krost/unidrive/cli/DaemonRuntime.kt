@@ -1213,8 +1213,7 @@ class DaemonRuntime(
         // contract_level (gkrost/unidrive-cli#445): an integer raised by one with every additive IPC change (a new
         // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
-        // of each level and fails on a change without a raise (8: #851; 9: the gkrost/unidrive-cli#848 history verbs;
-        // 31: the error/message split, gkrost/unidrive-cli#266).
+        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split).
         const val IPC_CONTRACT_LEVEL: Int = 31
 
         /**
