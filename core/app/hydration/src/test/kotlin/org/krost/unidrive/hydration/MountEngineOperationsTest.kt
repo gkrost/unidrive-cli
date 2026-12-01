@@ -3,6 +3,10 @@ package org.krost.unidrive.hydration
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.*
+import org.krost.unidrive.engine.RemoteEnumeration
+import org.krost.unidrive.engine.RemoteGather
+import org.krost.unidrive.engine.RemoteOperationGuard
+import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
@@ -364,6 +368,71 @@ class MountEngineOperationsTest {
             tearDown()
         }
         setUp() // the @AfterTest closes this one
+    }
+
+    // gkrost/unidrive-cli#1220: once a provider-trash restore has resurrected its row (a post-window pass's merge), the
+    // folder delete's snapshot guard no longer passes the id over: an alive row holds it, so the listed child is
+    // COMPARED. One that differs refuses the delete like any changed child — before the resurrection the same listing
+    // would pass the ghost over (the probe or the fresh receipt), never compare it.
+    @Test
+    fun `#1220 rmdir after a resurrection compares the restored child instead of passing over it`() = runTest {
+        val dir = trackedRow("/dir", isFolder = true)
+        val file = trackedRow("/dir/a.txt", isFolder = false)
+        db.upsertEntry(dir)
+        db.upsertEntry(file)
+        engine.deleteRemote(file.path) // the mount's own delete: a fresh receipt holds the listing's item back
+        val deletesBeforeRmdir = provider.deletedPaths.size
+        rawUpdate("UPDATE sync_entries SET mount_deleted_at = '${Instant.now().minus(laggingWindow).minusSeconds(60)}' WHERE path = '${file.path}'")
+
+        // A from-scratch pass re-lists the item; the receipt has left the window, so the merge resurrects the row.
+        provider.deltaItems =
+            listOf(
+                CloudItem(
+                    id = dir.remoteId!!, name = "dir", path = "/dir", size = 0, isFolder = true,
+                    modified = null, created = null, hash = null, mimeType = null,
+                ),
+                CloudItem(
+                    id = file.remoteId!!, name = "a.txt", path = "/dir/a.txt", size = 5, isFolder = false,
+                    modified = null, created = null, hash = "h1", mimeType = null,
+                ),
+            )
+        RemoteEnumeration(
+            gather =
+                RemoteGather(
+                    provider = provider,
+                    db = db,
+                    guard =
+                        RemoteOperationGuard(
+                            standingScope = emptyList(),
+                            syncPaths = emptyList(),
+                            excludePatterns = emptyList(),
+                            maxConcurrentTransfers = 2,
+                            matchesGlob = { _, _ -> false },
+                        ),
+                    options = RemoteGather.Options(providerId = "test"),
+                    listener = object : RemoteGather.Listener {},
+                    log = org.slf4j.LoggerFactory.getLogger(MountEngineOperationsTest::class.java),
+                ),
+            db = db,
+            tracker = EnumerationTracker(),
+            reapGuards =
+                RemoteEnumeration.ReapGuards(
+                    cachePathOf = { dbFile.resolveSibling("cache").resolve(it.removePrefix("/")) },
+                ),
+            log = org.slf4j.LoggerFactory.getLogger(MountEngineOperationsTest::class.java),
+        ).enumerate(reset = true)
+
+        val resurrected = assertNotNull(db.getEntry("/dir/a.txt"), "the post-window pass resurrected the row")
+        assertEquals(file.remoteId, resurrected.remoteId)
+
+        // The provider's trash restore put different bytes under the same id than the row came back with.
+        provider.childrenByParent["/dir"] = listOf(unchangedCloudItem(file).copy(size = 7, hash = "h2"))
+
+        val refusal = assertFailsWith<UnobservedChildException> { engine.deleteRemote("/dir") }
+        assertEquals(UnobservedChildException.CHANGED, refusal.reason)
+        assertEquals("/dir/a.txt", refusal.childPath)
+        assertEquals(deletesBeforeRmdir, provider.deletedPaths.size, "the delete refused, so nothing more was trashed")
+        assertNotNull(db.getEntry("/dir"), "the refusal leaves the folder alone")
     }
 
     private val laggingWindow = org.krost.unidrive.engine.RemoteGather.LAGGING_LISTING_WINDOW
