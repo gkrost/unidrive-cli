@@ -19,7 +19,7 @@ internal class ConnectionHandles(private val limit: Int = 1024) {
                 (held?.size ?: 0) + current.keys.count { held?.containsKey(it) != true } >= limit
             ) {
                 if (current.isEmpty()) pending.remove(connection)
-                return refused(HydrationError.Generic("too_many_handles"))
+                return refused(HydrationError.TooManyHandles)
             }
             current[id] = (current[id] ?: 0) + 1
             current

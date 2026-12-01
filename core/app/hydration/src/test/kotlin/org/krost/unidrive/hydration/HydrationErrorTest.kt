@@ -116,6 +116,13 @@ class HydrationErrorTest {
             HydrationError.Paused -> "paused"
             HydrationError.ReadOnly -> "read_only"
             HydrationError.PermanentUnsupported -> "permanent_unsupported"
+            HydrationError.Busy -> "busy"
+            HydrationError.PathIsFile -> "path_is_file"
+            HydrationError.PathIsFolder -> "path_is_folder"
+            HydrationError.InvalidLocalPath -> "invalid_local_path"
+            HydrationError.LocalFileUnreadable -> "local_file_unreadable"
+            HydrationError.NotSupported -> "not_supported"
+            HydrationError.TooManyHandles -> "too_many_handles"
         }
         assertTrue(rendered.startsWith("generic:"))
     }

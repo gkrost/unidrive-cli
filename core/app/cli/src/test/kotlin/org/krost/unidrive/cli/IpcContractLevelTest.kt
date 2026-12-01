@@ -222,6 +222,10 @@ class IpcContractLevelTest {
                 // handle's `completed` event carries what the reply would (cache_path, content_id, etag, size) or the failure token;
                 // an older engine ignores the member and answers when the bytes are ready, so the capability names it.
                 setOf("capability:hydration.open_read_async"),
+                // 31 (gkrost/unidrive-cli#266): the error/message split — every wire `error` is a stable token of the
+                // registry (IpcErrorTokens) and a provider failure answers `provider_error` with its redacted text in
+                // the reply's new `message` member, which no IPC client reads; the capability names it.
+                setOf("capability:error.tokens:v1"),
             )
     }
 }

@@ -14,6 +14,8 @@ import org.krost.unidrive.TrashRestoreOutcome
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.hydration.HydrationEvent
 import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.IpcErrorTokens
 import org.krost.unidrive.restoreTrashItem
 import org.krost.unidrive.sync.IpcServer
 import org.slf4j.LoggerFactory
@@ -54,7 +56,7 @@ class TrashRestoreRpcHandler(
                 throw e
             } catch (e: Exception) {
                 val reason = e.message?.let(UrlRedaction::redact) ?: e.javaClass.simpleName
-                return """{"ok":false,"error":"provider_error","message":${ndjsonString(reason)}}"""
+                return ErrorReply(error = IpcErrorTokens.ProviderError.token, message = reason).encode()
             }
         if (outcome !is TrashRestoreOutcome.Restored) return """{"ok":false,"error":"${outcome.wire}"}"""
         if (launcher != null) launcher.launch { afterRestore(outcome.path) } else afterRestore(outcome.path)

@@ -2065,7 +2065,7 @@ class IpcContractCorpusTest {
         }
 
         override suspend fun openForRead(connectionId: String, handleId: String, path: String): OpenResult = when {
-            path == "/at-cap" -> OpenResult.Failed(HydrationError.Generic("too_many_handles"))
+            path == "/at-cap" -> OpenResult.Failed(HydrationError.TooManyHandles)
             path.startsWith("/missing") -> OpenResult.Failed(HydrationError.UnknownPath)
             // A cloud download while the daemon is paused: refused at once (archive#778).
             path.startsWith("/paused") -> OpenResult.Failed(HydrationError.Paused)
@@ -2135,7 +2135,7 @@ class IpcContractCorpusTest {
         override suspend fun matchesLocal(path: String, localPath: java.nio.file.Path): MatchesLocalResult =
             when {
                 path.startsWith("/missing") -> MatchesLocalResult.Unknown(HydrationError.UNKNOWN_PATH_TOKEN)
-                localPath.fileName.toString().startsWith("unreadable") -> MatchesLocalResult.Failed(HydrationError.Generic("local_file_unreadable"))
+                localPath.fileName.toString().startsWith("unreadable") -> MatchesLocalResult.Failed(HydrationError.LocalFileUnreadable)
                 path.startsWith("/differs") -> MatchesLocalResult.Differs("size")
                 path.startsWith("/noproof") -> MatchesLocalResult.Unknown("no_proof")
                 path.startsWith("/internxt") -> MatchesLocalResult.Same("internxt-shard-hash")
@@ -2309,7 +2309,7 @@ class IpcContractCorpusTest {
         override suspend fun mkdirParents(path: String): MkdirResult =
             when {
                 path == "/docs" -> MkdirResult.Existed
-                path == "/docs/report.txt" || path.startsWith("/docs/report.txt/") -> MkdirResult.Failed(HydrationError.Generic("path_is_file"))
+                path == "/docs/report.txt" || path.startsWith("/docs/report.txt/") -> MkdirResult.Failed(HydrationError.PathIsFile)
                 else -> mkdir(path)
             }
 
@@ -2348,14 +2348,14 @@ class IpcContractCorpusTest {
         // create / rename with "create_parents":true (gkrost/unidrive-cli#445): the folders above are made where the plain verb
         // says parent_not_found; a file at or above the parent is path_is_file; every other answer is the plain verb's.
         override suspend fun createCreatingParents(connectionId: String, handleId: String, path: String): CreateResult = when {
-            path.startsWith("/docs/report.txt/") -> CreateResult.Failed(HydrationError.Generic("path_is_file"))
+            path.startsWith("/docs/report.txt/") -> CreateResult.Failed(HydrationError.PathIsFile)
             path.startsWith("/missing/") -> CreateResult.Ok(cachePathFor(path), handleId)
             else -> create(connectionId, handleId, path)
         }
 
         override suspend fun renameCreatingParents(oldPath: String, newPath: String, replace: Boolean): RenameResult = when {
             oldPath.startsWith("/missing") -> RenameResult.OldPathNotFound
-            newPath.startsWith("/docs/report.txt/") -> RenameResult.Failed(HydrationError.Generic("path_is_file"))
+            newPath.startsWith("/docs/report.txt/") -> RenameResult.Failed(HydrationError.PathIsFile)
             newPath.startsWith("/missing/") -> RenameResult.Ok
             else -> rename(oldPath, newPath, replace)
         }
@@ -2363,7 +2363,7 @@ class IpcContractCorpusTest {
         override suspend fun openWriteBegin(connectionId: String, path: String, handleId: String?): OpenResult = when {
             readOnly(path) -> OpenResult.Failed(HydrationError.ReadOnly)
             path.startsWith("/missing") -> OpenResult.Failed(HydrationError.UnknownPath)
-            path == "/docs/sub" -> OpenResult.Failed(HydrationError.Generic("path_is_folder"))
+            path == "/docs/sub" -> OpenResult.Failed(HydrationError.PathIsFolder)
             path.startsWith("/excluded/") -> OpenResult.Ok(cachePathFor(path), excluded = true)
             path.startsWith("/outside") -> OpenResult.Failed(HydrationError.OutOfScope)
             else -> OpenResult.Ok(cachePathFor(path))
