@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicLong
  * Thread-safe, like the tree.
  */
 class UploadIgnore(
-    source: IgnoreFileSource,
+    private val source: IgnoreFileSource,
     val settings: IgnoreSettings,
     private val revalidateAfterMs: Long = DEFAULT_REVALIDATE_AFTER_MS,
     private val warnEveryMs: Long = DEFAULT_WARN_EVERY_MS,
@@ -53,7 +53,11 @@ class UploadIgnore(
     }
 
     /** The rule file [path] was written: its folder's rule files are read again at their next use. */
-    override fun ruleFileWritten(path: String) = tree.invalidate(path.trim('/').substringBeforeLast('/', ""))
+    override fun ruleFileWritten(path: String) {
+        // The source first: the tree reads the folder's rule files again at its next use, and must then see the new rows.
+        source.ruleFileWritten(path.trim('/'))
+        tree.invalidate(path.trim('/').substringBeforeLast('/', ""))
+    }
 
     /**
      * Probe every rule file now and stamp that time, so the next question inside the interval does not probe again.
@@ -151,6 +155,7 @@ class CacheIgnoreSource(
     private val fetched: CloudRuleFiles? = null,
     private val lost: (path: String) -> Boolean = { false },
     private val kept: LocalRuleFiles? = null,
+    private val rows: RuleFileRows? = null,
     private val inCloud: (path: String) -> Boolean,
 ) : IgnoreFileSource {
     private val files = FileSystemIgnoreSource(cacheDir)
@@ -172,6 +177,15 @@ class CacheIgnoreSource(
                     keepOrForget(path, probe)
                 }
         }
+
+    // gkrost/unidrive-cli#1167: [inCloud] and [lost] answer from [rows], which reads state once per scan.
+    override fun newScan() {
+        rows?.newScan()
+    }
+
+    override fun ruleFileWritten(path: String) {
+        rows?.ruleFileWritten("/$path")
+    }
 
     override fun read(
         path: String,

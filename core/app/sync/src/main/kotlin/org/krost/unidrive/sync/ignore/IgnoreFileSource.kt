@@ -51,6 +51,12 @@ interface IgnoreFileSource {
         path: String,
         maxBytes: Long,
     ): ByteArray?
+
+    /** A scan starts ([IgnoreTree.revalidate]): whatever the source remembered about the rule files is to be asked again. */
+    fun newScan() {}
+
+    /** The rule file at [path] (relative to the root) was written through the engine: forget what was remembered of it now. */
+    fun ruleFileWritten(path: String) {}
 }
 
 /**

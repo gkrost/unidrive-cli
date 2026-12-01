@@ -64,6 +64,7 @@ internal fun createSideTables(stmt: Statement) {
         )
         """,
     )
+    createRuleFileIndex(stmt)
 }
 
 /** [paths] as a JSON array of strings, for `json_each` (one bound parameter however many paths there are). */

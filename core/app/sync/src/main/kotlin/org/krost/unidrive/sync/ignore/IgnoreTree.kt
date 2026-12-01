@@ -250,6 +250,7 @@ class IgnoreTree(
 
     /** Starts a new scan: every rule file's stamp is checked again at its next use. */
     fun revalidate() {
+        source.newScan()
         statEpoch.incrementAndGet()
         chainEpoch.incrementAndGet()
     }
@@ -267,6 +268,7 @@ class IgnoreTree(
 
     /** Forgets every rule file read so far. */
     fun invalidateAll() {
+        source.newScan()
         nodes.clear()
         rulesGeneration.incrementAndGet()
         chainEpoch.incrementAndGet()
