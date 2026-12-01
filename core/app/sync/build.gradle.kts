@@ -36,6 +36,9 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.test)
+    // The ignore tests that stay (they drive SyncEngine and Reconciler) share the engine's
+    // in-memory IgnoreFileSource fixture (#265 E1 moved the ignore package to :app:engine-core).
+    testImplementation(testFixtures(project(":app:engine-core")))
 }
 
 tasks.test {

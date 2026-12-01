@@ -1,5 +1,8 @@
 plugins {
     kotlin("jvm")
+    // The ignore tests' in-memory IgnoreFileSource (MemoryIgnoreSource) is shared with the
+    // ignore tests that stay in :app:sync (they drive SyncEngine and Reconciler against it).
+    `java-test-fixtures`
 }
 
 kotlin {
@@ -14,9 +17,15 @@ dependencies {
     implementation(project(":app:core"))
 
     implementation(libs.kotlinx.coroutines.core)
+    // gkrost/unidrive-cli#225: MDCContext, so a rule-file download keeps the daemon's log context
+    // (the ignore package of the engine lives here since #265 E1).
+    implementation(libs.kotlinx.coroutines.slf4j)
     implementation(libs.sqlite.jdbc)
     // slf4j-api for StateDatabase's log lines (same route app:sync takes).
     implementation(libs.slf4j.api)
+
+    // The ignore tests make their scratch with TestScratch, which deletes it at JVM exit (#790).
+    testImplementation(testFixtures(project(":app:core")))
     testImplementation(libs.logback.classic)
 
     testImplementation(kotlin("test"))
