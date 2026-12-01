@@ -763,10 +763,10 @@ class DaemonRuntime(
                 val modeJson = ndjsonString(profileMode.wireName)
                 // gkrost/unidrive-cli#860: scope.get / scope.set; a mount daemon swaps its scope live, a mirror's stays as started.
                 val scopeRpc = registerScopeVerbs(server, engine.mountWiring.takeIf { mountMode }, scopeWriteGate, syncPaths, scopeConfig, cloud, { trash.contains(it) || backups.contains(it) || viewNamespaces.contains(it) }, { event -> runCatching { server.emit(serialiseHydrationEvent(event)) }; hydrationIpc?.dispatchEvent(event) }, serveScope, if (mountMode) ({ enumerateHandler.runGuarded(reset = false) }) else null)
-                val trashRestoreCapable = registerTrashRestoreVerb(server, provider, serveScope, { event -> runCatching { server.emit(serialiseHydrationEvent(event)) }; hydrationIpc?.dispatchEvent(event) }, if (mountMode) ({ enumerateHandler.runGuarded(reset = false)?.let { it.ok && !it.skipped } == true }) else null) // #664
+                val trashVerbs = registerTrashRestoreVerb(server, provider, serveScope, { event -> runCatching { server.emit(serialiseHydrationEvent(event)) }; hydrationIpc?.dispatchEvent(event) }, if (mountMode) ({ enumerateHandler.runGuarded(reset = false)?.let { it.ok && !it.skipped } == true }) else null) // #664
                 // The history verbs' capabilities (gkrost/unidrive-cli#848) serve only where a history is open.
                 val capabilitiesJson =
-                    daemonCapabilitiesJson(profileMode, hydration != null, engine.uploadIgnore != null, viewNamespaces, shareCapable, historyOpen = transferHistory != null, vaultUnlockable = vault != null, scopeSettable = scopeRpc.isSettable, internxtPassword = vault?.internxtProfile != null, trashRestore = trashRestoreCapable)
+                    daemonCapabilitiesJson(profileMode, hydration != null, engine.uploadIgnore != null, viewNamespaces, shareCapable, historyOpen = transferHistory != null, vaultUnlockable = vault != null, scopeSettable = scopeRpc.isSettable, internxtPassword = vault?.internxtProfile != null, trashVerbs = trashVerbs)
 
                 // daemon.status verb (spec §4.3). protocol_version is the
                 // additive cross-repo handshake field (IPC_PROTOCOL_VERSION):
@@ -1214,7 +1214,7 @@ class DaemonRuntime(
         // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
         // of each level and fails on a change without a raise (8: #851; 9: the gkrost/unidrive-cli#848 history verbs).
-        const val IPC_CONTRACT_LEVEL: Int = 29
+        const val IPC_CONTRACT_LEVEL: Int = 30
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

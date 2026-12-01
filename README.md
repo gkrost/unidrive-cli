@@ -26,7 +26,7 @@ Multi-platform cloud-sync core. Pure JVM, zero telemetry. Modular SPI for Intern
 
 ## Build
 
-JDK 25+ and Linux with `systemd --user` for the packaged daemon. Internxt uses the host's native credential store: Linux requires an unlocked Secret Service and `secret-tool` (`libsecret-tools`), Windows uses user-scoped DPAPI, and macOS uses the user's login Keychain (macOS is not supported or tested in CI yet). Unsupported platforms and unavailable or locked stores fail closed without writing plaintext credentials; that is the Internxt rule. OneDrive's and Dropbox's tokens (Dropbox also its pending sign-in) use the same stores on Windows (DPAPI) and macOS (Keychain), and a token file written earlier is protected the first time it is read; on Linux they stay in `token.json` in the profile folder, written atomically and readable by the current user only, not encrypted (see [`SECURITY.md`](SECURITY.md)). With `vault seal-credentials on` these files and the provider secrets in `config.toml` are also sealed under a key kept in the vault (see `vault` below). The Gradle wrapper lives in `core/`.
+JDK 25+ and Linux with `systemd --user` for the packaged daemon. Internxt uses the host's native credential store: Linux requires an unlocked Secret Service and `secret-tool` (`libsecret-tools`), Windows uses user-scoped DPAPI, and macOS uses the user's login Keychain (macOS is not supported or tested in CI yet). Unsupported platforms and unavailable or locked stores fail closed without writing plaintext credentials; that is the Internxt rule. OneDrive's and Dropbox's tokens (Dropbox also its pending sign-in) and the provider secrets in `config.toml` use the same stores on Windows (DPAPI) and macOS (Keychain), and on Linux the Secret Service where one answers; a token file or secret written earlier is protected the next time it is read with a store. A Linux host where no Secret Service answers (a headless daemon) keeps working: there they stay in owner-only files, not encrypted, the log says so once, and `unidrive doctor` names the protection of each credential. A credential already kept in the Secret Service is never rewritten as plain text: while the store cannot be asked (a locked keyring), its use waits or fails, and a value kept there cannot be read by a process without the user's session bus (see [`SECURITY.md`](SECURITY.md)). With `vault seal-credentials on` these files and the provider secrets in `config.toml` are also sealed under a key kept in the vault (see `vault` below). The Gradle wrapper lives in `core/`.
 
 ```bash
 cd core && ./gradlew :app:cli:shadowJar    # build fat JAR → core/app/cli/build/libs/unidrive-*.jar
@@ -178,18 +178,22 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
     tokens (`token.json`, and a pending `auth begin` sign-in) under a key kept in the vault (the command rewrites every
     profile's files and `config.toml` secrets at once, and reports per profile `migrated`, `pending` (a running daemon
     holds it) or `failed`; `--json` carries the same), inside the platform
-    protection (DPAPI, Keychain, Secret Service; on Linux the OneDrive and Dropbox tokens have no platform store, so the
-    seal sits over the owner-only file). **Recovery:** if the vault is lost (deleted, or its
+    protection (DPAPI, Keychain, Secret Service; on a Linux host where no Secret Service answers the seal sits over the
+    owner-only file). **Recovery:** if the vault is lost (deleted, or its
     passphrase forgotten), the sealed files cannot be read from disk any more. Sign in again with
     `unidrive auth login` (Internxt, e-mail + password) or `unidrive auth begin` / `auth complete` (OneDrive, Dropbox);
     the sign-in replaces the sealed file. `unidrive auth` without a subcommand reads the stored token first and refuses
     a sealed one while the vault is locked.
-    `unidrive auth login`, `auth begin` and `auth complete` never read the vault and ask for no vault passphrase, so
-    every sign-in through them (a first one or a re-login) writes the file with the platform protection only; it is sealed the next time a process that has unlocked
-    the vault reads it (with sealing on, after `vault init` and `vault seal-credentials on`).
+    `unidrive auth login` and `auth complete` (and `profile add` when it writes a secret field) open the vault before
+    they write, so with sealing on the new credential is written sealed at once (`auth begin`'s short-lived pending
+    sign-in is sealed at the next unlocked read). They take the passphrase from `UNIDRIVE_VAULT_PASS` or the
+    systemd credential, and, once something is sealed already, also from the unlock helper or the console. When no
+    source answers, or a running daemon whose vault is locked takes the sign-in, the credential is written with the
+    platform protection only and sealed the next time a process that has unlocked the vault reads it; the `--json`
+    answer then carries a `warnings` entry saying so.
   - The provider secret fields kept in `config.toml` (S3 `access_key_id` / `secret_access_key`, `password`,
-    `client_id`, `client_secret`) are sealed the same way, field by field, at the daemon's next start or
-    `vault.unlock` (on Linux over the plain field, which has no platform store). While the vault is locked such a
+    `client_id`, `client_secret`) are sealed the same way, field by field, when `profile add` writes them or at the
+    daemon's next start or `vault.unlock` (on a Linux host where no Secret Service answers, over the plain field). While the vault is locked such a
     profile stays locked and its fields are refused as sealed. If the vault is lost, put those fields into
     `config.toml` again as plaintext (they are protected again on the next start). `vault encrypt` moves them out of
     `config.toml` into `vault.enc` altogether.

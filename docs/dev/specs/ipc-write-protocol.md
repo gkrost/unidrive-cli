@@ -547,7 +547,7 @@ the provider's name for the bytes of the version the row records:
   copy of a known-sized file). `open_write` and `open_write_begin` replies do not carry it. The key is absent, never `null`,
   if the file cannot be measured; a client reads it only from an engine that lists the capability. Pinned by
   `hydration.open_read.ndjson`.
-- **Async `open_read` (`hydration.open_read_async`, gkrost/unidrive-cli#445 item 7; `contract_level` 29).** On an engine that
+- **Async `open_read` (`hydration.open_read_async`, gkrost/unidrive-cli#445 item 7; `contract_level` 30).** On an engine that
   lists `hydration.open_read_async` in the `daemon.status` `capabilities`, `hydration.open_read` takes `"async":true`. The
   reply then comes at once, before any byte is fetched: `{"ok":true,"queued":true,"handle_id":"h1","path":"/a.txt"}` (the
   path as the engine reads it, NFC). The read runs as before, as the requesting connection's, and its outcome is the handle's
