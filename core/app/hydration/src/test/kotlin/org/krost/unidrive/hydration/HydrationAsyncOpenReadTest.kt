@@ -221,9 +221,17 @@ class HydrationAsyncOpenReadTest {
             val completed = lines.last()
             assertFalse(completed.bool("ok"))
             assertEquals(1, lines.count { it.string("event") == "completed" }, lines.toString())
-            assertTrue(lines.any { it.string("event") == "failed" && it.string("error") == completed.string("error") }, lines.toString())
+            // The failed event and the synchronous reply answer provider_error (level 31); its message is the
+            // text the completed event still carries in error (the completed event is I2's to convert).
+            assertTrue(
+                lines.any {
+                    it.string("event") == "failed" && it.string("error") == "provider_error" && it.string("message") == completed.string("error")
+                },
+                lines.toString(),
+            )
             val sync = call("""{"verb":"hydration.open_read","handle_id":"h3","path":"/broken.txt"}""")
-            assertEquals(sync.string("error"), completed.string("error"), "the synchronous reply's token")
+            assertEquals("provider_error", sync.string("error"), "the synchronous reply's generic token")
+            assertEquals(completed.string("error"), sync.string("message"), "the synchronous reply's redacted text")
         }
 
     @Test

@@ -214,6 +214,13 @@ internal const val CACHE_STATS_CAPABILITY = "hydration.cache_stats"
 internal const val NOTIFICATIONS_STATUS_CAPABILITY = "notifications.status"
 
 /**
+ * The `daemon.status` capability of contract level 31 (gkrost/unidrive-cli#266): every wire `error` is a stable token of
+ * `IpcErrorTokens`, and a provider failure answers `provider_error` with its redacted text in the reply's `message`
+ * member instead of in `error`.
+ */
+internal const val ERROR_TOKENS_CAPABILITY = "error.tokens:v1"
+
+/**
  * `notifications` in `daemon.status` (archive#111): the provider's remote-change push channel. A provider that reports none
  * ([org.krost.unidrive.CloudProvider.remoteChangeChannelStatus] null) is `unsupported`. Never the endpoint: a credential.
  */
@@ -483,7 +490,7 @@ internal fun daemonCapabilitiesJson(
     trashVerbs: List<String> = emptyList(),
 ): String =
     (
-        profileMode.capabilities + NOTIFICATIONS_STATUS_CAPABILITY +
+        profileMode.capabilities + NOTIFICATIONS_STATUS_CAPABILITY + ERROR_TOKENS_CAPABILITY +
             (if (hydration) listOf(RUNNING_UPLOADS_CAPABILITY, MATCHES_LOCAL_CAPABILITY, REFUSE_NAME_CAPABILITY, LIST_LIVE_CAPABILITY, LIST_CONTENT_ID_CAPABILITY, HYDRATION_STAT_CAPABILITY, CANCEL_READ_CAPABILITY, HANDLE_STATUS_CAPABILITY, HYDRATION_LOCATE_CAPABILITY, SUBSCRIBE_REPLAY_CAPABILITY, LIST_COMPLETE_CAPABILITY, RMDIR_DISCARD_LOCAL_CAPABILITY, OPEN_READ_ETAG_CAPABILITY, RMDIR_NOT_EMPTY_REASON_CAPABILITY, LIST_CHANGED_BY_CAPABILITY, SWEEP_PROGRESS_CAPABILITY, OPEN_WRITE_MTIME_CAPABILITY, CREATE_PARENTS_CAPABILITY, OPEN_READ_SIZE_CAPABILITY, LIST_PAGING_CAPABILITY, PARENT_GONE_CAPABILITY, org.krost.unidrive.hydration.HydrationIpcHandler.PARENT_GONE_RESOLVE, QUEUED_HANDLE_CAPABILITY, OPEN_READ_ASYNC_CAPABILITY, CACHE_STATS_CAPABILITY) else emptyList()) +
             (if (historyOpen) listOf(HISTORY_ORDER_CAPABILITY, HISTORY_RETRY_CAPABILITY, HISTORY_REPORT_CAPABILITY, HISTORY_REPORT_COUNT_CAPABILITY, HISTORY_SUPERSEDED_CAPABILITY) else emptyList()) +
             (if (uploadIgnore) listOf(IGNORE_EXPLAIN_BATCH_CAPABILITY) else emptyList()) +

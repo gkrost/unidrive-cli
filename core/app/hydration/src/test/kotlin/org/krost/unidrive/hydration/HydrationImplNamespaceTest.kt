@@ -138,8 +138,8 @@ class HydrationImplNamespaceTest {
             ),
         )
 
-        assertEquals(MkdirResult.Failed(HydrationError.Generic("path_is_file")), impl.mkdirParents("/f"))
-        assertEquals(MkdirResult.Failed(HydrationError.Generic("path_is_file")), impl.mkdirParents("/f/sub"))
+        assertEquals(MkdirResult.Failed(HydrationError.PathIsFile), impl.mkdirParents("/f"))
+        assertEquals(MkdirResult.Failed(HydrationError.PathIsFile), impl.mkdirParents("/f/sub"))
         assertTrue(provider.createdFolders.isEmpty())
     }
 
@@ -306,7 +306,7 @@ class HydrationImplNamespaceTest {
             modified = Instant.parse("2026-05-24T09:00:00Z"), created = null, hash = null, mimeType = null,
         )
 
-        assertEquals(MkdirResult.Failed(HydrationError.Generic("path_is_file")), impl.mkdir("/taken"))
+        assertEquals(MkdirResult.Failed(HydrationError.PathIsFile), impl.mkdir("/taken"))
     }
 
     @Test

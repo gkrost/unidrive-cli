@@ -766,6 +766,8 @@ dependencies {
     // text; the tracking-set engine remains a separately consumable module.
     implementation(project(":app:sync-tracking"))
     implementation(project(":app:hydration"))
+    // The typed IPC wire model: ErrorReply and IpcErrorTokens at the render boundary (#266 slice I1).
+    implementation(project(":app:ipc-model"))
 
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.slf4j) // UD-212: MDCContext for profile MDC propagation

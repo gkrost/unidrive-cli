@@ -474,14 +474,9 @@ class HydrationImpl(
         // gkrost/unidrive-cli#145: the status of a plan's refusal ([planLimitOf]).
         private const val HTTP_PAYMENT_REQUIRED = 402
 
-        // Wire token for "an upload of the path is still in flight, retry"; the same literal
-        // dehydrate's Busy reply puts on the wire.
-        private const val BUSY_TOKEN = "busy"
-
         // gkrost/unidrive-cli#182: the name a replaced file has while the source takes its name ([parkingPathFor]).
         private const val REPLACE_PARKING_SUFFIX = ".unidrive-replaced"
         private const val REPLACE_PARKING_ATTEMPTS = 100
-        private const val PATH_IS_FILE_TOKEN = "path_is_file"
         private const val HTTP_CONFLICT = 409
         private const val PROVIDER_CAUSE_DEPTH = 5
         private const val CASE_RENAME_MEMORY = 1024
@@ -619,7 +614,7 @@ class HydrationImpl(
     private suspend fun openForReadAt(connectionId: String, handleId: String, path: String): OpenResult {
         if (!resolvesInsideCache(path)) return OpenResult.Failed(HydrationError.InvalidPath)
         // archive#1040 M4: a read would download over an edit whose cache copy has not followed its rename yet.
-        if (renames.blocks(path)) return OpenResult.Failed(HydrationError.Generic(BUSY_TOKEN))
+        if (renames.blocks(path)) return OpenResult.Failed(HydrationError.Busy)
         val entry = stateDb.getEntry(path)
             ?: return OpenResult.Failed(HydrationError.UnknownPath)
         // An excluded item is kept local: a copy this machine already holds is served, but its cloud content is
@@ -769,7 +764,7 @@ class HydrationImpl(
         mtimeMillis: Long?,
     ): OpenResult {
         if (!resolvesInsideCache(path)) return OpenResult.Failed(HydrationError.InvalidPath)
-        if (renames.blocks(path)) return OpenResult.Failed(HydrationError.Generic(BUSY_TOKEN)) // archive#1040 M4, see openForReadAt
+        if (renames.blocks(path)) return OpenResult.Failed(HydrationError.Busy) // archive#1040 M4, see openForReadAt
         // The trash namespace is read-only: no upload is queued for a change there. The copy the client holds is
         // untouched (a refusal is not a delete), the client says why from the `read_only` token.
         if (mount.isReadOnlyPath(path)) return OpenResult.Failed(HydrationError.ReadOnly)
@@ -2523,7 +2518,7 @@ class HydrationImpl(
         connectionId: String?,
     ): HydrateResult {
         if (!resolvesInsideCache(path)) return HydrateResult.Failed(HydrationError.InvalidPath)
-        if (renames.blocks(path)) return HydrateResult.Failed(HydrationError.Generic(BUSY_TOKEN)) // archive#1040 M4, see openForReadAt
+        if (renames.blocks(path)) return HydrateResult.Failed(HydrationError.Busy) // archive#1040 M4, see openForReadAt
         touch(path)
         val entry = stateDb.getEntry(path)
         // A warm hydrate is answered here, the way openForReadAt answers a warm read: no download machinery, no history
@@ -2967,7 +2962,7 @@ class HydrationImpl(
         }
         val row = stateDb.getEntry(key)
         if (row != null && row.status == org.krost.unidrive.sync.model.EntryStatus.EXISTS) {
-            return if (row.isFolder) MkdirResult.Existed else MkdirResult.Failed(HydrationError.Generic(PATH_IS_FILE_TOKEN))
+            return if (row.isFolder) MkdirResult.Existed else MkdirResult.Failed(HydrationError.PathIsFile)
         }
         return mkdir(key)
     }
@@ -3037,7 +3032,7 @@ class HydrationImpl(
                         _events.emit(HydrationEvent.Hydrated(normalised, bytes = 0L, fetched = true))
                         MkdirResult.Existed
                     }
-                    ExistingFolder.HeldByFile -> MkdirResult.Failed(HydrationError.Generic(PATH_IS_FILE_TOKEN))
+                    ExistingFolder.HeldByFile -> MkdirResult.Failed(HydrationError.PathIsFile)
                     ExistingFolder.Unknown -> {
                         val err = HydrationError.Generic(msg.ifBlank { "mkdir failed" })
                         _events.emit(HydrationEvent.Failed(normalised, err))
@@ -3469,7 +3464,7 @@ class HydrationImpl(
         val normalised = path.trimEnd('/').let { if (it == "") "/" else it }
         if (!resolvesInsideCache(normalised)) return OpenResult.Failed(HydrationError.InvalidPath)
         // archive#1040 M4: a truncate would empty a cache copy that has not followed its rename yet.
-        if (renames.blocks(normalised)) return OpenResult.Failed(HydrationError.Generic(BUSY_TOKEN))
+        if (renames.blocks(normalised)) return OpenResult.Failed(HydrationError.Busy)
         // Scope guard: same rationale as mkdir — a truncate outside the
         // profile's sync_path set would touch cloud data the view never shows.
         // Read-only before scope, as for mkdir (archive#1074).
@@ -3477,7 +3472,7 @@ class HydrationImpl(
         if (mount.isOutOfScope(normalised)) return OpenResult.Failed(HydrationError.OutOfScope)
         val entry = stateDb.getEntry(normalised)
             ?: return OpenResult.Failed(HydrationError.UnknownPath)
-        if (entry.isFolder) return OpenResult.Failed(HydrationError.Generic("path_is_folder"))
+        if (entry.isFolder) return OpenResult.Failed(HydrationError.PathIsFolder)
         // archive#450: a bare truncate (handleId null) registers no open-set entry, so the
         // access-grace window of the eviction pass is the only thing standing between
         // this cache file and a concurrent budget eviction while the write runs.
@@ -3521,7 +3516,7 @@ class HydrationImpl(
         providerRefusal(normalised)?.let { return CreateResult.Failed(it) }
         if (refusedNewName(normalised)) return CreateResult.Failed(HydrationError.InvalidPath)
         // archive#1040 M4: a file created at the old name of a rename whose cache copy is still there would truncate it.
-        if (renames.blocks(normalised)) return CreateResult.Failed(HydrationError.Generic(BUSY_TOKEN))
+        if (renames.blocks(normalised)) return CreateResult.Failed(HydrationError.Busy)
         return createLocks.withLock(normalised) {
             // Scope guard: a file created outside the profile's sync_path set
             // would upload to the cloud but never show in the mounted view.
@@ -3708,7 +3703,7 @@ class HydrationImpl(
 
         // archive#1040 M4: a recorded rename whose cache copy has not followed it yet names one of the paths (or a folder
         // around them): finished first, else busy, so that nothing moves the copy's row or path from under it.
-        if (renames.blocks(oldNorm) || renames.blocks(newNorm)) return RenameResult.Failed(HydrationError.Generic(BUSY_TOKEN))
+        if (renames.blocks(oldNorm) || renames.blocks(newNorm)) return RenameResult.Failed(HydrationError.Busy)
 
         // Pre-flight: source must exist in state.db.
         val sourceEntry = stateDb.getEntry(oldNorm)
@@ -3760,7 +3755,7 @@ class HydrationImpl(
             // `completed` event for its handle has arrived. Plain rename (no replace) keeps
             // its behaviour — nothing is deleted there.
             if (uploadSlots.containsKey(oldNorm) || uploadSlots.containsKey(newNorm)) {
-                return RenameResult.Failed(HydrationError.Generic(BUSY_TOKEN))
+                return RenameResult.Failed(HydrationError.Busy)
             }
             return reportedRename(log, renames, oldNorm, newNorm, sourceEntry, replace = true) { replaceOver(oldNorm, newNorm, sourceEntry, destEntry) }
         }
@@ -3800,7 +3795,7 @@ class HydrationImpl(
         // The destination goes back to its name, its copy never left it.
         renames.owedByOldPath[newNorm]?.let { owedPark ->
             if (restoreParked(parking, newNorm, owedPark)) stateDb.clearReplaceIntent(parking)
-            return RenameResult.Failed(HydrationError.Generic(BUSY_TOKEN))
+            return RenameResult.Failed(HydrationError.Busy)
         }
         val moved = moveEntry(oldNorm, newNorm, sourceEntry)
         if (moved != RenameResult.Ok) {

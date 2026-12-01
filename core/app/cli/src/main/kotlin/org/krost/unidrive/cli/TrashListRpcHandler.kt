@@ -16,6 +16,8 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.TrashItem
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.IpcErrorTokens
 import org.krost.unidrive.sync.PathNormalizer
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
@@ -59,7 +61,7 @@ class TrashListRpcHandler(
                 throw e
             } catch (e: Exception) {
                 val reason = e.message?.let(UrlRedaction::redact) ?: e.javaClass.simpleName
-                return """{"ok":false,"error":"provider_error","message":${ndjsonString(reason)}}"""
+                return ErrorReply(error = IpcErrorTokens.ProviderError.token, message = reason).encode()
             }
         val order = compareBy<TrashItem>({ it.originalPath.orEmpty() }, { it.id })
         val matching = items.filter { prefix == null || matches(it.originalPath, prefix) }.sortedWith(order)
