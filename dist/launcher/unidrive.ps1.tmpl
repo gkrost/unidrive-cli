@@ -73,16 +73,30 @@ $diag = $diagDir.TrimEnd('\') + '\'
 $javaArgs += @(('-XX:ErrorFile=' + $diag + 'hs_err_pid%p.log'))
 # The GC log is daemon-only: CLI one-shots are ~1 s JVMs that would contend for the same file. The
 # long-runners are `daemon run`, `sync --watch`, and `autostart` (which selects one by profile mode).
-# The bound is Count, not Count - 1: `autostart` is a one-word command and usually the last argument ($passArgs[$i + 1] past the end is $null).
+# The loop bound is Count, not Count - 1: `autostart` is a one-word command and usually the last argument ($passArgs[$i + 1] past the end is $null).
 # Each daemon writes its own file, gc-<profile>.log: two daemons (one per profile) sharing one file cannot rotate it
 # (the rename of a file the other JVM holds open fails with "Permission denied"). The profile is the `daemon run
 # <profile>` positional (it wins, as in the CLI), else the global -p/--provider (or --profile) value, else `default`;
 # a value outside the profile-name rule (letters, digits, '-', '_') is not file-safe and also gives `default`.
 # DaemonAutospawn.gcLogFileName builds the same name for the daemon a command autospawns.
 $gcAt = -1
+# The command is the first word that is not a global option or its value (Main: -c/--config-dir and -p/--provider take
+# one; -v, -h, -V and the attached forms -p=x, -pwork, --provider=x do not): `-p autostart status` is `status`.
+# `sync` is a daemon with --watch or -w anywhere among its options (-yw too). The valued options of Main and of `sync`
+# are compared with the commands by LauncherTemplateTest. Same rule as unidrive.sh.tmpl.
+$globalValued = @('-c', '--config-dir', '-p', '--provider', '--profile')
+$syncValued = @('--sync-path', '--exclude', '--streaming-reconciliation')
 for ($i = 0; $i -lt $passArgs.Count; $i++) {
-    if (($passArgs[$i] -ceq 'daemon' -and $passArgs[$i + 1] -ceq 'run') -or ($passArgs[$i] -ceq 'sync' -and $passArgs[$i + 1] -ceq '--watch') -or $passArgs[$i] -ceq 'autostart') {
-        $gcAt = $i
+    if ($globalValued -ccontains $passArgs[$i]) { $i++ }
+    elseif (-not $passArgs[$i].StartsWith('-')) {
+        if ($passArgs[$i] -ceq 'autostart' -or ($passArgs[$i] -ceq 'daemon' -and $passArgs[$i + 1] -ceq 'run')) { $gcAt = $i }
+        elseif ($passArgs[$i] -ceq 'sync') {
+            for ($j = $i + 1; $j -lt $passArgs.Count; $j++) {
+                if ($syncValued -ccontains $passArgs[$j]) { $j++ }
+                elseif ($passArgs[$j] -ceq '--') { break }
+                elseif ($passArgs[$j] -ceq '--watch' -or $passArgs[$j] -cmatch '^-[A-Za-z]*w[A-Za-z]*$') { $gcAt = $i; break }
+            }
+        }
         break
     }
 }
@@ -104,6 +118,9 @@ if ($gcAt -ge 0) {
     }
     if (-not ($gcProfile -cmatch '^[A-Za-z0-9_-]+$')) { $gcProfile = 'default' }
     $javaArgs += ('-Xlog:gc*:file=' + $diag + 'gc-' + $gcProfile + '.log:time,uptime:filecount=5,filesize=10m')
+    # Daemon-only (gkrost/unidrive-cli#1028 item 8): a periodic G1 collection returns the heap an upload burst
+    # grew (649 MB RSS 39 min after a burst, 28.7 MB in use). Same value as DaemonAutospawn.G1_PERIODIC_GC_FLAG.
+    $javaArgs += '-XX:G1PeriodicGCInterval=300000'
 }
 # The OOM heap dump is one FIXED file per profile (heap-<profile>.hprof, the GC log's profile): HotSpot
 # does not overwrite an existing dump, so an OOM restart loop cannot stack a fresh ~2 GB hprof — which

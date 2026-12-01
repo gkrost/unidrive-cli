@@ -16,6 +16,7 @@ class IdAddressedDefaultsTest {
     // [declared] null leaves allowsDuplicateNames at the interface default.
     private class PathOnlyProvider(
         private val declared: Boolean?,
+        private val failing: Set<String> = emptySet(),
     ) : CloudProvider {
         override val allowsDuplicateNames: Boolean get() = declared ?: super.allowsDuplicateNames
         val calls = mutableListOf<String>()
@@ -60,6 +61,7 @@ class IdAddressedDefaultsTest {
             ifMatchETag: String?,
         ) {
             calls += "delete $remotePath"
+            if (remotePath in failing) throw ProviderException("refused $remotePath")
         }
 
         override suspend fun deletePermanently(remotePath: String) {
@@ -130,14 +132,38 @@ class IdAddressedDefaultsTest {
             val unique = PathOnlyProvider(declared = false)
             val items = listOf(DeleteRequest("id-1", "/a.txt", isFolder = false), DeleteRequest("id-2", "/b", isFolder = true))
 
-            assertEquals(listOf(null, null), unique.deleteManyOrEach(items))
+            assertEquals(listOf(null, null), unique.deleteMany(items))
             assertEquals(listOf("delete /a.txt", "delete /b"), unique.calls)
 
             val twins = PathOnlyProvider(declared = true)
-            val answers = twins.deleteManyOrEach(items)
+            val answers = twins.deleteMany(items)
             assertEquals(2, answers.size, "a refusal of the first item does not stop the second")
             assertEquals(true, answers.all { it is UnsupportedOperationException }, answers.toString())
             assertEquals(emptyList(), twins.calls)
-            assertEquals(emptyList(), unique.deleteManyOrEach(emptyList()))
+            assertEquals(emptyList(), unique.deleteMany(emptyList()))
         }
+
+    // gkrost/unidrive-cli#972: the default deleteMany reports each failed item by its own error and still deletes the others.
+    @Test
+    fun `the default deleteMany names the failed item and deletes the rest`() =
+        runBlocking {
+            val p = PathOnlyProvider(declared = false, failing = setOf("/b.txt"))
+            val answers =
+                p.deleteMany(
+                    listOf(
+                        DeleteRequest("id-1", "/a.txt", isFolder = false),
+                        DeleteRequest("id-2", "/b.txt", isFolder = false),
+                        DeleteRequest("id-3", "/c.txt", isFolder = false),
+                    ),
+                )
+            assertEquals(listOf("delete /a.txt", "delete /b.txt", "delete /c.txt"), p.calls)
+            assertEquals(null, answers[0])
+            assertEquals("refused /b.txt", answers[1]?.message)
+            assertEquals(null, answers[2])
+        }
+
+    @Test
+    fun `a provider without a batch of its own does not declare BatchDelete`() {
+        assertEquals(false, Capability.BatchDelete in PathOnlyProvider(declared = false).capabilities())
+    }
 }

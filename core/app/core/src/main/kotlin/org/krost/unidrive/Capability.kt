@@ -55,6 +55,12 @@ sealed class Capability {
      */
     object ImplicitFolders : Capability()
 
+    /**
+     * #972: the provider deletes many items by cloud id in fewer requests than one per item: [CloudProvider.deleteMany] is its
+     * own batch, not the default loop. Without it `deleteMany` still works, item by item.
+     */
+    object BatchDelete : Capability()
+
     /** The provider can list the view [kind] ([CloudProvider.listView]); one entry per kind it has. */
     data class View(
         val kind: ViewKind,

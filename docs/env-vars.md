@@ -149,7 +149,9 @@ command autospawns inherits the parent's locale.
 The folder for post-mortem diagnostics: fatal-crash `hs_err_pid<pid>.log`
 files, the OOM heap dump and each daemon's bounded GC log (`gc-<profile>.log`,
 5 files of 10 MB per profile, only for `daemon run`, `sync --watch` and
-`autostart`). The profile is the `daemon run <profile>` argument, else the global
+`autostart`); those daemon launches also carry `-XX:G1PeriodicGCInterval=300000`
+(an idle-time G1 collection every 5 minutes that returns the heap an upload burst grew;
+one-shot commands do not get it). The profile is the `daemon run <profile>` argument, else the global
 `-p`/`--provider` value, else `default` (`gc-default.log`). Before this, every
 daemon wrote one shared `gc.log`, which a second daemon could not rotate;
 `gc.log` and its `gc.log.N` rotations are the legacy name for one release and

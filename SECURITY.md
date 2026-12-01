@@ -63,7 +63,9 @@ What the code on the default branch does, so that a report can say what it chang
   the X-tra passphrase and, opt-in, an Internxt password for the daemon's own re-sign-in; no command reads the password
   back. The passphrase reaches the engine on standard input or through the unlock helper
   ([spec](docs/dev/specs/unlock-helper-protocol.md)), never as an argument, and child processes the engine starts do not
-  inherit `UNIDRIVE_VAULT_PASS` or `UNIDRIVE_XTRA_PASS`.
+  inherit `UNIDRIVE_VAULT_PASS` or `UNIDRIVE_XTRA_PASS`. On Windows, enrolling Windows Hello in the Windows client
+  turns sealing on, and turning Hello off turns it off; an install without Hello keeps DPAPI. Which processes can read a
+  credential under each setting, and what Hello proves and does not: [design note](docs/dev/specs/windows-credential-sealing-design.md).
 - **Unattended vault unlock.** A daemon that starts without a person gets the vault passphrase from one of these, safest first. Where more than one is set, the engine takes the first in its own order (environment variable, systemd credential, unlock helper, console), so an environment variable set by mistake overrides the credential: leave it unset.
 
   1. **A systemd credential** (`LoadCredentialEncrypted=unidrive-vault-pass`, which the shipped units use). The passphrase sits encrypted in `~/.config/credstore.encrypted/`, bound to this machine by systemd's host key or TPM. systemd decrypts it into the unit's own memory-backed credential folder when the service starts. It is never in an environment, so it is not in `/proc/<pid>/environ`, not in a command line and not inherited by child processes. It can be read by the service's own user (through that folder) and by root; processes of other users cannot read it.

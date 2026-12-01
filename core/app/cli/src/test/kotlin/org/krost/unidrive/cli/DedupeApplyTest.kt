@@ -201,6 +201,7 @@ class DedupeApplyTest {
         assertEquals(0, dedupe("ix", "--keep", "newest", "--apply", "--json"))
 
         assertEquals(listOf("aaaaaaaa-0001"), drive.trashedIds, "the older twin, by its id")
+        assertEquals(listOf(listOf("aaaaaaaa-0001")), drive.batches, "#972: the set's members go to deleteMany as one batch")
         assertTrue(drive.pathDeletes.isEmpty(), "never a delete by name: it could reach the other twin")
         val reply = jsonReply()
         assertEquals("true", reply.str("ok"))
@@ -379,6 +380,7 @@ class DedupeApplyTest {
         val trashedIds = mutableListOf<String>()
         val pathDeletes = mutableListOf<String>()
         val failingIds = mutableSetOf<String>()
+        val batches = mutableListOf<List<String>>()
 
         fun put(item: CloudItem) {
             items[item.id] = item
@@ -430,6 +432,12 @@ class DedupeApplyTest {
             if (remoteId in failingIds) throw IOException("the drive answered 500")
             items.remove(remoteId)
             trashedIds += remoteId
+        }
+
+        // #972: the members of a set arrive as one batch; the default answers each by its own deleteById.
+        override suspend fun deleteMany(items: List<org.krost.unidrive.DeleteRequest>): List<Throwable?> {
+            batches += items.map { it.remoteId }
+            return super.deleteMany(items)
         }
 
         override suspend fun createFolder(path: String): CloudItem = error("not used")

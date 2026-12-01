@@ -13,6 +13,8 @@ import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CaseSensitivity
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.DeleteRequest
+import org.krost.unidrive.deleteOneCatching
 import org.krost.unidrive.ConditionalWrite
 import org.krost.unidrive.WriteGuard
 import org.krost.unidrive.ContentProof
@@ -89,7 +91,7 @@ class S3Provider(
     // #268: a key names one object.
     override val allowsDuplicateNames: Boolean get() = false
 
-    override fun capabilities(): Set<Capability> = setOf(Capability.Delta, Capability.Share, Capability.VerifyItem, Capability.PermanentDelete, Capability.ImplicitFolders)
+    override fun capabilities(): Set<Capability> = setOf(Capability.Delta, Capability.Share, Capability.VerifyItem, Capability.PermanentDelete, Capability.BatchDelete, Capability.ImplicitFolders)
 
     override fun hashAlgorithm(): HashAlgorithm = HashAlgorithm.Md5Hex
 
@@ -655,6 +657,10 @@ class S3Provider(
         delete(remotePath, null)
     }
 
+    // #972: the file keys of the batch go up to 1,000 per DeleteObjects call ([deleteFileKeys]); a folder id still deletes its tree.
+    override suspend fun deleteMany(items: List<DeleteRequest>): List<Throwable?> =
+        deleteFileKeys(api, items, log) { item -> deleteOneCatching(item) }
+
     // The default goes by the path (delete without a guard), which would take the folder path for a gone file: go by the id.
     override suspend fun deletePermanentlyById(
         remoteId: String,
@@ -670,13 +676,17 @@ class S3Provider(
     ) {
         var failed = 0
         for (batch in keys.chunked(S3Api.MAX_BATCH_DELETE)) {
+            val (inBody, alone) = batch.partition(S3Keys::isXmlSafe)
+            // A key XML cannot carry goes through a single DELETE.
+            alone.forEach { api.delete(it) }
+            if (inBody.isEmpty()) continue
             failed +=
                 try {
-                    api.deleteMany(batch).size
+                    api.deleteMany(inBody).size
                 } catch (e: S3Exception) {
                     // A vendor without DeleteObjects: one call per key.
-                    log.info("Batch delete refused ({}); deleting {} key(s) one by one", e.code, batch.size)
-                    batch.forEach { api.delete(it) }
+                    log.info("Batch delete refused ({}); deleting {} key(s) one by one", e.code, inBody.size)
+                    inBody.forEach { api.delete(it) }
                     0
                 }
         }

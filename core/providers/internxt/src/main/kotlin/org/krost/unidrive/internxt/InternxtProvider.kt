@@ -46,7 +46,7 @@ class InternxtProvider(
     credentials: InternxtCredentials? = null,
     // Tests hand in a crypto that counts its seed derivations; production uses the default one.
     private val crypto: InternxtCrypto = InternxtCrypto(),
-) : CloudProvider, TypedDeleteProvider, BatchDeleteProvider,
+) : CloudProvider, TypedDeleteProvider,
     org.krost.unidrive.RequestStatusReporting {
     override val id = "internxt"
     override val displayName = "Internxt Drive"
@@ -195,6 +195,8 @@ class InternxtProvider(
     private val outsideDriveFolders: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val insideDriveFolders: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    // Folder uuid -> the `updatedAt` revision a poll's trash check confirmed live in its parent (the echo filter keeps only those out of the check).
+    private val verifiedEchoRevisions = ConcurrentHashMap<String, String>()
     private val listedParents = InternxtListedParents() // every listing's parent+kind answers, for the delete fast path
 
     // The account's backup devices that the last full gather confirmed as tops of a tree of their own (see [BackupTrees]).
@@ -242,6 +244,7 @@ class InternxtProvider(
             Capability.QuotaExact,
             Capability.FastBootstrap,
             Capability.PermanentDelete,
+            Capability.BatchDelete,
             Capability.RemoteTrash,
             Capability.RemoteTrashRestore,
             Capability.Backups,
@@ -3731,7 +3734,18 @@ class InternxtProvider(
 
         // A poll re-delivers the items of the rewound window; the unchanged folders above them are
         // answered by the engine's rows (archive#936), as on the offset path.
-        val (verifiedFiles, verifiedFolders) = reapLaggedDeletions(files.values.toList(), folders.values.toList())
+        val echoes = echoedFolders(folders.values, cursor, authService.getValidCredentials().rootFolderId, mnemonicOrNull(), scanContext?.trackedRow)
+        // An echo is dropped before the trash check only for the revision a check already confirmed against its parent;
+        // one whose check failed or was skipped by the per-poll cap stays in the check until it completes.
+        val suppressed = echoes.filterTo(HashSet()) { verifiedEchoRevisions[it] == folders[it]?.updatedAt }
+        val checked = HashSet<String>()
+        val (verifiedFiles, reapedFolders) = reapLaggedDeletions(files.values.toList(), folders.values.filter { it.uuid !in suppressed }, checked)
+        val verifiedFolders =
+            reapedFolders.filter { folder ->
+                val unchanged = folder.uuid in echoes && folder.uuid !in suppressed && folder.uuid in checked && !folder.deleted
+                if (unchanged) folder.updatedAt?.let { verifiedEchoRevisions[folder.uuid] = it }
+                !unchanged
+            }
         val page =
             assembleFullDelta(
                 verifiedFiles,
@@ -3764,6 +3778,7 @@ class InternxtProvider(
     private suspend fun reapLaggedDeletions(
         files: List<InternxtFile>,
         folders: List<InternxtFolder>,
+        checked: MutableSet<String>? = null,
     ): Pair<List<InternxtFile>, List<InternxtFolder>> {
         val rootUuid = authService.getValidCredentials().rootFolderId
         val liveFiles = files.filter { it.isLive() }
@@ -3799,6 +3814,7 @@ class InternxtProvider(
             val heldLive =
                 content.files.filter { it.isLive() }.mapTo(HashSet()) { it.uuid } +
                     content.children.filter { it.isLive() }.mapTo(HashSet()) { it.uuid }
+            checked?.addAll(uuids)
             for (uuid in uuids) {
                 // Held only as a tombstone is as gone as not held at all: the folder view says the item left the folder.
                 if (uuid !in heldLive) gone += uuid

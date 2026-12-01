@@ -15,6 +15,18 @@ internal object S3Keys {
         if (hasDotSegment(key)) throw S3DotSegmentKeyException(key)
     }
 
+    /** An XML 1.0 `Char` throughout: a `DeleteObjects` body cannot carry any other key (a control character, a lone surrogate), which goes through a single DELETE. */
+    fun isXmlSafe(key: String): Boolean {
+        var i = 0
+        while (i < key.length) {
+            val cp = key.codePointAt(i)
+            val ok = cp == 0x9 || cp == 0xA || cp == 0xD || cp in 0x20..0xD7FF || cp in 0xE000..0xFFFD || cp in 0x10000..0x10FFFF
+            if (!ok) return false
+            i += Character.charCount(cp)
+        }
+        return true
+    }
+
     fun requireAddressable(keys: Collection<String>) = keys.forEach(::requireAddressable)
 }
 

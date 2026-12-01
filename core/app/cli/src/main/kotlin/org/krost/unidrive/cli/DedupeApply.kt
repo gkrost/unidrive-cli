@@ -9,6 +9,7 @@ import kotlinx.serialization.json.putJsonArray
 import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.DeleteRequest
 import org.krost.unidrive.sync.IpcServer
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.ProfileMode
@@ -256,21 +257,27 @@ private suspend fun trashSet(
     if (changeOf(keep, listing[keep.id], name) != null) {
         return plan.trash.map { MemberOutcome(it.id, DedupeApplyReport.OUTCOME_SKIPPED, "keep_changed") }
     }
-    return plan.trash.map { member ->
+    // #972: the members that still are as state.db has them go to the provider as one batch; each keeps its own outcome.
+    val outcomes = arrayOfNulls<MemberOutcome>(plan.trash.size)
+    val doomed = mutableListOf<Int>()
+    plan.trash.forEachIndexed { i, member ->
         val change = changeOf(member, listing[member.id], name)
         when {
             // A plan never trashes the member it keeps; this guards the id itself, not only the object.
-            member.id == keep.id -> MemberOutcome(member.id, DedupeApplyReport.OUTCOME_SKIPPED, "keep_changed")
-            change != null -> MemberOutcome(member.id, DedupeApplyReport.OUTCOME_SKIPPED, change)
-            else ->
-                try {
-                    provider.deleteById(member.id, path)
-                    MemberOutcome(member.id, DedupeApplyReport.OUTCOME_TRASHED)
-                } catch (e: Exception) {
-                    MemberOutcome(member.id, DedupeApplyReport.OUTCOME_FAILED, "delete_failed", e.javaClass.simpleName)
-                }
+            member.id == keep.id -> outcomes[i] = MemberOutcome(member.id, DedupeApplyReport.OUTCOME_SKIPPED, "keep_changed")
+            change != null -> outcomes[i] = MemberOutcome(member.id, DedupeApplyReport.OUTCOME_SKIPPED, change)
+            else -> doomed += i
         }
     }
+    val answers = provider.deleteMany(doomed.map { DeleteRequest(plan.trash[it].id, path, plan.trash[it].isFolder) })
+    doomed.forEachIndexed { k, i ->
+        val member = plan.trash[i]
+        val error = answers[k]
+        outcomes[i] =
+            if (error == null) MemberOutcome(member.id, DedupeApplyReport.OUTCOME_TRASHED)
+            else MemberOutcome(member.id, DedupeApplyReport.OUTCOME_FAILED, "delete_failed", error.javaClass.simpleName)
+    }
+    return outcomes.map { checkNotNull(it) }
 }
 
 /**
