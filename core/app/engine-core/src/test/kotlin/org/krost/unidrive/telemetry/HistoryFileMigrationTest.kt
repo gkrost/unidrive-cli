@@ -119,4 +119,43 @@ class HistoryFileMigrationTest {
         assertEquals(setOf("telemetry.db", "telemetry.db-wal"), names(), "the side file moved back too")
         assertEquals(listOf("op-old"), operationIds(file))
     }
+
+    @Test
+    fun `a stop between the side files and the database finishes at the next start`() {
+        historyWithOneRow(dir.resolve("telemetry.db"), "op-old")
+        Files.write(dir.resolve("telemetry.db-wal"), byteArrayOf(2, 2))
+        Files.write(dir.resolve("telemetry.db-shm"), byteArrayOf(3))
+        // What a kill leaves between the two steps of a first start: the side files under the new name, the database under the old one.
+        Files.move(dir.resolve("telemetry.db-wal"), dir.resolve("history.db-wal"))
+        Files.move(dir.resolve("telemetry.db-shm"), dir.resolve("history.db-shm"))
+
+        val file = HistoryFileMigration.resolve(dir)
+
+        assertEquals(dir.resolve("history.db"), file)
+        assertEquals(setOf("history.db", "history.db-wal", "history.db-shm"), names())
+    }
+
+    @Test
+    fun `a database killed with rows only in its write-ahead log keeps them through the rename`() {
+        val old = dir.resolve("telemetry.db")
+        historyWithOneRow(old, "op-old")
+        // One row more, committed under WAL and copied away before the close could checkpoint it ...
+        val stash = TestScratch.directory("history-file-migration-wal")
+        DriverManager.getConnection("jdbc:sqlite:$old").use { c ->
+            c.createStatement().use { it.execute("INSERT INTO transfers (operation_id, profile, direction, path, queued_at, result) VALUES ('op-wal', 'p1', 'upload', '/b.bin', 1700000000000, 'success')") }
+            Files.copy(old, stash.resolve("telemetry.db"))
+            Files.copy(dir.resolve("telemetry.db-wal"), stash.resolve("telemetry.db-wal"))
+        }
+        // ... and put back after it: the on-disk state a kill leaves.
+        Files.copy(stash.resolve("telemetry.db"), old, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        Files.copy(stash.resolve("telemetry.db-wal"), dir.resolve("telemetry.db-wal"), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        // The pre-condition is read from a copy without the log: beside its log, SQLite would replay the row.
+        val alone = stash.resolve("alone.db")
+        Files.copy(stash.resolve("telemetry.db"), alone)
+        assertEquals(listOf("op-old"), operationIds(alone), "pre-condition: the second row is in the log only")
+
+        val file = HistoryFileMigration.resolve(dir)
+
+        assertEquals(listOf("op-old", "op-wal"), operationIds(file))
+    }
 }
