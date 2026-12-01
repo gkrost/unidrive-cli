@@ -578,6 +578,11 @@ class DaemonRuntimeTest {
                     // gkrost/unidrive-cli#798: registered on every daemon, whatever require_presence says.
                     """{"verb":"presence.challenge"}""",
                     """{"verb":"presence.enroll"}""",
+                    // gkrost/unidrive-cli#798: the held-delete sweep verbs; this runtime runs policy off, so the begin
+                    // answers its sweep_id unguarded (the record goes to the profile folder) and is still a reply.
+                    """{"verb":"deletes.sweep_begin","count":1,"items_hash":"siQIjmaWlNJ4fqMiwmrrnae-gW5KDpmubLR1eflBo5Q"}""",
+                    """{"verb":"deletes.sweep_add","sweep_id":"no-such","items":[{"op":"unlink","path":"/startup/a.txt"}]}""",
+                    """{"verb":"deletes.sweep_cancel","sweep_id":"no-such"}""",
                     """{"verb":"daemon.shutdown"}""",
                 )
                 // The IPC verb classes (IpcAuth) name exactly these verbs: each reaches a handler below,
