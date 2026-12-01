@@ -214,6 +214,8 @@ class LocalFsProvider(
     ): CloudItem? {
         val norm = path.toAbsolutePath().normalize()
         val plain = !attrs.isSymbolicLink && !attrs.isOther
+        // The provider's own in-progress upload (#1171) is not the user's file: never listed, so no row and no tombstone follow.
+        if (plain && attrs.isRegularFile && isUploadStagingName(norm.fileName.toString())) return null
         return when {
             plain && attrs.isRegularFile -> toItem(norm, false, attrs)
             plain -> toItem(norm)
@@ -249,7 +251,9 @@ class LocalFsProvider(
     override suspend fun getMetadata(path: String): CloudItem =
         withContext(Dispatchers.IO) {
             val p = toLocal(path)
-            if (!Files.exists(p)) throw FileNotFoundException("localfs: no such item: $path")
+            if (!Files.exists(p) || (Files.isRegularFile(p) && isUploadStagingName(p.fileName.toString()))) {
+                throw FileNotFoundException("localfs: no such item: $path")
+            }
             toItem(p)
         }
 
