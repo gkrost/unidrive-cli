@@ -362,6 +362,9 @@ subprojects {
         environment("HOME", testHome)
         systemProperty("user.home", testHome)
         systemProperty("unidrive.test.home", testHome)
+        // #1175: on Linux the default credential protector asks the Secret Service; a test run must never reach the
+        // developer's real keyring (it inherits the session's D-Bus), so the tests pass a fake store where they need one.
+        systemProperty("unidrive.secret-service", "off")
         // #790: the tests' scratch (Files.createTempDirectory, ~1,100 sites, almost none deleted afterwards) used to
         // land in the developer's %TEMP% and stay there: millions of entries after a few weeks of runs. Every test
         // task now gets its own java.io.tmpdir, emptied before the task runs, so a run leaves at most its own

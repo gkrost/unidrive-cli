@@ -21,11 +21,13 @@ object CredentialProtectors {
         )
 
     /**
-     * The protector a provider that has always kept its tokens as an owner-only file (OneDrive) gets by default:
-     * the host's native store where it is always there (Windows DPAPI, the macOS login Keychain), and null elsewhere.
-     * On Linux the native store is the Secret Service, which a headless daemon often does not have, and a provider
-     * that has worked there so far must not start refusing to save its token; Internxt, which has always required it,
-     * keeps [forCurrentPlatform]. Null means the owner-only plaintext file.
+     * The protector of the OneDrive and Dropbox tokens and of config.toml's secret fields: the host's native store
+     * (Windows DPAPI, the macOS login Keychain). On Linux it is the Secret Service where one answers and the owner-only
+     * file where none does ([LinuxAtRestCredentialProtector], #1174, #1175): a headless daemon without one must keep
+     * working. Internxt, which has always required the store, keeps [forCurrentPlatform]. Null means the owner-only
+     * plaintext file: on Android (the app passes its own), on unknown hosts, and on Linux with the Secret Service
+     * switched off by the system property [SECRET_SERVICE_PROPERTY] = `off` (the test runs set it, so no test reaches a
+     * real keyring).
      */
     fun atRestDefaultOrNull(): CredentialProtector? =
         atRestDefaultOrNull(
@@ -38,21 +40,27 @@ object CredentialProtectors {
         osName: String,
         vmName: String = "",
         vendor: String = "",
+        secretService: Boolean = secretServiceEnabled(),
     ): CredentialProtector? {
         val kind = Os.of(osName)
         val android = vmName.equals("Dalvik", ignoreCase = true) || vendor.contains("Android", ignoreCase = true)
         return when {
             android -> null // the app passes its Keystore-backed protector itself
             kind.isWindows || kind.isMac || osName.lowercase(Locale.ROOT).contains("darwin") -> forPlatform(osName, vmName, vendor)
+            kind.isLinux && secretService -> LinuxAtRestCredentialProtector.system
             else -> null
         }
     }
 
+    /** The system property that switches the Linux at-rest default's Secret Service off (`off`); see [atRestDefaultOrNull]. */
+    const val SECRET_SERVICE_PROPERTY = "unidrive.secret-service"
+
+    private fun secretServiceEnabled(): Boolean = !System.getProperty(SECRET_SERVICE_PROPERTY).equals("off", ignoreCase = true)
+
     /**
      * gkrost/unidrive-cli#797: the protector of the OAuth token files and the pending sign-ins (OneDrive, Dropbox): the
      * vault-key seal ([KeyedCredentialProtector]) over [atRestDefaultOrNull], or over the owner-only file itself where
-     * that is null. Without a seal key in the process (or with sealing off) it writes exactly what the platform
-     * default wrote before.
+     * that is null. Without a seal key in the process (or with sealing off) it writes what the platform default writes.
      */
     fun sealableAtRestDefault(): CredentialProtector =
         sealableAtRestDefault(
@@ -65,7 +73,8 @@ object CredentialProtectors {
         osName: String,
         vmName: String = "",
         vendor: String = "",
-    ): CredentialProtector = KeyedCredentialProtector(atRestDefaultOrNull(osName, vmName, vendor) ?: OwnerOnlyFileProtector)
+        secretService: Boolean = secretServiceEnabled(),
+    ): CredentialProtector = KeyedCredentialProtector(atRestDefaultOrNull(osName, vmName, vendor, secretService) ?: OwnerOnlyFileProtector)
 
     internal fun forPlatform(
         osName: String,
