@@ -238,9 +238,10 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
 
         // What the write ladder ([retryOnTransient] without retryServerErrors) retries: a rate limit and an
         // unavailable-server answer carry no committed effect to repeat. The 500/502/504 are left to the caller's
-        // reconcile paths (the creates), because a gateway can answer them after its origin already committed the
-        // write. The calls that reconcile their own repeat inside the call (the deletes, trash) or write the same bytes
-        // (the PUT overwrites) retry the full [TRANSIENT_STATUSES] instead.
+        // reconcile paths (the file create), because a gateway can answer them after its origin already committed the
+        // write. The calls that reconcile their own repeat inside the call (the deletes, trash), write the same bytes
+        // (the PUT overwrites), or re-apply the same end state against the same uuid (the renames and moves, #1210)
+        // retry the full [TRANSIENT_STATUSES] instead.
         private val RETRYABLE_WRITE_STATUSES = setOf(429, 503)
 
         // The gateway's own answers for an origin that did not answer (Cloudflare): 520 unknown error, 521 down, 522
@@ -1150,7 +1151,11 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         plainName: String,
         type: String?,
     ): InternxtFile =
-        retryOnTransient {
+        // A 500/502/504 may follow a meta update the origin already committed; the repeat sends the identical
+        // {plainName, type} to the same /files/{uuid}/meta, and a rename leaves the uuid live, so the repeat
+        // re-applies the same end state — nothing can duplicate, like [replaceFile] (#1210). A repeat's 404 can
+        // only mean the file was deleted between the attempts, and that 404 propagates.
+        retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 val answer =
                     budgeted(driveBudget) {
@@ -1183,7 +1188,10 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         uuid: String,
         plainName: String,
     ): InternxtFolder =
-        retryOnTransient {
+        // Same ladder as [renameFile]: the repeat of a committed 5xx sends the identical {plainName} to the same
+        // /folders/{uuid}/meta and re-applies the same end state (#1210); a repeat's 404 is a folder deleted
+        // between the attempts and propagates.
+        retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 val answer =
                     budgeted(driveBudget) {
@@ -1208,7 +1216,11 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         uuid: String,
         destinationFolderUuid: String,
     ): InternxtFile =
-        retryOnTransient {
+        // Same ladder as [renameFile]: a move PATCHes the same destinationFolder against the same uuid, and a
+        // move leaves the uuid live (only its parent changes — the legs of a cross-folder move compose on it,
+        // see the provider's runMoveLegs), so the repeat of a committed 5xx re-applies the same end state
+        // (#1210); a repeat's 404 is a file deleted between the attempts and propagates.
+        retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 val answer =
                     budgeted(driveBudget) {
@@ -1233,7 +1245,10 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         uuid: String,
         destinationFolderUuid: String,
     ): InternxtFolder =
-        retryOnTransient {
+        // Same ladder as [moveFile]: the repeat of a committed 5xx PATCHes the same destinationFolder to the same
+        // /folders/{uuid} and re-applies the same end state (#1210); a repeat's 404 is a folder deleted between
+        // the attempts and propagates.
+        retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 val answer =
                     budgeted(driveBudget) {
@@ -2133,7 +2148,10 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
      * 404 as already-gone inside the call, [trashItems] — the routine delete, with no reconcile behind it — answers a
      * 400 that follows a 5xx of the same call as "an earlier attempt committed", and the two folder creates ([createFolder],
      * [createFoldersBatch]) reconcile their repeat in the caller: [createFolderPastTrashLag] adopts the one live folder of
-     * the name when the retry answers 409 (#1209), and the bulk 409 falls back to that same serial dance. Only the file
+     * the name when the retry answers 409 (#1209), and the bulk 409 falls back to that same serial dance. The by-uuid
+     * renames and moves ([renameFile], [renameFolder], [moveFile], [moveFolder]) repeat their identical body against the
+     * same uuid the rename or move leaves live, so a committed 5xx re-applies the same end state (#1210); a repeat's 404
+     * can only mean the item was deleted between the attempts and propagates. Only the file
      * create still defers a 500/502/504 to the caller's reconcile.
      */
     internal suspend fun <T> retryOnTransient(
