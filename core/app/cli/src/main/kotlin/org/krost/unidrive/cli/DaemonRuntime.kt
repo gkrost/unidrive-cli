@@ -476,12 +476,12 @@ class DaemonRuntime(
                 if (hydration != null) {
                     log.info(hydrationLimitsLine(mount.transferBudgetSize, uploadQueueDepth, cacheAccessGraceMs))
                 }
-                // gkrost/unidrive-cli#851: the released-hold sweep progress — the hydration verbs feed it, daemon.status reads it.
-                val deleteSweep = DeleteSweepProgress()
+                val deleteSweep = DeleteSweepProgress() // gkrost/unidrive-cli#851: the released-hold sweep progress the status reports
+                val sweeps = org.krost.unidrive.hydration.DeleteSweepAuthorizations(ipcTokenDir.resolve(org.krost.unidrive.hydration.DeleteSweepAuthorizations.FILE), deleteSweep = deleteSweep) // gkrost/unidrive-cli#798: deletes.sweep_*
                 val hydrationIpc: HydrationIpcHandler? =
                     // gkrost/unidrive-cli#24: the name_clash guard's first spellings persist in state.db, so a restart keeps them.
                     hydration?.let { h ->
-                        HydrationIpcHandler(h, spellingsStore = db?.let { StateDbNameSpellingStore(it) }, deleteSweep = deleteSweep).also { hydrationLink.bind(h, it) }
+                        HydrationIpcHandler(h, spellingsStore = db?.let { StateDbNameSpellingStore(it) }, deleteSweep = deleteSweep, sweeps = sweeps, markedDeleteNeedsSweep = presence.policy == org.krost.unidrive.sync.PresencePolicy.DESTRUCTIVE).also { hydrationLink.bind(h, it) }
                     }
 
                 // The construction order from here on is explicit: every handler and the poller exist
@@ -1214,7 +1214,9 @@ class DaemonRuntime(
         // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
         // of each level and fails on a change without a raise (8: #851; 9: the gkrost/unidrive-cli#848 history verbs).
-        const val IPC_CONTRACT_LEVEL: Int = 30
+        // PROVISIONAL 31 (gkrost/unidrive-cli#798): the final level is the next free one at merge time — the wire PR
+        // for #266 claims its level first; renumber this constant, LEVEL_ADDS and the fixtures if it took 31.
+        const val IPC_CONTRACT_LEVEL: Int = 31
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

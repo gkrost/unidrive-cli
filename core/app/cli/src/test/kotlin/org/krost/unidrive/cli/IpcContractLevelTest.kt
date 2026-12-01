@@ -222,6 +222,12 @@ class IpcContractLevelTest {
                 // handle's `completed` event carries what the reply would (cache_path, content_id, etag, size) or the failure token;
                 // an older engine ignores the member and answers when the bytes are ready, so the capability names it.
                 setOf("capability:hydration.open_read_async"),
+                // 31 (PROVISIONAL, gkrost/unidrive-cli#798): the held-delete sweep token — deletes.sweep_begin (presence-guarded,
+                // the proof binds count and items_hash), deletes.sweep_add, deletes.sweep_cancel, and a `sweep_id` on
+                // hydration.unlink / hydration.rmdir that must match an approved item exactly, flags included; under
+                // require_presence = "destructive" a marked delete without one is refused sweep_required. The capability
+                // names the guard; the final level is the next free one at merge time (renumber if #266's wire PR took 31).
+                setOf("verb:deletes.sweep_begin", "verb:deletes.sweep_add", "verb:deletes.sweep_cancel", "capability:deletes.sweep_guard"),
             )
     }
 }

@@ -14,3 +14,5 @@
 {"ok":false,"error":"read_only"}
 {"verb":"hydration.unlink","path":"/Recents/todo.txt"}
 {"ok":false,"error":"read_only"}
+{"verb":"hydration.unlink","path":"/docs/report.txt","sweep_id":"gone-sweep"}
+{"ok":false,"error":"sweep_unknown"}

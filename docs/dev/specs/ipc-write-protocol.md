@@ -307,6 +307,17 @@ hydration.rmdir   {path[,recursive[,discard_local]][,permanent][,sweep_total]} -
   it; a mark that fails stays owed; the fields clear when the last one lands, or when no marked delete reaches the
   engine for a while. A mark with no sweep under way starts one; a repeat of the same total keeps it; a different
   total starts the next sweep with a new id. An engine without the capability ignores the mark and answers as before.
+- `"sweep_id":"…"` (gkrost/unidrive-cli#798; `contract_level` 31; `daemon.status` lists
+  `deletes.sweep_guard`): the held-delete sweep token of section 3.11. The delete runs only when a **sealed sweep** —
+  approved by `deletes.sweep_begin` under a presence proof — holds an unspent item that matches the verb, the path and
+  **every flag exactly** (`recursive`, `discard_local`, `permanent`); that item is then spent. A spent item sent again
+  answers `{"ok":true,"spent":true}` without running the delete (the ok reply may have been lost; a new file at that
+  path must not go). With `sweep_id` the `sweep_total` mark is redundant and ignored: the sweep record owns the
+  progress bar. Under `[general] require_presence = "destructive"` a delete marked `sweep_total` without a `sweep_id`
+  is refused `sweep_required` — a client that forgot the guard fails closed; an ordinary (unmarked) delete stays
+  unguarded, the design's recorded limit. An older client's release of held deletes therefore stops working under
+  `destructive` after this engine update (deliberate, fail closed); it detects the guard through the
+  `deletes.sweep_guard` capability.
 
 ### 3.8 Mkdir / rmdir
 
@@ -679,6 +690,45 @@ scope.set {included:[...], version[, dry_run]}  -> {"ok":true,"applied":true|fal
   absolute remote paths), `invalid_dry_run`, and `invalid_list_excluded` (not a boolean). `write_failed` and `unsupported_layout`:
   config.toml could not take the new set, and nothing changed. Pinned by `scope.get.ndjson`, `scope.set.ndjson` and
   `events/scope-changed.ndjson`, at the engine level by `ScopeSwapTest`, and over a live socket by `DaemonScopeVerbsTest`.
+
+### 3.11 The held-delete sweep token (`deletes.sweep_*`, gkrost/unidrive-cli#798)
+
+The authorisation of one release of the client's delete hold (design 4a of
+[presence-destructive-verbs-design.md](presence-destructive-verbs-design.md); `contract_level` 31; `daemon.status` lists
+`deletes.sweep_guard`). The client shows the user the exact list of deletes, gets a presence proof for it, and sends:
+
+```
+deletes.sweep_begin {count, items_hash, presence:{…}}   -> {"ok":true,"sweep_id":"…"}   (presence-GUARDED)
+deletes.sweep_add   {sweep_id, items:[…]}               -> {"ok":true,"sealed":false,"received":N}
+                                                        | {"ok":true,"sealed":true}
+deletes.sweep_cancel{sweep_id}                          -> {"ok":true}
+```
+
+- `deletes.sweep_begin` is guarded (`IpcAuth.PRESENCE_DESTRUCTIVE_VERBS`): without a valid proof it is refused
+  `presence_required` / `presence_invalid` / `presence_expired` like any guarded verb, and the proof binds the `count`
+  and the `items_hash` — a proof for another list is worthless. `items_hash` is base64url SHA-256 over one canonical
+  line per item (the canonical text of `presence.challenge`'s `params_hash`), each line terminated by `\n`, in order.
+  A new begin drops the previous sweep; errors: `invalid_count`, `invalid_items_hash`.
+- The item list follows in pages (`deletes.sweep_add`; the request cap is 64 KiB). An item is
+  `{"op":"unlink"|"rmdir","path":"/a"[,"recursive":…[,"discard_local":…]][,"permanent":…]}`; unknown members are
+  allowed (the hash binds them, the match ignores them). When the `count`th item has arrived, the engine hashes the
+  list: a match **seals** the sweep, a mismatch answers `sweep_mismatch` and drops it (`sweep_add` past the seal is a
+  mismatch too). Malformed items answer `invalid_items`; no live sweep with that id (unknown id, cancelled, expired, a
+  restart that found none) answers `sweep_unknown`.
+- Every `hydration.unlink` / `hydration.rmdir` may carry `sweep_id` (section 3.7). It runs only when a sealed sweep
+  holds an unspent item matching op, path and every flag exactly, and that item is then spent; a spent item answers
+  `{"ok":true,"spent":true}` without deleting again; a delete the engine refused (`busy`, `not_empty`, ...) leaves the
+  item owed and it may be retried with the same `sweep_id`. `deletes.sweep_cancel` drops the sweep (unguarded: it can
+  only reduce deleting).
+- The sweep is an authorisation that outlives the daemon process (owner decision on the issue): the record is stored
+  sealed at rest in the profile folder (`deletes.sweep`, owner-only, the credential files' sealing), and a restart
+  resumes it without a second prompt. The quiet expiry of the released-hold progress still applies: a sweep whose
+  deletes stop landing for a while is forgotten, and its `sweep_id` answers `sweep_unknown` afterwards.
+- Under `require_presence = "destructive"` a delete marked `sweep_total` without a `sweep_id` is refused
+  `sweep_required` (fail closed); an ordinary (unmarked) delete stays unguarded — the recorded limit of the design
+  (section 3.7). With the policy `off` the deletes behave exactly as before; the sweep verbs themselves are not
+  guarded under `off`. Pinned by `deletes.sweep_begin.ndjson`, `deletes.sweep_add.ndjson`,
+  `deletes.sweep_cancel.ndjson` and `sessions/presence-delete-sweep.ndjson`.
 
 ## 4. Events (subscription stream)
 
@@ -1091,6 +1141,16 @@ the cancel came keeps no handle and still ends `cancelled`.
 | `missing_kind` / `invalid_offset` / `invalid_limit` | view.page | no `kind`, or an `offset` or `limit` that is not a whole number in its range (section 4.2); the provider was not asked |
 | `invalid_cursor` / `invalid_limit` | hydration.list | a paged listing's `cursor` is not one the engine handed out for that folder, or its `limit` is not a whole number in `1..10000` (section 3.9, `hydration.list_paging`); nothing was listed |
 | `unknown_verb` / `missing_verb` | any | request-level refusal (startup-safe) |
+| `sweep_required` | `hydration.unlink`, `hydration.rmdir` (section 3.7, 3.11) | under `[general] require_presence = "destructive"`, a delete marked `sweep_total` without a `sweep_id`: the release of a held delete needs the sweep token (`deletes.sweep_begin` under a presence proof). Nothing was deleted. An unmarked delete is never refused this way |
+| `sweep_unknown` | `deletes.sweep_add`, `deletes.sweep_cancel`, and a delete that carries a `sweep_id` | no live sweep with that id (never was, already cancelled or dropped, expired after its quiet window, or not resumed after a restart). Nothing was deleted. Pinned by `sessions/presence-delete-sweep.ndjson` |
+| `sweep_not_sealed` | a delete that carries a `sweep_id` | the sweep's approved list has not fully arrived (or failed its hash check), so nothing is approved yet. Nothing was deleted |
+| `sweep_item_unknown` | a delete that carries a `sweep_id` | no unspent item of the sealed sweep matches the verb, the path and **every flag exactly** — including one already spent is not this (that answers `{"ok":true,"spent":true}`, section 3.11). Nothing was deleted |
+| `sweep_mismatch` | `deletes.sweep_add` | the list failed its own check when it completed (the hash is not the `items_hash` the proof bound, or more items than the `count`), or a page arrived after the seal: the sweep is dropped, its `sweep_id` answers `sweep_unknown` from then on |
+| `invalid_items` | `deletes.sweep_add` | `items` is not an array of well-formed items (each needs `op` `unlink`/`rmdir`, a valid logical `path`, boolean flags where present); the page was not taken |
+| `invalid_count` | `deletes.sweep_begin` | `count` is absent, not a whole number, zero, or past the mark cap; no sweep was opened |
+| `invalid_items_hash` | `deletes.sweep_begin` | `items_hash` is absent or not a base64url SHA-256; no sweep was opened |
+| `sweep_store_failed` | `deletes.sweep_begin` (and an incomplete `deletes.sweep_add`) | the sweep record could not be written to the profile folder: the sweep does not exist (the authorisation never lives in memory alone). Fail closed; retry |
+| `missing_sweep_id` | `deletes.sweep_add`, `deletes.sweep_cancel` | the member is absent; nothing was touched |
 | `missing_handle_id` / `missing_path` / `missing_cache_path` / `missing_old_path` / `missing_new_path` / `missing_local_path` / `missing_prefix` | the hydration verbs that take the member | the member is absent (or, for `cache_path` and `local_path`, empty); nothing was touched. A path that is present but unusable answers `invalid_path` |
 | `wrong_mode` | every hydration verb, `sync.enumerate`, `ignore.explain` | the daemon serves a mirror profile and has no hydration layer (section 1) |
 | `auth_required` / `auth_failed` / `forbidden` | any | not authenticated yet, a refused handshake step, a verb outside the connection's scope ([ipc-authentication.md](ipc-authentication.md)) |
