@@ -157,6 +157,8 @@ internal class DriveMock(
     val offsetListing: Boolean = false,
     val tree: Map<String, String>? = null,
     val contentStatus: Int? = null,
+    // True while the folder-content endpoint is down (500), asked on every request, so a test can bring it back between polls.
+    val contentDown: () -> Boolean = { false },
     // #14: a poll verifies its changed rows against the combined folder-contents endpoint, so the fake drive serves
     // it by default from the same fixture the streams serve (a folder's children are the folder rows naming it as
     // their parent, its files the file rows naming it as their folder): a coherent drive, and the changed rows of
@@ -290,6 +292,8 @@ internal class DriveMock(
                             jsonHeaders,
                         )
                     }
+                    contentDown() && path.contains("/folders/content/") ->
+                        respond("{}", HttpStatusCode.InternalServerError, jsonHeaders)
                     contentStatus != null && (path.contains("/folders/content/") || path.contains("/folders/v2/content/")) ->
                         respond("{}", HttpStatusCode.fromValue(contentStatus), jsonHeaders)
                     tree != null && path.contains("/folders/content/") -> {
