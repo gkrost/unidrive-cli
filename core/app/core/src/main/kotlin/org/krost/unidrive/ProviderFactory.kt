@@ -186,6 +186,8 @@ sealed class CredentialHealth {
 
     data class Missing(
         val message: String,
+        /** The check could not reach the credential store and may succeed later (a locked keyring), unlike a credential that is gone. */
+        val retryable: Boolean = false,
     ) : CredentialHealth()
 
     /**

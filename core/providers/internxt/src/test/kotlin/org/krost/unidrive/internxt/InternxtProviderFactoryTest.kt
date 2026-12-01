@@ -1,7 +1,12 @@
 package org.krost.unidrive.internxt
 
 import kotlinx.serialization.encodeToString
+import org.krost.unidrive.CredentialHealth
 import org.krost.unidrive.UnidriveJson
+import org.krost.unidrive.auth.CredentialBackendUnavailableException
+import org.krost.unidrive.auth.CredentialData
+import org.krost.unidrive.auth.CredentialProtectionException
+import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.internxt.model.InternxtCredentials
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -37,5 +42,34 @@ class InternxtProviderFactoryTest {
         assertEquals("internxt (no credentials)", factory.describeConnection(emptyMap(), profileDir))
         Files.writeString(profileDir.resolve("credentials.json"), "not json")
         assertEquals("internxt (credentials unreadable)", factory.describeConnection(emptyMap(), profileDir))
+    }
+
+    private fun protectorFailing(error: CredentialProtectionException) =
+        object : CredentialProtector {
+            override fun protect(id: String, plaintext: String): String = plaintext
+
+            override fun decode(id: String, stored: String): CredentialData = throw error
+
+            override fun delete(id: String) = Unit
+        }
+
+    // gkrost/unidrive-cli#1166: the start waits only when the store could not be asked. If either test is removed or
+    // loosened, a credential whose keyring entry is gone restarts the daemon for ever, or a locked keyring is refused at once.
+    @Test
+    fun `a keyring that cannot be asked reads as a retryable missing credential`() {
+        Files.writeString(profileDir.resolve("credentials.json"), "{}")
+        val health = InternxtProviderFactory(protectorFailing(CredentialBackendUnavailableException("keyring locked")))
+            .checkCredentialHealth(emptyMap(), profileDir)
+
+        assertEquals(CredentialHealth.Missing("keyring locked", retryable = true), health)
+    }
+
+    @Test
+    fun `a keyring entry that is gone reads as a final missing credential`() {
+        Files.writeString(profileDir.resolve("credentials.json"), "{}")
+        val health = InternxtProviderFactory(protectorFailing(CredentialProtectionException("no entry")))
+            .checkCredentialHealth(emptyMap(), profileDir)
+
+        assertEquals(CredentialHealth.Missing("no entry", retryable = false), health)
     }
 }

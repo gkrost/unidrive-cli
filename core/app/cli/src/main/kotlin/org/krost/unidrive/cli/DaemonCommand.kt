@@ -119,11 +119,11 @@ internal const val KEYRING_WAIT_BUDGET_MS: Long = 10 * 60_000L
 internal const val KEYRING_WAIT_INTERVAL_MS: Long = 15_000L
 
 /**
- * gkrost/unidrive-cli#1166: the credential check failed because the Secret Service did not answer (locked or not
- * running yet), not because the credential is bad. The message is the one LinuxSecretServiceCredentialProtector throws.
+ * gkrost/unidrive-cli#1166: the credential check could not reach the store (keyring locked, service not running yet)
+ * and may succeed later. A store that answered "no such entry" is not this: nothing will change by waiting.
  */
 internal fun keyringUnavailable(health: CredentialHealth): Boolean =
-    health is CredentialHealth.Missing && health.message.contains("Linux Secret Service")
+    health is CredentialHealth.Missing && health.retryable
 
 /** Looks again every [intervalMs] while the keyring is unavailable, for at most [budgetMs]; returns the last reading. */
 internal fun awaitKeyring(

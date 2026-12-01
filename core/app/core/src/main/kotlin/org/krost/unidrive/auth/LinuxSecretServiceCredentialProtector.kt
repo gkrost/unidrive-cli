@@ -71,7 +71,7 @@ class LinuxSecretServiceCredentialProtector(
     ): String {
         val process =
             runCatching { org.krost.unidrive.io.childProcessBuilder(listOf(executable) + args).start() }
-                .getOrElse { processFailure(it) }
+                .getOrElse { processFailure(it, retryable = false) } // secret-tool is not installed or not runnable: waiting fixes nothing
         // windows#454 item 8: the drains used to run on ForkJoinPool.commonPool(), whose few platform threads two
         // blocking 10-second reads could park. Virtual threads: one per drain, nothing shared.
         val output = CompletableFuture.supplyAsync({
@@ -99,11 +99,17 @@ class LinuxSecretServiceCredentialProtector(
                 stop(process, output, errorOutput)
                 processFailure(it)
             }
-        runCatching { errorOutput.get(timeoutSeconds, TimeUnit.SECONDS) }.getOrElse {
-            stop(process, output, errorOutput)
-            processFailure(it)
+        val errors =
+            runCatching { errorOutput.get(timeoutSeconds, TimeUnit.SECONDS) }.getOrElse {
+                stop(process, output, errorOutput)
+                processFailure(it)
+            }
+        if (process.exitValue() != 0) {
+            // A lookup that completed and found nothing exits 1 without a word on either stream; a service that could
+            // not be reached or unlocked says why on stderr. The first is final (the entry is gone), the second may pass.
+            if (response.isBlank() && errors.isBlank()) throw CredentialProtectionException(NO_ENTRY_MESSAGE)
+            processFailure(null)
         }
-        if (process.exitValue() != 0) processFailure(null)
         return response
     }
 
@@ -123,20 +129,25 @@ class LinuxSecretServiceCredentialProtector(
         if (!reader.isDone) reader.cancel(true)
     }
 
-    private fun processFailure(cause: Throwable?): Nothing =
-        if (cause?.message?.contains("timed out") == true) {
-            throw CredentialProtectionException("Linux Secret Service timed out; unlock the user keyring and retry", cause)
-        } else {
-            throw CredentialProtectionException(
-                "Linux Secret Service is unavailable or locked; install libsecret-tools, unlock the user keyring, and retry",
-                cause,
-            )
-        }
+    private fun processFailure(
+        cause: Throwable?,
+        retryable: Boolean = true,
+    ): Nothing {
+        val timedOut = cause?.message?.contains("timed out") == true
+        val message =
+            if (timedOut) {
+                "Linux Secret Service timed out; unlock the user keyring and retry"
+            } else {
+                "Linux Secret Service is unavailable or locked; install libsecret-tools, unlock the user keyring, and retry"
+            }
+        throw if (retryable) CredentialBackendUnavailableException(message, cause) else CredentialProtectionException(message, cause)
+    }
 
     private fun keyFor(id: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(id.toByteArray(StandardCharsets.UTF_8)))
 
     companion object {
         const val STORED_PREFIX = "unidrive-secret-service-v1:"
+        private const val NO_ENTRY_MESSAGE = "Linux Secret Service has no entry for this credential (it was removed); sign in again"
     }
 }

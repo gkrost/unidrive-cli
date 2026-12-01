@@ -24,6 +24,13 @@ public data class CredentialData(
 public open class CredentialProtectionException(message: String, cause: Throwable? = null) :
     IllegalStateException(message, cause)
 
+/**
+ * The backend could not be asked (service not running, keyring locked, lookup timed out) and may answer later: unlike a
+ * completed lookup that found nothing, waiting and asking again can help (gkrost/unidrive-cli#1166).
+ */
+public class CredentialBackendUnavailableException(message: String, cause: Throwable? = null) :
+    CredentialProtectionException(message, cause)
+
 /** The credential is sealed under the vault key and this process holds no key: neither missing nor corrupt. */
 public class CredentialLockedException(message: String) : CredentialProtectionException(message)
 

@@ -325,7 +325,7 @@ class DaemonCommandTest {
     }
 
     // gkrost/unidrive-cli#1166: invariants of the keyring wait, one test each.
-    private val keyringLocked = CredentialHealth.Missing("Linux Secret Service timed out; unlock the user keyring and retry")
+    private val keyringLocked = CredentialHealth.Missing("Linux Secret Service timed out; unlock the user keyring and retry", retryable = true)
 
     @Test
     fun `keyring-wait-starts-as-soon-as-the-keyring-answers`() {
@@ -373,9 +373,10 @@ class DaemonCommandTest {
     }
 
     @Test
-    fun `only-the-secret-service-message-reads-as-a-keyring-problem`() {
+    fun `only-a-retryable-missing-reads-as-a-keyring-problem`() {
         assertTrue(keyringUnavailable(keyringLocked))
-        assertTrue(keyringUnavailable(CredentialHealth.Missing("Linux Secret Service is unavailable or locked; install libsecret-tools")))
+        // The same words without the flag are a store that answered: the entry is gone, waiting cannot bring it back.
+        assertEquals(false, keyringUnavailable(CredentialHealth.Missing("Linux Secret Service has no entry for this credential")))
         assertEquals(false, keyringUnavailable(CredentialHealth.Missing("No credentials file")))
         assertEquals(false, keyringUnavailable(CredentialHealth.ExpiresIn(0, "JWT expired")))
         assertEquals(false, keyringUnavailable(CredentialHealth.Ok))

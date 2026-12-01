@@ -7,6 +7,7 @@ import org.krost.unidrive.ProviderMetadata
 import org.krost.unidrive.auth.CredentialLockedException
 import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.auth.KeyedCredentialProtector
+import org.krost.unidrive.auth.CredentialBackendUnavailableException
 import org.krost.unidrive.auth.CredentialProtectionException
 import org.krost.unidrive.auth.CredentialStore
 import org.krost.unidrive.auth.JwtExtractor
@@ -157,6 +158,8 @@ class InternxtProviderFactory(
             CredentialHealth.Ok
         } catch (e: CredentialLockedException) {
             CredentialHealth.Warning(e.message ?: "the credential is sealed; unlock the vault")
+        } catch (e: CredentialBackendUnavailableException) {
+            CredentialHealth.Missing(e.message ?: "Linux Secret Service unavailable", retryable = true)
         } catch (e: CredentialProtectionException) {
             CredentialHealth.Missing(e.message ?: "Linux Secret Service unavailable")
         } catch (e: Exception) {
