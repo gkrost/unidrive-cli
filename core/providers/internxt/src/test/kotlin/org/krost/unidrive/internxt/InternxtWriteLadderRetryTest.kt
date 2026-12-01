@@ -17,7 +17,8 @@ import kotlin.test.assertTrue
  * the same bytes keep the full set: the two permanent deletes (a repeat's 404 is already-gone), the two
  * PUT overwrites, the trash (a 400 that follows a 5xx of the same call means the earlier attempt
  * committed), and the two folder creates — their repeat's 409 is adopted by the caller's
- * createFolderPastTrashLag, which takes the one live folder of the name (#1209). Only the file create
+ * createFolderPastTrashLag, which takes the one live folder of the name (#1209). The by-uuid renames and
+ * moves re-apply the same end state (#1210, see InternxtMoveRenameRetryTest). Only the file create
  * still defers a 500/502/504 to the caller's reconcile.
  */
 class InternxtWriteLadderRetryTest {
