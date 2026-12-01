@@ -14,6 +14,9 @@ data class InternxtConfig(
     // has no such token and does not invent one. INTERNXT_DESKTOP_HEADER overrides for testing.
     val desktopHeader: String? = System.getenv("INTERNXT_DESKTOP_HEADER")?.takeIf { it.isNotBlank() },
     val notificationsUrl: String = System.getenv("INTERNXT_NOTIFICATIONS_URL") ?: NOTIFICATIONS_URL,
+    // Issue #22: INTERNXT_API_URL points the Drive API at a local fault proxy for the live checks.
+    // Loopback http only (see [resolveApiBaseUrl]); unset the process runs against the constant as before.
+    val apiBaseUrl: String = resolveApiBaseUrl(System.getenv("INTERNXT_API_URL")),
     val keepOverwritten: Boolean = false,
     // The content is AES-CTR with no MAC: the shard hash the bridge recorded is the only integrity check. A download
     // whose recorded hash is in no shape this client can check (blank, another length, not hex) is refused unless this
@@ -40,7 +43,31 @@ data class InternxtConfig(
     companion object {
         internal fun parseNotificationsEnabled(raw: String?): Boolean = raw?.trim()?.lowercase() !in setOf("off", "0", "false")
 
+        /**
+         * The API base URL of this process: [API_BASE_URL], or the `INTERNXT_API_URL` test seam's URL when that is
+         * set and of the only accepted form (plain http on a loopback host). Any other value fails fast here, where
+         * the provider is built, instead of sending live traffic somewhere it was not meant to go.
+         */
+        internal fun resolveApiBaseUrl(raw: String?): String = raw?.trim()?.takeIf { it.isNotEmpty() }?.let { validatedSeamUri(it).toString() } ?: API_BASE_URL
+
+        /** The loopback host the seam names (its ipv6 brackets stripped), or null when the seam is unset. */
+        internal fun seamLoopbackHost(raw: String?): String? =
+            raw?.trim()?.takeIf { it.isNotEmpty() }?.let { validatedSeamUri(it).host.lowercase().removeSurrounding("[", "]") }
+
+        private fun validatedSeamUri(raw: String): java.net.URI {
+            val uri = runCatching { java.net.URI(raw) }.getOrNull()
+            val host = uri?.host?.lowercase()?.removeSurrounding("[", "]")
+            if (uri?.scheme != "http" || host !in LOOPBACK_HOSTS) {
+                throw IllegalStateException(
+                    "INTERNXT_API_URL is a test-only seam and accepts only a plain http URL on a loopback host " +
+                        "(http://127.0.0.1:<port>/drive, http://localhost:<port>/..., http://[::1]:<port>/...); got: \"$raw\"",
+                )
+            }
+            return uri
+        }
+
         const val API_BASE_URL = "https://gateway.internxt.com/drive"
+        private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "::1")
         const val CLIENT_NAME = "unidrive"
         const val CLIENT_VERSION = "0.0.1"
         const val NOTIFICATIONS_URL = "https://notifications.internxt.com"
