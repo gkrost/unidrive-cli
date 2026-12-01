@@ -25,6 +25,9 @@ class ImplicitFolders {
     private var implied: Set<String> = emptySet()
     private var uploads: List<SyncAction.Upload> = emptyList()
     private var creates: List<SyncAction.CreateRemoteFolder> = emptyList()
+
+    /** Path comparisons the finish of a pass made; a test pins that they grow with path depth, not with folders squared. */
+    internal var pathChecks = 0L
     private val deferred = ConcurrentHashMap<String, SyncAction.CreateRemoteFolder>()
 
     /** Plans the pass: the remote folders that lie above an upload. A refresh moves no bytes, so nothing is implied there. */
@@ -58,11 +61,16 @@ class ImplicitFolders {
         db: StateDatabase,
         placeholder: PlaceholderManager,
     ) {
-        val written = HashSet<String>()
+        val holding = foldersHoldingAnItem(db)
         for ((remote, action) in deferred.entries.sortedByDescending { it.key.count { c -> c == '/' } }) {
             try {
-                val holdsItem = written.any { it.startsWith("$remote/") } || holdsItem(remote, db)
-                val item = if (holdsItem) provider.implicitFolder(remote) else provider.createFolder(remote).also { written += remote }
+                pathChecks++
+                val item =
+                    if (remote in holding) {
+                        provider.implicitFolder(remote)
+                    } else {
+                        provider.createFolder(remote).also { holding += ancestors(remote) }
+                    }
                 db.upsertEntry(row(action, item, placeholder))
                 db.clearPendingLocal(action.path)
             } catch (e: CancellationException) {
@@ -85,31 +93,41 @@ class ImplicitFolders {
         placeholder: PlaceholderManager,
     ) {
         if (Capability.ImplicitFolders !in provider.capabilities()) return
+        // A delete and a move both take the item from under its old folder.
         val dirs =
             actions
-                .filterIsInstance<SyncAction.DeleteRemote>()
-                .flatMap { ancestors(it.path) }
-                .distinct()
+                .flatMap {
+                    when (it) {
+                        is SyncAction.DeleteRemote -> ancestors(it.path)
+                        is SyncAction.MoveRemote -> ancestors(it.fromPath)
+                        else -> emptyList()
+                    }
+                }.distinct()
                 .sortedByDescending { it.count { c -> c == '/' } }
         for (dir in dirs) {
-            if (db.getEntry(dir)?.isFolder != true || !Files.isDirectory(placeholder.resolveLocal(dir))) continue
+            val row = db.getEntry(dir)
+            if (row?.isFolder != true || !Files.isDirectory(placeholder.resolveLocal(dir))) continue
+            // The row's remote path is where the folder lives in the bucket; [dir] is only the local name (archive#115).
+            val remote = row.remotePath ?: dir
             try {
-                if (provider.listChildren(dir).none { !it.deleted }) provider.createFolder(dir)
+                if (provider.listChildren(remote).none { !it.deleted }) provider.createFolder(remote)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.warn("#575: could not keep the emptied folder {}: {}: {}", dir, e.javaClass.simpleName, e.message)
+                log.warn("#575: could not keep the emptied folder {}: {}: {}", remote, e.javaClass.simpleName, e.message)
             }
         }
     }
 
-    // An upload or a folder the plan put below [remote], whose row says it reached the cloud.
-    private fun holdsItem(
-        remote: String,
-        db: StateDatabase,
-    ): Boolean =
-        uploads.any { normal(it.remoteTarget ?: it.path).startsWith("$remote/") && !db.getEntry(it.path)?.remoteId.isNullOrEmpty() } ||
-            creates.any { normal(it.remoteTarget ?: it.path).startsWith("$remote/") && !db.getEntry(it.path)?.remoteId.isNullOrEmpty() }
+    // Every folder above an upload or a folder the plan put there and whose row says it reached the cloud, found once.
+    private fun foldersHoldingAnItem(db: StateDatabase): MutableSet<String> {
+        val holding = HashSet<String>()
+        for (action in uploads.map { it.path to (it.remoteTarget ?: it.path) } + creates.map { it.path to (it.remoteTarget ?: it.path) }) {
+            if (db.getEntry(action.first)?.remoteId.isNullOrEmpty()) continue
+            holding += ancestors(action.second).also { pathChecks += it.size }
+        }
+        return holding
+    }
 
     private fun row(
         action: SyncAction.CreateRemoteFolder,

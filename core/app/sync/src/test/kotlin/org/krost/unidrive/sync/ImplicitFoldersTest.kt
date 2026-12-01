@@ -2,6 +2,8 @@ package org.krost.unidrive.sync
 
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.sync.model.ConflictPolicy
+import org.krost.unidrive.sync.model.SyncAction
+import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -116,5 +118,68 @@ class ImplicitFoldersTest {
             engine.syncOnce()
 
             assertEquals(setOf("/a", "/a/b"), provider.createdFolders.toSet())
+        }
+
+    private fun folderRow(
+        path: String,
+        remotePath: String? = null,
+    ) = SyncEntry(
+        path = path,
+        remotePath = remotePath,
+        remoteId = "id-$path",
+        remoteHash = null,
+        remoteSize = 0,
+        remoteModified = null,
+        localMtime = 0,
+        localSize = 0,
+        isFolder = true,
+        isPinned = false,
+        isHydrated = true,
+        lastSynced = java.time.Instant.now(),
+    )
+
+    @Test
+    fun `a folder emptied by moving its last file elsewhere stays as a folder object`() =
+        runTest {
+            Files.createDirectories(syncRoot.resolve("a"))
+            Files.createDirectories(syncRoot.resolve("b"))
+            db.upsertEntry(folderRow("/a"))
+            val move = SyncAction.MoveRemote(path = "/b/only.txt", fromPath = "/a/only.txt", remoteId = "id-only")
+
+            ImplicitFolders().keepEmptied(provider, listOf(move), db, PlaceholderManager(syncRoot))
+
+            assertEquals(listOf("/a"), provider.createdFolders.toList(), "nothing is left under a/, the local folder is, so it keeps an object")
+        }
+
+    @Test
+    fun `an emptied folder with another name remotely keeps its object at the remote path`() =
+        runTest {
+            Files.createDirectories(syncRoot.resolve("Bilder"))
+            db.upsertEntry(folderRow("/Bilder", remotePath = "/Pictures"))
+
+            ImplicitFolders().keepEmptied(provider, listOf(SyncAction.DeleteRemote("/Bilder/x.jpg")), db, PlaceholderManager(syncRoot))
+
+            assertEquals(listOf("/Pictures"), provider.listChildrenCalls.toList(), "the listing asks the remote path")
+            assertEquals(listOf("/Pictures"), provider.createdFolders.toList(), "the object goes where the folder lives remotely")
+        }
+
+    @Test
+    fun `finishing a pass does work proportional to path depth, not to folders squared`() =
+        runTest {
+            val n = 200
+            val uploadActions = (0 until n).map { SyncAction.Upload("/d$it/f.txt") }
+            val folderActions = (0 until n).map { SyncAction.CreateRemoteFolder("/d$it") }
+            for (i in 0 until n) {
+                Files.createDirectories(syncRoot.resolve("d$i"))
+                db.upsertEntry(folderRow("/d$i/f.txt").copy(isFolder = false))
+            }
+            val implicit = ImplicitFolders()
+            implicit.plan(provider, uploadActions + folderActions, skipTransfers = false)
+            folderActions.forEach { assertTrue(implicit.defer(it)) }
+
+            implicit.finish(provider, db, PlaceholderManager(syncRoot))
+
+            assertEquals(n, provider.implicitFolderCalls.size, "every folder holds its file, so no marker")
+            assertTrue(implicit.pathChecks <= 8L * n, "path checks ${implicit.pathChecks} for $n sibling folders must stay near $n x depth")
         }
 }
