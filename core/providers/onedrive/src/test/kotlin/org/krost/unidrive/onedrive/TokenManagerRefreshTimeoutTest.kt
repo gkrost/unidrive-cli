@@ -95,8 +95,8 @@ class TokenManagerRefreshTimeoutTest {
         caller.cancelAndJoin()
 
         val e = observed.await()
-        assertTrue(e is kotlinx.coroutines.CancellationException, "a cancelled caller stays cancelled; got ${e.javaClass.name}")
         assertFalse(e is AuthenticationException, "a cancellation must not surface as authentication expired")
+        assertTrue(e is kotlinx.coroutines.CancellationException, "a cancelled caller stays cancelled; got ${e.javaClass.name}")
         assertNull(manager.lastRefreshFailure, "a cancelled caller is not a refresh failure")
     }
 }

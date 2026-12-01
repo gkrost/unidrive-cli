@@ -7,6 +7,7 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 import javax.crypto.AEADBadTagException
 import com.google.crypto.tink.KeysetHandle
+import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.StreamingAead
 import com.google.crypto.tink.streamingaead.StreamingAeadConfig
 
@@ -43,7 +44,7 @@ class TinkStreamingStrategy(
         }
     }
 
-    private val streamingAead: StreamingAead by lazy { handle.value.getPrimitive(StreamingAead::class.java) }
+    private val streamingAead: StreamingAead by lazy { handle.value.getPrimitive(RegistryConfiguration.get(), StreamingAead::class.java) }
 
     override val algorithmId: Byte = 3
 
@@ -90,9 +91,9 @@ class TinkStreamingStrategy(
     // chunk, the same convention as the other algorithms. Measuring keeps the size arithmetic anchored if a
     // Tink version changes the header, instead of trusting a hard-coded constant.
     private val headerBytes: Long by lazy {
-        val throwaway = KeysetHandle.generateNew(XtraTinkKeyStore.PARAMETERS)
+        val throwaway = KeysetHandle.generateNew(XtraTinkKeyStore.PARAMETERS, RegistryConfiguration.get())
         val out = ByteArrayOutputStream()
-        throwaway.getPrimitive(StreamingAead::class.java).newEncryptingStream(out, AAD_PREFIX).use { stream ->
+        throwaway.getPrimitive(RegistryConfiguration.get(), StreamingAead::class.java).newEncryptingStream(out, AAD_PREFIX).use { stream ->
             stream.write(ByteArray(0))
         }
         out.size().toLong() - TAG_BYTES

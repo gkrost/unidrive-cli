@@ -216,11 +216,9 @@ object ConfigSecrets {
     private fun parsedSensitiveFields(config: RawSyncConfig): Map<String, Map<String, String>> =
         config.providers.entries.associate { (name, rp) ->
             val fields =
-                rp?.let { provider ->
-                    SENSITIVE_FIELDS.mapNotNull { field ->
-                        fieldOf(provider, field)?.takeIf { it.isNotEmpty() }?.let { field to it }
-                    }
-                }.orEmpty().toMap()
+                SENSITIVE_FIELDS.mapNotNull { field ->
+                    fieldOf(rp, field)?.takeIf { it.isNotEmpty() }?.let { field to it }
+                }.toMap()
             name to fields
         }
 

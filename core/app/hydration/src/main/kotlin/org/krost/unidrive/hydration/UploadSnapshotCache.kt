@@ -104,7 +104,7 @@ internal class UploadSnapshotCache(
                     reading.set(Reading(last.snapshot.confirmedAt(now), last.inputs, last.takenAtMs, last.cloudAtMs))
                 } else {
                     val keepCloud = last != null && current.cloud == last.inputs.cloud && now - last.cloudAtMs < maxAgeMs
-                    reading.set(Reading(take(if (keepCloud) last?.snapshot?.cloudOnly else null), current, now, if (keepCloud) last?.cloudAtMs ?: now else now))
+                    reading.set(Reading(take(if (keepCloud) last.snapshot.cloudOnly else null), current, now, if (keepCloud) last.cloudAtMs else now))
                 }
             }
         } catch (e: CancellationException) {

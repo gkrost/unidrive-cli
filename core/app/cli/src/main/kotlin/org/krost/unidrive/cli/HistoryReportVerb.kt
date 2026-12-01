@@ -106,8 +106,8 @@ internal object HistoryReportVerb {
         // An unknown source is its own answer, after the shape is right: a client learns it is not on the list.
         if (source !in SOURCES) return Parsed.Refused("unknown_source")
         return Parsed.Ok(
-            requestId!!,
-            HostReport(operationIdOf(requestId), source!!, operation!!, path!!, result!!, started, finished!!, bytes, errorClass, errorMessage, count?.toInt(), firstPaths),
+            requestId,
+            HostReport(operationIdOf(requestId), source, operation, path, result, started, finished, bytes, errorClass, errorMessage, count?.toInt(), firstPaths),
         )
     }
 

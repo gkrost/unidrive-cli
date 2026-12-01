@@ -326,9 +326,12 @@ subprojects {
                 // kotlinx-coroutines-test (runTest, StandardTestDispatcher, advanceUntilIdle, currentTime, ...)
                 // is still marked experimental and the tests use it throughout: one opt-in for the test
                 // compilation instead of an annotation on every test class (76 warnings per build before).
-                target.compilations.named("test") {
-                    compileTaskProvider.configure {
-                        compilerOptions.optIn.add("kotlinx.coroutines.ExperimentalCoroutinesApi")
+                // :app:ipc-model's tests do not have kotlinx-coroutines on the classpath: the marker is unresolved there.
+                if (path != ":app:ipc-model") {
+                    target.compilations.named("test") {
+                        compileTaskProvider.configure {
+                            compilerOptions.optIn.add("kotlinx.coroutines.ExperimentalCoroutinesApi")
+                        }
                     }
                 }
             }
@@ -942,6 +945,14 @@ subprojects {
 apply(from = "gradle/size-ratchet.gradle.kts")
 subprojects {
     tasks.matching { it.name == "check" }.configureEach { dependsOn(":sizeRatchet") }
+}
+
+// Kotlin warnings are errors (gkrost/unidrive-cli#34), main and test compilation of every module.
+// To list the warnings a change adds: build with -PkotlinWarningsAsErrors=false (they print as `w: file:line`).
+subprojects {
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+        compilerOptions.allWarningsAsErrors.set(providers.gradleProperty("kotlinWarningsAsErrors").map { it != "false" }.orElse(true))
+    }
 }
 
 tasks.register("generateNotice") {

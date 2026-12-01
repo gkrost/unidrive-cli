@@ -2775,7 +2775,7 @@ class InternxtProvider(
             }
         }
         val metadata = metadataById(remoteId, parentPathOf(remotePath), remotePath, isFolder)
-        if (first400 != null && metadata.isFolder == listed?.isFolder) throw first400
+        if (first400 != null && metadata.isFolder == listed.isFolder) throw first400
         refuseOutsideDrive(metadata.id, metadata.parentId, metadata.isFolder, remotePath)
         api.trashItems(listOf(metadata.id to if (metadata.isFolder) "folder" else "file"))
         listedParents.forget(remoteId)

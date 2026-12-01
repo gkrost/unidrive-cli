@@ -1,6 +1,7 @@
 package org.krost.unidrive.xtra
 
 import com.google.crypto.tink.InsecureSecretKeyAccess
+import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.TinkProtoKeysetFormat
 import kage.crypto.x25519.X25519Identity
 import org.krost.unidrive.testing.TestScratch
@@ -78,13 +79,13 @@ class XtraChangePassphraseRaceTest {
         XtraTinkKeyStore(path).generate(pass)
         val other = scratch.resolve("other-tink.key")
         XtraTinkKeyStore(other).generate(pass)
-        val imported = TinkProtoKeysetFormat.serializeKeyset(XtraTinkKeyStore(other).load(pass), InsecureSecretKeyAccess.get())
+        val imported = TinkProtoKeysetFormat.serializeKeyset(XtraTinkKeyStore(other).load(pass), InsecureSecretKeyAccess.get(), RegistryConfiguration.get())
         val importedFile = Files.readAllBytes(other)
 
         val failure = changeWhileLockHeld(path, { XtraTinkKeyStore(path).changePassphrase(pass, newPass) }) { Files.write(path, importedFile) }
 
         assertNull(failure, "the change runs after the import, on the imported keyset")
-        val installed = TinkProtoKeysetFormat.serializeKeyset(XtraTinkKeyStore(path).load(newPass), InsecureSecretKeyAccess.get())
+        val installed = TinkProtoKeysetFormat.serializeKeyset(XtraTinkKeyStore(path).load(newPass), InsecureSecretKeyAccess.get(), RegistryConfiguration.get())
         assertContentEquals(imported, installed, "the imported keyset is installed, under the new passphrase")
     }
 

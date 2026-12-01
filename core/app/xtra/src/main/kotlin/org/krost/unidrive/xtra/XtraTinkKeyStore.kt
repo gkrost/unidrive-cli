@@ -2,6 +2,7 @@ package org.krost.unidrive.xtra
 
 import com.google.crypto.tink.InsecureSecretKeyAccess
 import com.google.crypto.tink.KeysetHandle
+import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.TinkProtoKeysetFormat
 import com.google.crypto.tink.streamingaead.AesGcmHkdfStreamingParameters
 import com.google.crypto.tink.streamingaead.StreamingAeadConfig
@@ -35,8 +36,8 @@ class XtraTinkKeyStore(
             "Passphrase must be at least ${XtraKeyManager.MIN_PASSPHRASE_LENGTH} characters"
         }
         check(!exists()) { "X-tra Tink key file already exists, refusing to replace it: $keyPath" }
-        val handle = KeysetHandle.generateNew(PARAMETERS)
-        val serialized = TinkProtoKeysetFormat.serializeKeyset(handle, InsecureSecretKeyAccess.get())
+        val handle = KeysetHandle.generateNew(PARAMETERS, RegistryConfiguration.get())
+        val serialized = TinkProtoKeysetFormat.serializeKeyset(handle, InsecureSecretKeyAccess.get(), RegistryConfiguration.get())
         try {
             writeKeyFile(passphrase, serialized, createNew = true)
         } finally {
@@ -51,7 +52,7 @@ class XtraTinkKeyStore(
         val parsed = VaultEnvelope.XTRA_TINK.parse(Files.readAllBytes(keyPath))
         val serialized = VaultEnvelope.XTRA_TINK.open(parsed, VaultEnvelope.XTRA_TINK.key(passphrase, parsed))
         try {
-            return TinkProtoKeysetFormat.parseKeyset(serialized, InsecureSecretKeyAccess.get())
+            return TinkProtoKeysetFormat.parseKeyset(serialized, InsecureSecretKeyAccess.get(), RegistryConfiguration.get())
         } finally {
             serialized.fill(0)
         }
@@ -70,7 +71,7 @@ class XtraTinkKeyStore(
             "Passphrase must be at least ${XtraKeyManager.MIN_PASSPHRASE_LENGTH} characters"
         }
         withKeyFileLock(keyPath) {
-            val serialized = TinkProtoKeysetFormat.serializeKeyset(load(currentPassphrase), InsecureSecretKeyAccess.get())
+            val serialized = TinkProtoKeysetFormat.serializeKeyset(load(currentPassphrase), InsecureSecretKeyAccess.get(), RegistryConfiguration.get())
             try {
                 writeKeyFile(newPassphrase, serialized)
             } finally {

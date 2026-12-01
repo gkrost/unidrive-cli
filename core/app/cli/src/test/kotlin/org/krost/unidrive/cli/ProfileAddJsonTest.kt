@@ -472,7 +472,7 @@ class ProfileAddJsonTest {
         }
         assertEquals(
             "STDIN-SECRET-VALUE",
-            org.krost.unidrive.sync.ConfigSecrets.decode(SyncConfig.parseRaw(onDisk).providers.getValue("scw")!!, "scw", configFile)!!.secret_access_key,
+            org.krost.unidrive.sync.ConfigSecrets.decode(SyncConfig.parseRaw(onDisk).providers.getValue("scw"), "scw", configFile)!!.secret_access_key,
         )
         assertFalse("STDIN-SECRET-VALUE" in out.toString() + err.toString())
     }

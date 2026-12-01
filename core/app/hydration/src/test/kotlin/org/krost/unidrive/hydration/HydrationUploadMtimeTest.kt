@@ -33,7 +33,7 @@ class HydrationUploadMtimeTest {
     ): Path {
         val created = env.hydration.create("conn1", "h-c", path)
         assertTrue(created is CreateResult.Ok, "create queued: $created")
-        val cachePath = (created as CreateResult.Ok).cachePath
+        val cachePath = created.cachePath
         Files.write(cachePath, content.toByteArray())
         Files.setLastModifiedTime(cachePath, FileTime.fromMillis(mtimeMillis))
         return cachePath
@@ -64,7 +64,7 @@ class HydrationUploadMtimeTest {
     ): Long? {
         val listed = env.hydration.list("/")
         assertTrue(listed is ListResult.Ok, "listing: $listed")
-        return (listed as ListResult.Ok).entries.single { it.path == path }.mtimeEpochMillis
+        return listed.entries.single { it.path == path }.mtimeEpochMillis
     }
 
     private fun openWriteRequest(

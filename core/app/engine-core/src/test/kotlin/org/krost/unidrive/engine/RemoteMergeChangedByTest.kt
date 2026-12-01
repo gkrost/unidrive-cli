@@ -149,7 +149,7 @@ class RemoteMergeChangedByTest {
         val (by, atMs) = stamp("/a.txt")
         assertEquals("remote", by)
         assertNotNull(atMs)
-        assertTrue(atMs!! > 1000, "the delivery's stamp replaces the upload's")
+        assertTrue(atMs > 1000, "the delivery's stamp replaces the upload's")
     }
 
     @Test
