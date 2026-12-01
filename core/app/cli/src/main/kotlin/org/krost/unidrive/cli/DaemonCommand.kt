@@ -297,27 +297,32 @@ class DaemonRunCommand : Runnable {
         runRecord.touchEvery(DaemonRunRecord.TOUCH_INTERVAL_MS)
         // issue#37: the stop line names the client that asked (the pre-provider handler records it on the runtime).
         runRecord.requestedBy = { runtime.shutdownRequester }
+        runDaemonOrExit(runRecord, runtime, parent)
+    }
+}
 
-        try {
-            runRecord.around { runBlocking { runtime.start() } }
-        } catch (_: IpcAuth.StartupRefused) {
-            // The IPC token files could not be written or verified: the daemon never runs without its
-            // IPC. The reason is already on stderr and in the log, as one line.
-            kotlin.system.exitProcess(IpcAuth.STARTUP_REFUSED_EXIT_CODE)
-        } catch (e: StateDbCorruptException) {
-            // state.db is damaged: one line (what, which file, the recovery), no stack trace. Restarting cannot fix
-            // it, so a code of its own rather than 1, which Restart=on-failure would retry at a fixed interval
-            // (gkrost/unidrive-cli#581). The file is not touched: moving it aside is the operator's call.
-            System.err.println("Error: unidrive daemon: ${e.message}")
-            kotlin.system.exitProcess(StateDbCorruptException.EXIT_CODE)
-        } catch (_: AuthenticationException) {
-            // The provider refused the credentials — at start (the one-line stderr report beside
-            // authenticateAndLog) or surfaced by the serve loop (the lifecycle-error log line).
-            // Restarting cannot fix revoked or expired credentials, so exit 78, the config-shaped
-            // refusal the shipped units treat as a clean stop, instead of 1, which Restart=on-failure
-            // would retry at a fixed interval for ever.
-            kotlin.system.exitProcess(parent.MODE_REFUSAL_EXIT)
-        }
+/**
+ * Runs the daemon's serve loop and maps the failures that end a start to their exit codes: an IPC startup refusal
+ * (the reason is already on stderr and in the log, as one line), a corrupt state.db (one line, no stack trace, a code
+ * of its own rather than 1, which Restart=on-failure would retry at a fixed interval), and refused credentials
+ * (exit 78, the config-shaped refusal the shipped units treat as a clean stop). Split out of [DaemonRunCommand.run]
+ * for the size ratchet; behaviour is exactly the inline catch chain it was.
+ */
+private fun runDaemonOrExit(
+    runRecord: DaemonRunRecord,
+    runtime: DaemonRuntime,
+    parent: Main,
+) {
+    try {
+        runRecord.around { runBlocking { runtime.start() } }
+    } catch (_: IpcAuth.StartupRefused) {
+        kotlin.system.exitProcess(IpcAuth.STARTUP_REFUSED_EXIT_CODE)
+    } catch (e: StateDbCorruptException) {
+        // The file is not touched: moving it aside is the operator's call.
+        System.err.println("Error: unidrive daemon: ${e.message}")
+        kotlin.system.exitProcess(StateDbCorruptException.EXIT_CODE)
+    } catch (_: AuthenticationException) {
+        kotlin.system.exitProcess(parent.MODE_REFUSAL_EXIT)
     }
 }
 
