@@ -81,11 +81,11 @@ the gate are the existing `presence_required` / `presence_invalid` / `presence_e
 
 | | |
 |---|---|
-| Request | `{"verb":"profile.remove","profile":"<name>","keep_data":false,"force_pending":false,"presence":{…}}` |
+| Request | `{"verb":"profile.remove","profile":"<name>","keep_data":false,"force_pending":false,"force_mount":false,"presence":{…}}` |
 | Reply | the object `profile remove --json` prints (`ProfileRemove.kt:353-390`), with `daemon_stopped:true` |
-| Errors | `wrong_profile` (not this daemon's profile), `invalid_keep_data` / `invalid_force_pending` (not a boolean), `uploads_pending` (with `pending`, `failed`, `paths`, as `ProfileRemove.kt:150-161`), `state_unreadable`, `config_invalid`, `config_write_failed` |
+| Errors | `wrong_profile` (not this daemon's profile), `invalid_keep_data` / `invalid_force_pending` / `invalid_force_mount` (not a boolean), `mount_live` (see below), `uploads_pending` (with `pending`, `failed`, `paths`, as `ProfileRemove.kt:150-161`), `state_unreadable`, `config_invalid`, `config_write_failed` |
 | Capability | `profile.remove` |
-| `params_hash` binds | `profile`, `keep_data`, `force_pending`. A proof for `keep_data:true` cannot remove the data; a proof without `force_pending` cannot pass pending uploads. `profile` is required (also in the signed message) so the request reads unambiguously in logs. |
+| `params_hash` binds | `profile`, `keep_data`, `force_pending`, `force_mount`. A proof for `keep_data:true` cannot remove the data; a proof without `force_pending` cannot pass pending uploads; a proof without `force_mount` cannot remove under a live mount. `profile` is required (also in the signed message) so the request reads unambiguously in logs. |
 
 **Who removes the daemon's own profile.** The daemon holds the profile lock (`ProfileRemove.kt:192-197`), and the CLI
 path removes only after the holder is gone. Three choices:
@@ -97,6 +97,27 @@ path removes only after the holder is gone. Three choices:
    then, still holding the lock, run the removal body of `ProfileRemover.remove` (`:268-311`) with the lock passed in
    instead of taken; write the reply; then delete its socket and token files and exit. The removal needs a refactor that
    lets the body run under a caller-held lock.
+
+**A live mount (Linux).** `daemon stop` refuses without `--force` while a FUSE mount served by the daemon is live,
+because the mount would answer EIO/ENOENT once the daemon is gone (`DaemonCommand.kt:506-523`). `profile remove --stop`
+has no such check today: `ProfileRemove.kt` never consults `StaleMountDetector` (its only caller outside the detector's own
+scans is `DaemonCommand.kt:513`), so option 3 would inherit the hole and remove the daemon under a mounted profile. How the
+daemon knows a mount is attached: the mount is a separate `unidrive-mount` co-daemon started with
+`--mount <path> --ipc <socket> --cache <root>`, and the only link to its daemon is that `--ipc <socket>` argument.
+`StaleMountDetector.hasLiveMountForSocket(socketPath)` (`StaleMountDetector.kt:71`) scans `/proc/*/cmdline` for a
+`unidrive-mount` whose `--ipc` equals the profile's socket (probe `:133-144`, matcher `:151-157`); the daemon computes the
+socket with `IpcServer.defaultSocketPath(profile)` as `daemon stop` does. Where `/proc` is unreadable the probe answers
+"no mount" (`:134`); the Windows client is its own mount host and reports through its own removal flow, so it is not
+covered by this check. Two options:
+
+- **(i) Refuse with a token (recommended).** Before it stops anything, the daemon answers `mount_live` (nothing changed,
+  daemon still serving) unless the request carries `force_mount:true`, which the proof binds like `force_pending`. The user
+  unmounts, or the client asks for `force_mount` after saying what breaks. Same shape as the existing `uploads_pending`
+  refusal and as `daemon stop --force`; the daemon never runs `fusermount` itself.
+- **(ii) Unmount first.** The daemon would run the unmount for the user. Rejected: it needs the mountpoint (known only from
+  the co-daemon's argv), can hang on a busy mount, and an engine that unmounts files an application has open is a
+  surprise. The CLI path gets the same check as (i): `profile remove --stop` refuses without `--force-mount` (#1013's CLI
+  work should add it at the same time).
 
 Hazards: a crash between the reply and the socket deletion leaves a dead socket, which `holderOf` already reads as free
 (`ProfileRemove.kt:202-211`). The vault entry is dropped with the daemon's unlocked vault if it has one; otherwise it is
@@ -143,7 +164,26 @@ not (client logs, the MCP bridge that relays IPC). Why not a wrapped export unde
 already wrapped by the X-tra passphrase (`XtraCommand.kt:269-271`), and a second wrapping would make `import-key` need a
 second format. The new check is `inside_sync_root`: a directory under any profile's sync root or mount root is refused,
 or the key would be uploaded next to the data it protects (the CLI does not check this today; #1013 should add it too).
-`export-age`, which writes the clear identity, is out of this batch.
+
+**`inside_sync_root` compares real paths.** The check resolves `toRealPath()` of the directory and of every profile's sync
+and mount root and compares those; otherwise a symlinked folder inside a root passes.
+
+**`export-age` (verified).** `XtraExportAgeCommand` (`XtraCommand.kt:446-472`) loads the identity under the installation
+passphrase and writes `XtraAgeKeyStore.exportIdentity` (`XtraAgeKeyStore.kt:60`, the clear `AGE-SECRET-KEY-1` string) to
+`<dir>/xtra-age-identity.txt`, owner-only and create-new (`XtraCommand.kt:468`, `exportExclusively` `:616`). It has no
+presence guard and no sync-root check (nothing in `XtraCommand.kt` mentions a sync root), and it is not in the batch. It is
+**more** sensitive than `export-key`, not less: `export-key` copies the wrapped file, which still needs the X-tra passphrase
+(`:269-271`), while the export-age file needs nothing, and `age -d -i` decrypts with it. A clear file that lands in a synced
+folder is uploaded next to the data it decrypts.
+- **Same guard, yes.** It falls under the same presence guard as `export-key`, in the same way (B: the CLI proves presence
+  before it writes; A: an `xtra.export_age` verb with the same members and `inside_sync_root` / `exists` / `no_key`).
+  `PRESENCE_DESTRUCTIVE_VERBS` lists it beside `xtra.export_key`. This widens the owner's
+  2026-11-27 list by one verb; question 9.
+- **Same refusal inside a sync root, yes**, in the CLI path as well (for both exports).
+- **Should the clear export exist at all?** Keep it. It is the standard age identity: the only way to decrypt a stored
+  object with the `age` tool when unidrive is gone, and `import-age` reads exactly this file (`XtraCommand.kt:476-503`). A
+  wrapped replacement would break both uses. The guard, the sync-root refusal and the existing warning
+  (`XtraCommand.kt:469-471`) are the mitigation.
 
 The key is the installation's, not the profile's; any daemon of the installation can serve the verb.
 
@@ -179,6 +219,9 @@ against a stolen token, and the engine has no mass-delete ceiling of its own (`m
    begin's `sweep_id` instead of a fresh UUID (`DeleteSweepProgress.kt:69`); remaining and the quiet expiry are unchanged.
    `sweep_total` stays accepted: with `sweep_id` it is redundant and ignored; without it, under `destructive`, a marked
    delete is refused `sweep_required` (so a client that forgot the guard fails closed); under `off` it works as today.
+   **Compatibility:** today's client marks with `sweep_total` and knows no `sweep_id`, so under `destructive` its release of
+   held deletes stops working after the engine update. A new client detects this through the `deletes.sweep_guard`
+   capability, an old one cannot. This is a deliberate decision (fail closed) and goes into the release notes.
 6. Lifetime: in memory, one sweep at a time (as the tracker). A new `sweep_begin` drops the previous one.
    `deletes.sweep_cancel {sweep_id}` drops it (unguarded: it can only reduce deleting). A sweep with no landing for
    `SWEEP_QUIET_MS` (10 min, `DeleteSweepProgress.kt:112`) expires; a daemon restart loses it. **Resume** = a new
@@ -221,9 +264,10 @@ One named test per invariant (engine side; `PresenceProofsTest`, the handler tes
 | removal leaves the sync root and keeps a cache with unsent edits | `profile_remove_over_ipc_keeps_sync_root_and_unsent_cache` |
 | the reply of a self-removal is written before the socket goes | `profile_remove_replies_before_socket_and_tokens_are_deleted` |
 | a refused removal leaves the daemon serving | `profile_remove_refusal_keeps_daemon_running` |
+| no removal under a live mount without `force_mount` | `profile_remove_refuses_live_mount`, `profile_remove_proof_does_not_cover_force_mount` |
 | `trash.empty` deletes nothing when the count moved | `trash_empty_refuses_changed_count_before_provider_call` |
 | no key bytes in any reply | `export_key_reply_carries_no_key_material` |
-| export never overwrites and never lands in a synced folder | `export_key_is_create_new`, `export_key_refuses_sync_root` |
+| export never overwrites and never lands in a synced folder | `export_key_is_create_new`, `export_key_refuses_sync_root`, `export_key_refuses_symlink_into_sync_root`; with `export-age` adopted: `export_age_requires_presence`, `export_age_refuses_sync_root` |
 | a sweep is unusable until sealed and hash-checked | `sweep_rejects_deletes_before_seal`, `sweep_mismatch_drops_sweep` |
 | only listed items with identical flags run | `sweep_refuses_unlisted_path`, `sweep_refuses_item_with_other_flags` |
 | a spent item is not deleted twice | `sweep_spent_item_answers_ok_without_delete` |
@@ -244,10 +288,20 @@ that does not verify under the anchor, served on a valid one, never served under
 
 1. **(A) or (B) for profile remove, trash empty, export-key?** Recommendation: (B) via #1013; keep section 3 on file.
 2. **Held deletes: sweep token (4a), `deletes.send` (4b) or client-side proof (4c)?** Recommendation: 4a.
-3. **If (A): may the daemon remove its own profile and exit (3.1 option 3)?** Recommendation: yes; refusing is useless to the client.
+3. **If (A): may the daemon remove its own profile and exit (3.1 option 3)?** Recommendation: yes; refusing is useless to the client. With a live mount: `mount_live` unless `force_mount` (3.1).
 4. **Build `trash.purge` (selected items) now?** Recommendation: no, no provider can serve it; `trash.empty` only.
 5. **Require `expected_count` on `trash.empty`?** Recommendation: optional on the wire, always sent by the client.
 6. **Refuse an export directory inside a sync root, in both (A) and #1013?** Recommendation: yes.
 7. **Should a sweep survive a daemon restart?** Recommendation: no; resume with a new prompt over what is owed.
 8. **Does the unlock helper's `sign` key equal the enrolled anchor**, so (B) can verify against `presence.anchor`?
-   Recommendation: yes, one key per profile; confirm with unidrive-windows#1409 before #1013 is built.
+   **Closed: yes, one key per install**, not per profile (answer from the Windows client session, PR comment 7311160376:
+   `HelloKeyring.CredentialName(installId)`, `PresenceEnroller` enrolls that key as each daemon's anchor, the helper's
+   `sign` op opens the same keyring). A helper-signed proof verifies against any profile's anchor; the signed message
+   carries the profile name (`PresenceProofs.kt:335-341`), so a proof for profile A still fails for B. The client file
+   locations are reported by that session and not checked from this repository. #1013 builds on one key per install.
+9. **Put `xtra export-age` under the same guard and sync-root refusal (section 3.3)?** Recommendation: yes, one more verb in
+   the batch; keep the clear export itself.
+10. **A ceiling on unmarked recursive deletes?** An unmarked `rmdir` with `recursive:true` removes a whole tree in one
+   request, more than any held delete ever held, and stays open by requirement (section 4). Options: a ceiling per
+   connection and time window under `destructive` (a refusal, not a proof), or an explicit decision that it stays open.
+   Recommendation: decide explicitly; the ceiling fits "ordinary deletes stay unguarded".
