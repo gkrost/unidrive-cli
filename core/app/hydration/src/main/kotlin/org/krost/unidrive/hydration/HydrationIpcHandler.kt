@@ -816,9 +816,10 @@ class HydrationIpcHandler(
     private fun reply(ok: Boolean, error: HydrationError): String =
         if (ok) OkReply().encode() else error.toWire().encode()
 
+    // The literal tokens (`missing_path`, `busy`, ...): every failure call site passes one; a null with
+    // ok = false is a bug and fails loudly instead of answering a token the registry does not know.
     private fun reply(ok: Boolean, error: String? = null): String =
-        if (ok) OkReply().encode() else ErrorReply(error = UrlRedaction.redact(error ?: "unknown")).encode()
-
+        if (ok) OkReply().encode() else ErrorReply(error = UrlRedaction.redact(checkNotNull(error))).encode()
 
     // gkrost/unidrive-cli#717: `reason` and `child` ride on the not_empty refusal where the refusal knows them, so a
     // client can tell a child it never saw (never retry the delete) from a provider that still lists just-trashed

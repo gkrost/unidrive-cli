@@ -83,7 +83,9 @@ enum class IpcErrorTokens(
     UnsyncedInRemovedScope("unsynced_in_removed_scope", false),
     TooManyClients("too_many_clients", false),
 
-    // section 7, scope.set and the upload slots.
+    // `too_many_handles`: ipc-write-protocol.md section 5 (an async read's completed event carries it as the
+    // failure token). The two space deferrals: the corpus's history rows (`space_reason`) and
+    // unidrive-daemon-design.md (the quota hold, the history's space rows).
     TooManyHandles("too_many_handles", false),
     LocalSpace("local_space", false),
     RemoteSpace("remote_space", false),
