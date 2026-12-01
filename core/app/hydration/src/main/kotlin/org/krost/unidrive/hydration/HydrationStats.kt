@@ -73,19 +73,22 @@ class HydrationStats(
      * was; a failure of the telemetry never fails the read it rode in on — logged, and the next placement writes
      * its own row (the upsert keeps the row's `first` and raises its `count`).
      */
+    @Suppress("TooGenericExceptionCaught") // whatever the write fails on, the read it rode in on must not fail with it
     fun placement(
         path: String,
         type: String,
     ) {
         try {
             db.recordHydrationPlacement(path, type)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            if (e is CancellationException) throw e
             log.warn("recording the placement of {} failed ({}); the next placement reports the row", path, e.toString())
         }
     }
 
     /** Drains the pending accesses into one database write and refreshes the summary. Failures are retried by the next flush. */
+    @Suppress("TooGenericExceptionCaught") // whatever the flush fails on, the next window tries again
     fun flush() {
         val drained = LinkedHashMap<String, Long>()
         for ((path, at) in pending) {
@@ -95,8 +98,9 @@ class HydrationStats(
             try {
                 db.noteHydrationAccesses(drained)
                 accessBatches += 1
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (e is CancellationException) throw e
                 log.warn("flushing {} access time(s) failed; they are tried again next flush", drained.size, e)
                 // The times go back in: a lost window is one thing, a silently dropped report another.
                 drained.forEach { (path, at) -> pending.merge(path, at) { kept, arrived -> maxOf(kept, arrived) } }

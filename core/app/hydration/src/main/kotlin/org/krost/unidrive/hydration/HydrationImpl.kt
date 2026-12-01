@@ -698,8 +698,7 @@ class HydrationImpl(
                 )
             }
             served.endDownload(bytes)
-            _events.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched))
-            if (hydrated.fetched) stats?.placement(path, HydrationStats.PLACED_BY_READ) // gkrost/unidrive-cli#606: the download placed the content
+            _events.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched)); if (hydrated.fetched) stats?.placement(path, HydrationStats.PLACED_BY_READ) // gkrost/unidrive-cli#606: the download placed the content
             _events.emit(
                 HydrationEvent.Completed(
                     path = path,
