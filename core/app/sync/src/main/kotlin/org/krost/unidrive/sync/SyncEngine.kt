@@ -315,12 +315,15 @@ open class SyncEngine(
      */
     val uploadIgnore: org.krost.unidrive.sync.ignore.UploadIgnore? =
         mountIgnore?.let { settings ->
+            // gkrost/unidrive-cli#1167: the rule files' rows are read once per scan, not once per folder and name at each probe.
+            val ruleRows = org.krost.unidrive.sync.ignore.RuleFileRows.of(db)
             org.krost.unidrive.sync.ignore.UploadIgnore(
                 org.krost.unidrive.sync.ignore.CacheIgnoreSource(
                     hydrationCacheRoot(cacheRoot ?: defaultHydrationCacheRoot(), cacheKey),
-                    inCloud = { path -> db.getEntry(path)?.let { !it.isFolder && it.remoteId != null } == true },
+                    rows = ruleRows,
+                    inCloud = ruleRows::inCloud,
                     // gkrost/unidrive-cli#775: a never-uploaded row that says its bytes are here; its rule file is kept outside the cache.
-                    lost = { path -> db.getEntry(path)?.let { !it.isFolder && it.remoteId == null && it.isHydrated } == true },
+                    lost = ruleRows::lost,
                     kept = org.krost.unidrive.sync.ignore.LocalRuleFiles.under(ignoreRuleFilesRoot(cacheRoot ?: defaultHydrationCacheRoot(), cacheKey), db, settings.maxRuleFileBytes),
                     fetched =
                         org.krost.unidrive.sync.ignore.CloudRuleFiles(
