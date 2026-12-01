@@ -54,17 +54,33 @@ internal fun Main.openVaultForSealing(): VaultOpening {
     val indicated = sealingIndicated(baseConfigDir)
     val chain = effectivePassphraseSources()
     val sources =
-        if (indicated) chain else PassphraseSources(env = chain.env, consolePresent = { false }, consoleRead = { null }, helper = chain.helper)
+        if (indicated) {
+            chain
+        } else {
+            PassphraseSources(
+                env = chain.env,
+                consolePresent = { false },
+                consoleRead = { null },
+                helper = chain.helper,
+                readCredential = chain.readCredential,
+            )
+        }
+    // The systemd credential file is read inside the chain: one that is unreadable, or gone since it was found, is the
+    // same as no source answering, not a failure of the write.
     val resolution =
-        resolvePassphrase(
-            secretKind = "vault",
-            envName = VAULT_PASSPHRASE_ENV,
-            credentialName = "unidrive-vault-pass",
-            configDir = baseConfigDir,
-            helperConfig = if (indicated) rawGeneral().unlock_helper else null,
-            prompt = "Vault passphrase: ",
-            sources = sources,
-        )
+        try {
+            resolvePassphrase(
+                secretKind = "vault",
+                envName = VAULT_PASSPHRASE_ENV,
+                credentialName = "unidrive-vault-pass",
+                configDir = baseConfigDir,
+                helperConfig = if (indicated) rawGeneral().unlock_helper else null,
+                prompt = "Vault passphrase: ",
+                sources = sources,
+            )
+        } catch (_: java.io.IOException) {
+            return VaultOpening.NO_SOURCE
+        }
     val passphrase = (resolution as? PassphraseResolution.Secret)?.chars ?: return VaultOpening.NO_SOURCE
     try {
         val data = vault.readTruncatedAsFailed(passphrase)
@@ -185,9 +201,17 @@ internal fun configSecretNotes(
 internal fun signedInProtection(profileDir: Path): AtRestProtection? =
     listOf("token.json", "credentials.json").firstNotNullOfOrNull { AtRestProtection.ofFile(profileDir.resolve(it)) }
 
+/** The pending sign-in files the providers keep in the profile folder (OneDrive's device flow, Dropbox's PKCE flow). */
+private val PENDING_FLOW_FILES = listOf("device-flow.json", "pending_dropbox_flow.json")
+
+/** The weakest protection of the pending sign-in files in [profileDir]; null when the step left none. */
+internal fun pendingFlowProtection(profileDir: Path): AtRestProtection? =
+    PENDING_FLOW_FILES.mapNotNull { AtRestProtection.ofFile(profileDir.resolve(it)) }.maxByOrNull { it.ordinal }
+
 /**
- * [step], a sign-in step run in this process, with the vault opened first (#1178) and, once the step stored a
- * credential (`status` `authenticated`), a `warnings` member when it is not as protected as it should be.
+ * [step], a sign-in step run in this process, with the vault opened first (#1178) and a `warnings` member when what it
+ * stored is not as protected as it should be: the credential once the step stored one (`status` `authenticated`), else
+ * the pending flow state a `begin` or a still-pending `complete` left in the profile folder (none left, none reported).
  */
 internal fun Main.signInSealed(
     target: ProfileTarget,
@@ -196,8 +220,11 @@ internal fun Main.signInSealed(
     val opening = openVaultForSealing()
     val expected = sealingExpected()
     val reply = step()
-    if ((reply["status"] as? JsonPrimitive)?.content != "authenticated") return reply
     val notes =
-        protectionNotes("the new credential of profile '${target.name}'", signedInProtection(target.profileDir), expected, why = opening.why)
+        if ((reply["status"] as? JsonPrimitive)?.content == "authenticated") {
+            protectionNotes("the new credential of profile '${target.name}'", signedInProtection(target.profileDir), expected, why = opening.why)
+        } else {
+            protectionNotes("the pending sign-in of profile '${target.name}'", pendingFlowProtection(target.profileDir), expected, why = opening.why)
+        }
     return if (notes.isEmpty()) reply else JsonObject(reply + ("warnings" to JsonArray(notes.map(::JsonPrimitive))))
 }
