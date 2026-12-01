@@ -287,7 +287,7 @@ open class AuthService(
         val body = buildJsonObject {
             put("email", JsonPrimitive(email))
         }
-        val response = httpClient.post("${InternxtConfig.API_BASE_URL}/auth/login") {
+        val response = httpClient.post("${config.apiBaseUrl}/auth/login") {
             contentType(ContentType.Application.Json)
             applyInternxtHeaders(config)
             setBody(json.encodeToString(JsonObject.serializer(), body))
@@ -311,7 +311,7 @@ open class AuthService(
     protected open suspend fun postLoginAccess(
         body: JsonObject,
     ): String {
-        val response = httpClient.post("${InternxtConfig.API_BASE_URL}/auth/login/access") {
+        val response = httpClient.post("${config.apiBaseUrl}/auth/login/access") {
             contentType(ContentType.Application.Json)
             applyInternxtHeaders(config)
             setBody(json.encodeToString(JsonObject.serializer(), body))
@@ -554,7 +554,7 @@ open class AuthService(
      */
     protected open suspend fun fetchRefreshedJwt(currentJwt: String): String {
         val response =
-            httpClient.get("${InternxtConfig.API_BASE_URL}/users/refresh") {
+            httpClient.get("${config.apiBaseUrl}/users/refresh") {
                 bearerAuth(currentJwt)
                 applyInternxtHeaders(config)
             }
