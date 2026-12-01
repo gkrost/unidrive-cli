@@ -201,6 +201,57 @@ class LauncherShTemplateTest {
         }
     }
 
+    // The daemon is `sync -w` and `sync --force-delete --watch` too (SyncCommand takes either spelling in any position).
+    @Test
+    fun `the launcher arms the periodic G1 collection for every spelling of sync watch`() {
+        val j25 = fakeJdk(dir.resolve("jvm"), "jdk-25", "25.0.4")
+        val spellings = listOf(
+            arrayOf("sync", "-w"),
+            arrayOf("sync", "--force-delete", "--watch"),
+            arrayOf("sync", "--dry-run", "-w", "--force-delete"),
+            arrayOf("sync", "-yw"),
+            arrayOf("-p", "work", "sync", "--exclude", "*.tmp", "-w"),
+            arrayOf("-v", "-p=work", "sync", "work", "--watch"),
+        )
+        for (pass in spellings) {
+            val r = run(j25, *pass)
+            assertTrue(r.args.contains("-XX:G1PeriodicGCInterval=300000"), "periodic GC for ${pass.toList()}")
+            assertTrue(r.args.any { it.startsWith("-Xlog:gc*:file=") }, "GC log for ${pass.toList()}")
+        }
+    }
+
+    // An option VALUE spelled like a command selected the daemon block for a one-shot: `-p autostart status`.
+    @Test
+    fun `the launcher does not take an option value for the command`() {
+        val j25 = fakeJdk(dir.resolve("jvm"), "jdk-25", "25.0.4")
+        val oneShots = listOf(
+            arrayOf("-p", "autostart", "status"),
+            arrayOf("--provider", "autostart", "ls"),
+            arrayOf("-c", "autostart", "status"),
+            arrayOf("--config-dir", "daemon", "run", "status"),
+            arrayOf("status", "autostart"),
+            arrayOf("sync", "--exclude", "-w"),
+            arrayOf("sync", "--exclude", "--watch"),
+            arrayOf("ls", "--watch"),
+        )
+        for (pass in oneShots) {
+            val r = run(j25, *pass)
+            assertTrue(r.args.none { it.startsWith("-XX:G1PeriodicGC") }, "no periodic GC for ${pass.toList()}")
+            assertTrue(r.args.none { it.startsWith("-Xlog:gc*") }, "no GC log for ${pass.toList()}")
+        }
+    }
+
+    @Test
+    fun `the launcher skips the value of every valued global and sync option`() {
+        fun names(prefix: String): Set<String> {
+            val line = launcherDir().resolve("unidrive.sh.tmpl").toFile().readLines().single { it.trimStart().startsWith(prefix) }
+            return Regex("(--?[A-Za-z][A-Za-z-]*)").findAll(line.substringAfter("=(")).map { it.groupValues[1] }.toSet()
+        }
+        // --profile is no option of Main; the template (and its profile reader) still accepts it as a spelling of -p.
+        assertEquals(LauncherValuedOptions.global() + "--profile", names("global_valued=("))
+        assertEquals(LauncherValuedOptions.sync(), names("sync_valued=("))
+    }
+
     @Test
     fun `the launcher arms no periodic G1 collection for a one-shot command`() {
         val j25 = fakeJdk(dir.resolve("jvm"), "jdk-25", "25.0.4")

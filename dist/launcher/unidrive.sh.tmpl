@@ -48,12 +48,35 @@ diag_args=("-XX:ErrorFile=$diag_dir/hs_err_pid%p.log")
 # the daemon a command autospawns, and unidrive.ps1.tmpl does the same on Windows.
 gc_at=-1
 gc_cmd=""
+# The command is the first word that is not a global option or its value (Main: -c/--config-dir and -p/--provider
+# take one; -v, -h, -V and the attached forms -p=x, -pwork, --provider=x do not): `-p autostart status` is `status`.
+# The valued options of Main and of `sync` are compared with the commands by LauncherShTemplateTest.
+global_valued=(-c --config-dir -p --provider --profile)
+sync_valued=(--sync-path --exclude --streaming-reconciliation)
 for ((i = 0; i < ${#pass[@]}; i++)); do
     a="${pass[i]}"
-    next="${pass[i + 1]:-}"
-    if [[ ( "$a" == "daemon" && "$next" == "run" ) || ( "$a" == "sync" && "$next" == "--watch" ) || "$a" == "autostart" ]]; then
-        gc_at=$i
-        gc_cmd="$a"
+    if [[ " ${global_valued[*]} " == *" $a "* ]]; then
+        i=$((i + 1))
+    elif [[ "$a" != -* ]]; then
+        next="${pass[i + 1]:-}"
+        if [[ "$a" == "autostart" || ( "$a" == "daemon" && "$next" == "run" ) ]]; then
+            gc_at=$i
+            gc_cmd="$a"
+        elif [[ "$a" == "sync" ]]; then
+            # sync -w, sync --watch, sync --force-delete --watch, sync -yw: either spelling anywhere among its options.
+            for ((j = i + 1; j < ${#pass[@]}; j++)); do
+                b="${pass[j]}"
+                if [[ " ${sync_valued[*]} " == *" $b "* ]]; then
+                    j=$((j + 1))
+                elif [[ "$b" == "--" ]]; then
+                    break
+                elif [[ "$b" == "--watch" || "$b" =~ ^-[A-Za-z]*w[A-Za-z]*$ ]]; then
+                    gc_at=$i
+                    gc_cmd="sync"
+                    break
+                fi
+            done
+        fi
         break
     fi
 done
