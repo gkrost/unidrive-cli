@@ -41,6 +41,8 @@ class InternxtTrashRestoreTest {
     private val rows = LinkedHashMap<String, Row>()
     private val patches = CopyOnWriteArrayList<String>()
     private var patchAnswer: HttpStatusCode? = null
+    private val metaLookups = CopyOnWriteArrayList<String>()
+    private val failingMeta = HashSet<String>()
 
     private fun add(
         uuid: String,
@@ -99,7 +101,10 @@ class InternxtTrashRestoreTest {
                         respond(if (row.folder) folderMetaJson(row) else """{"uuid":"$uuid","folderUuid":"$destination","status":"EXISTS"}""", HttpStatusCode.OK, json)
                     }
                     request.method == HttpMethod.Get && path.endsWith("/meta") -> {
-                        val row = rows.getValue(path.removeSuffix("/meta").substringAfterLast('/'))
+                        val metaUuid = path.removeSuffix("/meta").substringAfterLast('/')
+                        metaLookups += metaUuid
+                        if (metaUuid in failingMeta) error("meta of $metaUuid fails")
+                        val row = rows.getValue(metaUuid)
                         respond(folderMetaJson(row), HttpStatusCode.OK, json)
                     }
                     else -> error("unexpected request: ${request.method.value} $path")
@@ -251,5 +256,20 @@ class InternxtTrashRestoreTest {
             val resolved = resolveInternxtTrashPaths(provider.api, listOf(item)) { "root" }
 
             assertEquals(listOf(item), resolved)
+        }
+
+    @Test
+    fun `many trashed files under one parent whose lookup throws cost exactly one lookup`() =
+        runTest {
+            add("ghost", "Ghost", true, "root")
+            failingMeta += "ghost"
+            repeat(5) { add("note$it", "note$it", false, "ghost", status = "TRASHED") }
+            val provider = provider()
+            val items = provider.listTrash()
+
+            val resolved = resolveInternxtTrashPaths(provider.api, items) { "root" }
+
+            assertEquals(items, resolved)
+            assertEquals(1, metaLookups.count { it == "ghost" }, "the failed parent was asked for once")
         }
 }

@@ -98,18 +98,23 @@ internal suspend fun resolveInternxtTrashPaths(
     val folders = HashMap<String, InternxtFolder>()
     val unfetchable = HashSet<String>()
     val parentPaths = HashMap<String, String?>()
+    // A lookup that throws is a failed lookup: recorded in [unfetchable] by the walk, so no folder is asked for twice.
+    val fetch: suspend (String) -> InternxtFolder? = { uuid ->
+        try {
+            api.getFolderMeta(uuid)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            null
+        }
+    }
     return items.map { item ->
         val parent = item.originalParentId ?: return@map item
-        val parentPath =
-            parentPaths.getOrPut(parent) {
-                try {
-                    buildFolderPathFetching(parent, folders, root, unfetchable, api::getFolderMeta)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                    null
-                }
-            }
+        // containsKey, not getOrPut: a stored null (a failed lookup) is an answer and must not be asked again.
+        if (!parentPaths.containsKey(parent)) {
+            parentPaths[parent] = buildFolderPathFetching(parent, folders, root, unfetchable, fetch)
+        }
+        val parentPath = parentPaths[parent]
         if (parentPath == null) item else item.copy(originalPath = "$parentPath/${item.name}")
     }
 }

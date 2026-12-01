@@ -28,7 +28,8 @@ import org.krost.unidrive.onedrive.model.DriveItem
  * - 200 and the restored item: [TrashRestoreOutcome.Restored] with the path its `parentReference` and name give;
  * - 404: the id is not in the recycle bin (never was, restored already, or emptied) - [TrashRestoreOutcome.NotInTrash];
  * - 409: a live item of that name is in the original folder - [TrashRestoreOutcome.NameTaken];
- * - an error that names the parent (`parentNotFound` and its kin, or a message that says so): [TrashRestoreOutcome.ParentGone].
+ * - an error whose Graph code says the parent is missing (`parentNotFound`, `parentItemNotFound`): [TrashRestoreOutcome.ParentGone];
+ *   a message that merely mentions the parent (a 403 "access to the parent folder was denied") is not one.
  * Anything else is thrown as the provider's error, with the request id and a cut body, as every other write.
  */
 internal suspend fun restoreOneDriveTrashItem(
@@ -45,7 +46,7 @@ internal suspend fun restoreOneDriveTrashItem(
     val body = response.bodyAsText()
     return when {
         response.status.value == HTTP_UNAUTHORIZED -> throw AuthenticationException("Authentication failed (401): restore")
-        mentionsParent(body) -> TrashRestoreOutcome.ParentGone
+        namesMissingParent(body) -> TrashRestoreOutcome.ParentGone
         response.status.value == HTTP_NOT_FOUND -> TrashRestoreOutcome.NotInTrash
         response.status.value == HTTP_CONFLICT -> TrashRestoreOutcome.NameTaken
         else -> throw GraphApiException("Restore failed: ${response.status} - ${body.take(ERROR_BODY_CAP)}", response.status.value)
@@ -66,9 +67,10 @@ private suspend fun restoredPath(response: HttpResponse): String? =
         null
     }
 
-// Graph's error object is {"error":{"code":"...","message":"..."}}; a code or a message that names the parent says the folder
-// the item came from is gone. Read from the body text: the shape of the error is not the contract of a documented answer.
-private fun mentionsParent(body: String): Boolean {
+// Graph's error object is {"error":{"code":"...","message":"..."}}; only a code that says the parent is missing means the folder
+// the item came from is gone. A message that mentions the parent proves nothing (403 "access to the parent was denied" is a
+// provider error). Read from the body text: the shape of the error is not the contract of a documented answer.
+private fun namesMissingParent(body: String): Boolean {
     val error =
         try {
             UnidriveJson.parseToJsonElement(body).jsonObject["error"] as? JsonObject
@@ -78,9 +80,10 @@ private fun mentionsParent(body: String): Boolean {
             null
         } ?: return false
     val code = (error["code"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
-    val message = (error["message"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
-    return code.contains("parent", ignoreCase = true) || message.contains("parent", ignoreCase = true)
+    return code.lowercase() in MISSING_PARENT_CODES
 }
+
+private val MISSING_PARENT_CODES = setOf("parentnotfound", "parentitemnotfound")
 
 private const val PERSONAL_DRIVE = "personal"
 private const val HTTP_UNAUTHORIZED = 401

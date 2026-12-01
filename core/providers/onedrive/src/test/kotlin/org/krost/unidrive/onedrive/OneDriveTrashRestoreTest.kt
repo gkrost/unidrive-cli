@@ -141,6 +141,17 @@ class OneDriveTrashRestoreTest {
         }
 
     @Test
+    fun `an access_denied answer that mentions the parent stays a provider error, not parent_gone`() =
+        runTest {
+            restoreStatus = HttpStatusCode.Forbidden
+            restoreBody = """{"error":{"code":"accessDenied","message":"Access to the parent folder was denied."}}"""
+
+            val failure = assertFailsWith<GraphApiException> { restoreTrashItem(provider(), "item-1") }
+
+            assertEquals(403, failure.statusCode)
+        }
+
+    @Test
     fun `a drive that is not OneDrive Personal is unsupported and the restore is not sent`() =
         runTest {
             for (type in listOf("business", "documentLibrary")) {
