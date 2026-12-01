@@ -236,6 +236,13 @@ interface Hydration {
     val events: Flow<HydrationEvent>
 
     /**
+     * gkrost/unidrive-cli#445 item 7: sends [event] on [events] behind every event sent before this call, so a collector sees it
+     * after them (an async `open_read`'s outcome after the events of its read). False when this front-end has no such stream;
+     * the caller then hands the event out itself.
+     */
+    suspend fun emitInOrder(event: HydrationEvent): Boolean = false
+
+    /**
      * Called by IpcServer when an IPC connection closes. Clears that connection's open-set and ends its waits for a download
      * ([cancelDownload]); it may come while a request of that connection still runs.
      */

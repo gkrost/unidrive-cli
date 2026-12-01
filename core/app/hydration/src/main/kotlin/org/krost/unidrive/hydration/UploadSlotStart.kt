@@ -1,6 +1,5 @@
 package org.krost.unidrive.hydration
 
-import kotlinx.coroutines.flow.MutableSharedFlow
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -10,7 +9,7 @@ import java.nio.file.Path
  * Only an upload under a handle sends it (the line names the handle); it is replayed to a reconnecting subscriber ([HydrationEvent.Uploading.slotStart]), the byte-progress lines are not.
  */
 internal suspend fun announceUploadStart(
-    events: MutableSharedFlow<HydrationEvent>,
+    events: StampingEvents,
     path: String,
     handleId: String?,
     cachePath: Path,

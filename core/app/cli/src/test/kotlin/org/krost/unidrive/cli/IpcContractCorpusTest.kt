@@ -1069,6 +1069,43 @@ class IpcContractCorpusTest {
         }
     }
 
+    /**
+     * `sessions/open-read-async.ndjson` (gkrost/unidrive-cli#445 item 7): `hydration.open_read` with `"async":true` answers
+     * `queued` at once and the handle's `completed` carries what the synchronous reply carries, or its failure token. The
+     * transcript is replayed in order: a line with `verb` is a request (`hydration.subscribe` on the subscriber's connection,
+     * the others on the client's) and the line after it its reply; a line with `event` is the next line pushed to the subscriber.
+     */
+    @Test
+    fun async_open_read_session_matches_corpus() = runBlocking {
+        val handler = HydrationIpcHandler(ScriptedHydration(), handleIdRun = "0123456789ab")
+        val pushed = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        val scope = kotlinx.coroutines.CoroutineScope(coroutineContext + kotlinx.coroutines.Job())
+        try {
+            handler.start(scope) { connectionId, line ->
+                if (connectionId == "conn-subscriber") pushed.trySend(line)
+                true
+            }
+            val lines = checkNotNull(javaClass.getResourceAsStream("/ipc-contract/sessions/open-read-async.ndjson")).bufferedReader()
+                .readLines().filter { it.isNotBlank() }
+            var i = 0
+            while (i < lines.size) {
+                val at = "sessions/open-read-async line ${i + 1}"
+                val line = Json.parseToJsonElement(lines[i]) as JsonObject
+                if ("event" in line) {
+                    assertJsonMatches(line, Json.parseToJsonElement(kotlinx.coroutines.withTimeout(5_000) { pushed.receive() }), at)
+                    i += 1
+                } else {
+                    val connectionId = if ((line.getValue("verb") as JsonPrimitive).content == "hydration.subscribe") "conn-subscriber" else "conn-contract"
+                    assertJsonMatches(Json.parseToJsonElement(lines[i + 1]), Json.parseToJsonElement(handler.handle(connectionId, lines[i])), at)
+                    i += 2
+                }
+            }
+            assertTrue(pushed.tryReceive().isFailure, "no line beyond the transcript")
+        } finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
+
     /** gkrost/unidrive-cli#860: `events/scope-changed.ndjson`, the line a subscriber is pushed when `scope.set` applied a change. */
     @Test
     fun scope_changed_event_matches_the_serialiser() {

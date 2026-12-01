@@ -218,6 +218,10 @@ class IpcContractLevelTest {
                 // 29 (gkrost/unidrive-cli#664): `trash.list {prefix, limit, cursor}` (read class) lists the provider's own trash by the path
                 // the items were trashed from, one page at a time; the capability is listed where the provider has a trash of its own.
                 setOf("verb:trash.list", "capability:trash.list"),
+                // 30 (gkrost/unidrive-cli#445 item 7): hydration.open_read takes `"async":true`, answers `queued` at once, and the
+                // handle's `completed` event carries what the reply would (cache_path, content_id, etag, size) or the failure token;
+                // an older engine ignores the member and answers when the bytes are ready, so the capability names it.
+                setOf("capability:hydration.open_read_async"),
             )
     }
 }
