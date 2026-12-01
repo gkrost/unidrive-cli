@@ -71,10 +71,16 @@ class CreateDirectoriesGuardTest {
     )
 
     // Only a createDirectories called from this module's own code: the sites of this ticket, not the ones below them
-    // (StagedDownload in core still calls it for the staging folder).
+    // (StagedDownload in core still calls it for the staging folder). The ensureDirectory helper's own frames (the lambda,
+    // the default-argument bridge) are skipped, so the first frame below them decides: a helper that creates unconditionally
+    // is attributed to the hydration caller and turns the tests red.
     private fun calledFromHydration(frames: List<jdk.jfr.consumer.RecordedFrame>): Boolean {
         val at = frames.indexOfFirst { it.method.name == "createDirectories" }
-        return at >= 0 && frames.getOrNull(at + 1)?.method?.type?.name?.startsWith("org.krost.unidrive.hydration.") == true
+        if (at < 0) return false
+        val below = frames.drop(at + 1).map { it.method.type.name }
+        return below
+            .firstOrNull { !it.startsWith("org.krost.unidrive.io.EnsureDirectoryKt") }
+            ?.startsWith("org.krost.unidrive.hydration.") == true
     }
 
     // The JDK throws (and swallows) FileAlreadyExistsException inside createDirectories; JFR sees every throw.
