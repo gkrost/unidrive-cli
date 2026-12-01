@@ -46,6 +46,7 @@ import org.krost.unidrive.engine.Transfers
 import org.krost.unidrive.io.LinkedEntries
 import org.krost.unidrive.io.engineKey
 import org.krost.unidrive.io.moveFile
+import org.krost.unidrive.sync.HydrationStatsSummary
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.PendingUploads
 import org.krost.unidrive.sync.StateDatabase
@@ -76,6 +77,7 @@ class HydrationImpl(
     internal val mount: MountEngine, // gkrost/unidrive-cli#848: the retry admission resolves the cache path through it
     internal val stateDb: StateDatabase, // gkrost/unidrive-cli#848: the retry admission reads the row it re-queues
     internal val recoveryUploadScope: CoroutineScope = defaultRecoveryUploadScope(), // gkrost/unidrive-cli#848: the rounds and the retry submission launch here
+    internal val statsFlushMs: Long = 0, // gkrost/unidrive-cli#606: the hydration_stats access-flush sweep; 0 = off (tests drive the flush)
     // Upload-queue tuning. The waiting depth bounds how many submitted-but-
     // not-yet-running uploads the daemon holds; a burst beyond it suspends
     // the open_write callers (back-pressure towards the client) instead of
@@ -265,6 +267,7 @@ class HydrationImpl(
         MountEngine.over(syncEngine),
         stateDb,
         recoveryUploadScope,
+        0, // statsFlushMs: the compat ctor's callers (the tests) drive the flush themselves (gkrost/unidrive-cli#606)
             uploadQueueDepth,
             maxUploadAttempts,
             uploadRetryDelaysMs,
@@ -428,6 +431,7 @@ class HydrationImpl(
     // the least-recently-used order. After a restart a path has no entry and the file's own access and
     // modification times stand in.
     private val lastAccess = ConcurrentHashMap<String, Long>()
+    internal val stats = statsFlushMs.takeIf { it > 0 }?.let { HydrationStats(stateDb, recoveryUploadScope, it) } // gkrost/unidrive-cli#606: the hydration_stats write half, null while off
     private val evictionMutex = Mutex()
     private val evictionRequested = AtomicBoolean(false)
 
@@ -570,6 +574,7 @@ class HydrationImpl(
 
     private fun touch(path: String) {
         lastAccess[path] = System.currentTimeMillis()
+        stats?.access(path) // gkrost/unidrive-cli#606: remembered, flushed in batches (never a write per read)
     }
 
     internal val lastAccessPaths: Set<String> get() = lastAccess.keys.toSet()
@@ -693,7 +698,7 @@ class HydrationImpl(
                 )
             }
             served.endDownload(bytes)
-            _events.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched))
+            _events.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched)); if (hydrated.fetched) stats?.placement(path, HydrationStats.PLACED_BY_READ) // gkrost/unidrive-cli#606: the download placed the content
             _events.emit(
                 HydrationEvent.Completed(
                     path = path,
@@ -2449,18 +2454,11 @@ class HydrationImpl(
         waitMs: Long = UPLOAD_SNAPSHOT_WAIT_MS,
     ): UploadHealth? = uploadSnapshot.current(waitMs)?.health(nowMs)?.copy(running = takeRunningUploads())
 
-    /**
-     * The cache as `daemon.status.cache` reports it: [bytes] is the size the last walk of the cache
-     * directory found (every regular file, protected or not: what [evictCache] counts), null until one
-     * has run; [budgetBytes] is the configured budget, null when there is none (unlimited).
-     */
-    data class CacheHealth(
-        val bytes: Long?,
-        val budgetBytes: Long?,
-    )
+    /** The cache as `daemon.status.cache` reports it: [bytes] the last walk's size (null until one ran), [budgetBytes] the budget (null without one), [stats] the hydration_stats aggregate (gkrost/unidrive-cli#606, null before a reading). */
+    data class CacheHealth(val bytes: Long?, val budgetBytes: Long?, val stats: HydrationStatsSummary? = null)
 
     /** What is known now, without touching the file system. See [requestCacheMeasurement]. */
-    fun cacheHealth(): CacheHealth = CacheHealth(if (cacheSeeded) cacheBytes.get() else null, cacheMaxBytes.takeIf { it > 0 })
+    fun cacheHealth(): CacheHealth = CacheHealth(if (cacheSeeded) cacheBytes.get() else null, cacheMaxBytes.takeIf { it > 0 }, stats?.summary)
 
     /**
      * Seeds cache accounting with one off-thread walk. Later cache changes update the running total,
@@ -2554,6 +2552,7 @@ class HydrationImpl(
             served.endDownload(bytes)
             accountCacheFile(path, bytes)
             _events.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched))
+            if (hydrated.fetched) stats?.placement(path, HydrationStats.PLACED_BY_HYDRATE) // gkrost/unidrive-cli#606: the verb's download placed the content
             // gkrost/unidrive-cli#391: a pin brings bytes in without any handle to close, so the budget pass that a close
             // triggers never came for it; a pin of a big set ran the cache over its budget until some unrelated close.
             requestEviction()

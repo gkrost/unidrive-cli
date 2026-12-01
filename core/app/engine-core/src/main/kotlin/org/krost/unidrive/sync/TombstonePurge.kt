@@ -103,6 +103,10 @@ fun StateDatabase.purgeTombstones(
                 stmt.executeUpdate()
             }
         }
+        // gkrost/unidrive-cli#606: the purged paths' hydration_stats rows go with their tombstones (and a reset's
+        // orphans with them); a path whose row survives, alive or tombstoned, keeps its statistics.
+        val statsGone = pruneOrphanHydrationStats()
+        if (statsGone > 0) log.debug("Pruned {} hydration_stats row(s) with the purged tombstones", statsGone)
         log.info(
             "Purged {} tombstone row(s) last synced before {} from {} in {} ms ({} left, kept for a pending operation or a newer date)",
             total,
