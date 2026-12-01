@@ -137,7 +137,8 @@ class TrashListRpcHandler(
                     return null
                 }
             val parts = text.split(SEPARATOR)
-            if (parts.size != 4 || parts[0] != CURSOR_VERSION || parts[1] != (prefix ?: "*") || parts[3].isEmpty()) return null
+            if (parts.size != 4 || parts[0] != CURSOR_VERSION) return null
+            if (parts[1] != (prefix ?: "*") || parts[3].isEmpty()) return null
             return TrashItem(id = parts[3], isFolder = false, name = "", originalPath = parts[2])
         }
     }
