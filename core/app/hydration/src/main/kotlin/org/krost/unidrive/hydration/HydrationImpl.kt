@@ -301,8 +301,8 @@ class HydrationImpl(
     // #1073 hold helpers beside this file (and the retry admission) can read the gate's state.
     internal val pause: PauseGate = mount.pause
 
-    private val _events = MutableSharedFlow<HydrationEvent>(extraBufferCapacity = 64)
-    override val events: Flow<HydrationEvent> = _events.asSharedFlow()
+    private val _events = StampingEvents()
+    override val events: Flow<HydrationEvent> = _events.flow.asSharedFlow()
     override suspend fun emitInOrder(event: HydrationEvent): Boolean = true.also { _events.emit(event) } // #445 item 7
 
     private val handles = ConnectionHandles()
@@ -603,7 +603,15 @@ class HydrationImpl(
         if (mount.isExcludedPath(path, entry.isFolder) && !mount.servesFromLocalCopy(entry)) {
             val error = HydrationError.Excluded
             _events.emit(HydrationEvent.Skipped(path))
-            _events.emit(readCompleted(path, handleId, connectionId, ok = false, error))
+            _events.emit(
+                HydrationEvent.Completed(
+                    path = path,
+                    handleId = handleId,
+                    direction = HydrationEvent.Completed.Direction.DOWNLOAD,
+                    ok = false,
+                    error = error,
+                ),
+            )
             return OpenResult.Failed(error)
         }
         touch(path)
@@ -618,7 +626,14 @@ class HydrationImpl(
                 _events.emit(HydrationEvent.Hydrating(path))
                 accountCacheFile(path, bytes)
                 _events.emit(HydrationEvent.Hydrated(path, bytes, fetched = false))
-                _events.emit(readCompleted(path, handleId, connectionId, ok = true))
+                _events.emit(
+                    HydrationEvent.Completed(
+                        path = path,
+                        handleId = handleId,
+                        direction = HydrationEvent.Completed.Direction.DOWNLOAD,
+                        ok = true,
+                    ),
+                )
                 handles.register(connectionId, handleId, path, read = true)
                 return mount.readReply(path, mount.servedWarm(entry, cachePath))
             } catch (_: java.io.IOException) {
@@ -640,7 +655,7 @@ class HydrationImpl(
             val hydrated =
                 when (val outcome = awaitDownload(path, SharedDownloads.Waiter(connectionId, handleId), tx)) {
                     is SharedDownloads.Outcome.Done -> outcome.value.also { served = it.tx }.cache
-                    SharedDownloads.Outcome.Cancelled -> return cancelledRead(path, handleId, connectionId)
+                    SharedDownloads.Outcome.Cancelled -> return cancelledRead(path, handleId)
                 }
             val p = hydrated.path
             val bytes = java.nio.file.Files.size(p)
@@ -665,7 +680,14 @@ class HydrationImpl(
             }
             served.endDownload(bytes)
             _events.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched))
-            _events.emit(readCompleted(path, handleId, connectionId, ok = true))
+            _events.emit(
+                HydrationEvent.Completed(
+                    path = path,
+                    handleId = handleId,
+                    direction = HydrationEvent.Completed.Direction.DOWNLOAD,
+                    ok = true,
+                ),
+            )
             // gkrost/unidrive-cli#171: the name of the bytes served, so a client knows what its copy holds without a listing: the one
             // the mount bound to the copy as it served it (what the download read, or the row a warm copy was served by), never a
             // row read afterwards, which a refresh may have moved past these bytes. None for a copy with an unsynced edit and for a
@@ -684,7 +706,15 @@ class HydrationImpl(
             val err: HydrationError = downloadFailureOf(e, fallback = "download failed")
             served.endDownloadFailed(e)
             _events.emit(HydrationEvent.Failed(path, err))
-            _events.emit(readCompleted(path, handleId, connectionId, ok = false, err))
+            _events.emit(
+                HydrationEvent.Completed(
+                    path = path,
+                    handleId = handleId,
+                    direction = HydrationEvent.Completed.Direction.DOWNLOAD,
+                    ok = false,
+                    error = err,
+                ),
+            )
             return OpenResult.Failed(err)
         }
 
@@ -2594,11 +2624,18 @@ class HydrationImpl(
     private suspend fun cancelledRead(
         path: String,
         handleId: String,
-        connectionId: String,
     ): OpenResult {
         val error = HydrationError.Cancelled
         _events.emit(HydrationEvent.Failed(path, error))
-        _events.emit(readCompleted(path, handleId, connectionId, ok = false, error))
+        _events.emit(
+            HydrationEvent.Completed(
+                path = path,
+                handleId = handleId,
+                direction = HydrationEvent.Completed.Direction.DOWNLOAD,
+                ok = false,
+                error = error,
+            ),
+        )
         return OpenResult.Failed(error)
     }
     override suspend fun dehydrate(path: String): DehydrateResult =
