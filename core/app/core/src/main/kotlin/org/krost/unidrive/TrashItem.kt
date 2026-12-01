@@ -9,6 +9,10 @@ package org.krost.unidrive
  * #664: [originalParentId] is the folder the item was trashed from, and [originalParentLive] whether that folder is live
  * (not itself trashed or gone): false refuses a restore with [TrashRestoreOutcome.ParentGone] before any call, null means
  * the provider's listing does not say and its own restore answers for the parent.
+ *
+ * [originalPath] is where the item was trashed from (the full path it had, name included). [CloudProvider.listTrash] leaves
+ * it null (the listing names the folder by id, and a path costs a lookup per folder); [CloudProvider.resolveTrashPaths]
+ * fills it, null still where the provider cannot name the path.
  */
 data class TrashItem(
     val id: String,
@@ -18,6 +22,7 @@ data class TrashItem(
     val deletedAtMs: Long? = null,
     val originalParentId: String? = null,
     val originalParentLive: Boolean? = null,
+    val originalPath: String? = null,
 )
 
 /** What [CloudProvider.emptyTrash] did: the deletion ran inline, or the provider only enqueued it. */

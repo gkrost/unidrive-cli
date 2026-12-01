@@ -83,6 +83,7 @@ class OneDriveProvider(
             Capability.QuotaExact,
             Capability.FastBootstrap,
             Capability.PermanentDelete,
+            Capability.RemoteTrashRestore,
         )
 
     // #267: the stored token only; the browser sign-in is signIn's.
@@ -654,6 +655,7 @@ class OneDriveProvider(
         graphApi.permanentDeleteItem(remoteId)
     }
 
+    override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = restoreOneDriveTrashItem(graphApi, item.id)
     override suspend fun createFolder(path: String): CloudItem {
         rejectUnsupportedName(path)
         val cleanPath = path.removePrefix("/")

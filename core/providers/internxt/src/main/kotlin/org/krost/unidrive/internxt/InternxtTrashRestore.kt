@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import org.krost.unidrive.TrashItem
 import org.krost.unidrive.TrashRestoreOutcome
 import org.krost.unidrive.internxt.InternxtProvider.Companion.sanitizeName
+import org.krost.unidrive.internxt.model.InternxtFolder
 import org.krost.unidrive.internxt.model.InternxtTrashRow
 import org.krost.unidrive.internxt.model.tryParseInternxtInstant
 
@@ -81,6 +82,42 @@ private suspend fun restoredParentPath(
     } catch (e: Exception) {
         null
     }
+
+/**
+ * #664: [items] with the path each was trashed from: the path of the folder in its `parent` plus its name, one lookup per
+ * distinct folder (the walk up shares what it has read). An item whose folder cannot be read, or that names none, keeps no
+ * path. A folder that is trashed itself still has its path (the item was in it), and the item's own `originalParentLive` says
+ * whether a restore can land there.
+ */
+internal suspend fun resolveInternxtTrashPaths(
+    api: InternxtApiService,
+    items: List<TrashItem>,
+    rootUuid: suspend () -> String,
+): List<TrashItem> {
+    val root = rootUuid()
+    val folders = HashMap<String, InternxtFolder>()
+    val unfetchable = HashSet<String>()
+    val parentPaths = HashMap<String, String?>()
+    // A lookup that throws is a failed lookup: recorded in [unfetchable] by the walk, so no folder is asked for twice.
+    val fetch: suspend (String) -> InternxtFolder? = { uuid ->
+        try {
+            api.getFolderMeta(uuid)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (@Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception) {
+            null
+        }
+    }
+    return items.map { item ->
+        val parent = item.originalParentId ?: return@map item
+        // containsKey, not getOrPut: a stored null (a failed lookup) is an answer and must not be asked again.
+        if (!parentPaths.containsKey(parent)) {
+            parentPaths[parent] = buildFolderPathFetching(parent, folders, root, unfetchable, fetch)
+        }
+        val parentPath = parentPaths[parent]
+        if (parentPath == null) item else item.copy(originalPath = "$parentPath/${item.name}")
+    }
+}
 
 private const val HTTP_CONFLICT = 409
 private const val HTTP_NOT_FOUND = 404
