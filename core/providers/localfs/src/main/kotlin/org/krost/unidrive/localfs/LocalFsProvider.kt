@@ -214,6 +214,8 @@ class LocalFsProvider(
     ): CloudItem? {
         val norm = path.toAbsolutePath().normalize()
         val plain = !attrs.isSymbolicLink && !attrs.isOther
+        // The provider's own in-progress upload (#1171) is not the user's file: never listed, so no row and no tombstone follow.
+        if (isUploadStagingName(norm.fileName.toString()) && plain && attrs.isRegularFile) return null
         return when {
             plain && attrs.isRegularFile -> toItem(norm, false, attrs)
             plain -> toItem(norm)
@@ -246,10 +248,27 @@ class LocalFsProvider(
             }
         }
 
+    /** The walks' own test (#1171), name first: a staging-shaped name that is a regular file itself, a link never. */
+    private fun isStagingFile(p: Path): Boolean =
+        isUploadStagingName(p.fileName.toString()) &&
+            Files.readAttributes(p, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).isRegularFile
+
+    // A name the walks hide (#1171) is never handed to a user file: the upload would be acknowledged, then read as a delete.
+    private fun refuseStagingName(
+        dest: Path,
+        what: String,
+    ) {
+        if (isUploadStagingName(dest.fileName.toString())) {
+            throw ProviderException("localfs: cannot $what '${dest.fileName}': the name is reserved for the provider's own upload staging")
+        }
+    }
+
     override suspend fun getMetadata(path: String): CloudItem =
         withContext(Dispatchers.IO) {
             val p = toLocal(path)
-            if (!Files.exists(p)) throw FileNotFoundException("localfs: no such item: $path")
+            if (!Files.exists(p) || isStagingFile(p)) {
+                throw FileNotFoundException("localfs: no such item: $path")
+            }
             toItem(p)
         }
 
@@ -294,6 +313,7 @@ class LocalFsProvider(
     ): CloudItem =
         withContext(Dispatchers.IO) {
             val dest = toLocal(remotePath)
+            refuseStagingName(dest, "upload to")
             refuseVanishedRoot()
             dest.parent?.let { Files.createDirectories(it) }
             // A create (no id, no token) never replaces: a file that appeared at the name since the plan is somebody's data.
@@ -414,6 +434,8 @@ class LocalFsProvider(
         withContext(Dispatchers.IO) {
             val from = toLocal(fromPath)
             val to = toLocal(toPath)
+            // A folder of that name is listed, so only what the walks would hide is refused.
+            if (!Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) refuseStagingName(to, "move to")
             refuseVanishedRoot()
             to.parent?.let { Files.createDirectories(it) }
             // A move never overwrites (OneDrive and Dropbox answer 409): the item that is there is somebody's data. A rename
