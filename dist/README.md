@@ -87,8 +87,9 @@ systemd-ask-password 'Vault passphrase:' | \
 ```
 
 `systemd-ask-password` prompts without echoing the passphrase. The unit exposes it only through its credential directory.
-Interactive CLI use still prompts for the passphrase, and `UNIDRIVE_VAULT_PASS` remains available for
-other non-interactive launchers. If no passphrase is available in headless mode, UniDrive exits with
+Interactive CLI use still prompts for the passphrase. `UNIDRIVE_VAULT_PASS` remains available for
+other non-interactive launchers, as the weakest option: any process of the same user can read it from the
+environment (ranked list in the root README, "Unattended vault unlock"). If no passphrase is available in headless mode, UniDrive exits with
 status 78 so the shipped units stop cleanly instead of retrying provider authentication.
 
 The sync units run with `NoNewPrivileges`, a seccomp-based restriction set, and the address families the

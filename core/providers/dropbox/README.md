@@ -25,6 +25,16 @@ unidrive does not ship a Dropbox app yet, so a profile names one:
 - **The token:** `token.json` in the profile folder keeps a short-lived access token and the refresh token. A refresh answer carries no new refresh token, so the old one is kept.
 - **Device code:** Dropbox has none.
 
+### Token at rest
+
+`token.json` and the pending sign-in `pending_dropbox_flow.json` (it holds the PKCE verifier of a sign-in that has begun) are protected per platform, the same as in `SECURITY.md` and the root README:
+
+- **Linux:** the file stays in the profile folder as plain JSON: written atomically, owner-only (`0600` in a `0700` folder), not encrypted. A headless Linux daemon may have no Secret Service, so there is no platform store to use.
+- **Windows:** the token is protected with DPAPI for the current Windows user. A `token.json` written earlier is protected the first time it is read.
+- **With sealing on** (`unidrive vault seal-credentials on`): the files are also sealed with AES-GCM under a key kept in the vault, over the platform protection above (on Linux over the owner-only file). A sealed file cannot be read while the vault is locked, and is lost with the vault: sign in again with `unidrive auth begin` / `auth complete`.
+
+`logout` revokes the token at Dropbox and deletes both files. The token is sent only to Dropbox. The full list of what the engine keeps on disk is in [`docs/user/local-data.md`](../../../docs/user/local-data.md).
+
 ## API surface used
 
 | Endpoint | Used by | Notes |
