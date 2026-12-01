@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -55,8 +56,7 @@ internal class AsyncOpenReads(
 
         @Volatile var connectionClosed = false
 
-        // The engine's own completed for the read, held back; and the one this class sends in its place (guarded by this).
-        var held: HydrationEvent.Completed? = null
+        // The completed this class sends in place of the engine's own, which [intercept] swallows (guarded by this).
         var final: HydrationEvent.Completed? = null
         val delivered = CompletableDeferred<Unit>()
     }
@@ -70,6 +70,7 @@ internal class AsyncOpenReads(
     @Volatile var scope: CoroutineScope? = null
 
     /** Starts the read and answers the request: `queued`, `busy` for a read of that handle id pending on the connection, `unsupported` unstarted. */
+    @OptIn(DelicateCoroutinesApi::class) // CoroutineStart.ATOMIC, as HydrationImpl does
     fun start(connectionId: String, handleId: String, path: String): String {
         val scope = scope ?: return """{"ok":false,"error":"unsupported"}"""
         val p = Pending(connectionId, handleId, path)
@@ -127,7 +128,15 @@ internal class AsyncOpenReads(
         try {
             // Bounded: a full event buffer whose collector stalled must not hold this coroutine (nor a daemon stop) for good.
             val ordered = withContext(NonCancellable) { withTimeoutOrNull(deliveryTimeoutMs) { hydration.emitInOrder(final) } }
-            if (ordered == false) intercept(final) else if (ordered == true) withTimeoutOrNull(deliveryTimeoutMs) { p.delivered.await() }
+            if (ordered == false) {
+                intercept(final)
+            } else if (ordered == true) {
+                // A client cancel cancels this coroutine; the outcome still goes out in the flow's order (after the read's `failed`
+                // and progress), so the wait for the collector is not cancellable then, only bounded. A daemon stop (not
+                // [Pending.cancelled]) keeps the immediate hand-out of the finally below.
+                val awaitDelivery: suspend () -> Unit = { withTimeoutOrNull(deliveryTimeoutMs) { p.delivered.await() } }
+                if (p.cancelled) withContext(NonCancellable) { awaitDelivery() } else awaitDelivery()
+            }
         } finally {
             // Not seen at the fan-out yet (the bound ran out, the daemon stops, or this coroutine was the one a cancel cancelled):
             // hand the outcome out here and forget the read; [intercept] swallows the copy the collector may still bring.
@@ -144,10 +153,7 @@ internal class AsyncOpenReads(
         // Only a completed an async read's own coroutine sent: another read's of the same handle id passes through.
         val p = event.readTag as? Pending ?: return false
         synchronized(p) {
-            if (event !== p.final) {
-                if (p.held == null) p.held = event
-                return true
-            }
+            if (event !== p.final) return true // the engine's own completed of the read: swallowed, the read's outcome replaces it
             if (!pending.remove(p.key, p)) return true // handed out already, by [run]
         }
         fanOut(event)
