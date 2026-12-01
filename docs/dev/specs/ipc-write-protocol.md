@@ -139,6 +139,14 @@ the scope are refused (§7).
   transferred under the daemon-wide per-provider budget — see §6).
 - The upload phase emits `queued` → `hydrating` → (`uploading`…) → `hydrated`
   → `completed ok:true`.
+- **When the wait ends (`hydration.queued_handle`, gkrost/unidrive-cli#445; `contract_level` 28).** `queued` carries the
+  `handle_id` of the upload that waits, so a client tells which of its handles waits. When the upload takes its transfer
+  slot the engine sends its first `uploading` with `bytes_done:0` (and `bytes_total` the cache copy's size), before any byte
+  moves and before the provider is asked; every attempt after a pause or a retry sends it again. A client starts its settle
+  clock at that first `uploading`, not at hand-over: an upload that waits in the engine's queue is not stale. The order for
+  one handle is `queued` → `uploading` (0) → `hydrating` → `uploading`… → `completed` (`events/upload-order.ndjson`). An
+  engine without the capability sends neither the member nor the zero-byte `uploading`; the client then keeps the hand-over
+  clock.
 - `completed ok:true` is the ONLY signal that the cloud has the content. A
   client must not mark a file in-sync from `hydrated` alone — `hydrated`
   fires for downloads too and, for uploads, only says the daemon finished
@@ -539,7 +547,7 @@ the provider's name for the bytes of the version the row records:
   copy of a known-sized file). `open_write` and `open_write_begin` replies do not carry it. The key is absent, never `null`,
   if the file cannot be measured; a client reads it only from an engine that lists the capability. Pinned by
   `hydration.open_read.ndjson`.
-- **Async `open_read` (`hydration.open_read_async`, gkrost/unidrive-cli#445 item 7; `contract_level` 28).** On an engine that
+- **Async `open_read` (`hydration.open_read_async`, gkrost/unidrive-cli#445 item 7; `contract_level` 29).** On an engine that
   lists `hydration.open_read_async` in the `daemon.status` `capabilities`, `hydration.open_read` takes `"async":true`. The
   reply then comes at once, before any byte is fetched: `{"ok":true,"queued":true,"handle_id":"h1","path":"/a.txt"}` (the
   path as the engine reads it, NFC). The read runs as before, as the requesting connection's, and its outcome is the handle's
@@ -679,7 +687,7 @@ This section lists the hydration events. The sync progress stream of `sync.subsc
 
 | Event | Shape | Meaning |
 |---|---|---|
-| `queued` | `{"event":"queued","path":…}` | upload accepted, waiting for its turn (column: Waiting) |
+| `queued` | `{"event":"queued","path":…[,"handle_id":…]}` | upload accepted, waiting for its turn (column: Waiting). `handle_id` (capability `hydration.queued_handle`) names the handle the waiting upload belongs to; it is absent where there is none. Sent again, with the handle, when a pause puts a running upload back in the queue |
 | `hydrating` | `{"event":"hydrating","path":…}` | transfer started (upload or download) |
 | `uploading` | `{"event":"uploading","path":…,"handle_id":…,"bytes_done":N,"bytes_total":M}` | upload byte progress, coalesced to a few per second, correlated by handle |
 | `downloading` | `{"event":"downloading","path":…[,"handle_id":…],"bytes_done":N,"bytes_total":M}` | download byte progress, about twice a second for each request waiting for the download (also when no byte arrived since the last one), correlated by the `open_read` handle; no `handle_id` for a `hydrate`; `bytes_total` 0 when the size is unknown. None for a read served from the cache. The request ends with `completed` (open_read) or `hydrated` / `failed`. Pinned by `events/downloading.ndjson` and `events/downloading-hydrate.ndjson` |
@@ -717,7 +725,7 @@ The stream then starts with the kept events after `since_seq`, in order, and goe
 `tail_seq`); none is missing between the two and none comes twice. The reply is the connection's first line after the
 request: the replayed and live events never overtake it, whatever the event writer's scheduling. The daemon keeps the
 last 1024 events for this, except
-progress (`uploading`, `downloading`), which is numbered but never kept: the next progress line or the outcome supersedes it.
+progress (`uploading`, `downloading`), which is numbered but never kept: the next progress line or the outcome supersedes it. The one exception is an upload's first `uploading` (`bytes_done` 0, sent when it takes its transfer slot): it is kept, because no later line says the wait is over and it starts a client's settle clock.
 A replay is never cut by the 64-event queue bound; the live events behind it are, as before.
 
 - `replay:"complete"`: every event after `since_seq` that the daemon keeps is in the replay.

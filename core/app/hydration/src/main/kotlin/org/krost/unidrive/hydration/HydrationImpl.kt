@@ -188,7 +188,7 @@ class HydrationImpl(
     private val transferringWorkers: MutableSet<Job> = ConcurrentHashMap.newKeySet()
 
     // gkrost/unidrive-cli#72: the upload worker a transfer attempt runs for, found from inside the attempt's own coroutines.
-    private class UploadWorker : AbstractCoroutineContextElement(UploadWorker) {
+    private class UploadWorker(val handleId: String) : AbstractCoroutineContextElement(UploadWorker) {
         companion object Key : CoroutineContext.Key<UploadWorker>
 
         @Volatile var job: Job? = null
@@ -938,7 +938,7 @@ class HydrationImpl(
         // written until it gets a transfer permit or ends. A preset row (history.retry's, begun at its admission) carries the
         // operation id the verb already answered with; the submission that drops before queueing leaves it unwritten.
         val tx = presetTx ?: beginUploadRow(path, cachePath)
-        _events.emit(HydrationEvent.Queued(path))
+        _events.emit(HydrationEvent.Queued(path, handleId))
         // Atomically create-or-get the slot and bump its pending count. The bin lock
         // held by compute() ensures that no concurrent finally-block can remove the
         // slot between the moment we decide to reuse it and the moment we increment.
@@ -979,7 +979,7 @@ class HydrationImpl(
         // (slot stuck busy, queue permit lost, no Completed for the handle). ATOMIC
         // guarantees the body is entered; the ensureActive() below then turns a pending
         // cancel into the normal cancelled path. ATOMIC is a delicate API; this is the case it exists for.
-        val workerTag = UploadWorker()
+        val workerTag = UploadWorker(handleId)
         @OptIn(DelicateCoroutinesApi::class)
         val worker = recoveryUploadScope.launch(workerTag, start = CoroutineStart.ATOMIC) {
             workerTag.job = coroutineContext[Job]
@@ -1449,7 +1449,7 @@ class HydrationImpl(
                 }
             } catch (_: TransferPausedException) {
                 // The upload is back in the queue: waiting, not failed.
-                _events.emit(HydrationEvent.Queued(path))
+                _events.emit(HydrationEvent.Queued(path, currentCoroutineContext()[UploadWorker]?.handleId))
             } catch (e: org.krost.unidrive.ProviderException) {
                 throw planLimitOf(e) // gkrost/unidrive-cli#145: a 402 reaches the retry ladder as the permanent refusal it is
             }
@@ -1494,7 +1494,7 @@ class HydrationImpl(
                     onPermitAcquired()
                     transfer.begin()
                     tx?.started()
-                    holdingPermit(path) {
+                    holdingPermit(path, cachePath) {
                         _events.emit(HydrationEvent.Hydrating(path))
                         mount.uploadMountWriteFromCache(path, cachePath, baseEtag, onProgress)
                     }
@@ -1530,7 +1530,7 @@ class HydrationImpl(
                         watcher.start()
                         transfer.begin()
                         tx?.started()
-                        holdingPermit(path) {
+                        holdingPermit(path, cachePath) {
                             _events.emit(HydrationEvent.Hydrating(path))
                             mount.uploadMountWriteFromCache(path, cachePath, baseEtag, kicked)
                         }
@@ -1543,10 +1543,8 @@ class HydrationImpl(
     }
 
     // archive#658: [block] runs inside a transfer permit; it counts as one upload in flight.
-    private suspend fun <T> holdingPermit(
-        path: String,
-        block: suspend () -> T,
-    ): T {
+    private suspend fun <T> holdingPermit(path: String, cachePath: Path, block: suspend () -> T): T {
+        announceUploadStart(_events, path, currentCoroutineContext()[UploadWorker]?.handleId, cachePath)
         val entry = RunningUpload(System.currentTimeMillis())
         runningUploads[path] = entry
         uploadsInFlight.incrementAndGet()

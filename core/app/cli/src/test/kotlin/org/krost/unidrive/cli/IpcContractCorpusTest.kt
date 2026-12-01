@@ -1011,6 +1011,29 @@ class IpcContractCorpusTest {
         assertJsonMatches(Json.parseToJsonElement(loadEventLine("completed-upload-entry")), Json.parseToJsonElement(serialiseHydrationEvent(event)), "events/completed-upload-entry")
     }
 
+    /**
+     * gkrost/unidrive-cli#445: `events/queued-handle.ndjson`, `events/queued.ndjson` and `events/uploading-started.ndjson`: `queued` names
+     * the handle of the waiting upload and leaves the member out where there is none; the upload's first `uploading` is at 0 bytes.
+     * `events/upload-order.ndjson` is the order a client of one handle sees: queued, uploading at 0, hydrating, more progress, completed.
+     */
+    @Test
+    fun queued_and_started_upload_event_lines_match_the_serialiser() {
+        val path = "/docs/report.docx"
+        assertEquals(loadEventLine("queued-handle"), serialiseHydrationEvent(HydrationEvent.Queued(path, "h1")))
+        assertEquals(loadEventLine("queued"), serialiseHydrationEvent(HydrationEvent.Queued(path)))
+        assertEquals(loadEventLine("uploading-started"), serialiseHydrationEvent(HydrationEvent.Uploading(path, "h1", 0, 65536)))
+        val order =
+            listOf(
+                HydrationEvent.Queued(path, "h1"),
+                HydrationEvent.Uploading(path, "h1", 0, 65536),
+                HydrationEvent.Hydrating(path),
+                HydrationEvent.Uploading(path, "h1", 65536, 65536),
+                HydrationEvent.Completed(path, "h1", HydrationEvent.Completed.Direction.UPLOAD, ok = true),
+            ).map { serialiseHydrationEvent(it) }
+        val fixture = checkNotNull(javaClass.getResourceAsStream("/ipc-contract/events/upload-order.ndjson")).bufferedReader().readLines().filter { it.isNotBlank() }
+        assertEquals(fixture, order, "events/upload-order: queued, then uploading at 0 bytes, then progress, then completed")
+    }
+
     // gkrost/unidrive-cli#437: `events/hydrated-seq.ndjson`, the line a subscriber is pushed: the event with its `seq` after the name.
     @Test
     fun pushed_event_line_carries_its_seq() = runBlocking {

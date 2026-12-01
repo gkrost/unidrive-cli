@@ -2,10 +2,9 @@ package org.krost.unidrive.internxt
 
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
-import org.krost.unidrive.BatchDeleteProvider
+import org.krost.unidrive.Capability
 import org.krost.unidrive.DeleteRequest
 import org.krost.unidrive.ProviderException
-import org.krost.unidrive.deleteManyOrEach
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.ceil
@@ -34,7 +33,7 @@ class InternxtDeleteManyTest {
     fun `the provider takes batched deletes`() {
         val provider = internxtProviderOn(drive(0).engine)
         try {
-            assertTrue(provider is BatchDeleteProvider)
+            assertTrue(Capability.BatchDelete in provider.capabilities())
         } finally {
             provider.close()
         }
@@ -49,7 +48,7 @@ class InternxtDeleteManyTest {
                 provider.delta(null, null, FakeStaging().context())
                 drive.requests.clear()
 
-                val answers = provider.deleteManyOrEach(requests(120))
+                val answers = provider.deleteMany(requests(120))
 
                 assertTrue(answers.all { it == null }, "every item deleted: $answers")
                 assertEquals(listOf(50, 50, 20), drive.trashCalls.map { it.size })
@@ -85,7 +84,7 @@ class InternxtDeleteManyTest {
                 provider.delta(null, null, FakeStaging().context())
                 files.removeIf { it.uuid == "f2" } // Trashed by another client after the listing.
 
-                val answers = provider.deleteManyOrEach(requests(2))
+                val answers = provider.deleteMany(requests(2))
 
                 assertEquals(listOf(listOf("f1", "f2"), listOf("f1", "f2"), listOf("f1"), listOf("f2")), drive.trashCalls)
                 assertTrue(files.isEmpty(), "the live file was trashed by its own request")
@@ -102,7 +101,7 @@ class InternxtDeleteManyTest {
         runTest {
             for (n in listOf(100, 2729)) {
                 val before = trashCalls(n) { provider, items -> items.forEach { provider.deleteById(it.remoteId, it.remotePath, it.isFolder) } }
-                val after = trashCalls(n) { provider, items -> provider.deleteManyOrEach(items) }
+                val after = trashCalls(n) { provider, items -> provider.deleteMany(items) }
                 println("#831 measured: $n deletes by id of listed files: per-item loop $before trash calls, deleteMany $after")
                 assertEquals(n, before)
                 assertEquals(ceil(n / 50.0).toInt(), after)

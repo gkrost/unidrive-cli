@@ -45,6 +45,14 @@ answers or qualifies a verb rather than naming one.
    other 206 is asked for again without Range. Default `false`: every attempt downloads the whole object. Declared today:
    OneDrive (against `@microsoft.graph.downloadUrl`) and Internxt (the signed shard URL, AES-CTR continued at the offset).
 
+6. **`deleteMany`** (#972, #831, #885) is a `CloudProvider` member with the `Capability.BatchDelete` flag: delete many items by
+   cloud id, one answer per item (null deleted, else the error that item's own `deleteById` would have thrown; a partial
+   failure names each failed item). The default is one `deleteById` per item, so a provider that declares nothing keeps
+   today's behaviour. Declared today: Internxt (the 50-item trash call) and S3 (`DeleteObjects`, 1,000 keys per call). The
+   mount's coalescing window and the CLI's bulk deletes (`dedupe --apply`, `relocate --delete-source`) call it. A decorator
+   built `CloudProvider by inner` hands the batch to the inner provider, so one that guards `deleteById` overrides
+   `deleteMany` too (`ReadOnlyTrashProvider` does).
+
 **The conformance suite holds both tiers to the behaviour.** `CloudProviderConformanceTest` (`:app:core` testFixtures)
 runs in every provider module: an undeclared capability answers `Unsupported`, a declared write guard refuses a
 stale token while an undeclared one writes, and a declared resume continues at the staged offset, takes a 200 whole and

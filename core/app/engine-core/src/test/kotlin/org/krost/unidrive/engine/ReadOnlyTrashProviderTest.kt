@@ -8,9 +8,7 @@ import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.ScanContext
 import org.krost.unidrive.TypedDeleteProvider
-import org.krost.unidrive.BatchDeleteProvider
 import org.krost.unidrive.DeleteRequest
-import org.krost.unidrive.deleteManyOrEach
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
@@ -99,7 +97,7 @@ class ReadOnlyTrashProviderTest {
         runTest {
             val batches = mutableListOf<List<String>>()
             val batching =
-                object : CloudProvider by inner, BatchDeleteProvider {
+                object : CloudProvider by inner {
                     override suspend fun deleteMany(items: List<DeleteRequest>): List<Throwable?> {
                         batches += items.map { it.remoteId }
                         return items.map { null }
@@ -109,7 +107,7 @@ class ReadOnlyTrashProviderTest {
             enterTrash()
 
             val answers =
-                guarded.deleteManyOrEach(
+                guarded.deleteMany(
                     listOf(
                         DeleteRequest("live", "/Live.txt", isFolder = false),
                         DeleteRequest("f-in-trash", "/Old/a.txt", isFolder = false),
@@ -130,7 +128,7 @@ class ReadOnlyTrashProviderTest {
         runTest {
             enterTrash()
             val answers =
-                provider.deleteManyOrEach(
+                provider.deleteMany(
                     listOf(DeleteRequest("live", "/Live.txt", isFolder = false), DeleteRequest("f-in-trash", "/Old/a.txt", isFolder = false)),
                 )
             assertEquals(listOf("deleteById live /Live.txt"), inner.calls)

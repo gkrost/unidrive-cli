@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.DeleteRequest
 import org.krost.unidrive.AuthRequiredException
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.NotSignedInException
@@ -278,6 +279,32 @@ abstract class CloudProviderConformanceTest {
                     val targets = assertNotNull(recordedDeleteTargets(), "a scripted backend must record the delete targets")
                     assertTrue(targets.contains(b.id), "the delete went to the item the id names (targets: $targets)")
                     assertFalse(targets.contains(a.path), "the delete must not resolve the handed path (targets: $targets)")
+                }
+            } finally {
+                provider.close()
+            }
+        }
+
+    // gkrost/unidrive-cli#972: deleteMany is one slot per item, in order, whatever the provider's batch looks like. If this test
+    // is removed or loosened, a batch that drops, reorders or merges its answers regresses without a failing test.
+    @Test
+    fun `deleteMany answers one slot per item and deletes the items the ids name`() =
+        runBlocking<Unit> {
+            val provider = newWriteProvider()
+            try {
+                assertEquals(emptyList(), provider.deleteMany(emptyList()), "an empty batch has no answers")
+                val a = seedFile(provider, "/conformance-a.txt", "aaa")
+                val b = seedFile(provider, "/conformance-b.txt", "bbb")
+
+                val answers = provider.deleteMany(listOf(DeleteRequest(a.id, a.path, a.isFolder), DeleteRequest(b.id, b.path, b.isFolder)))
+
+                assertEquals(listOf<Throwable?>(null, null), answers, "one answer per item, null for a deleted one")
+                if (statefulBackend) {
+                    assertFails("the first item is gone") { provider.getMetadata(a.path) }
+                    assertFails("the second item is gone") { provider.getMetadata(b.path) }
+                } else {
+                    val targets = assertNotNull(recordedDeleteTargets(), "a scripted backend must record the delete targets")
+                    assertTrue(targets.contains(a.id) && targets.contains(b.id), "both ids were deleted (targets: $targets)")
                 }
             } finally {
                 provider.close()
