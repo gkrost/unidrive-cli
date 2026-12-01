@@ -1210,13 +1210,11 @@ class DaemonRuntime(
         // connection (IpcAuth, docs/dev/specs/ipc-authentication.md).
         const val IPC_PROTOCOL_VERSION: Int = IpcAuth.PROTOCOL_VERSION
 
-        // contract_level (gkrost/unidrive-cli#445): an integer raised by one with every additive IPC change (a new
-        // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
-        // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
-        // of each level and fails on a change without a raise (8: #851; 9: the gkrost/unidrive-cli#848 history verbs).
-        // PROVISIONAL 31 (gkrost/unidrive-cli#798): the final level is the next free one at merge time — the wire PR
-        // for #266 claims its level first; renumber this constant, LEVEL_ADDS and the fixtures if it took 31.
-        const val IPC_CONTRACT_LEVEL: Int = 31
+        // contract_level (gkrost/unidrive-cli#445): an integer raised by one with every additive IPC change (a new verb,
+        // capability or field), so a client orders engine builds by what they answer; protocol_version moves only on a
+        // breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the surface of each level
+        // and fails on a raise-less change (8: #851; 9: #848's history verbs; 31: #266's error split; 32 PROVISIONAL, #798).
+        const val IPC_CONTRACT_LEVEL: Int = 32
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

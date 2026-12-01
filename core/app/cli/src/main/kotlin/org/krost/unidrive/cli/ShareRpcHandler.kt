@@ -9,6 +9,8 @@ import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.IpcErrorTokens
 
 /**
  * The `share.create` verb (docs/dev/specs/unidrive-daemon-design.md §4.13): one share link for one remote path, what
@@ -42,7 +44,7 @@ class ShareRpcHandler(
                 throw e
             } catch (e: Exception) {
                 val reason = e.message?.let(UrlRedaction::redact) ?: e.javaClass.simpleName
-                return """{"ok":false,"error":"provider_error","message":${ndjsonString(reason)}}"""
+                return ErrorReply(error = IpcErrorTokens.ProviderError.token, message = reason).encode()
             }
         return when (result) {
             is CapabilityResult.Success -> """{"ok":true,"url":${ndjsonString(result.value)}}"""

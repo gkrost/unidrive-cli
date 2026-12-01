@@ -8,6 +8,8 @@ import org.krost.unidrive.engine.RemoteEnumeration
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.io.isTrue
 import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.IpcErrorTokens
 import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.IpcServer
 import org.krost.unidrive.sync.StateDatabase
@@ -83,7 +85,7 @@ class RefreshRpcHandler(
         val placeholder = RefreshJob(jobId, Job())
         if (!inFlight.compareAndSet(null, placeholder)) {
             val existing = inFlight.get()
-            return """{"ok":false,"error":"busy","message":"refresh already running (job_id=${existing?.id})"}"""
+            return ErrorReply(error = IpcErrorTokens.Busy.token, message = "refresh already running (job_id=${existing?.id})").encode()
         }
         // Optional `"reset": true` and `"force_delete": true`. Spec amendment vs.
         // initial §4.2 ("no parameters"): F9 added `reset` to cover the

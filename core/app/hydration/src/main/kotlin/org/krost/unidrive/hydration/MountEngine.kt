@@ -1148,7 +1148,7 @@ class MountEngine private constructor(
         local: Path,
     ): MatchesLocalResult {
         // So that the daemon never reads a file relative to its own working directory.
-        if (!local.isAbsolute) return MatchesLocalResult.Failed(HydrationError.Generic(INVALID_LOCAL_PATH))
+        if (!local.isAbsolute) return MatchesLocalResult.Failed(HydrationError.InvalidLocalPath)
         val entry = db.getEntry(path) ?: return MatchesLocalResult.Unknown("unknown_path")
         val remoteId = entry.remoteId
         if (entry.isFolder || remoteId.isNullOrEmpty() || entry.status != EntryStatus.EXISTS) return MatchesLocalResult.Unknown("no_cloud_copy")
@@ -1157,7 +1157,7 @@ class MountEngine private constructor(
                 withContext(Dispatchers.IO) { if (Files.isRegularFile(local)) Files.size(local) else null }
             } catch (_: java.io.IOException) {
                 null
-            } ?: return MatchesLocalResult.Failed(HydrationError.Generic(LOCAL_FILE_UNREADABLE))
+            } ?: return MatchesLocalResult.Failed(HydrationError.LocalFileUnreadable)
 
         // A size of 0 on a row with an id can be the older "size unknown" shape: no evidence either way.
         if (entry.remoteSize > 0L && localSize != entry.remoteSize) return MatchesLocalResult.Differs(METHOD_SIZE)
@@ -2382,10 +2382,7 @@ class MountEngine private constructor(
         /** The mount front-end of [host]: one per host, built on the first call. */
         fun over(host: MountHost): MountEngine = host.mountWiring.frontEnd { MountEngine(it) }
 
-        // The wire tokens of `hydration.matches_local` (archive#1219). [METHOD_SIZE] and the provider's own methods are shared
-        // with the client; the unreadable token is the `error` of a request that cannot be answered.
-        const val INVALID_LOCAL_PATH = "invalid_local_path"
-        const val LOCAL_FILE_UNREADABLE = "local_file_unreadable"
+        // Shared with the client; the unreadable token is the `error` of a request that cannot be answered.
         const val METHOD_SIZE = "size"
         const val METHOD_RECORDED_SHA256 = "recorded-sha256"
     }
