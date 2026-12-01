@@ -8,7 +8,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.auth.CredentialProtectors
 import org.krost.unidrive.auth.CredentialSeal
+import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.auth.KeyedCredentialProtector
+import org.krost.unidrive.auth.OwnerOnlyFileProtector
 import org.krost.unidrive.auth.WindowsDpapiCredentialProtector
 import org.krost.unidrive.io.Os
 import org.krost.unidrive.onedrive.OAuthService
@@ -148,13 +150,27 @@ class WindowsSealDefaultTest {
     private fun firstSignInWrite(profile: String): String {
         val profileDir = Files.createDirectories(dir.resolve(profile))
         val token = Token(accessToken = "A".repeat(64), tokenType = "Bearer", expiresAt = System.currentTimeMillis() + 3_600_000L, refreshToken = "refresh-secret")
-        OAuthService(OneDriveConfig(tokenPath = profileDir, credentialProtector = CredentialProtectors.sealableAtRestDefault())).use {
+        OAuthService(OneDriveConfig(tokenPath = profileDir, credentialProtector = testProtector())).use {
             runBlocking { it.saveToken(token, signIn = true) }
         }
         return Files.readString(profileDir.resolve("token.json"))
     }
 
+    private fun testProtector(): CredentialProtector =
+        protectorFor(System.getProperty("os.name")) { CredentialProtectors.sealableAtRestDefault() }
+
     private fun sealSection(): Map<String, String>? = Vault(dir.resolve("vault.enc")).read(pass.toCharArray())[CREDENTIAL_SEAL_SECTION]
+
+    @Test
+    fun `the Linux and macOS runs inject the file-only protector and never build the platform default`() {
+        for (osName in listOf("Linux", "Mac OS X")) {
+            val p = protectorFor(osName) { error("the platform default must not be built on $osName") }
+            assertIs<KeyedCredentialProtector>(p, osName)
+        }
+        var built = 0
+        protectorFor("Windows 11") { built++; OwnerOnlyFileProtector }
+        assertEquals(1, built, "Windows keeps the production default (real DPAPI)")
+    }
 
     @Test
     fun `the enrollment's engine commands on a fresh install leave sealing on before any profile exists`() {
@@ -199,7 +215,7 @@ class WindowsSealDefaultTest {
         // The daemon stops; the next process that opens the vault and reads the token rewrites it sealed.
         Files.delete(dir.resolve("busy").resolve(".lock.pid"))
         openVaultThroughHelper(Asked())
-        OAuthService(OneDriveConfig(tokenPath = dir.resolve("busy"), credentialProtector = CredentialProtectors.sealableAtRestDefault())).use {
+        OAuthService(OneDriveConfig(tokenPath = dir.resolve("busy"), credentialProtector = testProtector())).use {
             assertEquals("refresh-secret", runBlocking { it.loadToken() }?.refreshToken)
         }
         assertTrue(KeyedCredentialProtector.isSealed(dir.resolve("busy").resolve("token.json")), "sealed at its next vault-opening read")
@@ -277,3 +293,14 @@ class WindowsSealDefaultTest {
         assertEquals(true, CredentialSeal.current()?.enabled, "the typed passphrase opened the vault and its seal key")
     }
 }
+
+/**
+ * The protector of these tests: the production sealable default only on Windows, where the platform layer is real DPAPI.
+ * Elsewhere the same seal over the owner-only file, so no test reaches a Secret Service or Keychain entry that the temp
+ * dir's teardown would not remove (#1175).
+ */
+private fun protectorFor(
+    osName: String,
+    production: () -> CredentialProtector,
+): CredentialProtector =
+    if (Os.of(osName).isWindows) production() else KeyedCredentialProtector(OwnerOnlyFileProtector)
