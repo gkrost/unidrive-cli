@@ -46,6 +46,9 @@ internal class AsyncOpenReads(
 
     private val byHandle = ConcurrentHashMap<String, Pending>()
 
+    /** Test seam: called at the named points of the worker and of a cancel ("worker:before-decision", "worker:after-decision", "cancel:before-lock"). */
+    @Volatile internal var gate: ((String) -> Unit)? = null
+
     /** The daemon's scope, set when the handler starts; null (a handler that was never started) refuses async reads. */
     @Volatile var scope: CoroutineScope? = null
 
@@ -78,11 +81,13 @@ internal class AsyncOpenReads(
         withContext(NonCancellable) {
             // A read that got its bytes after it was cancelled keeps no handle; one registered after its connection closed neither.
             if (p.cancelled && result is OpenResult.Ok) hydration.closeReadHandle(p.connectionId, p.handleId)
+            gate?.invoke("worker:before-decision")
             if (p.connectionClosed) hydration.onConnectionClosed(p.connectionId)
             val served = (result as? OpenResult.Ok)?.takeUnless { p.cancelled }
             val error = if (served != null) null else (result as? OpenResult.Failed)?.error?.takeUnless { p.cancelled } ?: HydrationError.Cancelled
             val final = HydrationEvent.Completed(p.path, p.handleId, HydrationEvent.Completed.Direction.DOWNLOAD, ok = served != null, error = error, served = served)
             synchronized(p) { p.final = final }
+            gate?.invoke("worker:after-decision")
             if (!hydration.emitInOrder(final)) intercept(final)
         }
     }
@@ -130,6 +135,7 @@ internal class AsyncOpenReads(
 
     private fun cancel(p: Pending): Boolean {
         if (synchronized(p) { p.final != null }) return false
+        gate?.invoke("cancel:before-lock")
         p.cancelled = true
         p.job?.cancel()
         return true
