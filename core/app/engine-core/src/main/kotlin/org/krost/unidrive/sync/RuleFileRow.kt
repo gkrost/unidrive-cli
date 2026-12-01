@@ -11,19 +11,38 @@ data class RuleFileRow(
     val lost: Boolean,
 )
 
+/** The rule file names the ignore probe reads, in the order [ruleFileRowsPredicate] and the sparse index spell them. */
+internal val RULE_FILE_NAMES: List<String> = listOf(".unidrive.ignore", ".gitignore")
+
+/**
+ * The WHERE terms that pick the alive rule-file rows named [names]: literal GLOBs (a bound parameter hides them from the
+ * planner), case-sensitive like the `path = ?` of getEntry; a rule file name has no GLOB metacharacter. `path > ''` is
+ * always true of a path and lets the planner SEARCH the sparse index [createRuleFileIndex] rather than scan a table.
+ */
+internal fun ruleFileRowsPredicate(names: Collection<String>): String =
+    "is_folder = 0 AND path > '' AND (" + names.joinToString(" OR ") { "path GLOB '*/${it.replace("'", "''")}'" } + ")"
+
+/**
+ * A sparse index over the alive rule-file rows alone, so [ruleFileRows] touches those rows and not every row of the mount:
+ * a GLOB that starts with `*` cannot seek a path index. Additive like the side tables: an older file gets it at its next open.
+ */
+internal fun createRuleFileIndex(stmt: java.sql.Statement) {
+    stmt.executeUpdate(
+        "CREATE INDEX IF NOT EXISTS idx_sync_entries_rule_files ON sync_entries(path) " +
+            "WHERE status='EXISTS' AND ${ruleFileRowsPredicate(RULE_FILE_NAMES)}",
+    )
+}
+
 /**
  * The alive file rows named [names] (a file name, in any folder), keyed by their path, in one read. The ignore probe asks about
  * each rule file above each path; this answers all of them at once, so the probe does not read once per folder and name.
  */
 fun StateDatabase.ruleFileRows(names: Collection<String>): Map<String, RuleFileRow> {
     if (names.isEmpty()) return emptyMap()
-    // GLOB, not LIKE: case-sensitive like the `path = ?` of getEntry; a rule file name has no GLOB metacharacter.
-    val where = names.joinToString(" OR ") { "path GLOB ?" }
     return readForReport("ruleFileRows") { c ->
         c
-            .prepareStatement("SELECT path, remote_id, pending_upload, is_hydrated FROM alive_entries WHERE is_folder = 0 AND ($where)")
+            .prepareStatement("SELECT path, remote_id, pending_upload, is_hydrated FROM alive_entries WHERE ${ruleFileRowsPredicate(names)}")
             .use { stmt ->
-                names.forEachIndexed { i, name -> stmt.setString(i + 1, "*/$name") }
                 stmt.executeQuery().use { rs ->
                     val rows = HashMap<String, RuleFileRow>()
                     while (rs.next()) {

@@ -128,6 +128,37 @@ class RuleFileStateCacheTest {
     }
 }
 
+/** gkrost/unidrive-cli#1167 review: a snapshot a scan start overtook after its last check is not served to the next reader. */
+class RuleFileRowsPublishRaceTest {
+    private val path = "/a/.unidrive.ignore"
+    private val stale = RuleFileRow(inCloud = true, lost = false)
+    private val fresh = RuleFileRow(inCloud = false, lost = true)
+
+    @Test
+    fun `a scan start between the last check and the publish does not leave the old rows to the next reader`() {
+        var state = mapOf(path to stale)
+        var loads = 0
+        lateinit var rows: RuleFileRows
+        var raced = false
+        rows =
+            RuleFileRows(
+                listOf(IgnoreTree.UNIDRIVE_FILE),
+                load = { loads++; state },
+                live = { state[it] },
+                beforePublish = {
+                    if (!raced) {
+                        raced = true
+                        state = mapOf(path to fresh)
+                        rows.newScan()
+                    }
+                },
+            )
+        rows.row(path) // the racing reader: its read is overtaken by the scan start
+        assertEquals(fresh, rows.row(path), "the next reader, in the new scan, must not get the old map")
+        assertEquals(2, loads, "the new scan read the rows again")
+    }
+}
+
 /** The one batched read answers like the read of each row on its own. */
 class RuleFileRowsQueryTest {
     private val db = StateDatabase(TestScratch.directory("unidrive-1167-db").resolve("state.db")).also { it.initialize() }
