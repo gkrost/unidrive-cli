@@ -521,7 +521,7 @@ class HydrationIpcHandler(
                 if (request.bool("async") == true) return asyncReads.start(connectionId, handleId, path)
                 when (val r = hydration.openForRead(connectionId, handleId, path)) {
                     is OpenResult.Ok -> openOkReply(r)
-                    is OpenResult.Failed -> reply(ok = false, error = r.error.message)
+                    is OpenResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
             "hydration.open_write" -> {
@@ -555,7 +555,7 @@ class HydrationIpcHandler(
                     } ?: return nfcWins.clashReply(rawPath(request, "path"))
                     when (r) {
                         is OpenResult.Ok -> openOkReply(r, issuedHandleId = handleId.takeIf { clientHandleId == null })
-                        is OpenResult.Failed -> reply(ok = false, error = r.error.message)
+                        is OpenResult.Failed -> reply(ok = false, error = r.error)
                     }
                 } finally {
                     if (clientHandleId == null) unansweredOpenWrite.remove(unansweredKey, handleId)
@@ -572,7 +572,7 @@ class HydrationIpcHandler(
                 } ?: return nfcWins.clashReply(rawPath(request, "path"))
                 when (r) {
                     is OpenResult.Ok -> openOkReply(r)
-                    is OpenResult.Failed -> reply(ok = false, error = r.error.message)
+                    is OpenResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
             "hydration.close_read", "hydration.close_handle" -> {
@@ -586,7 +586,7 @@ class HydrationIpcHandler(
                 // gkrost/unidrive-cli#23: on behalf of this connection, so that its close ends the wait.
                 when (val r = hydration.hydrate(path, connectionId)) {
                     HydrateResult.Ok -> reply(ok = true)
-                    is HydrateResult.Failed -> reply(ok = false, error = r.error.message)
+                    is HydrateResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
             "hydration.dehydrate" -> {
@@ -594,7 +594,7 @@ class HydrationIpcHandler(
                 when (val r = hydration.dehydrate(path)) {
                     DehydrateResult.Ok -> reply(ok = true)
                     DehydrateResult.Busy -> reply(ok = false, error = "busy")
-                    is DehydrateResult.Failed -> reply(ok = false, error = r.error.message)
+                    is DehydrateResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
             "hydration.last_synced" -> {
@@ -620,7 +620,7 @@ class HydrationIpcHandler(
                     is MatchesLocalResult.Same -> """{"ok":true,"result":"same","method":${jsonEsc(r.method)}}"""
                     is MatchesLocalResult.Differs -> """{"ok":true,"result":"differs","method":${jsonEsc(r.method)}}"""
                     is MatchesLocalResult.Unknown -> """{"ok":true,"result":"unknown","reason":${jsonEsc(r.reason)}}"""
-                    is MatchesLocalResult.Failed -> reply(ok = false, error = r.error.message)
+                    is MatchesLocalResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
             "hydration.list" -> listReply(request)
@@ -630,7 +630,7 @@ class HydrationIpcHandler(
                 when (val r = hydration.stat(path)) {
                     is StatResult.Ok -> StatReply(entry = r.entry.toWire()).encode()
                     is StatResult.Unknown -> reply(ok = false, error = r.reason)
-                    is StatResult.Failed -> reply(ok = false, error = r.error.message)
+                    is StatResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
             "hydration.mkdir" -> {
@@ -644,7 +644,7 @@ class HydrationIpcHandler(
                     MkdirResult.Ok -> MkdirReply().encode()
                     MkdirResult.Existed -> MkdirReply(existed = true).encode()
                     MkdirResult.ParentNotFound -> reply(ok = false, error = "parent_not_found")
-                    is MkdirResult.Failed -> reply(ok = false, error = r.error.message)
+                    is MkdirResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
             "hydration.unlink" -> {
@@ -658,7 +658,7 @@ class HydrationIpcHandler(
                     is UnlinkResult.Ok -> deleteOk(rawPath(request, "path"), sweepTotal)
                     UnlinkResult.PathIsFolder -> reply(ok = false, error = "path_is_folder")
                     UnlinkResult.Busy -> reply(ok = false, error = "busy")
-                    is UnlinkResult.Failed -> reply(ok = false, error = r.error.message)
+                    is UnlinkResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
             "hydration.rmdir" -> {
@@ -674,7 +674,7 @@ class HydrationIpcHandler(
                     RmdirResult.PathIsFile -> reply(ok = false, error = "path_is_file")
                     is RmdirResult.NotEmpty -> notEmptyReply(r)
                     RmdirResult.Busy -> reply(ok = false, error = "busy")
-                    is RmdirResult.Failed -> reply(ok = false, error = r.error.message)
+                    is RmdirResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
             "hydration.create" -> {
@@ -700,7 +700,7 @@ class HydrationIpcHandler(
                     }
                     CreateResult.ParentNotFound -> reply(ok = false, error = "parent_not_found")
                     CreateResult.PathExists -> reply(ok = false, error = "path_exists")
-                    is CreateResult.Failed -> reply(ok = false, error = r.error.message)
+                    is CreateResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
             LOCATE -> locateReply(request)
@@ -715,7 +715,7 @@ class HydrationIpcHandler(
                     RefuseNameResult.InCloud -> reply(ok = false, error = "path_exists")
                     RefuseNameResult.PathIsFolder -> reply(ok = false, error = "path_is_folder")
                     RefuseNameResult.ParentNotFound -> reply(ok = false, error = "parent_not_found")
-                    is RefuseNameResult.Failed -> reply(ok = false, error = r.error.message)
+                    is RefuseNameResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
             "hydration.rename" -> {
@@ -740,7 +740,7 @@ class HydrationIpcHandler(
                     RenameResult.OldPathNotFound -> reply(ok = false, error = "old_path_not_found")
                     RenameResult.NewParentNotFound -> reply(ok = false, error = "new_parent_not_found")
                     RenameResult.NewPathExists -> reply(ok = false, error = "new_path_exists")
-                    is RenameResult.Failed -> reply(ok = false, error = r.error.message)
+                    is RenameResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
             "hydration.cancel" -> {
@@ -810,8 +810,15 @@ class HydrationIpcHandler(
         }
     }
 
+    // The typed render boundary: a HydrationError becomes its ErrorReply through [HydrationError.toWire] —
+    // a bare token stays bare, a parameterised one keeps "<token>: <payload>", and Generic answers
+    // provider_error with its redacted text in `message` (contract level 31, error.tokens:v1).
+    private fun reply(ok: Boolean, error: HydrationError): String =
+        if (ok) OkReply().encode() else error.toWire().encode()
+
     private fun reply(ok: Boolean, error: String? = null): String =
         if (ok) OkReply().encode() else ErrorReply(error = UrlRedaction.redact(error ?: "unknown")).encode()
+
 
     // gkrost/unidrive-cli#717: `reason` and `child` ride on the not_empty refusal where the refusal knows them, so a
     // client can tell a child it never saw (never retry the delete) from a provider that still lists just-trashed
@@ -945,7 +952,7 @@ class HydrationIpcHandler(
         if (paging is ListPaging.Refused) return reply(ok = false, error = paging.token)
         return when (val r = hydration.list(prefix)) {
             is ListResult.Ok -> (paging as? ListPaging.Page)?.reply(r) ?: serialiseListEntries(r.entries, r.complete, r.listedAtMs)
-            is ListResult.Failed -> reply(ok = false, error = r.error.message)
+            is ListResult.Failed -> reply(ok = false, error = r.error)
         }
     }
 
@@ -958,7 +965,7 @@ class HydrationIpcHandler(
         return when (val r = hydration.viewPage(kind, offset, limit)) {
             is ViewPageResult.Ok -> serialiseViewPage(r)
             ViewPageResult.UnknownView -> reply(ok = false, error = "unknown_view")
-            is ViewPageResult.Failed -> reply(ok = false, error = r.error.message)
+            is ViewPageResult.Failed -> reply(ok = false, error = r.error)
         }
     }
 
@@ -968,7 +975,7 @@ class HydrationIpcHandler(
         if (ids.size > LOCATE_MAX_IDS) return reply(ok = false, error = "too_many_ids")
         return when (val r = hydration.locate(ids)) {
             is LocateResult.Ok -> LocateReply(items = r.items.map { it.toWire() }).encode()
-            is LocateResult.Failed -> reply(ok = false, error = r.error.message)
+            is LocateResult.Failed -> reply(ok = false, error = r.error)
         }
     }
 }
@@ -1009,7 +1016,12 @@ fun serialiseHydrationEvent(e: HydrationEvent): String = when (e) {
         """{"event":"downloading","path":${jsonEsc(e.path)}$handle,"bytes_done":${e.bytesDone},"bytes_total":${e.bytesTotal}}"""
     }
     is HydrationEvent.Failed -> {
-        val base = """{"event":"failed","path":${jsonEsc(e.path)},"error":${errorEsc(e.error.message)}"""
+        // The same render boundary as the replies (toWire): a bare token stays bare, a parameterised one keeps
+        // its "<token>: <payload>", and a Generic failure answers provider_error with the redacted text in
+        // `message` — a member the event did not carry before contract level 31 (error.tokens:v1).
+        val wire = e.error.toWire()
+        val message = wire.message?.let { ""","message":${errorEsc(it)}""" } ?: ""
+        val base = """{"event":"failed","path":${jsonEsc(e.path)},"error":${errorEsc(wire.error)}$message"""
         // retry_scheduled is only serialized for upload attempts; download and
         // verb failures keep the pre-existing shape byte-identical.
         if (e.retryScheduled == null) "$base}" else "$base,\"retry_scheduled\":${e.retryScheduled}}"

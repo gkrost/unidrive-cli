@@ -149,7 +149,7 @@ class HydrationIpcHandlerWireTest {
         fake.create = CreateResult.PathExists
         assertEquals("""{"ok":false,"error":"path_exists"}""", run(fake, request))
         fake.create = CreateResult.Failed(HydrationError.Generic("boom"))
-        assertEquals("""{"ok":false,"error":"boom"}""", run(fake, request))
+        assertEquals("""{"ok":false,"error":"provider_error","message":"boom"}""", run(fake, request))
     }
 
     @Test
@@ -161,7 +161,7 @@ class HydrationIpcHandlerWireTest {
         assertEquals("""{"ok":true,"result":"differs","method":"size"}""", run(fake, request))
         fake.matches = MatchesLocalResult.Unknown("no_proof")
         assertEquals("""{"ok":true,"result":"unknown","reason":"no_proof"}""", run(fake, request))
-        fake.matches = MatchesLocalResult.Failed(HydrationError.Generic("local_file_unreadable"))
+        fake.matches = MatchesLocalResult.Failed(HydrationError.LocalFileUnreadable)
         assertEquals("""{"ok":false,"error":"local_file_unreadable"}""", run(fake, request))
     }
 
@@ -262,7 +262,7 @@ class HydrationIpcHandlerWireTest {
     @Test
     fun `list failure`() = runTest {
         val fake = ScriptedHydration().apply { list = ListResult.Failed(HydrationError.Generic("boom")) }
-        assertEquals("""{"ok":false,"error":"boom"}""", run(fake, """{"verb":"hydration.list","prefix":"/docs"}"""))
+        assertEquals("""{"ok":false,"error":"provider_error","message":"boom"}""", run(fake, """{"verb":"hydration.list","prefix":"/docs"}"""))
     }
 
     @Test
@@ -279,7 +279,7 @@ class HydrationIpcHandlerWireTest {
             run(fake, """{"verb":"view.page","kind":"recents","offset":1000}"""),
         )
         fake.viewPage = ViewPageResult.Failed(HydrationError.Generic("boom"))
-        assertEquals("""{"ok":false,"error":"boom"}""", run(fake, """{"verb":"view.page","kind":"recents"}"""))
+        assertEquals("""{"ok":false,"error":"provider_error","message":"boom"}""", run(fake, """{"verb":"view.page","kind":"recents"}"""))
     }
 
     @Test
@@ -411,15 +411,15 @@ class HydrationIpcHandlerWireTest {
             serialiseHydrationEvent(HydrationEvent.Uploading("/a", "h1", 4096, 65536)),
         )
         assertEquals(
-            """{"event":"failed","path":"/a","error":"boom"}""",
+            """{"event":"failed","path":"/a","error":"provider_error","message":"boom"}""",
             serialiseHydrationEvent(HydrationEvent.Failed("/a", HydrationError.Generic("boom"))),
         )
         assertEquals(
             """{"event":"failed","path":"/Trashed folder/report.docx","error":"parent_gone: /Trashed folder","retry_scheduled":false}""",
-            serialiseHydrationEvent(HydrationEvent.Failed("/Trashed folder/report.docx", HydrationError.Generic("parent_gone: /Trashed folder"), retryScheduled = false)),
+            serialiseHydrationEvent(HydrationEvent.Failed("/Trashed folder/report.docx", HydrationError.ParentGone("/Trashed folder"), retryScheduled = false)),
         )
         assertEquals(
-            """{"event":"failed","path":"/a","error":"x","retry_scheduled":true}""",
+            """{"event":"failed","path":"/a","error":"provider_error","message":"x","retry_scheduled":true}""",
             serialiseHydrationEvent(HydrationEvent.Failed("/a", HydrationError.Generic("x"), retryScheduled = true)),
         )
         assertEquals(
@@ -478,7 +478,9 @@ class HydrationIpcHandlerWireTest {
             assertTrue('\n' !in line && '\r' !in line, "one line for ${text.map { it.code }}: $line")
             val parsed = Json.parseToJsonElement(line) as JsonObject
             assertEquals(text, (parsed["path"] as JsonPrimitive).content, "path ${text.map { it.code }}")
-            assertEquals(text, (parsed["error"] as JsonPrimitive).content, "error ${text.map { it.code }}")
+            // The Generic failure's text answers provider_error and rides redacted in `message` (level 31).
+            assertEquals("provider_error", (parsed["error"] as JsonPrimitive).content, "error ${text.map { it.code }}")
+            assertEquals(text, (parsed["message"] as JsonPrimitive).content, "message ${text.map { it.code }}")
         }
     }
 

@@ -1,5 +1,9 @@
 package org.krost.unidrive.hydration
 
+import org.krost.unidrive.http.UrlRedaction
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.IpcErrorTokens
+
 /**
  * Sealed extension point for hydration failure modes. Phase 1 ships
  * only Generic; Phase 3 adds Transient / Permanent / QuotaExhausted /
@@ -7,6 +11,20 @@ package org.krost.unidrive.hydration
  */
 sealed interface HydrationError {
     val message: String
+
+    /**
+     * The wire form at the render boundary (gkrost/unidrive-cli#266 slice I1, contract level 31,
+     * capability `error.tokens:v1`): a typed token answers as it always has — a bare one bare, a
+     * parameterised one as `"<token>: <payload>"` in `error` — while [Generic]'s free text no longer
+     * rides in `error`: it answers [IpcErrorTokens.ProviderError] and the text, redacted, moves to
+     * `ErrorReply.message`, which no IPC client reads today (owner decision D4; the engine log keeps
+     * the text). Redaction is idempotent, so a stored reason that already passed it renders unchanged.
+     */
+    fun toWire(): ErrorReply =
+        when (this) {
+            is Generic -> ErrorReply(error = IpcErrorTokens.ProviderError.token, message = UrlRedaction.redact(message))
+            else -> ErrorReply(error = UrlRedaction.redact(message))
+        }
 
     data class Generic(override val message: String) : HydrationError
 
