@@ -8,7 +8,7 @@ import java.sql.SQLException
 import java.sql.Statement
 
 /**
- * The one place an engine SQLite file (state.db, its scan staging, telemetry.db, tracking.db) is opened and set up
+ * The one place an engine SQLite file (state.db, its scan staging, history.db, tracking.db) is opened and set up
  * (#222): the busy timeout, the WAL switch and the owner-only restriction of the files SQLite creates beside the
  * database. The connections come from the [StateDatabaseConnector], so a platform without the xerial driver still has one
  * place to plug in.

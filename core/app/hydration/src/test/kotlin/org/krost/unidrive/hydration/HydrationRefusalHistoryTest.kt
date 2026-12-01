@@ -20,7 +20,7 @@ import org.krost.unidrive.testing.TestScratch
  */
 class HydrationRefusalHistoryTest {
     private val dir: Path = TestScratch.directory("ud-hydration-refusal-history")
-    private val history: TransferHistory = TransferHistory.open("p1", dir.resolve("telemetry.db"))
+    private val history: TransferHistory = TransferHistory.open("p1", dir.resolve("history.db"))
 
     @AfterTest
     fun tearDown() {

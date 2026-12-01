@@ -16,7 +16,7 @@ import java.util.UUID
 /**
  * `history.report` (gkrost/unidrive-cli#848 item 3, docs/dev/specs/unidrive-daemon-design.md §4.8): the mount host reports an
  * operation of its own (a journal replay, a placeholder or pin action) and the daemon writes it as one row of its history,
- * through the history's own writer: the host never writes `telemetry.db`, the daemon stays its one writer. The request is
+ * through the history's own writer: the host never writes `history.db`, the daemon stays its one writer. The request is
  * validated before anything is written, a report is delivered (on file) before the reply says so, and the row's id derives
  * from the request id, so a resend is the same row.
  */

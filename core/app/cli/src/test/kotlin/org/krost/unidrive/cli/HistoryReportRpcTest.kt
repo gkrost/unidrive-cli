@@ -48,7 +48,7 @@ class HistoryReportRpcTest {
     }
 
     private fun open(): HistoryRpcHandler {
-        val h = TransferHistory.open("p1", dir.resolve("telemetry.db"), clock = { nowMs }).also { history = it }
+        val h = TransferHistory.open("p1", dir.resolve("history.db"), clock = { nowMs }).also { history = it }
         return HistoryRpcHandler(h, HistoryRpcHandler.OPEN_FAILED, clock = { nowMs }).also { handler = it }
     }
 

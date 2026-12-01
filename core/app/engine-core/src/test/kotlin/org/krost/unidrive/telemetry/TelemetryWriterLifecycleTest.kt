@@ -29,7 +29,7 @@ class TelemetryWriterLifecycleTest {
     @BeforeTest
     fun setUp() {
         dir = TestScratch.directory("telemetry-lifecycle-test")
-        store = TelemetryStore.open(dir.resolve("telemetry.db"))
+        store = TelemetryStore.open(dir.resolve("history.db"))
     }
 
     @AfterTest

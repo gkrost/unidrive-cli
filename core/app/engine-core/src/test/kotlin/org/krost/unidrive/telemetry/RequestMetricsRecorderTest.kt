@@ -67,7 +67,7 @@ class RequestMetricsRecorderTest {
     @BeforeTest
     fun setUp() {
         dir = TestScratch.directory("request-metrics-test")
-        db = dir.resolve("telemetry.db")
+        db = dir.resolve("history.db")
     }
 
     @AfterTest

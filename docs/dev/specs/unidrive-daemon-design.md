@@ -673,9 +673,9 @@ The namespace verbs that act on the cloud synchronously (`hydration.mkdir`, `unl
 
 ### 4.8 `history.list` and `history.subscribe`: the transfer history
 
-A mount daemon keeps one row per logical transfer in `telemetry.db` beside `state.db` (what a front-end shows as its activity list). Both list verbs are in the read class ([ipc-authentication.md](ipc-authentication.md) §4), so the observer token is enough; the engine has no verb that edits, removes or exports history rows (a front-end writes its own exports). Two verbs over the history act, and both only add: `history.retry` (below) queues an upload again, appending a new row and leaving the old one unchanged, and `history.report` (below) lets the mount host add a row for an operation of its own; neither edits or removes a row. Paths and error messages in a row are sensitive, which is why the daemon offers no way to export or change them.
+A mount daemon keeps one row per logical transfer in `history.db` beside `state.db` (what a front-end shows as its activity list). Both list verbs are in the read class ([ipc-authentication.md](ipc-authentication.md) §4), so the observer token is enough; the engine has no verb that edits, removes or exports history rows (a front-end writes its own exports). Two verbs over the history act, and both only add: `history.retry` (below) queues an upload again, appending a new row and leaving the old one unchanged, and `history.report` (below) lets the mount host add a row for an operation of its own; neither edits or removes a row. Paths and error messages in a row are sensitive, which is why the daemon offers no way to export or change them.
 
-**A daemon without history.** A mirror profile records none, and a mount daemon whose `telemetry.db` did not open (the daemon logged it once and runs on) has none. Both verbs then answer `{"ok":false,"error":"history_unavailable","reason":"mirror"}` or `"reason":"open_failed"`, and so does `history.list` when the file cannot be read (`"reason":"read_failed"`). Never an empty list: an empty `rows` means the history holds no matching transfer.
+**A daemon without history.** A mirror profile records none, and a mount daemon whose `history.db` did not open (the daemon logged it once and runs on) has none. Both verbs then answer `{"ok":false,"error":"history_unavailable","reason":"mirror"}` or `"reason":"open_failed"`, and so does `history.list` when the file cannot be read (`"reason":"read_failed"`). Never an empty list: an empty `rows` means the history holds no matching transfer.
 
 **`history.list`.**
 
@@ -748,7 +748,7 @@ The row checks run before the admission: the row must be an `upload` that ended 
 
 Idempotency: the outcome of a request that reached the admission is recorded durably in the history before the reply goes out, kept with the rows' retention and keyed by `request_id` with the row it named as the payload. A resend of the same request replays the stored answer (accepted or refused) and submits nothing, so a lost reply never produces a second transfer; the same request id for another row is `idempotency_conflict`. Refusals the row checks answer are answered the same way on a resend without a record — the rows they read are still there to read.
 
-**`history.report`** (additive, gkrost/unidrive-cli#848 item 3; `capabilities` lists `history.report.v1` where a history is open, and the verb is in the write class of [ipc-authentication.md](ipc-authentication.md) §4). The mount host reports an operation of its own (a journal replay, a placeholder or pin action: Windows-only work that no engine transfer covers) and the daemon writes it as one row of its history, so the host's activity list reads one history and the host never becomes a second writer of `telemetry.db`: the daemon validates the request and its own writer puts the row on file.
+**`history.report`** (additive, gkrost/unidrive-cli#848 item 3; `capabilities` lists `history.report.v1` where a history is open, and the verb is in the write class of [ipc-authentication.md](ipc-authentication.md) §4). The mount host reports an operation of its own (a journal replay, a placeholder or pin action: Windows-only work that no engine transfer covers) and the daemon writes it as one row of its history, so the host's activity list reads one history and the host never becomes a second writer of `history.db`: the daemon validates the request and its own writer puts the row on file.
 
 ```json
 {"verb": "history.report", "request_id": "<client UUID>", "source": "windows-host", "operation": "journal_replay", "path": "/docs/a.txt", "result": "success", "started_at_ms": 1700000000000, "finished_at_ms": 1700000000500, "bytes": 42}
@@ -780,7 +780,7 @@ Replacing a repeated refusal removes its older row. The tail also emits `history
 
 ### 4.9 `metrics.query`
 
-READ class. The per-minute roll-ups of this daemon's provider request attempts (counts, outcome classes, header and total time p50/p95, bytes), read from the profile's `telemetry.db`. A mount daemon records them; a mirror daemon answers `recording:false` and an empty series. No data is an empty series with `has_data:false`, never zeros. The request, the reply, what an attempt is, the retention windows and the byte budget shared with the transfer history are in `request-metrics.md`.
+READ class. The per-minute roll-ups of this daemon's provider request attempts (counts, outcome classes, header and total time p50/p95, bytes), read from the profile's `history.db`. A mount daemon records them; a mirror daemon answers `recording:false` and an empty series. No data is an empty series with `has_data:false`, never zeros. The request, the reply, what an attempt is, the retention windows and the byte budget shared with the transfer history are in `request-metrics.md`.
 
 ### 4.10 `auth.logout`
 

@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 import org.krost.unidrive.testing.TestScratch
 
 /**
- * `metrics.query` against a handler over a real `telemetry.db`: the data-bearing transcripts of
+ * `metrics.query` against a handler over a real `history.db`: the data-bearing transcripts of
  * `ipc-contract/sessions/` (the live-daemon corpus test can only replay the empty answers), the default range,
  * and the READ class of the verb.
  */
@@ -58,7 +58,7 @@ class MetricsRpcHandlerTest {
     /** The seed the `metrics-query-seeded` transcript was written against. */
     private fun seed(): TransferHistory {
         val m = 1_700_000_040_000L
-        val h = TransferHistory.open("p1", dir.resolve("telemetry.db"), clock = { m + 90_000 })
+        val h = TransferHistory.open("p1", dir.resolve("history.db"), clock = { m + 90_000 })
         history = h
         val recorder = h.requestMetrics()
         recorder.record(attempt(m + 1_000, "GET /drive/files", headersMs = 40, totalMs = 120, bytesDown = 2000))

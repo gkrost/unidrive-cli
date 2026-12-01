@@ -16,7 +16,7 @@ import java.sql.ResultSet
 import java.sql.SQLException
 
 /**
- * The SQLite file behind one profile's transfer history: `telemetry.db`, never `state.db`. The
+ * The SQLite file behind one profile's transfer history: `history.db`, never `state.db`. The
  * schema is versioned with `PRAGMA user_version`.
  *
  * Journal mode is WAL with `synchronous = NORMAL`: the history is not a durability guarantee (a power
@@ -25,7 +25,7 @@ import java.sql.SQLException
  * The one connection is shared by the history writer thread, the request-metrics writer thread and readers;
  * every method is synchronized, so each takes its turn between the others' batches.
  */
-@Suppress("TooManyFunctions") // the one connection of telemetry.db: every table's statements go through its lock
+@Suppress("TooManyFunctions") // the one connection of history.db: every table's statements go through its lock
 internal class TelemetryStore private constructor(
     val dbPath: Path,
     private val afterOpen: (Connection) -> Unit,
@@ -40,7 +40,7 @@ internal class TelemetryStore private constructor(
 
     @Synchronized
     private fun connection(): Connection {
-        check(!closed) { "telemetry.db is closed" }
+        check(!closed) { "history.db is closed" }
         conn?.let { if (!it.isClosed) return it }
         val opened = openConnection()
         conn = opened
@@ -68,7 +68,7 @@ internal class TelemetryStore private constructor(
 
     private fun createSchema(c: Connection) {
         val version = c.createStatement().use { st -> st.executeQuery("PRAGMA user_version").use { it.next(); it.getInt(1) } }
-        check(version <= SCHEMA_VERSION) { "telemetry.db has schema $version, this build knows $SCHEMA_VERSION" }
+        check(version <= SCHEMA_VERSION) { "history.db has schema $version, this build knows $SCHEMA_VERSION" }
         c.createStatement().use { st ->
             st.execute(
                 """
@@ -459,7 +459,7 @@ internal class TelemetryStore private constructor(
         try {
             c.close()
         } catch (e: SQLException) {
-            log.debug("Closing telemetry.db: {}", e.message)
+            log.debug("Closing history.db: {}", e.message)
         }
     }
 

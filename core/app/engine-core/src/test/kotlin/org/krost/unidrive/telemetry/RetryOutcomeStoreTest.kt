@@ -31,7 +31,7 @@ class RetryOutcomeStoreTest {
     @BeforeTest
     fun setUp() {
         dir = TestScratch.directory("retry-outcome-test")
-        db = dir.resolve("telemetry.db")
+        db = dir.resolve("history.db")
     }
 
     @AfterTest

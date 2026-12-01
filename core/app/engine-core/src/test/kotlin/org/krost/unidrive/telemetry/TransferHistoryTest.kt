@@ -48,7 +48,7 @@ class TransferHistoryTest {
     @BeforeTest
     fun setUp() {
         dir = TestScratch.directory("telemetry-test")
-        db = dir.resolve("telemetry.db")
+        db = dir.resolve("history.db")
     }
 
     @AfterTest
@@ -546,7 +546,7 @@ class TransferHistoryTest {
         history.begin(TransferDirection.UPLOAD, "/perm/a.bin").finish(TransferResult.SKIPPED)
         assertTrue(history.flush())
 
-        assertEquals("telemetry.db", db.fileName.toString())
+        assertEquals("history.db", db.fileName.toString())
         assertTrue(Files.isRegularFile(db))
         assertFalse(Files.exists(dir.resolve("state.db")))
         assertEquals(OwnerOnly.Outcome.Unchanged, OwnerOnly.restrictFile(db))

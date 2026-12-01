@@ -9,7 +9,7 @@ import kotlin.test.assertNull
 // #865: a VACUUM needs twice the file in its folder and the live pages in SQLite's temp directory.
 class RewriteRoomTest {
     private val folder = Path.of("/data/profile")
-    private val file = folder.resolve("telemetry.db")
+    private val file = folder.resolve("history.db")
     private val temp = Path.of("/tmp")
 
     private fun room(

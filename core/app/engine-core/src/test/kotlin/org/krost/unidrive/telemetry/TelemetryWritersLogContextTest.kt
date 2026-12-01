@@ -57,7 +57,7 @@ class TelemetryWritersLogContextTest {
     fun `the writer threads log with the MDC of the code that opened them`() {
         MDC.put("profile", "tw-profile")
         MDC.put("build", "tw-build")
-        val history = TransferHistory.open("tw-profile", dir.resolve("telemetry.db"))
+        val history = TransferHistory.open("tw-profile", dir.resolve("history.db"))
         history.requestMetrics()
         MDC.clear()
 

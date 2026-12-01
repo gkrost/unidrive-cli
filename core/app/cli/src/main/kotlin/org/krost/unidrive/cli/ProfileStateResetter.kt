@@ -9,6 +9,7 @@ import org.krost.unidrive.engine.RemoteGather
 import org.krost.unidrive.sync.ProcessLock
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.SyncConfig
+import org.krost.unidrive.telemetry.HistoryFileMigration
 import org.krost.unidrive.sync.isValidProfileName
 import org.slf4j.LoggerFactory
 import java.io.IOException
@@ -33,7 +34,7 @@ import java.time.temporal.ChronoUnit
  * What goes: every DELETED row of `state.db` (TRASHED rows stay: the un-trash reads them) (a tombstone a delete through the mount stamped within the lagging-listing window
  * stays, or a listing that lags would bring the item back), and `state.db` is rewritten so the space goes back; with
  * `all`, the alive rows and `sync_state` go too, after a copy of `state.db` is put aside ([StateReset.backup]). The staged scan
- * (`scan-staging.db`) and the transfer history (`telemetry.db`) are deleted: the next scan stages again and the history
+ * (`scan-staging.db`) and the transfer history (`history.db`) are deleted: the next scan stages again and the history
  * starts empty. The result reports rows and bytes before and after for each of the three files.
  */
 @Suppress("ThrowsCount") // every refusal is a LifecycleError with its own token
@@ -153,7 +154,8 @@ internal object ProfileStateResetter {
             }
         }
         val aliveRemoved = if (all) alive else 0L
-        // The staged scan and the history go whole: the next scan stages again, the history starts empty.
+        // The staged scan and the history go whole: the next scan stages again, the history starts empty. An old telemetry.db (#1181) goes too.
+        deleteFile(Measured(profileDir.resolve(HistoryFileMigration.LEGACY_NAME)), warnings)
         val reports =
             listOf(
                 FileReport(STATE_FILE, state.bytes, SqliteFiles.sizeWithSides(stateDb), state.rows, SqliteFiles.countRows(stateDb)),

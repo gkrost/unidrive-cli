@@ -179,11 +179,11 @@ class DaemonRuntime(
 
     /**
      * archive#652: how the transfer history file is opened; a seam for tests, which need an open to fail on demand (and to
-     * keep hold of the history to see it closed). Default retention (90 days or 200 MB) applies until the config keys
-     * exist.
+     * keep hold of the history to see it closed). Default retention (90 days or 200 MB) applies. [resolveHistoryFile] renames an old telemetry.db first (#1181), a seam too.
      */
     internal var openHistory: (profile: String, file: Path) -> TransferHistory =
         { profile, file -> TransferHistory.open(profile, file) }
+    internal var resolveHistoryFile: (Path) -> Path = org.krost.unidrive.telemetry.HistoryFileMigration::resolve
 
     /**
      * archive#813: the profile the sign-in verbs (`auth.begin`, `auth.complete`, `auth.login`) sign in, with its non-secret
@@ -1120,7 +1120,7 @@ class DaemonRuntime(
     @Suppress("TooGenericExceptionCaught")
     private fun openTransferHistory(): TransferHistory? =
         try {
-            openHistory(profileName, dbPath.resolveSibling(HISTORY_FILE_NAME))
+            openHistory(profileName, resolveHistoryFile(dbPath.toAbsolutePath().parent))
         } catch (e: Exception) {
             log.warn("transfer history unavailable for profile '{}' ({}: {}); the daemon runs without it", profileName, e.javaClass.simpleName, e.message)
             null
@@ -1198,7 +1198,7 @@ class DaemonRuntime(
         const val SHUTDOWN_DEADLINE_MS: Long = HydrationImpl.UPLOAD_DRAIN_MS + SHUTDOWN_CLEANUP_MS
 
         /** archive#652: the transfer history's file, in the profile's state folder next to state.db. */
-        const val HISTORY_FILE_NAME = "telemetry.db"
+        const val HISTORY_FILE_NAME = "history.db"
 
         // Cross-repo IPC wire-protocol version, surfaced as the additive
         // protocol_version field in the daemon.status reply so co-clients

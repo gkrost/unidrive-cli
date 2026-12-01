@@ -23,7 +23,7 @@ class TelemetryStoreTest {
     @BeforeTest
     fun setUp() {
         dir = TestScratch.directory("telemetry-store-test")
-        db = dir.resolve("telemetry.db")
+        db = dir.resolve("history.db")
     }
 
     @AfterTest

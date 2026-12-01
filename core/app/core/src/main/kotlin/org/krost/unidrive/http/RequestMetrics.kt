@@ -15,7 +15,7 @@ import javax.net.ssl.SSLException
 /**
  * How one HTTP request attempt ended. A status class when a response arrived and its body was read to the end,
  * a transport class when it did not (a reset or timeout after the headers is still a transport class: the
- * attempt did not deliver what the status promised). [wire] is the stable text stored in `telemetry.db` and
+ * attempt did not deliver what the status promised). [wire] is the stable text stored in `history.db` and
  * returned by `metrics.query`.
  */
 enum class AttemptOutcome(

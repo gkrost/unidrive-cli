@@ -165,7 +165,7 @@ class TransferHandle internal constructor(
 }
 
 /**
- * The transfer history of one profile: logical transfers in its own `telemetry.db`, written by one
+ * The transfer history of one profile: logical transfers in its own `history.db`, written by one
  * background thread behind a bounded queue.
  *
  * - **The hot path never waits for the disk.** [begin], the handle calls and [emit] only offer a row

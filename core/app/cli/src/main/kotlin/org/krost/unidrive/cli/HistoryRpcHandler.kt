@@ -52,7 +52,7 @@ fun mountHistoryRetryEngine(hydration: HydrationImpl?): HistoryRetryEngine? =
     }
 
 /**
- * The read verbs over a profile's transfer history (`telemetry.db`): `history.list` and `history.subscribe`. Both are in
+ * The read verbs over a profile's transfer history (`history.db`): `history.list` and `history.subscribe`. Both are in
  * the read class ([org.krost.unidrive.sync.IpcAuth.VERB_CLASSES]); the daemon has no verb that exports history, and the
  * one that queues a failed upload again (`history.retry`, gkrost/unidrive-cli#848) appends a new row and leaves the old
  * one unchanged. The wire is in docs/dev/specs/unidrive-daemon-design.md §4.8.
@@ -207,7 +207,7 @@ internal class HistoryRpcHandler(
                     put("incomplete", JsonPrimitive(incomplete))
                 }.toString()
             } catch (e: SQLException) {
-                log.warn("history.list: reading telemetry.db failed ({}: {})", e.javaClass.simpleName, e.message)
+                log.warn("history.list: reading history.db failed ({}: {})", e.javaClass.simpleName, e.message)
                 dropReader()
                 unavailable(READ_FAILED)
             }
@@ -254,7 +254,7 @@ internal class HistoryRpcHandler(
                         }.toString()
                 }
             } catch (e: SQLException) {
-                log.warn("history.retry: reading telemetry.db failed ({}: {})", e.javaClass.simpleName, e.message)
+                log.warn("history.retry: reading history.db failed ({}: {})", e.javaClass.simpleName, e.message)
                 dropReader()
                 unavailable(READ_FAILED)
             }
@@ -271,7 +271,7 @@ internal class HistoryRpcHandler(
             try {
                 HistoryReportVerb.answer(h, clock(), jsonRequest)
             } catch (e: SQLException) {
-                log.warn("history.report: reading telemetry.db failed ({}: {})", e.javaClass.simpleName, e.message)
+                log.warn("history.report: reading history.db failed ({}: {})", e.javaClass.simpleName, e.message)
                 dropReader()
                 unavailable(READ_FAILED)
             }

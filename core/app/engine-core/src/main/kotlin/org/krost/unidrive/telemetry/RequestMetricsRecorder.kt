@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * The request-attempt metrics of one profile: attempts handed in by the providers' HTTP clients
- * ([RequestMetricsSink]), written to the attempt tables of the profile's `telemetry.db` by one background
+ * ([RequestMetricsSink]), written to the attempt tables of the profile's `history.db` by one background
  * thread ([BatchingWriter]) behind a bounded queue, rolled up per minute and per endpoint class, and read
  * back by [query].
  *

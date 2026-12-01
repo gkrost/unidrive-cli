@@ -25,7 +25,7 @@ class TransferHistoryRefusalTest {
     @BeforeTest
     fun setUp() {
         dir = TestScratch.directory("telemetry-refusal-test")
-        history = TransferHistory.open("p1", dir.resolve("telemetry.db"), clock = { wallMs.get() }, nanoClock = { wallMs.get() * 1_000_000L })
+        history = TransferHistory.open("p1", dir.resolve("history.db"), clock = { wallMs.get() }, nanoClock = { wallMs.get() * 1_000_000L })
     }
 
     @AfterTest
@@ -108,7 +108,7 @@ class TransferHistoryRefusalTest {
         val second = history.begin(TransferDirection.UPLOAD, "/a/f.txt")
         second.started()
         assertTrue(history.flush())
-        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("telemetry.db")}").use { connection ->
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("history.db")}").use { connection ->
             connection.createStatement().use {
                 it.execute("CREATE TRIGGER fail_replacement BEFORE UPDATE ON transfers WHEN NEW.result = 'failed' BEGIN SELECT RAISE(ABORT, 'test failure'); END")
             }

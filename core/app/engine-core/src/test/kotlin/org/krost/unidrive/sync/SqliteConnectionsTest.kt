@@ -147,7 +147,7 @@ class SqliteConnectionsTest {
 
     @Test
     fun `telemetry db runs with the shared busy timeout and in WAL`() {
-        val store = TelemetryStore.open(dir.resolve("telemetry.db"))
+        val store = TelemetryStore.open(dir.resolve("history.db"))
         try {
             assertEquals("5000", store.pragma("busy_timeout"))
             assertEquals("wal", store.pragma("journal_mode"))
