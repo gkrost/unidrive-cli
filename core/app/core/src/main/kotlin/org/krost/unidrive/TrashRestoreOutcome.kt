@@ -38,12 +38,19 @@ sealed class TrashRestoreOutcome {
  * the provider's: the item must be in the trash listing now ([TrashRestoreOutcome.NotInTrash] otherwise; Internxt answers a
  * live item's "restore" with the 409 of a taken name), and the folder it came from must not be known as trashed or gone
  * ([TrashRestoreOutcome.ParentGone]), so a restore never lands where nobody can reach it.
+ *
+ * A provider that declares [Capability.RemoteTrashRestore] without [Capability.RemoteTrash] has no listing to check against
+ * (OneDrive: Graph restores an item by its id and offers no list of the recycle bin). The id is then handed to the provider
+ * as it is, as an item that says nothing but its id, and the provider's own answer decides `not_in_trash`, `parent_gone` and
+ * `name_taken`; the id is one the caller knows from the provider's own record of a delete.
  */
 suspend fun restoreTrashItem(
     provider: CloudProvider,
     id: String,
 ): TrashRestoreOutcome {
-    if (Capability.RemoteTrashRestore !in provider.capabilities()) return TrashRestoreOutcome.Unsupported
+    val capabilities = provider.capabilities()
+    if (Capability.RemoteTrashRestore !in capabilities) return TrashRestoreOutcome.Unsupported
+    if (Capability.RemoteTrash !in capabilities) return provider.restoreTrash(TrashItem(id = id, isFolder = false, name = ""))
     val item = provider.listTrash().singleOrNull { it.id == id } ?: return TrashRestoreOutcome.NotInTrash
     if (item.originalParentLive == false) return TrashRestoreOutcome.ParentGone
     return provider.restoreTrash(item)

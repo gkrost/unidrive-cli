@@ -225,6 +225,9 @@ open class DropboxProviderFactory(
         } catch (e: org.krost.unidrive.auth.CredentialLockedException) {
             // Locked (#797): neither signed out nor unparseable; the message names the file and vault.unlock.
             CredentialHealth.Warning(e.message ?: "token.json is sealed; unlock the vault")
+        } catch (e: org.krost.unidrive.auth.CredentialBackendUnavailableException) {
+            // #1174: kept in the Secret Service, which cannot be asked now (a locked keyring): waited for, as Internxt's.
+            CredentialHealth.Missing(e.message ?: "the Secret Service is unavailable", retryable = true)
         } catch (_: Exception) {
             CredentialHealth.Warning("token.json exists but could not be parsed")
         }

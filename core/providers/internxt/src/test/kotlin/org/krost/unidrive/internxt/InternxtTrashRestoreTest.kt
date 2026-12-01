@@ -41,6 +41,8 @@ class InternxtTrashRestoreTest {
     private val rows = LinkedHashMap<String, Row>()
     private val patches = CopyOnWriteArrayList<String>()
     private var patchAnswer: HttpStatusCode? = null
+    private val metaLookups = CopyOnWriteArrayList<String>()
+    private val failingMeta = HashSet<String>()
 
     private fun add(
         uuid: String,
@@ -99,7 +101,10 @@ class InternxtTrashRestoreTest {
                         respond(if (row.folder) folderMetaJson(row) else """{"uuid":"$uuid","folderUuid":"$destination","status":"EXISTS"}""", HttpStatusCode.OK, json)
                     }
                     request.method == HttpMethod.Get && path.endsWith("/meta") -> {
-                        val row = rows.getValue(path.removeSuffix("/meta").substringAfterLast('/'))
+                        val metaUuid = path.removeSuffix("/meta").substringAfterLast('/')
+                        metaLookups += metaUuid
+                        if (metaUuid in failingMeta) error("meta of $metaUuid fails")
+                        val row = rows.getValue(metaUuid)
                         respond(folderMetaJson(row), HttpStatusCode.OK, json)
                     }
                     else -> error("unexpected request: ${request.method.value} $path")
@@ -225,4 +230,46 @@ class InternxtTrashRestoreTest {
     fun `the provider declares the restore capability`() {
         assertTrue(Capability.RemoteTrashRestore in provider().capabilities())
     }
+
+    @Test
+    fun `resolveTrashPaths names the folder each item was trashed from, one lookup per folder`() =
+        runTest {
+            seedTrashedFolderWithContent()
+            add("top", "top", false, "root", status = "TRASHED")
+            add("note", "note", false, "docs", status = "TRASHED")
+            val provider = provider()
+
+            val resolved = provider.resolveTrashPaths(provider.listTrash()).associate { it.id to it.originalPath }
+
+            assertEquals("/Docs/Projects" to "/Docs/note.txt", resolved["projects"] to resolved["note"])
+            assertEquals("/top.txt", resolved["top"], "an item of the drive's top is at the root")
+            assertTrue(provider.listTrash().all { it.originalPath == null }, "the plain listing stays without paths")
+        }
+
+    @Test
+    fun `an item whose folder cannot be read keeps no path`() =
+        runTest {
+            add("note", "note", false, "ghost", status = "TRASHED")
+            val provider = provider()
+            val item = provider.listTrash().single()
+
+            val resolved = resolveInternxtTrashPaths(provider.api, listOf(item)) { "root" }
+
+            assertEquals(listOf(item), resolved)
+        }
+
+    @Test
+    fun `many trashed files under one parent whose lookup throws cost exactly one lookup`() =
+        runTest {
+            add("ghost", "Ghost", true, "root")
+            failingMeta += "ghost"
+            repeat(5) { add("note$it", "note$it", false, "ghost", status = "TRASHED") }
+            val provider = provider()
+            val items = provider.listTrash()
+
+            val resolved = resolveInternxtTrashPaths(provider.api, items) { "root" }
+
+            assertEquals(items, resolved)
+            assertEquals(1, metaLookups.count { it == "ghost" }, "the failed parent was asked for once")
+        }
 }

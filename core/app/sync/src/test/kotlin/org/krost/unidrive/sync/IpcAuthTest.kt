@@ -376,7 +376,7 @@ class IpcAuthTest {
         val read =
             setOf(
                 "daemon.status", "hydration.list", "hydration.stat", "hydration.locate", "hydration.handle_status", "hydration.last_synced", "hydration.subscribe", "sync.subscribe", "hydration.close_read", "hydration.open_read",
-                "history.list", "history.subscribe", "metrics.query", "ignore.explain", "view.page", "scope.get",
+                "history.list", "history.subscribe", "metrics.query", "ignore.explain", "view.page", "scope.get", "trash.list",
             )
         val write =
             setOf(

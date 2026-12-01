@@ -38,13 +38,13 @@ class CredentialProtectorsTest {
         }
     }
 
-    // OneDrive has always kept its token as an owner-only file, also on headless Linux daemons without a Secret Service:
-    // the native store is its default only where the host always has one.
+    // #1174: on Linux the at-rest default is the Secret Service with the owner-only file as its fallback
+    // (LinuxAtRestCredentialProtectorTest); switched off (the test runs do), it is none, as before.
     @Test
     fun `the at-rest default is the native store on Windows and macOS and none elsewhere`() {
         assertIs<WindowsDpapiCredentialProtector>(CredentialProtectors.atRestDefaultOrNull("Windows 11"))
         assertIs<MacKeychainCredentialProtector>(CredentialProtectors.atRestDefaultOrNull("Mac OS X"))
-        assertNull(CredentialProtectors.atRestDefaultOrNull("Linux"))
+        assertNull(CredentialProtectors.atRestDefaultOrNull("Linux", secretService = false))
         assertNull(CredentialProtectors.atRestDefaultOrNull("Linux", vmName = "Dalvik", vendor = "The Android Project"))
         assertNull(CredentialProtectors.atRestDefaultOrNull("Plan 9"))
     }

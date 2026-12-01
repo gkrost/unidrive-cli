@@ -128,7 +128,7 @@ class DoctorCommand : Runnable {
                 cacheBudgetBytes = cacheBudget,
                 mode = profile.mode,
                 tombstoneRetentionDays = runCatching { parent.loadSyncConfig().tombstoneRetentionDays(profile.name) }.getOrDefault(DEFAULT_TOMBSTONE_RETENTION_DAYS),
-            )
+            ) + credentialProtectionCheck(profileDir, parent.configBaseDir().resolve("config.toml"), profile.name)
         if (json) {
             println(renderJson(checks))
         } else {
