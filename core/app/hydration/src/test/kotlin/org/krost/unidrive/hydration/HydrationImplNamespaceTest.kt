@@ -34,6 +34,10 @@ class HydrationImplNamespaceTest {
         val createdFolders = java.util.Collections.synchronizedList(mutableListOf<String>())
         var lastDeletedPath: String? = null
         var throwOnCreate: Throwable? = null
+
+        // gkrost/unidrive-cli#1211: how many createFolder attempts [throwOnCreate] fails before the fake answers again;
+        // 1 = the one-shot refusal every test but the persistent-503 classification one uses.
+        var throwOnCreateAttempts = 1
         var throwOnDelete: Throwable? = null
         var children: List<CloudItem> = emptyList()
 
@@ -65,7 +69,10 @@ class HydrationImplNamespaceTest {
         override suspend fun createFolder(path: String): CloudItem {
             lastCreatedFolder = path
             createdFolders.add(path)
-            throwOnCreate?.also { throwOnCreate = null; throw it }
+            throwOnCreate?.also {
+                if (--throwOnCreateAttempts <= 0) throwOnCreate = null
+                throw it
+            }
             return CloudItem(
                 id = "rid-$path",
                 name = path.substringAfterLast('/'),
@@ -241,9 +248,11 @@ class HydrationImplNamespaceTest {
         provider3.throwOnCreate = java.io.FileNotFoundException("/missing")
         assertEquals(MkdirResult.ParentNotFound, impl3.mkdir("/missing/child"))
 
-        // A 503 whose body happens to mention "404" (a request id can): an error, not the parent gone.
+        // A 503 whose body happens to mention "404" (a request id can): an error, not the parent gone. The mount's own
+        // ladder (gkrost/unidrive-cli#1211) absorbs a one-shot 503, so the refusal persists through its whole bound.
         val (impl4, provider4, _) = freshEnv()
         provider4.throwOnCreate = ProviderException("503 Service Unavailable (request-id 404aabbc)", httpStatus = 503)
+        provider4.throwOnCreateAttempts = 3
         val refused = impl4.mkdir("/flaky")
         assertTrue(refused is MkdirResult.Failed, "a 503 mentioning 404 is a failure, not parent_not_found: $refused")
     }

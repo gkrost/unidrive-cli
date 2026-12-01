@@ -35,6 +35,9 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.krost.unidrive.FolderNotEmptyException
 import org.krost.unidrive.ItemRemoteState
+import org.krost.unidrive.NameRefusedException
+import org.krost.unidrive.ProviderException
+import org.krost.unidrive.http.HttpRetryBudget
 import org.krost.unidrive.engine.CachePaths
 import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.engine.RemoteEnumeration
@@ -384,6 +387,12 @@ class HydrationImpl(
      */
     @Volatile internal var downloadProgressIntervalMs: Long = DEFAULT_DOWNLOAD_PROGRESS_INTERVAL_MS
 
+    /**
+     * gkrost/unidrive-cli#1211: delays preceding the 2nd and 3rd attempt of a mount folder create ([mkdir]'s bounded
+     * retry of a transient provider failure). A test seam: the tests keep the defaults (virtual time advances them).
+     */
+    @Volatile internal var mkdirRetryDelaysMs: List<Long> = DEFAULT_MKDIR_RETRY_DELAYS_MS
+
     /** Test seam (gkrost/unidrive-cli#23): how many reads and hydrates wait for the download of [path] now. */
     internal fun downloadWaiterCount(path: String): Int = downloads.waiterCount(path)
 
@@ -481,6 +490,16 @@ class HydrationImpl(
 
         /** Delays preceding retries 2..N of a queued upload (see [uploadRetryDelaysMs]). */
         val DEFAULT_UPLOAD_RETRY_DELAYS_MS = listOf(2_000L, 10_000L)
+
+        /**
+         * gkrost/unidrive-cli#1211: delays preceding the 2nd and 3rd attempt of a mount folder create
+         * ([mkdirRetryDelaysMs]); the list's length is the retry count, so the default 3 attempts total (3 × 3 = the
+         * worst case for a provider that runs its own ladder, Internxt's via #1209).
+         */
+        val DEFAULT_MKDIR_RETRY_DELAYS_MS = listOf(250L, 1_000L)
+
+        /** gkrost/unidrive-cli#1211: the provider statuses a mount folder create retries (see [isTransientFolderCreateFailure]). */
+        private val RETRYABLE_FOLDER_CREATE_STATUSES = setOf(500, 502, 503, 504)
 
         /**
          * Default idle window of the per-attempt stall watchdog (see [uploadStallTimeoutMs]).
@@ -2973,7 +2992,7 @@ class HydrationImpl(
         }
         return runCatching {
             _events.emit(HydrationEvent.Hydrating(normalised))
-            mount.createRemoteFolder(normalised)
+            createFolderRetryingTransient(normalised)
             _events.emit(HydrationEvent.Hydrated(normalised, bytes = 0L, fetched = true))
             MkdirResult.Ok
         }.getOrElse { e ->
@@ -3033,6 +3052,58 @@ class HydrationImpl(
             }
         }
     }
+
+    /**
+     * gkrost/unidrive-cli#1211: the provider ask of [mkdir] with a small bounded retry around it, so one transient provider
+     * 5xx (Graph and Dropbox retry only 503 themselves) or one dropped connection no longer fails a user's FUSE mkdir. At
+     * most [mkdirRetryDelaysMs] length + 1 attempts total (the default 3), [mkdirRetryDelaysMs] exponential between them;
+     * [Retry-After] is not honoured because no exception type at this seam carries one ([ProviderException] states
+     * [ProviderException.httpStatus] only). Retried are the statuses in [RETRYABLE_FOLDER_CREATE_STATUSES] and the
+     * transport failures [HttpRetryBudget.isRetriableIoException] names. A retry is safe even when the lost attempt landed
+     * provider-side: the second ask answers a conflict, and mkdir's own conflict path adopts the folder that is already in
+     * the cloud, so the caller still gets the folder and a truthful answer. Every refusal that keeps the folder locally (a
+     * refused name, a parent that blocks it) and every 4xx fails on the first attempt as before; this is the folder create
+     * only — rename, move and delete keep their single ask (#1210).
+     */
+    private suspend fun createFolderRetryingTransient(path: String): org.krost.unidrive.CloudItem {
+        var attempt = 1
+        while (true) {
+            try {
+                return mount.createRemoteFolder(path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val waitMs = mkdirRetryDelaysMs.getOrNull(attempt - 1)
+                if (waitMs == null || !isTransientFolderCreateFailure(e)) throw e
+                log.warn(
+                    "mkdir attempt {}/{} failed for {}: {}; retrying in {} ms",
+                    attempt,
+                    mkdirRetryDelaysMs.size + 1,
+                    path,
+                    e.message,
+                    waitMs,
+                )
+                delay(waitMs)
+                attempt++
+            }
+        }
+    }
+
+    /**
+     * gkrost/unidrive-cli#1211: what a failed folder create says "ask again, this attempt committed nothing" here: the
+     * provider answered a server-side error of [RETRYABLE_FOLDER_CREATE_STATUSES] ([ProviderException.httpStatus], null for
+     * a transport failure), or the connection died before an answer — the codebase's one TCP-level taxonomy
+     * ([HttpRetryBudget.isRetriableIoException]: a connect or read timer, a reset or broken pipe, a socket closed
+     * mid-response). Everything else stays a first-attempt failure: a 4xx says the provider refused the request itself, a
+     * refused name arrives as [NameRefusedException] and a blocked parent as [BlockedByParentException] (both permanent,
+     * kept locally), and a not-found parent keeps its [RemoteErrors.isNotFound] answer.
+     */
+    private fun isTransientFolderCreateFailure(e: Throwable): Boolean =
+        when {
+            e is ProviderException && e.httpStatus in RETRYABLE_FOLDER_CREATE_STATUSES -> true
+            e is java.io.IOException && HttpRetryBudget.isRetriableIoException(e) -> true
+            else -> false
+        }
 
     override suspend fun unlink(
         path: String,
