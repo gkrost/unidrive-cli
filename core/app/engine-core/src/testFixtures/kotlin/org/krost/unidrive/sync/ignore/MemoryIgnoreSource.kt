@@ -4,7 +4,7 @@ package org.krost.unidrive.sync.ignore
  * Rule files held in memory, with counters: what [IgnoreTree] asked for and how often. Not thread-safe (tests and
  * the benchmark ask from one thread).
  */
-internal class MemoryIgnoreSource(
+class MemoryIgnoreSource(
     files: Map<String, String> = emptyMap(),
 ) : IgnoreFileSource {
     private class Entry(

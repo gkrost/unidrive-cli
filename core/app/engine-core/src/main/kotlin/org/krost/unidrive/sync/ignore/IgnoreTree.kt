@@ -18,7 +18,7 @@ object IgnoreDefaults {
      */
     val OPERATIONAL: List<String> = listOf("/.unidrive-trash", "/.unidrive-versions")
 
-    internal const val OPERATIONAL_PREFIX = ".unidrive-"
+    const val OPERATIONAL_PREFIX = ".unidrive-"
 
     /**
      * Content defaults, the lowest layer: any rule of the account or of a rule file overrides them (`!.git`).
