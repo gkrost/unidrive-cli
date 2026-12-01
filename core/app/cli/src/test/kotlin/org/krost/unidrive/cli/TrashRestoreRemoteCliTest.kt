@@ -72,6 +72,8 @@ class TrashRestoreRemoteCliTest {
         val items: List<TrashItem>,
         val answer: TrashRestoreOutcome? = null,
         val restorable: Boolean = true,
+        // OneDrive: restores by id and lists no trash (no RemoteTrash capability).
+        val listsTrash: Boolean = true,
     ) : CloudProvider {
         var listed = 0
         override val id = "fake-trash"
@@ -80,7 +82,7 @@ class TrashRestoreRemoteCliTest {
         val restored = mutableListOf<String>()
 
         override fun capabilities(): Set<Capability> =
-            setOf(Capability.RemoteTrash) + (if (restorable) setOf(Capability.RemoteTrashRestore) else emptySet())
+            (if (listsTrash) setOf(Capability.RemoteTrash) else emptySet()) + (if (restorable) setOf(Capability.RemoteTrashRestore) else emptySet())
 
         override suspend fun authenticate() {}
 
@@ -136,6 +138,30 @@ class TrashRestoreRemoteCliTest {
         assertEquals(0, run(provider, "--remote", "uuid-a", "--yes", "--json"))
         assertEquals(mapOf("ok" to "true", "result" to "restored", "path" to "/Docs/Projects"), reply().mapValues { (k, _) -> reply().str(k) })
         assertEquals(listOf("uuid-a"), provider.restored)
+    }
+
+    @Test
+    fun `restore --remote on a provider that lists no trash restores by the id alone`() {
+        val provider = RestoreProvider(emptyList(), listsTrash = false, answer = TrashRestoreOutcome.Restored("/Docs/x.txt"))
+        assertEquals(0, run(provider, "--remote", "graph-id-1", "--yes", "--json"))
+        assertEquals("/Docs/x.txt", reply().str("path"))
+        assertEquals(listOf("graph-id-1"), provider.restored)
+        assertEquals(0, provider.listed, "there is no listing to read")
+    }
+
+    @Test
+    fun `restore --remote by path on a provider that lists no trash names the id instead`() {
+        val provider = RestoreProvider(emptyList(), listsTrash = false)
+        assertEquals(1, run(provider, "--remote", "/Docs/x.txt", "--yes", "--json"))
+        assertEquals("remote_trash_unsupported", reply().str("error"))
+        assertTrue(provider.restored.isEmpty())
+    }
+
+    @Test
+    fun `restore --remote on a provider that lists no trash answers the provider's refusal typed`() {
+        val provider = RestoreProvider(emptyList(), listsTrash = false, answer = TrashRestoreOutcome.NotInTrash)
+        assertEquals(1, run(provider, "--remote", "graph-id-1", "--yes", "--json"))
+        assertEquals("not_in_trash", reply().str("error"))
     }
 
     @Test

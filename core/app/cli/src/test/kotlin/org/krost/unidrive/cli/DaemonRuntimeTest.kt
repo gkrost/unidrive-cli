@@ -561,6 +561,8 @@ class DaemonRuntimeTest {
                     """{"verb":"share.create","path":"/startup/share.txt"}""",
                     // gkrost/unidrive-cli#664: the stub provider cannot restore from a trash, so it answers unsupported.
                     """{"verb":"trash.restore","id":"startup-trash-id"}""",
+                    // gkrost/unidrive-cli#664: the stub provider has no trash of its own, so it answers unsupported.
+                    """{"verb":"trash.list","prefix":"/startup"}""",
                     // gkrost/unidrive-cli#1104: answered (not_parent_gone: no row is refused here), never unknown_verb.
                     """{"verb":"uploads.parent_gone.resolve","folder":"/startup","action":"keep_local"}""",
                     // issue#796: the vault verbs are registered on every daemon; this runtime has no
