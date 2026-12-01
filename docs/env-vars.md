@@ -126,6 +126,22 @@ override is for testing). `INTERNXT_CRYPTO_KEY` replaces the application key
 used to wrap the login password.
 - **Code:** `core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtConfig.kt`, `InternxtHeaders.kt`.
 
+### `INTERNXT_API_URL` (tests only)
+
+For test override. Points every Internxt Drive API request of the process —
+the auth calls (`/auth/login`, `/users/refresh`) and the listings and folder
+walks under `/drive` — at another base URL, so a local fault proxy can fail
+the service on demand. Accepted is only a plain `http` URL whose host is
+loopback (`http://127.0.0.1:<port>/drive`, `http://localhost:<port>/...` or
+`http://[::1]:<port>/...`); any other value (https, a non-loopback host,
+garbage) makes the process fail fast with an error naming the variable and
+the accepted form. Unset, behaviour is unchanged (the default
+`https://gateway.internxt.com/drive`). The metrics classifier counts the
+loopback host as the API, so per-endpoint request stats keep working under
+the proxy.
+- **Default:** unset (the constant above).
+- **Code:** `core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtConfig.kt` (`resolveApiBaseUrl`), `InternxtEndpoints.kt`, `InternxtApiService.kt`, `AuthService.kt`.
+
 ## Launchers and the JVM
 
 Read by the launchers (`unidrive`, `unidrive.ps1`) and by `DaemonAutospawn`
