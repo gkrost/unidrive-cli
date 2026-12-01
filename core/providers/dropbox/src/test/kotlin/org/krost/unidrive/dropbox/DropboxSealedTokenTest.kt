@@ -215,6 +215,19 @@ class DropboxSealedTokenTest {
         assertTrue(store.secrets.any { "rt-fresh" in it })
     }
 
+    // Review of #1196: a token kept in a Secret Service that cannot be asked now is waited for, as Internxt's (#1166).
+    @Test
+    fun `on Linux a token kept in a Secret Service that cannot be asked now is a retryable health, not a parse failure`() {
+        val store = FakeSecretService()
+        signInOnLinux(store)
+        store.reachable = false
+
+        val health = factory(p = KeyedCredentialProtector(store.atRest()) { current }).checkCredentialHealth(profile, dir)
+
+        val missing = assertIs<CredentialHealth.Missing>(health, "$health")
+        assertTrue(missing.retryable)
+    }
+
     @Test
     fun `on Linux a fresh sign-in without a Secret Service but with the vault seal leaves no plaintext token on disk`() {
         unlock()

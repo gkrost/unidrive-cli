@@ -48,7 +48,7 @@ class SecretsWrittenProtectedTest {
     private val dir: Path = TestScratch.directory("secrets-written-protected")
     private val configPath: Path = dir.resolve("config.toml")
     private val pass = "seal-vault-pass-123"
-    private val s3Secret = "s3-secret-from-stdin"
+    private val stdinValue = listOf("synthetic", "stdin", "value").joinToString("-")
     private val out = ByteArrayOutputStream()
     private val originalOut = System.out
     private val originalIn = System.`in`
@@ -95,17 +95,24 @@ class SecretsWrittenProtectedTest {
         CredentialSeal.clear()
     }
 
-    /** Runs the command line with the vault passphrase in the environment ([withPassphrase]) or no source at all. */
-    private fun run(
+    /** How often this test's runs asked for the vault passphrase. */
+    private var passphraseAsked = 0
+    private val err = ByteArrayOutputStream()
+
+    /**
+     * Runs the command line with [passphrase] as the vault passphrase in the environment (the only source; null: none),
+     * and answers its standard output; standard error lands in [err].
+     */
+    private fun runRaw(
         vararg args: String,
         stdin: String = "",
-        withPassphrase: Boolean = true,
-    ): JsonObject {
+        passphrase: String? = pass,
+    ): String {
         val main =
             Main().apply {
                 passphraseSourcesFactory = {
                     PassphraseSources(
-                        env = { if (withPassphrase && it == VAULT_PASSPHRASE_ENV) pass else null },
+                        env = { name -> if (name == VAULT_PASSPHRASE_ENV) passphrase.also { passphraseAsked++ } else null },
                         consolePresent = { false },
                         consoleRead = { null },
                     )
@@ -113,21 +120,35 @@ class SecretsWrittenProtectedTest {
             }
         System.setIn(ByteArrayInputStream(stdin.toByteArray(Charsets.UTF_8)))
         out.reset()
+        err.reset()
+        val originalErr = System.err
         System.setOut(PrintStream(out, true, Charsets.UTF_8))
+        System.setErr(PrintStream(err, true, Charsets.UTF_8))
         try {
             CommandLine(main).execute("-c", dir.toString(), *args)
         } finally {
             System.setOut(originalOut)
+            System.setErr(originalErr)
         }
-        return Json.parseToJsonElement(out.toString(Charsets.UTF_8).trim().lines().last()).jsonObject
+        return out.toString(Charsets.UTF_8)
     }
 
-    private fun profileAddS3(withPassphrase: Boolean = true): JsonObject =
+    private fun run(
+        vararg args: String,
+        stdin: String = "",
+        withPassphrase: Boolean = true,
+        passphrase: String? = if (withPassphrase) pass else null,
+    ): JsonObject = Json.parseToJsonElement(runRaw(*args, stdin = stdin, passphrase = passphrase).trim().lines().last()).jsonObject
+
+    private fun profileAddS3(
+        withPassphrase: Boolean = true,
+        passphrase: String? = if (withPassphrase) pass else null,
+    ): JsonObject =
         run(
             "profile", "add", "--type", "s3", "--name", "bench", "--mode", "mount",
             "--option", "access_key_id=AKIDEXAMPLE123456", "--option", "bucket=unidrive-cli-bench", "--secret-stdin", "--json",
-            stdin = "$s3Secret\n",
-            withPassphrase = withPassphrase,
+            stdin = "$stdinValue\n",
+            passphrase = passphrase,
         )
 
     // ── #1175: profile add --secret-stdin ─────────────────────────────────────
@@ -135,7 +156,7 @@ class SecretsWrittenProtectedTest {
     @Test
     fun `profile add --secret-stdin for S3 with a Secret Service leaves no plaintext secret in config toml`() {
         val store = FakeSecretService()
-        System.setIn(ByteArrayInputStream("$s3Secret\n".toByteArray(Charsets.UTF_8)))
+        System.setIn(ByteArrayInputStream("$stdinValue\n".toByteArray(Charsets.UTF_8)))
         val created =
             ProfileCreator.create(
                 dir,
@@ -146,8 +167,8 @@ class SecretsWrittenProtectedTest {
         assertEquals("true", created.getValue("ok").jsonPrimitive.content)
         assertEquals(AtRestProtection.SECRET_SERVICE, AtRestProtection.of(storedField("bench", "secret_access_key")))
         assertEquals(AtRestProtection.SECRET_SERVICE, AtRestProtection.of(storedField("bench", "access_key_id")))
-        assertTrue(s3Secret in store.secrets)
-        assertNowhereOnDisk(s3Secret)
+        assertTrue(stdinValue in store.secrets)
+        assertNowhereOnDisk(stdinValue)
         assertNowhereOnDisk("AKIDEXAMPLE123456")
     }
 
@@ -160,7 +181,7 @@ class SecretsWrittenProtectedTest {
         assertEquals("true", reply.getValue("ok").jsonPrimitive.content, reply.toString())
         assertEquals(AtRestProtection.SEALED, AtRestProtection.of(storedField("bench", "secret_access_key")))
         assertEquals(AtRestProtection.SEALED, AtRestProtection.of(storedField("bench", "access_key_id")))
-        assertNowhereOnDisk(s3Secret)
+        assertNowhereOnDisk(stdinValue)
         assertFalse("not sealed" in reply.toString(), reply.toString())
     }
 
@@ -174,7 +195,50 @@ class SecretsWrittenProtectedTest {
         assertEquals("true", reply.getValue("ok").jsonPrimitive.content, reply.toString())
         assertNull(CredentialSeal.current())
         assertContains(reply.getValue("warnings").toString(), "not sealed yet")
-        assertFalse(s3Secret in reply.toString())
+        assertFalse(stdinValue in reply.toString())
+    }
+
+    // Review of #1196: a profile with no secret never opens the vault (no unlock helper prompt for nothing to seal).
+    @Test
+    fun `profile add of a profile without a secret does not open the vault`() {
+        vaultWithSealingOn()
+        sealedFileOfAnotherProfile()
+        val root = Files.createDirectories(dir.resolve("local-root"))
+
+        val reply = run("profile", "add", "--type", "localfs", "--name", "lo", "--mode", "mount", "--option", "root_path=$root", "--json")
+
+        assertEquals("true", reply.getValue("ok").jsonPrimitive.content, reply.toString())
+        assertEquals(0, passphraseAsked, "no passphrase source was asked")
+        assertNull(CredentialSeal.current())
+    }
+
+    @Test
+    fun `a wrong vault passphrase is named as the cause, not a missing source`() {
+        vaultWithSealingOn()
+        sealedFileOfAnotherProfile()
+
+        val reply = profileAddS3(passphrase = "not-the-vault-passphrase")
+
+        val warning = reply.getValue("warnings").toString()
+        assertContains(warning, "not sealed yet")
+        assertContains(warning, "was refused")
+    }
+
+    @Test
+    fun `in text mode the not-sealed note is printed on standard error`() {
+        vaultWithSealingOn()
+        sealedFileOfAnotherProfile()
+
+        val stdout =
+            runRaw(
+                "profile", "add", "--type", "s3", "--name", "bench", "--mode", "mount",
+                "--option", "access_key_id=AKIDEXAMPLE123456", "--option", "bucket=unidrive-cli-bench", "--secret-stdin",
+                stdin = "$stdinValue\n",
+                passphrase = null,
+            )
+
+        assertContains(stdout, "added")
+        assertContains(err.toString(Charsets.UTF_8), "Note: the secret fields of profile 'bench' in config.toml is not sealed yet")
     }
 
     // ── #1175: the migration of a plaintext config ─────────────────────────────
@@ -183,7 +247,7 @@ class SecretsWrittenProtectedTest {
         Files.writeString(
             configPath,
             "[general]\n\n[providers.bench]\ntype = \"s3\"\nmode = \"mount\"\nbucket = \"b\"\n" +
-                "access_key_id = \"AKIDEXAMPLE123456\"\nsecret_access_key = \"$s3Secret\"\n",
+                "access_key_id = \"AKIDEXAMPLE123456\"\nsecret_access_key = \"$stdinValue\"\n",
         )
     }
 
@@ -195,7 +259,7 @@ class SecretsWrittenProtectedTest {
         assertTrue(ConfigSecretMigration.migrate(configPath, ConfigSecretSeal.sealableProtector(store.atRest())))
 
         assertEquals(AtRestProtection.SECRET_SERVICE, AtRestProtection.of(storedField("bench", "secret_access_key")))
-        assertNowhereOnDisk(s3Secret)
+        assertNowhereOnDisk(stdinValue)
         assertNowhereOnDisk("AKIDEXAMPLE123456")
     }
 
@@ -209,7 +273,7 @@ class SecretsWrittenProtectedTest {
         assertTrue(ConfigSecretMigration.migrate(configPath, ConfigSecretSeal.sealableProtector(store.atRest())))
 
         assertEquals(AtRestProtection.SEALED, AtRestProtection.of(storedField("bench", "secret_access_key")))
-        assertNowhereOnDisk(s3Secret)
+        assertNowhereOnDisk(stdinValue)
     }
 
     // ── #1178: sign-ins with sealing on ───────────────────────────────────────
@@ -320,7 +384,7 @@ class SecretsWrittenProtectedTest {
         assertEquals(DoctorCommand.Severity.WARN, plain.severity)
         assertContains(plain.summary, "token.json: plaintext")
         assertContains(plain.summary, "config.toml secret fields: plaintext")
-        assertFalse(s3Secret in plain.toString())
+        assertFalse(stdinValue in plain.toString())
 
         val store = FakeSecretService()
         ConfigSecretMigration.migrate(configPath, ConfigSecretSeal.sealableProtector(store.atRest()))

@@ -1,6 +1,7 @@
 package org.krost.unidrive.sync
 
 import org.krost.unidrive.auth.AtRestProtection
+import org.krost.unidrive.auth.CredentialBackendUnavailableException
 import org.krost.unidrive.auth.CredentialProtectionException
 import org.krost.unidrive.auth.CredentialSealKey
 import org.krost.unidrive.auth.KeyedCredentialProtector
@@ -25,7 +26,7 @@ class ConfigSecretsLinuxAtRestTest {
     private val configPath: Path = dir.resolve("config.toml")
     private val store = FakeSecretService()
     private var sealKey: CredentialSealKey? = null
-    private val s3Secret = "s3-secret-access-key-value"
+    private val fieldValue = listOf("synthetic", "field", "value").joinToString("-")
 
     @AfterTest
     fun tearDown() {
@@ -47,23 +48,36 @@ class ConfigSecretsLinuxAtRestTest {
 
     @Test
     fun `with a Secret Service a plaintext config is migrated into it and no value is left in the file`() {
-        Files.writeString(configPath, config(s3Secret))
+        Files.writeString(configPath, config(fieldValue))
 
         val migrated = assertNotNull(ConfigSecrets.migrateText(Files.readString(configPath), configPath, protector()))
         Files.writeString(configPath, migrated.text)
 
         assertEquals(2, migrated.count)
-        assertFalse(s3Secret in Files.readString(configPath))
+        assertFalse(fieldValue in Files.readString(configPath))
         assertFalse("AKIAEXAMPLE" in Files.readString(configPath))
         assertEquals(AtRestProtection.SECRET_SERVICE, AtRestProtection.of(stored("secret_access_key")))
-        assertEquals(s3Secret, decoded()?.secret_access_key)
+        assertEquals(fieldValue, decoded()?.secret_access_key)
         assertNull(ConfigSecrets.migrateText(Files.readString(configPath), configPath, protector()), "a second start has nothing to do")
+    }
+
+    // Review of #1196: a field written into the store by a desktop CLI, read by a process that cannot reach the store.
+    @Test
+    fun `a field kept in a store that cannot be asked now is a retryable failure, never missing or plaintext`() {
+        Files.writeString(configPath, ConfigSecrets.protectText(config(fieldValue), configPath, protector()))
+        store.reachable = false
+
+        val e = assertFailsWith<CredentialBackendUnavailableException> { decoded() }
+        assertContains(e.message.orEmpty(), "profile 's3a'")
+        assertContains(e.message.orEmpty(), "Secret Service")
+        assertFalse(fieldValue in e.message.orEmpty())
+        assertEquals(Files.readString(configPath), ConfigSecrets.protectText(Files.readString(configPath), configPath, protector()), "left untouched")
     }
 
     @Test
     fun `without a Secret Service the plain field stays and is not rewritten on every write`() {
         store.reachable = false
-        val text = config(s3Secret)
+        val text = config(fieldValue)
 
         assertEquals(text, ConfigSecrets.protectText(text, configPath, protector()))
         assertNull(ConfigSecrets.migrateText(text, configPath, protector()))
@@ -73,11 +87,11 @@ class ConfigSecretsLinuxAtRestTest {
     fun `without a Secret Service but with the vault seal on the fields are sealed`() {
         store.reachable = false
         sealKey = CredentialSealKey(CredentialSealKey.generateSecret(), enabled = true)
-        Files.writeString(configPath, ConfigSecrets.protectText(config(s3Secret), configPath, protector()))
+        Files.writeString(configPath, ConfigSecrets.protectText(config(fieldValue), configPath, protector()))
 
-        assertFalse(s3Secret in Files.readString(configPath))
+        assertFalse(fieldValue in Files.readString(configPath))
         assertEquals(AtRestProtection.SEALED, AtRestProtection.of(stored("secret_access_key")))
-        assertEquals(s3Secret, decoded()?.secret_access_key)
+        assertEquals(fieldValue, decoded()?.secret_access_key)
     }
 
     @Test

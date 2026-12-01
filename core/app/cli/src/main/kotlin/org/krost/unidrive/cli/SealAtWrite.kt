@@ -8,6 +8,7 @@ import org.krost.unidrive.auth.CredentialProtectors
 import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.auth.LinuxAtRestCredentialProtector
 import org.krost.unidrive.io.VAULT_PASSPHRASE_ENV
+import org.krost.unidrive.sync.ConfigSecrets
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.Vault
 import java.nio.file.Files
@@ -28,16 +29,28 @@ import java.security.GeneralSecurityException
 internal fun sealingIndicated(baseDir: Path): Boolean = Files.exists(baseDir.resolve("vault.enc")) && anyCredentialsSealed(baseDir)
 
 /**
- * Opens the vault and installs its seal key when this process has none yet, and answers whether sealing is on now. The
- * passphrase comes from the environment variable or the systemd credential, which ask nobody; the unlock helper and the
- * console prompt are used only when sealing is [sealingIndicated], so a vault with sealing off never prompts here.
- * Never throws and never exits: a vault that does not open leaves the credential to be sealed by the next unlocked
- * process, as before.
+ * What [openVaultForSealing] found. [why] is the cause a "not sealed yet" note names, null where there is none to name.
  */
-internal fun Main.openVaultForSealing(): Boolean {
-    CredentialSeal.current()?.let { return it.enabled }
+internal enum class VaultOpening(val why: String?) {
+    SEALING_ON(null),
+    SEALING_OFF(null),
+    NO_VAULT(null),
+    NO_SOURCE("no vault passphrase source answered (UNIDRIVE_VAULT_PASS, the systemd credential, the unlock helper)"),
+    WRONG_PASSPHRASE("the vault passphrase given here was refused (check UNIDRIVE_VAULT_PASS or the systemd credential)"),
+    UNREADABLE("the vault could not be read"),
+}
+
+/**
+ * Opens the vault and installs its seal key when this process has none yet. The passphrase comes from the environment
+ * variable or the systemd credential, which ask nobody; the unlock helper and the console prompt are used only when
+ * sealing is [sealingIndicated], so a vault with sealing off never prompts here. Callers ask only when they are about to
+ * write a credential. Never throws and never exits: a vault that does not open leaves the credential to be sealed by the
+ * next unlocked process, as before.
+ */
+internal fun Main.openVaultForSealing(): VaultOpening {
+    CredentialSeal.current()?.let { return if (it.enabled) VaultOpening.SEALING_ON else VaultOpening.SEALING_OFF }
     val vault = Vault(baseConfigDir.resolve("vault.enc"))
-    if (!vault.exists() || daemonVaultLocked) return false
+    if (!vault.exists() || daemonVaultLocked) return VaultOpening.NO_VAULT
     val indicated = sealingIndicated(baseConfigDir)
     val chain = effectivePassphraseSources()
     val sources =
@@ -52,22 +65,37 @@ internal fun Main.openVaultForSealing(): Boolean {
             prompt = "Vault passphrase: ",
             sources = sources,
         )
-    val passphrase = (resolution as? PassphraseResolution.Secret)?.chars ?: return false
+    val passphrase = (resolution as? PassphraseResolution.Secret)?.chars ?: return VaultOpening.NO_SOURCE
     try {
         val data = vault.readTruncatedAsFailed(passphrase)
         installCredentialSeal(data)
         vaultDataCache = data
+    } catch (_: javax.crypto.AEADBadTagException) {
+        return VaultOpening.WRONG_PASSPHRASE
     } catch (_: GeneralSecurityException) {
-        return false
+        return VaultOpening.UNREADABLE
     } catch (_: java.io.IOException) {
-        return false
+        return VaultOpening.UNREADABLE
     } catch (_: IllegalArgumentException) {
-        return false
+        return VaultOpening.WRONG_PASSPHRASE
     } finally {
         passphrase.fill('\u0000')
     }
-    return CredentialSeal.current()?.enabled == true
+    return if (CredentialSeal.current()?.enabled == true) VaultOpening.SEALING_ON else VaultOpening.SEALING_OFF
 }
+
+/** Whether `profile add` writes a secret field to config.toml: one from standard input, or a sensitive `--option`. */
+internal fun writesConfigSecret(
+    secretStdin: Boolean,
+    options: List<String>,
+): Boolean = secretStdin || options.any { it.substringBefore('=') in ConfigSecrets.SENSITIVE_FIELDS }
+
+/** Whether a profile section [toml] sets a non-empty secret field (the interactive wizard's output). */
+internal fun tomlSetsSecret(toml: String): Boolean =
+    toml.lineSequence().any { line ->
+        val key = line.substringBefore('=', "").trim().trim('"', '\'')
+        key in ConfigSecrets.SENSITIVE_FIELDS && line.substringAfter('=').trim().trim('"', '\'').isNotEmpty()
+    }
 
 /**
  * Whether a credential written now should end up sealed: the seal key's own switch once the vault is open here, else
@@ -85,12 +113,14 @@ internal fun protectionNotes(
     sealingExpected: Boolean,
     // A Secret Service was to be asked: the host's at-rest default is the Linux one (#1174).
     storeExpected: Boolean = CredentialProtectors.atRestDefaultOrNull() is LinuxAtRestCredentialProtector,
+    // Why the vault did not open here ([VaultOpening.why]).
+    why: String? = VaultOpening.NO_SOURCE.why,
 ): List<String> =
     when {
         written == null || written == AtRestProtection.SEALED -> emptyList()
         sealingExpected ->
             listOf(
-                "$what is not sealed yet: the vault could not be opened here (no passphrase source answered); it is sealed " +
+                "$what is not sealed yet: the vault could not be opened here (${why ?: "it did not open"}); it is sealed " +
                     "when a process that has unlocked the vault reads it next (the daemon's start or vault.unlock)",
             )
         written == AtRestProtection.PLAINTEXT && storeExpected ->
@@ -120,13 +150,36 @@ internal fun configSecretProtection(
 internal fun JsonObject.withProtectionNotes(
     configPath: Path,
     sealingExpected: Boolean,
+    opening: VaultOpening?,
 ): JsonObject {
     val profile = (this["profile"] as? JsonPrimitive)?.content ?: return this
-    val notes = protectionNotes("the secret fields of profile '$profile' in config.toml", configSecretProtection(configPath, profile), sealingExpected)
+    val notes = configSecretNotes(configPath, profile, sealingExpected, opening)
     if (notes.isEmpty()) return this
     val earlier = (this["warnings"] as? JsonArray).orEmpty()
     return JsonObject(this + ("warnings" to JsonArray(earlier + notes.map(::JsonPrimitive))))
 }
+
+/** The protection notes of a `profile add` reply, one per line on stderr, for the text mode. */
+internal fun printProtectionNotes(reply: JsonObject) {
+    val warnings = (reply["warnings"] as? JsonArray).orEmpty()
+    warnings.mapNotNull { (it as? JsonPrimitive)?.content }.filter { "sealed yet" in it || "plain text" in it }.forEach {
+        System.err.println("Note: $it")
+    }
+}
+
+/** The [protectionNotes] of [profile]'s secret fields in config.toml. */
+internal fun configSecretNotes(
+    configPath: Path,
+    profile: String,
+    sealingExpected: Boolean,
+    opening: VaultOpening?,
+): List<String> =
+    protectionNotes(
+        "the secret fields of profile '$profile' in config.toml",
+        configSecretProtection(configPath, profile),
+        sealingExpected,
+        why = opening?.why ?: VaultOpening.NO_SOURCE.why,
+    )
 
 /** The credential files a sign-in writes (the token, or Internxt's credentials), as their protection says. */
 internal fun signedInProtection(profileDir: Path): AtRestProtection? =
@@ -140,10 +193,11 @@ internal fun Main.signInSealed(
     target: ProfileTarget,
     step: () -> JsonObject,
 ): JsonObject {
-    openVaultForSealing()
+    val opening = openVaultForSealing()
     val expected = sealingExpected()
     val reply = step()
     if ((reply["status"] as? JsonPrimitive)?.content != "authenticated") return reply
-    val notes = protectionNotes("the new credential of profile '${target.name}'", signedInProtection(target.profileDir), expected)
+    val notes =
+        protectionNotes("the new credential of profile '${target.name}'", signedInProtection(target.profileDir), expected, why = opening.why)
     return if (notes.isEmpty()) reply else JsonObject(reply + ("warnings" to JsonArray(notes.map(::JsonPrimitive))))
 }

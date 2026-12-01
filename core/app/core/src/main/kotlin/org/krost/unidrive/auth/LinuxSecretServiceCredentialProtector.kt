@@ -46,7 +46,8 @@ class LinuxSecretServiceCredentialProtector(
     /**
      * Whether the Secret Service answers at all (#1174): a lookup of an entry that cannot exist, which reads nothing and
      * writes nothing. "No such entry" is an answer; `secret-tool` missing, no D-Bus session, or a store that cannot be
-     * unlocked is not.
+     * unlocked is not. Fast where there is no session bus or no `secret-tool`; on a desktop whose keyring waits for its
+     * unlock prompt it can take up to [timeoutSeconds].
      */
     fun isReachable(): Boolean =
         try {
@@ -164,6 +165,6 @@ class LinuxSecretServiceCredentialProtector(
     companion object {
         const val STORED_PREFIX = "unidrive-secret-service-v1:"
         private const val PROBE_ID = "unidrive-secret-service-probe"
-        private const val NO_ENTRY_MESSAGE ="Linux Secret Service has no entry for this credential (it was removed); sign in again"
+        private const val NO_ENTRY_MESSAGE = "Linux Secret Service has no entry for this credential (it was removed); sign in again"
     }
 }

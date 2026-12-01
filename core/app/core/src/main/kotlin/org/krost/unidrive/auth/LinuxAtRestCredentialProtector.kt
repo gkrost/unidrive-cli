@@ -1,41 +1,63 @@
 package org.krost.unidrive.auth
 
 import org.slf4j.LoggerFactory
+import java.nio.file.Files
+import java.nio.file.Path
 
 /**
  * The Linux at-rest default of the OneDrive and Dropbox tokens and of config.toml's secret fields (#1174, #1175): the
  * Secret Service where one answers, else the owner-only file (or the plain field) as before, so a headless host without
  * a secret store keeps working. Internxt keeps the strict [LinuxSecretServiceCredentialProtector], which never falls back.
  *
- * - [protect] stores in the Secret Service; when none answers it returns the value itself (plaintext) and logs once
- *   which protection the credentials have. A store that fails while it is being written to counts as absent for the
- *   rest of the process: plaintext is written only where nothing else is there.
+ * - [protect] stores in the Secret Service. Plaintext is written only where no store answered the probe, and never over
+ *   a credential file that holds a store reference now: a store that answered and then fails a write, or a file whose
+ *   reference cannot be renewed because the store went away, is a [CredentialBackendUnavailableException] (the old file
+ *   stays as it was; the caller retries as for a locked keyring). Plaintext is logged once.
  * - [decode] of a Secret Service reference always asks the store, and its failure propagates (a locked keyring is not
  *   "signed out"). A value without the reference reads as unprotected while a store answers, so the credential store's
  *   rewrite (and config.toml's start migration) moves it into the store; with no store it reads as protected, so it is
  *   not rewritten on every read.
  *
- * [reachable] is asked once per instance; the process-wide default is [system].
+ * [reachable] (a `secret-tool` lookup, up to its timeout on a keyring that waits for an unlock prompt) is asked at the
+ * first [protect], [decode] of a plain value or [delete]; "yes" is kept for the process, "no" for [retryNoAfterMs], so
+ * a daemon that started before the keyring was unlocked finds it later. The process-wide default is [system].
  */
 public class LinuxAtRestCredentialProtector(
     private val store: CredentialProtector = LinuxSecretServiceCredentialProtector(),
+    private val retryNoAfterMs: Long = DEFAULT_RETRY_NO_AFTER_MS,
+    private val clock: () -> Long = System::currentTimeMillis,
     private val reachable: () -> Boolean = { (store as? LinuxSecretServiceCredentialProtector)?.isReachable() ?: true },
 ) : CredentialProtector {
-    @Volatile private var available: Boolean? = null
+    /** True: a store answered. Otherwise the time of the last "no" (null: not asked yet). */
+    @Volatile private var answeredYes = false
+
+    @Volatile private var lastNoAt: Long? = null
 
     @Volatile private var told = false
 
-    /** Whether a Secret Service answers in this process (asked once; false after a failed write). */
-    public fun storeAvailable(): Boolean = available ?: reachable().also { available = it }
+    /** Whether a Secret Service answers in this process ("no" is asked again after [retryNoAfterMs]). */
+    public fun storeAvailable(): Boolean {
+        if (answeredYes) return true
+        val no = lastNoAt
+        if (no != null && clock() - no < retryNoAfterMs) return false
+        return reachable().also { yes -> if (yes) answeredYes = true else lastNoAt = clock() }
+    }
 
     override fun protect(id: String, plaintext: String): String {
         if (storeAvailable()) {
-            try {
-                return store.protect(id, plaintext)
+            // A store that answered and then refuses a write is a failure, never a reason to write plaintext.
+            return try {
+                store.protect(id, plaintext)
             } catch (e: CredentialProtectionException) {
-                available = false
-                log.warn("The Secret Service did not take a credential ({}); kept in an owner-only file, not encrypted", e.message)
+                throw e as? CredentialBackendUnavailableException
+                    ?: CredentialBackendUnavailableException(e.message ?: "the Secret Service did not take the credential", e)
             }
+        }
+        if (holdsStoreReference(id)) {
+            throw CredentialBackendUnavailableException(
+                "$id is kept in the Secret Service, which does not answer now; not replaced with a plain-text copy " +
+                    "(unlock the user keyring and retry)",
+            )
         }
         tellPlaintext()
         return plaintext
@@ -67,7 +89,29 @@ public class LinuxAtRestCredentialProtector(
     public companion object {
         private val log = LoggerFactory.getLogger(LinuxAtRestCredentialProtector::class.java)
 
+        /** How long a "no Secret Service" answer is kept before the store is asked again. */
+        public const val DEFAULT_RETRY_NO_AFTER_MS: Long = 5 * 60 * 1000L
+
         /** The process-wide instance over the real `secret-tool`, so the store is asked once per process. */
         public val system: LinuxAtRestCredentialProtector by lazy { LinuxAtRestCredentialProtector() }
+
+        private val REFERENCE_HEADS =
+            listOf(
+                LinuxSecretServiceCredentialProtector.STORED_PREFIX,
+                KeyedCredentialProtector.PREFIX + LinuxSecretServiceCredentialProtector.STORED_PREFIX,
+            )
+
+        /**
+         * The credential file at [id] (the store's id is its path) holds a Secret Service reference now, sealed or not. A
+         * config.toml id never does: its references are per field, and a field the store cannot read is left untouched.
+         */
+        private fun holdsStoreReference(id: String): Boolean =
+            runCatching {
+                Files.newBufferedReader(Path.of(id)).use { reader ->
+                    val head = CharArray(REFERENCE_HEADS.maxOf { it.length })
+                    val n = reader.read(head)
+                    n > 0 && REFERENCE_HEADS.any { String(head, 0, n).startsWith(it) }
+                }
+            }.getOrDefault(false)
     }
 }

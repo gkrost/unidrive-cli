@@ -112,16 +112,64 @@ class LinuxAtRestCredentialProtectorTest {
         assertEquals(token, tokenStore(sealable()).load())
     }
 
+    // Review of #1196: a transient keyring fault must never downgrade a credential to plain text.
     @Test
-    fun `a store that refuses the write falls back to the file once and is not asked again in this process`() {
+    fun `a store that answered and then refuses a write fails the write, never writes plaintext`() {
         val atRest = store.atRest()
+        tokenStore(sealable(atRest)).save(token)
+        val before = Files.readString(file)
         store.failProtects = 1
 
-        assertEquals("plain-value", atRest.protect("/id", "plain-value"))
+        assertFailsWith<CredentialBackendUnavailableException> { tokenStore(sealable(atRest)).save(token.copy(access = "rotated")) }
 
+        assertEquals(before, Files.readString(file), "the protected file stays as it was")
+        assertNowhereOnDisk("refresh-token-secret")
+        assertTrue(atRest.storeAvailable(), "one refused write does not turn the store off")
+        tokenStore(sealable(atRest)).save(token.copy(access = "rotated"))
+        assertEquals(AtRestProtection.SECRET_SERVICE, AtRestProtection.ofFile(file), "the next write goes to the store again")
+    }
+
+    @Test
+    fun `a file kept in the Secret Service is never replaced by plaintext while the store does not answer`() {
+        tokenStore(sealable()).save(token)
+        val before = Files.readString(file)
+        store.reachable = false
+
+        assertFailsWith<CredentialBackendUnavailableException> {
+            tokenStore(sealable()).saveReplacingSealed(token.copy(refresh = "rt-after-refresh"))
+        }
+
+        assertEquals(before, Files.readString(file))
+        assertNowhereOnDisk("rt-after-refresh")
+    }
+
+    @Test
+    fun `a no from the store is asked again after a while, so a keyring unlocked later is found`() {
+        var now = 0L
+        val atRest = LinuxAtRestCredentialProtector(store, retryNoAfterMs = 1_000, clock = { now }) { store.reachable }
+        store.reachable = false
         assertFalse(atRest.storeAvailable())
-        assertEquals("other", atRest.protect("/id", "other"))
-        assertTrue(atRest.decode("/id", "other").protected, "no store: the value is as protected as it can be")
+
+        store.reachable = true
+        now = 500
+        assertFalse(atRest.storeAvailable(), "within the window the no is kept")
+        now = 1_500
+        assertTrue(atRest.storeAvailable(), "after it the store is asked again")
+        assertFalse(atRest.decode("/id", "plain").protected, "and a plain value now migrates")
+    }
+
+    // Review of #1196: the production default (no system property) is the Secret Service on Linux.
+    @Test
+    fun `without the switch-off property the Linux default is the Secret Service`() {
+        val saved = System.getProperty(CredentialProtectors.SECRET_SERVICE_PROPERTY)
+        try {
+            System.clearProperty(CredentialProtectors.SECRET_SERVICE_PROPERTY)
+            assertIs<LinuxAtRestCredentialProtector>(CredentialProtectors.atRestDefaultOrNull("Linux"))
+            System.setProperty(CredentialProtectors.SECRET_SERVICE_PROPERTY, "off")
+            assertNull(CredentialProtectors.atRestDefaultOrNull("Linux"))
+        } finally {
+            if (saved == null) System.clearProperty(CredentialProtectors.SECRET_SERVICE_PROPERTY) else System.setProperty(CredentialProtectors.SECRET_SERVICE_PROPERTY, saved)
+        }
     }
 
     @Test

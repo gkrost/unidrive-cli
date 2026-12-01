@@ -99,20 +99,22 @@ class ProfileAddCommand : Callable<Int> {
     var json: Boolean = false
 
     override fun call(): Int {
-        // #1175: with sealing on, the secret fields are written sealed at once (the vault is opened here first).
-        profileCmd.parent.openVaultForSealing()
         if (type == null && !json) return run()
+        val main = profileCmd.parent
         return try {
             val t = type ?: throw LifecycleError("missing_type", "--type is required for a non-interactive creation")
+            // #1175: with sealing on, a secret is written sealed at once; the vault is opened only when there is one.
+            val opening = if (writesConfigSecret(secretStdin, options)) main.openVaultForSealing() else null
             val result =
                 ProfileCreator.create(
-                    profileCmd.parent.configBaseDir(),
+                    main.configBaseDir(),
                     NewProfile(t, nameOption, modeOption, syncRootOption, labelOption, options, makeDefault, secretStdin),
-                ).withProtectionNotes(profileCmd.parent.configBaseDir().resolve("config.toml"), profileCmd.parent.sealingExpected())
+                ).withProtectionNotes(main.configBaseDir().resolve("config.toml"), main.sealingExpected(), opening)
             if (json) {
                 emitJson(result)
             } else {
                 println("Profile '${nameOption?.takeIf { it.isNotBlank() } ?: t}' added.")
+                printProtectionNotes(result)
             }
             0
         } catch (e: LifecycleError) {
@@ -316,7 +318,12 @@ class ProfileAddCommand : Callable<Int> {
             var updated = anchored.trimEnd('\n') + "\n\n" + toml
             val makeDefault = wantsDefault && defaultNowMissing
             if (makeDefault) updated = org.krost.unidrive.sync.setDefaultProfile(updated, name)
+            // #1175: the wizard's secret is written sealed at once with sealing on; its protection is said on stderr.
+            val opening = if (tomlSetsSecret(toml)) profileCmd.parent.openVaultForSealing() else null
             ConfigFileTransaction.writeAtomically(configPath, updated)
+            if (opening != null) {
+                configSecretNotes(configPath, name, profileCmd.parent.sealingExpected(), opening).forEach { System.err.println("Note: $it") }
+            }
             if (makeDefault) "default" else "added"
         }
 

@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.auth.CredentialBackendUnavailableException
 import org.krost.unidrive.auth.CredentialData
 import org.krost.unidrive.auth.CredentialProtectionException
 import org.krost.unidrive.auth.CredentialProtector
@@ -83,11 +84,7 @@ object ConfigSecrets {
                         "the $field of profile '$profileName' in config.toml is sealed under the vault key; unlock the vault first (vault.unlock)",
                     )
                 } catch (e: CredentialProtectionException) {
-                    throw CredentialProtectionException(
-                        "the $field of profile '$profileName' in config.toml could not be decrypted " +
-                            "(${e.message}); it is not treated as a missing credential — fix or re-add it",
-                        e,
-                    )
+                    throw undecodable(e, field, profileName)
                 }
             // Another platform's reference that this protector passed through as it is (#1175: on Linux the at-rest default
             // reads a value as protected where no Secret Service answers), whether it reads as protected or not.
@@ -358,3 +355,26 @@ private fun isForeignReference(
     value: String,
     data: CredentialData,
 ): Boolean = data.plaintext == value && CredentialProtectors.REFERENCE_PREFIXES.any { value.startsWith(it) }
+
+/**
+ * The failure to decode [field] of [profileName], named, never as a missing credential. A store that cannot be asked now
+ * (a locked keyring, #1175) stays a [CredentialBackendUnavailableException]: it may answer later.
+ */
+private fun undecodable(
+    e: CredentialProtectionException,
+    field: String,
+    profileName: String,
+): CredentialProtectionException =
+    if (e is CredentialBackendUnavailableException) {
+        CredentialBackendUnavailableException(
+            "the $field of profile '$profileName' in config.toml is kept in the Secret Service, which cannot be " +
+                "asked now (${e.message}); unlock the user keyring and retry",
+            e,
+        )
+    } else {
+        CredentialProtectionException(
+            "the $field of profile '$profileName' in config.toml could not be decrypted " +
+                "(${e.message}); it is not treated as a missing credential — fix or re-add it",
+            e,
+        )
+    }
