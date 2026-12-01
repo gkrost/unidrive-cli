@@ -80,7 +80,7 @@ class DaemonVaultStartTest {
         Vault(path).init(pass.toCharArray())
         Files.write(path, Files.readAllBytes(path).also { it[8] = 9 })
         val thrown = assertFailsWith<GeneralSecurityException> { Vault(path).readTruncatedAsFailed(pass.toCharArray()) }
-        assertIs<org.krost.unidrive.sync.UnsupportedVaultVersionException>(thrown.cause)
+        assertIs<org.krost.unidrive.io.UnsupportedVaultVersionException>(thrown.cause)
         assertTrue(thrown.message.orEmpty().contains("version 9"), thrown.message)
     }
 

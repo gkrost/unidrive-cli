@@ -2,6 +2,7 @@ package org.krost.unidrive.sync
 
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
+import org.krost.unidrive.io.VaultEnvelope
 import org.krost.unidrive.io.createOwnerOnlyFile
 import org.slf4j.LoggerFactory
 import java.io.IOException
@@ -85,8 +86,8 @@ class Vault(
         beforeMarkerRepair: () -> Unit,
     ): Map<String, Map<String, String>> {
         val blob = Files.readAllBytes(vaultPath)
-        val parsed = VaultEnvelope.parse(blob)
-        val plaintext = VaultEnvelope.open(parsed, VaultEnvelope.key(passphrase, parsed))
+        val parsed = VaultEnvelope.VAULT.parse(blob)
+        val plaintext = VaultEnvelope.VAULT.open(parsed, VaultEnvelope.VAULT.key(passphrase, parsed))
         val data = VaultJson.parseJson(String(plaintext, Charsets.UTF_8))
         beforeMarkerRepair()
         // Repair only the generation we decrypted. Vault replacement and deletion hold the same file lock.
@@ -104,7 +105,7 @@ class Vault(
     ) {
         requireMinLength(passphrase)
         val json = VaultJson.toJson(data)
-        val sealed = VaultEnvelope.seal(passphrase, json.toByteArray(Charsets.UTF_8))
+        val sealed = VaultEnvelope.VAULT.seal(passphrase, json.toByteArray(Charsets.UTF_8))
 
         Files.createDirectories(vaultPath.parent)
         // archive#1053: the vault is the only copy of what `vault encrypt` takes out of config.toml and of what `change-passphrase`
@@ -155,7 +156,7 @@ class Vault(
         val onDisk = Files.readAllBytes(file)
         if (!onDisk.contentEquals(blob)) return false
         return try {
-            VaultEnvelope.open(VaultEnvelope.parse(onDisk), key).contentEquals(expected)
+            VaultEnvelope.VAULT.open(VaultEnvelope.VAULT.parse(onDisk), key).contentEquals(expected)
         } catch (_: GeneralSecurityException) {
             false
         }

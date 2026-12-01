@@ -6,20 +6,14 @@ import com.google.crypto.tink.TinkProtoKeysetFormat
 import com.google.crypto.tink.streamingaead.AesGcmHkdfStreamingParameters
 import com.google.crypto.tink.streamingaead.StreamingAeadConfig
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
+import org.krost.unidrive.io.VaultEnvelope
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.SecureRandom
-import javax.crypto.Cipher
-import javax.crypto.SecretKey
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.PBEKeySpec
-import javax.crypto.spec.SecretKeySpec
 
 /**
  * The Tink keyset of the tink-aes-gcm content strategy, one per installation, beside the other X-tra key
- * stores. Same envelope as every X-tra key file: salt (16 bytes) ‖ iv (12 bytes) ‖ AES-256-GCM(keyset), PBKDF2-
- * HMAC-SHA256 with 600,000 iterations → 256-bit key, atomic owner-only write with verify-before-replace. The
+ * stores. Same versioned [VaultEnvelope] as every X-tra key file, under its own magic (`UD-XTTNK`): AES-256-GCM(keyset),
+ * PBKDF2-HMAC-SHA256 with 600,000 iterations → 256-bit key (a legacy salt ‖ iv ‖ ciphertext file is still read), atomic owner-only write with verify-before-replace. The
  * stored bytes are Tink's serialized keyset (raw protobuf, ~131 bytes for the strategy's parameters) — Tink code
  * is required to read them, which is the strategy's documented tradeoff: no external recovery tool, unlike the
  * age-v1 identity that the standard `age` tool opens.
@@ -54,14 +48,8 @@ class XtraTinkKeyStore(
     fun opens(passphrase: CharArray): Boolean = runCatching { load(passphrase) }.isSuccess
 
     fun load(passphrase: CharArray): KeysetHandle {
-        val blob = Files.readAllBytes(keyPath)
-        if (blob.size < SALT_LENGTH + IV_LENGTH + GCM_TAG_BITS / 8) {
-            error("X-tra Tink key file is corrupted or too short: $keyPath")
-        }
-        val salt = blob.copyOfRange(0, SALT_LENGTH)
-        val iv = blob.copyOfRange(SALT_LENGTH, SALT_LENGTH + IV_LENGTH)
-        val encrypted = blob.copyOfRange(SALT_LENGTH + IV_LENGTH, blob.size)
-        val serialized = decryptBlob(deriveKey(passphrase, salt), iv, encrypted)
+        val parsed = VaultEnvelope.XTRA_TINK.parse(Files.readAllBytes(keyPath))
+        val serialized = VaultEnvelope.XTRA_TINK.open(parsed, VaultEnvelope.XTRA_TINK.key(passphrase, parsed))
         try {
             return TinkProtoKeysetFormat.parseKeyset(serialized, InsecureSecretKeyAccess.get())
         } finally {
@@ -96,19 +84,15 @@ class XtraTinkKeyStore(
         serializedKeyset: ByteArray,
         createNew: Boolean = false,
     ) {
-        val salt = randomBytes(SALT_LENGTH)
-        val iv = randomBytes(IV_LENGTH)
-        val key = deriveKey(passphrase, salt)
-        val encrypted = encryptBlob(key, iv, serializedKeyset)
+        val sealed = VaultEnvelope.XTRA_TINK.seal(passphrase, serializedKeyset)
+        val blob = sealed.blob
         Files.createDirectories(keyPath.parent)
         // archive#1053, the vault's rule: the key file is the only copy of what decrypts the account's content,
         // so the new bytes replace the old only once they decrypt back to what was written.
         val verify = { tmp: Path ->
             val onDisk = Files.readAllBytes(tmp)
-            check(onDisk.size >= SALT_LENGTH + IV_LENGTH + GCM_TAG_BITS / 8) { "The new key file is truncated; the old one was kept." }
-            val diskIv = onDisk.copyOfRange(SALT_LENGTH, SALT_LENGTH + IV_LENGTH)
-            val diskCiphertext = onDisk.copyOfRange(SALT_LENGTH + IV_LENGTH, onDisk.size)
-            val verified = decryptBlob(key, diskIv, diskCiphertext)
+            check(onDisk.contentEquals(blob)) { "The new key file is truncated; the old one was kept." }
+            val verified = VaultEnvelope.XTRA_TINK.open(VaultEnvelope.XTRA_TINK.parse(onDisk), sealed.key)
             try {
                 check(verified.contentEquals(serializedKeyset)) {
                     "The new key file is not what was written or does not decrypt; the old one was kept."
@@ -117,51 +101,7 @@ class XtraTinkKeyStore(
                 verified.fill(0)
             }
         }
-        val blob = salt + iv + encrypted
         if (createNew) createKeyFileExclusively(keyPath, blob, verify) else OwnerOnlyAtomicWrite.replace(keyPath, blob, verify = verify)
-    }
-
-    private fun deriveKey(
-        passphrase: CharArray,
-        salt: ByteArray,
-    ): SecretKey {
-        val spec = PBEKeySpec(passphrase, salt, PBKDF2_ITERATIONS, KEY_LENGTH_BITS)
-        try {
-            val raw = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-            try {
-                return SecretKeySpec(raw, "AES")
-            } finally {
-                raw.fill(0)
-            }
-        } finally {
-            spec.clearPassword()
-        }
-    }
-
-    private fun encryptBlob(
-        key: SecretKey,
-        iv: ByteArray,
-        plaintext: ByteArray,
-    ): ByteArray {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        return cipher.doFinal(plaintext)
-    }
-
-    private fun decryptBlob(
-        key: SecretKey,
-        iv: ByteArray,
-        ciphertext: ByteArray,
-    ): ByteArray {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        return cipher.doFinal(ciphertext)
-    }
-
-    private fun randomBytes(length: Int): ByteArray {
-        val bytes = ByteArray(length)
-        SecureRandom().nextBytes(bytes)
-        return bytes
     }
 
     companion object {
@@ -170,12 +110,6 @@ class XtraTinkKeyStore(
         init {
             StreamingAeadConfig.register()
         }
-
-        private const val SALT_LENGTH = 16
-        private const val IV_LENGTH = 12
-        private const val KEY_LENGTH_BITS = 256
-        private const val PBKDF2_ITERATIONS = 600_000
-        private const val GCM_TAG_BITS = 128
 
         /** 256-bit content keys, SHA-256 HKDF, 64 KiB ciphertext segments — the strategy's size math assumes these. */
         val PARAMETERS: AesGcmHkdfStreamingParameters = AesGcmHkdfStreamingParameters.builder()
