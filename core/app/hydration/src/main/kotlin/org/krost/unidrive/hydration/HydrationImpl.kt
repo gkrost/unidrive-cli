@@ -303,6 +303,7 @@ class HydrationImpl(
 
     private val _events = MutableSharedFlow<HydrationEvent>(extraBufferCapacity = 64)
     override val events: Flow<HydrationEvent> = _events.asSharedFlow()
+    override suspend fun emitInOrder(event: HydrationEvent): Boolean = true.also { _events.emit(event) } // #445 item 7
 
     private val handles = ConnectionHandles()
     internal val openSets = handles.paths
@@ -4243,5 +4244,4 @@ class HydrationImpl(
         val released = handles.disconnect(connectionId) ?: return
         released.values.forEach { accountCacheFileOnDisk(it) }
     }
-
 }

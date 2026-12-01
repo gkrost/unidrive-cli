@@ -70,6 +70,8 @@ sealed class HydrationEvent {
      *   - failure: `{"event":"completed","path":"/a","handle_id":"h1","direction":"upload","ok":false,"error":"<token>"}`
      *   - success of an upload that landed (additive): `…,"ok":true,"entry":{<the `hydration.stat` entry of the row>}`, and
      *     `"skipped":true` beside it when the cloud already held these bytes and nothing was sent
+     *   - success of an async `open_read` (gkrost/unidrive-cli#445): `…,"direction":"download","ok":true,"cache_path":"…"`
+     *     and `content_id`, `etag`, `size`, `excluded` as the synchronous reply carries them
      */
     data class Completed(
         override val path: String,
@@ -89,6 +91,11 @@ sealed class HydrationEvent {
         val skipped: Boolean = false,
         /** In-process only, never on the wire: the emitter reads [entry] when it sends the event, after the slot is released. */
         val wantsEntry: Boolean = false,
+        /**
+         * gkrost/unidrive-cli#445 item 7: the read an async `open_read` served, sent as the members its synchronous reply carries
+         * (`cache_path`, `content_id`, `etag`, `size`, `excluded`) on a success. Null for every other completed.
+         */
+        val served: OpenResult.Ok? = null,
     ) : HydrationEvent() {
         enum class Direction { DOWNLOAD, UPLOAD }
     }

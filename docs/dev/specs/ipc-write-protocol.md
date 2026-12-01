@@ -539,6 +539,41 @@ the provider's name for the bytes of the version the row records:
   copy of a known-sized file). `open_write` and `open_write_begin` replies do not carry it. The key is absent, never `null`,
   if the file cannot be measured; a client reads it only from an engine that lists the capability. Pinned by
   `hydration.open_read.ndjson`.
+- **Async `open_read` (`hydration.open_read_async`, gkrost/unidrive-cli#445 item 7; `contract_level` 28).** On an engine that
+  lists `hydration.open_read_async` in the `daemon.status` `capabilities`, `hydration.open_read` takes `"async":true`. The
+  reply then comes at once, before any byte is fetched: `{"ok":true,"queued":true,"handle_id":"h1","path":"/a.txt"}` (the
+  path as the engine reads it, NFC). The read runs as before, as the requesting connection's, and its outcome is the handle's
+  `completed` event (direction `download`), exactly one per async read:
+  - ready: `{"event":"completed","path":"/a.txt","handle_id":"h1","direction":"download","ok":true,"cache_path":"..."[,"content_id":"..."][,"etag":"..."][,"size":N]}`,
+    the members the synchronous ok reply carries, by the same rules (`excluded` too, where it would);
+  - failed: `{"event":"completed",...,"ok":false,"error":"<token>"}` with the token the synchronous reply would answer
+    (`unknown_path`, `not_found`, `paused`, `too_many_handles`, ...). A failed download, and a cancel that reached the
+    download, also send `failed` before it, as a synchronous read does; a refusal before any download sends only the
+    `completed`.
+
+  `path` is the one the request named (a read through a view alias names the alias). Only a request the engine cannot start
+  is refused in the reply: `missing_handle_id`, `invalid_handle_id`, `missing_path`, `invalid_path`, and `busy` when an async
+  read under that handle id is still pending (on any connection; one handle id is pending once). Without `async`, or with
+  `"async":false`, nothing changes: the reply waits for the bytes and the event carries no `cache_path`. An engine without the
+  capability ignores the member and answers when the bytes are ready, so a client sends it only to one that lists it.
+
+  **One connection, many reads.** The reply does not wait, so one connection carries any number of reads that wait for
+  their bytes, and their outcomes arrive on any connection that subscribed (`hydration.subscribe`): the requesting connection
+  need not be one. Lines are not ordered across connections, and a subscriber's pushed lines are not ordered with the replies
+  of its own connection either: a warm read's `completed` can arrive before its `queued` reply. A client registers its wait
+  for the handle id before it sends the request. The handle the read registers is the requesting connection's, as for a
+  synchronous read: `close_read` on that connection releases it, and that connection closing releases it.
+
+  **Delivery.** `completed` is an outcome (section 1): it is never dropped from a subscriber's queue and it is kept in the
+  replay ring, so a subscriber that subscribed before the request gets it, also behind a `lost`. A subscriber that stops
+  reading is disconnected (gkrost/unidrive-cli#845) and replays it with `since_seq`; after `replay:"gap"`, or with no
+  subscriber at all, `hydration.handle_status` answers the same line (with `cache_path`) for ten minutes. A daemon that stops
+  sends no outcome, as it sends no reply to a synchronous read: after a restart `handle_status` answers `unknown` and the read
+  is sent again.
+
+  **Ending it early.** `hydration.cancel {path, handle_id}` (or `{path}`, every read of the path), `close_read` of the handle on
+  its connection, and that connection closing end a pending async read wherever it is, also before it waits for a download:
+  `completed ok:false error:cancelled` (section 5). Pinned by `sessions/open-read-async.ndjson`.
 
 **Who last changed a row (`hydration.list_changed_by`, gkrost/unidrive-cli#849; `contract_level` 7).** On an engine that lists
 `hydration.list_changed_by` in the `daemon.status` `capabilities`, a `hydration.list` (and `hydration.stat`) file or folder
@@ -646,7 +681,7 @@ This section lists the hydration events. The sync progress stream of `sync.subsc
 | `skipped` | `{"event":"skipped","path":…}` | excluded name: accepted, deliberately never uploaded |
 | `dehydrated` | `{"event":"dehydrated","path":…}` | cache copy freed |
 | `failed` | `{"event":"failed","path":…,"error":"…"[,"retry_scheduled":true\|false]}` | attempt failed; uploads say whether the daemon will retry |
-| `completed` | `{"event":"completed","path":…,"handle_id":…,"direction":"upload\|download","ok":true\|false[,"error":"…"]}` | handle-scoped outcome — the in-sync signal. An upload that landed (`ok:true`) also carries, additively, `entry` (the row as state.db holds it once the upload's slot is released, in the exact shape of the `hydration.stat` entry: `etag`, `remote_id`, `remote_modified_ms`, `size`, `content_id`, `pending_upload:false`, …) and, when the cloud already held these bytes and nothing was sent, `"skipped":true` (the entry is then the unchanged row). No `entry` for a download, a failure, a kept-both conflict (the row at `path` is then the cloud's version) or a row that cannot be read: a client falls back to `hydration.stat`. A reader that ignores unknown members parses the event as before. Pinned by `events/completed-upload-entry.ndjson` |
+| `completed` | `{"event":"completed","path":…,"handle_id":…,"direction":"upload\|download","ok":true\|false[,"error":"…"]}` | handle-scoped outcome — the in-sync signal. An upload that landed (`ok:true`) also carries, additively, `entry` (the row as state.db holds it once the upload's slot is released, in the exact shape of the `hydration.stat` entry: `etag`, `remote_id`, `remote_modified_ms`, `size`, `content_id`, `pending_upload:false`, …) and, when the cloud already held these bytes and nothing was sent, `"skipped":true` (the entry is then the unchanged row). No `entry` for a download, a failure, a kept-both conflict (the row at `path` is then the cloud's version) or a row that cannot be read: a client falls back to `hydration.stat`. A reader that ignores unknown members parses the event as before. Pinned by `events/completed-upload-entry.ndjson`. The outcome of an async `open_read` (the `hydration.open_read_async` paragraph of section 3) carries on success the members of the synchronous reply: `cache_path`, and `content_id`, `etag`, `size`, `excluded` where that reply has them; pinned by `sessions/open-read-async.ndjson` |
 | `view.invalidated` | `{"event":"view.invalidated","paths":[…][,"moved":[{"from":…,"to":…}]]}` or `{"event":"view.invalidated","full":true}` | `full:true` stands alone, without `paths` (more than 256 changed paths, or the tracked scope was reshaped: drop every cache); otherwise `paths` is present. Enumeration changed the view, or `hydration.unlink` / `hydration.rmdir` removed `paths` (a delete through the daemon, e.g. `unidrive rm`, archive#1199); drop readdir/getattr caches |
 | `scope.changed` | `{"event":"scope.changed","included":[…],"version":"…"}` | `scope.set` changed the synced folders (section 3.10); also on `sync.subscribe` |
 | `lost` | `{"event":"lost","since_last":N}` | your queue overflowed; resync from `hydration.list`, or subscribe again with `since_seq` (below) |
@@ -917,6 +952,15 @@ A connection that closes while it waits ends its own waits the same way: the dae
 that runs longer than a moment, so a client that goes away (or shuts down its sending side) during a long download is
 noticed at once, not when the download ends. Requests the client sends while one runs are answered after it, in order.
 
+**Async reads (`hydration.open_read_async`, gkrost/unidrive-cli#445 item 7).** An `open_read` sent with `"async":true` is
+answered `queued` at once and is pending until its `completed` (the `hydration.open_read_async` paragraph of section 3). A cancel that names it (`{path, handle_id}`,
+or `{path}` for every read of the path) ends it wherever it is: while it waits for the shared download (the download stops
+when nobody else waits for it, as above), and also before it got there, which a synchronous read cannot be asked. `cancelled`
+in the reply is then true, and the read ends with `completed ok:false error:cancelled` (with `failed` before it when the
+cancel reached the download). `close_read` (or `close_handle`) of its handle id on its own connection ends it the same way,
+and so does that connection closing; the read is not moved to another connection. A read that got its bytes in the moment
+the cancel came keeps no handle and still ends `cancelled`.
+
 ## 6. Ordering, budget, and durability
 
 - **Per-path FIFO:** same-path uploads run strictly in submission order; a
@@ -1007,7 +1051,7 @@ noticed at once, not when the download ends. Requests the client sends while one
 | `invalid_mtime_ms` | open_write | `mtime_ms` is present but not a whole number, or lies outside the years 0001 to 9999 UTC (`-62135596800000` to `253402300799999`; section 3.1); refused before anything is changed or queued |
 | `outside_scope` | create, mkdir, rename (both ends), open_write_begin | path outside the profile's sync_path set |
 | `read_only` | create, mkdir, unlink, rmdir, rename (either end), open_write_begin, open_write | the path is the trash or the backups root or lies below it (section 4.1), or is the root of a view or lies below it (section 4.2); nothing was touched or queued |
-| `busy` | dehydrate, replace-rename, unlink, rmdir | an upload is in flight on that path (unlink, dehydrate), below it (rmdir), or on the source or destination of a replace-rename; nothing was touched, retry once the upload's `completed` event has arrived |
+| `busy` | dehydrate, replace-rename, unlink, rmdir; async open_read | an upload is in flight on that path (unlink, dehydrate), below it (rmdir), or on the source or destination of a replace-rename; nothing was touched, retry once the upload's `completed` event has arrived. An `open_read` with `"async":true` answers it when an async read under the same handle id is still pending: retry after its `completed` |
 | `name_clash` | create, mkdir, open_write, open_write_begin, rename, unlink, rmdir | the path names a name, or a folder above it, by another Unicode spelling (composed / decomposed) than the one a client used for it first (kept in state.db across restarts, section 3.9); both are one row and one cloud path, so the second would overwrite or delete the first. Nothing was touched or queued. The reply names the other spelling (`sibling`) and, when the NFC spelling is refused because the decomposed twin holds unsynced bytes, `"reason":"unsynced_bytes"`. `sibling` and `reason` are contract level 18 (`field:hydration.name_clash.sibling`, `field:hydration.name_clash.reason`); pinned by `hydration.create.ndjson`. Section 3.9 |
 | `excluded` | completed event, rename | keep-local name, never uploaded; a rename of a row that has a cloud copy onto such a name is refused with it (the row and the remote are untouched, `HydrationImpl.rename`) |
 | `cancelled` | completed event; open_read, hydrate (and their `failed` / `completed` events) | upload aborted by hydration.cancel; a wait for a download ended by hydration.cancel or by the connection closing (section 5): not a failure, the entry shows no `error`. Pinned by `events/failed-cancelled.ndjson` and `events/completed-download-cancelled.ndjson` |
@@ -1073,6 +1117,9 @@ folder from its own authority — it would desync from the rows.
   sides key-order-insensitive). Lines written without a request live in
   `ipc-contract/connection/<token>.ndjson` (one line each; today
   `too_many_clients`), checked over a live socket by the same test.
+  `ipc-contract/sessions/open-read-async.ndjson` is a transcript of async reads (`hydration.open_read_async`, section 3): a line with `verb` is a
+  request (`hydration.subscribe` on the subscriber's connection, the others on the client's), the line after it its reply,
+  and a line with `event` the next line pushed to the subscriber.
   The pause adds `ipc-contract/sessions/pause-{cycle,timed}.ndjson` (request/reply pairs on one connection) and
   `ipc-contract/events/{paused,paused-timed,resumed,resumed-timeout}.ndjson` (the lines the subscribers read; the
   timeout line is pinned against the serialiser, as a live socket cannot wait for it).

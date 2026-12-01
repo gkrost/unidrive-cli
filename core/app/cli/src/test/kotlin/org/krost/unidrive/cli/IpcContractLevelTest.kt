@@ -211,6 +211,10 @@ class IpcContractLevelTest {
                 // 27 (gkrost/unidrive-cli#1104): `uploads.parent_gone.resolve {folder, action}` recreates the cloud folder of the uploads
                 // refused for it and offers them once, or keeps them local; a mount daemon lists the capability.
                 setOf("verb:uploads.parent_gone.resolve", "capability:uploads.parent_gone.resolve"),
+                // 28 (gkrost/unidrive-cli#445 item 7): hydration.open_read takes `"async":true`, answers `queued` at once, and the
+                // handle's `completed` event carries what the reply would (cache_path, content_id, etag, size) or the failure token;
+                // an older engine ignores the member and answers when the bytes are ready, so the capability names it.
+                setOf("capability:hydration.open_read_async"),
             )
     }
 }
