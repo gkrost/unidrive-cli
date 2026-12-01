@@ -684,7 +684,7 @@ The stream then starts with the kept events after `since_seq`, in order, and goe
 `tail_seq`); none is missing between the two and none comes twice. The reply is the connection's first line after the
 request: the replayed and live events never overtake it, whatever the event writer's scheduling. The daemon keeps the
 last 1024 events for this, except
-progress (`uploading`, `downloading`), which is numbered but never kept: the next progress line or the outcome supersedes it.
+progress (`uploading`, `downloading`), which is numbered but never kept: the next progress line or the outcome supersedes it. The one exception is an upload's first `uploading` (`bytes_done` 0, sent when it takes its transfer slot): it is kept, because no later line says the wait is over and it starts a client's settle clock.
 A replay is never cut by the 64-event queue bound; the live events behind it are, as before.
 
 - `replay:"complete"`: every event after `since_seq` that the daemon keeps is in the replay.

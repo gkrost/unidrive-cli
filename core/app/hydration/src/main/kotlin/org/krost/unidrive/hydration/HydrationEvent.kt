@@ -110,6 +110,8 @@ sealed class HydrationEvent {
         val handleId: String,
         val bytesDone: Long,
         val bytesTotal: Long,
+        /** The once-per-slot start of an upload ([announceUploadStart]); not on the wire, it only makes the event replayable. */
+        val slotStart: Boolean = false,
     ) : HydrationEvent()
 
     /**

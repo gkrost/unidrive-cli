@@ -138,6 +138,29 @@ class HydrationSubscribeReplayTest {
     }
 
     @Test
+    fun `slot start of an upload is replayed to a reconnect after it, byte progress still is not`() = runTest {
+        val handler = newHandler()
+        val writer = FakeWriter()
+        handler.start(this) { id, line -> writer.write(id, line) }
+        handler.dispatchEvent(HydrationEvent.Queued("/a", "h1"))
+        handler.handle("c1", """{"verb":"hydration.subscribe"}""")
+        val seen = 1L // the queued event, seq 1, was the last one c1 saw
+        handler.onSubscriberDisconnect("c1")
+        handler.dispatchEvent(HydrationEvent.Uploading("/a", "h1", 0, 9, slotStart = true))
+        handler.dispatchEvent(HydrationEvent.Uploading("/a", "h1", 0, 9)) // a provider's own progress at 0 bytes
+        handler.dispatchEvent(HydrationEvent.Uploading("/a", "h1", 5, 9))
+
+        val reply = handler.handle("c2", """{"verb":"hydration.subscribe","since_seq":$seen,"run_id":"0123456789ab"}""")
+        assertTrue(reply.contains(""""replay":"complete""""), reply)
+        handler.onSubscribeReplyWritten("c2")
+        advanceUntilIdle()
+        val out = writer.linesFor("c2")
+        assertEquals(1, out.size, "only the slot start is replayed: $out")
+        assertTrue(out.single().contains(""""event":"uploading"""") && out.single().contains(""""bytes_done":0"""), out.single())
+        handler.onSubscriberDisconnect("c2")
+    }
+
+    @Test
     fun `a since_seq the ring no longer holds says gap and replays what it still holds`() = runTest {
         val handler = newHandler()
         val writer = FakeWriter()
