@@ -24,17 +24,7 @@ fun serialiseHydrationEvent(e: HydrationEvent): String = when (e) {
         val handle = e.handleId?.let { ""","handle_id":${jsonEsc(it)}""" } ?: ""
         """{"event":"downloading","path":${jsonEsc(e.path)}$handle,"bytes_done":${e.bytesDone},"bytes_total":${e.bytesTotal}}"""
     }
-    is HydrationEvent.Failed -> {
-        // The same render boundary as the replies (toWire): a bare token stays bare, a parameterised one keeps
-        // its "<token>: <payload>", and a Generic failure answers provider_error with the redacted text in
-        // `message` — a member the event did not carry before contract level 31 (error.tokens:v1).
-        val wire = e.error.toWire()
-        val message = wire.message?.let { ""","message":${errorEsc(it)}""" } ?: ""
-        val base = """{"event":"failed","path":${jsonEsc(e.path)},"error":${errorEsc(wire.error)}$message"""
-        // retry_scheduled is only serialized for upload attempts; download and
-        // verb failures keep the pre-existing shape byte-identical.
-        if (e.retryScheduled == null) "$base}" else "$base,\"retry_scheduled\":${e.retryScheduled}}"
-    }
+    is HydrationEvent.Failed -> failedEventLine(e)
     is HydrationEvent.Completed -> {
         val direction = if (e.direction == HydrationEvent.Completed.Direction.UPLOAD) "upload" else "download"
         val base = """{"event":"completed","path":${jsonEsc(e.path)},"handle_id":${jsonEsc(e.handleId)},"direction":"$direction","ok":${e.ok}"""
@@ -73,6 +63,20 @@ fun serialiseHydrationEvent(e: HydrationEvent): String = when (e) {
             }
         }
     }
+}
+
+/**
+ * The `failed` event's line, through the replies' render boundary (toWire): a bare token stays bare, a parameterised
+ * one keeps `"<token>: <payload>"`, and a Generic failure answers `provider_error` with the redacted text in `message`
+ * — a member the event did not carry before contract level 31 (error.tokens:v1).
+ */
+private fun failedEventLine(e: HydrationEvent.Failed): String {
+    val wire = e.error.toWire()
+    val message = wire.message?.let { ""","message":${errorEsc(it)}""" } ?: ""
+    val base = """{"event":"failed","path":${jsonEsc(e.path)},"error":${errorEsc(wire.error)}$message"""
+    // retry_scheduled is only serialized for upload attempts; download and
+    // verb failures keep the pre-existing shape byte-identical.
+    return if (e.retryScheduled == null) "$base}" else "$base,\"retry_scheduled\":${e.retryScheduled}}"
 }
 
 // The error text of an event: a provider's exception message can quote a request URL whose query is a credential
