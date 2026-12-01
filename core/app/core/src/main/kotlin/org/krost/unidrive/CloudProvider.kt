@@ -241,6 +241,18 @@ interface CloudProvider {
     }
 
     /**
+     * #972 (#831, #885): delete many items by cloud id. Each item keeps the semantics of its own [deleteById] (the same trash,
+     * the same refusals, the same already-gone shapes); only the number of round trips may change. The answer has one slot per
+     * item of [items], in order: null when that item was deleted, else the error its own delete would have thrown, so a
+     * partial failure names every item that failed and never fails the batch silently. Only a cancellation propagates.
+     *
+     * The default asks item by item ([deleteOneCatching]). A provider with a real batch call overrides it and declares
+     * [Capability.BatchDelete]. A decorator built `CloudProvider by inner` hands the batch to the inner provider, so one that
+     * guards [deleteById] must override this too.
+     */
+    suspend fun deleteMany(items: List<DeleteRequest>): List<Throwable?> = items.map { deleteOneCatching(it) }
+
+    /**
      * archive#1178: delete the item at [remotePath] FOR GOOD, bypassing the provider's trash where it has one (Internxt,
      * OneDrive, Dropbox). Never the default of any code path: only `rm --permanent` reaches it, behind its own
      * confirmation. Providers that declare [Capability.PermanentDelete] override this; the default throws

@@ -1,11 +1,10 @@
 package org.krost.unidrive.hydration
 
-import org.krost.unidrive.BatchDeleteProvider
+import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeleteRequest
 import org.krost.unidrive.TypedDeleteProvider
-import org.krost.unidrive.engine.ReadOnlyTrashProvider
 import org.krost.unidrive.engine.RemoteGather
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.StateDatabase
@@ -27,9 +26,8 @@ internal class MountDelete(
     private val neverOnDrive: (String) -> Boolean,
     private val lastWholeListing: (String) -> Instant?,
 ) {
-    private val window = (provider as? BatchDeleteProvider)
-        ?.takeUnless { it is ReadOnlyTrashProvider && !it.supportsNativeBatchDelete }
-        ?.let { DeleteCoalescer(it::deleteMany) }
+    // #972: one window of deletes goes to CloudProvider.deleteMany where the provider has a batch of its own.
+    private val window = if (Capability.BatchDelete in provider.capabilities()) DeleteCoalescer(provider::deleteMany) else null
 
     /**
      * Delete a path on the remote provider and update state.db.

@@ -43,6 +43,18 @@ object DaemonAutospawn {
     internal const val JFR_REDACT_FLAG = "-XX:FlightRecorderOptions=redact-key=+*pass*"
     internal const val JFR_REDACT_MIN_JAVA = 27
 
+    /**
+     * Daemon-only (gkrost/unidrive-cli#1028 item 8): G1 runs an idle-time collection every 5 minutes, which
+     * also uncommits the Eden and old regions an upload burst grew. A real daemon sat at 649 MB RSS with
+     * 28.7 MB of heap in use 39 minutes after a burst; G1 otherwise gives memory back only at a GC, and an idle
+     * daemon allocates too little to trigger one. G1PeriodicGCSystemLoadThreshold stays at its default (0, no
+     * load check): the cycle over a ~30 MB live set is cheap, and a load check would skip it exactly when a
+     * busy machine is the one short of memory. G1 is the default collector on a 2+ CPU, 1.8+ GB machine; on a
+     * smaller one the JVM picks Serial and ignores the flag. One-shot commands do not get it. The launchers
+     * (the two dist/launcher templates) carry the same literal.
+     */
+    internal const val G1_PERIODIC_GC_FLAG = "-XX:G1PeriodicGCInterval=300000"
+
     /** Who holds the profile lock; the tests' seam for the sidecar and the process table. */
     @Volatile internal var lockCheck: (String, Path) -> DaemonLockCheck = { name, dir -> checkDaemonLock(name, dir.resolve(".lock.pid")) }
 
@@ -247,6 +259,7 @@ object DaemonAutospawn {
             "-XX:ErrorFile=${diag}hs_err_pid%p.log",
             "-XX:HeapDumpPath=$diag${heapDumpFileName(profileName)}",
             "-Xlog:gc*:file=$diag${gcLogFileName(profileName)}:time,uptime:filecount=5,filesize=10m",
+            G1_PERIODIC_GC_FLAG,
         )
     }
 

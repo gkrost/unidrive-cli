@@ -211,7 +211,11 @@ class IpcContractLevelTest {
                 // 27 (gkrost/unidrive-cli#1104): `uploads.parent_gone.resolve {folder, action}` recreates the cloud folder of the uploads
                 // refused for it and offers them once, or keeps them local; a mount daemon lists the capability.
                 setOf("verb:uploads.parent_gone.resolve", "capability:uploads.parent_gone.resolve"),
-                // 28 (gkrost/unidrive-cli#664): `trash.list {prefix, limit, cursor}` (read class) lists the provider's own trash by the path
+                // 28 (gkrost/unidrive-cli#445): the `queued` event carries `handle_id` where the waiting upload has one, and the
+                // upload's first `uploading` (bytes_done 0) is sent when it takes its slot; an older engine sends neither, so the
+                // capability names them.
+                setOf("capability:hydration.queued_handle"),
+                // 29 (gkrost/unidrive-cli#664): `trash.list {prefix, limit, cursor}` (read class) lists the provider's own trash by the path
                 // the items were trashed from, one page at a time; the capability is listed where the provider has a trash of its own.
                 setOf("verb:trash.list", "capability:trash.list"),
             )

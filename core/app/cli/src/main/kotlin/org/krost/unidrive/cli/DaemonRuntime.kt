@@ -1214,7 +1214,7 @@ class DaemonRuntime(
         // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
         // of each level and fails on a change without a raise (8: #851; 9: the gkrost/unidrive-cli#848 history verbs).
-        const val IPC_CONTRACT_LEVEL: Int = 28
+        const val IPC_CONTRACT_LEVEL: Int = 29
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

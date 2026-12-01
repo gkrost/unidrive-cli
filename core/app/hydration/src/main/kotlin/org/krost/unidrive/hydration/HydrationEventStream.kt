@@ -193,7 +193,13 @@ internal class HydrationEventStream(
             return line.substring(0, nameEnd) + ",\"seq\":" + seq + line.substring(nameEnd)
         }
 
-        // Progress is superseded by the next progress line or the outcome: a replay of it tells a client nothing.
-        fun HydrationEvent.isReplayable(): Boolean = this !is HydrationEvent.Uploading && this !is HydrationEvent.Downloading
+        // Progress is superseded by the next progress line or the outcome: a replay of it tells a client nothing. The upload's
+        // slot start is not progress: it is the once-per-slot line that starts a client's settle clock, and no later line says it.
+        fun HydrationEvent.isReplayable(): Boolean =
+            when (this) {
+                is HydrationEvent.Uploading -> slotStart
+                is HydrationEvent.Downloading -> false
+                else -> true
+            }
     }
 }

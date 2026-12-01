@@ -130,6 +130,7 @@ class DaemonAutospawnTest {
         assertTrue(command.contains("-XX:ErrorFile=${diagPath}hs_err_pid%p.log"), "fatal-crash logs are pinned into the diagnostics dir")
         assertTrue(command.contains("-XX:HeapDumpPath=${diagPath}heap-p.hprof"), "the dump is the profile's own fixed file: HotSpot does not overwrite it, so an OOM restart loop stacks no fresh ~2 GB hprof per restart")
         assertTrue(command.contains("-Xlog:gc*:file=${diagPath}gc-p.log:time,uptime:filecount=5,filesize=10m"), "the GC log is the profile's own")
+        assertTrue(command.contains("-XX:G1PeriodicGCInterval=300000"), "the spawned daemon returns idle heap after a burst (#1028 item 8)")
         assertTrue(Files.isDirectory(diag), "the diagnostics dir exists before the child starts (the JVM skips dumps into missing dirs)")
     }
 

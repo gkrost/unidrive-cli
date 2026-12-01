@@ -355,11 +355,17 @@ class FakeS3(
         return xml("<CompleteMultipartUploadResult><ETag>\"multi-${numbers.size}\"</ETag></CompleteMultipartUploadResult>")
     }
 
+    // The keys as an XML parser reads the body, as S3 does: a literal CR in a key arrives as LF.
     private fun MockRequestHandleScope.deleteMany(body: ByteArray): HttpResponseData {
-        val keys = Regex("<Key>(.*?)</Key>").findAll(body.toString(Charsets.UTF_8)).map { unesc(it.groupValues[1]) }.toList()
+        val nodes = S3Api.xml(body.toString(Charsets.UTF_8)).getElementsByTagName("Key")
+        val keys = (0 until nodes.length).map { nodes.item(it).textContent }
         val refused = keys.filter { it in undeletable }
         (keys - refused.toSet()).forEach { objects.remove(it) }
-        return xml("<DeleteResult>" + refused.joinToString("") { "<Error><Key>${esc(it)}</Key><Code>AccessDenied</Code></Error>" } + "</DeleteResult>")
+        return respond(
+            "<DeleteResult>" + refused.joinToString("") { "<Error><Key>${esc(it)}</Key><Code>AccessDenied</Code><Message>$DELETE_REFUSAL_MESSAGE</Message></Error>" } + "</DeleteResult>",
+            HttpStatusCode.OK,
+            headersOf("Content-Type" to listOf("application/xml"), "x-amz-request-id" to listOf(DELETE_REQUEST_ID)),
+        )
     }
 
     val openUploads: Int get() = uploads.size
@@ -405,8 +411,9 @@ class FakeS3(
     companion object {
         fun md5Hex(bytes: ByteArray): String = MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
 
-        private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        const val DELETE_REFUSAL_MESSAGE = "Access Denied by object lock"
+        const val DELETE_REQUEST_ID = "REQ-DEL-1"
 
-        private fun unesc(s: String) = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+        private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     }
 }
