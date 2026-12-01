@@ -4,39 +4,28 @@ import org.krost.unidrive.io.Os
 import org.krost.unidrive.io.OwnerOnly
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
-import java.util.HexFormat
 
 /**
  * Where a profile's IPC socket lies and what it is called: the folder, the on-disk name, the `.meta` sidecar of a hashed
  * name. [IpcServer]'s companion forwards to it (its size is ratcheted, gkrost/unidrive-cli#534); nothing here is new except
  * the configured folder and [restoreSocketDirectory] of gkrost/unidrive-cli#794.
+ *
+ * The canonical-name rule itself ([canonicalDiskName], [diskNameDirectory]) moved to the engine core's
+ * [ProfileDiskName] (#265 E1), which the hydration cache layout shares; the members here delegate.
  */
 internal object IpcSocketPaths {
-    private const val MAX_SOCKET_PATH_LENGTH = 90
-
     // A unix socket path holds 108 bytes with its terminating NUL; a longer one cannot be bound.
     const val MAX_UNIX_SOCKET_PATH_BYTES = 107
 
     fun socketBaseName(profileName: String): String = "unidrive-${canonicalDiskName(profileName, diskNameDirectory())}.sock"
 
-    /**
-     * archive#135: the one canonical on-disk name for a profile — verbatim when it is short
-     * enough for every consumer, the 8-hex SHA-1 truncation when the socket path would
-     * exceed [MAX_SOCKET_PATH_LENGTH]. `hydrationCacheRoot` derives its directory from
-     * the same function, so the socket and the cache never disagree about what
-     * identifies a profile on disk. The `.meta` sidecar keeps already-deployed hashed
-     * sockets resolvable.
-     */
-    fun canonicalDiskName(profileName: String): String = canonicalDiskName(profileName, diskNameDirectory())
+    /** archive#135: the one canonical on-disk name for a profile — see [ProfileDiskName.canonicalDiskName]. */
+    fun canonicalDiskName(profileName: String): String = ProfileDiskName.canonicalDiskName(profileName)
 
     fun canonicalDiskName(
         profileName: String,
         socketDirectory: Path,
-    ): String {
-        if (socketDirectory.resolve("unidrive-$profileName.sock").toString().length <= MAX_SOCKET_PATH_LENGTH) return profileName
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(profileName.toByteArray(Charsets.UTF_8)), 0, 4)
-    }
+    ): String = ProfileDiskName.canonicalDiskName(profileName, socketDirectory)
 
     fun defaultSocketPath(profileName: String): Path =
         defaultSocketPath(
@@ -56,7 +45,7 @@ internal object IpcSocketPaths {
             // gkrost/unidrive-cli#794: a folder the user chose (UNIDRIVE_IPC_DIR), checked like the default one. The
             // file name is still the one of the default folder, so the hydration cache folder named after it does not move.
             IpcSocketDir.ensureOverrideDir(override, windows)
-            val path = resolveAndMeta(override, profileName, legacySocketDirectory(tmpDir, windows))
+            val path = resolveAndMeta(override, profileName, ProfileDiskName.legacySocketDirectory(tmpDir, windows))
             val pathBytes = path.toString().toByteArray(Charsets.UTF_8).size
             check(pathBytes <= MAX_UNIX_SOCKET_PATH_BYTES) {
                 "The IPC socket path $path is $pathBytes bytes; a unix socket path holds at most " +
@@ -64,7 +53,7 @@ internal object IpcSocketPaths {
             }
             return path
         }
-        val dir = legacySocketDirectory(tmpDir, windows)
+        val dir = ProfileDiskName.legacySocketDirectory(tmpDir, windows)
         if (windows) {
             // Windows AF_UNIX sockets don't work in %LOCALAPPDATA% directly
             // but do work in %TEMP% (which is %LOCALAPPDATA%\Temp)
@@ -85,19 +74,7 @@ internal object IpcSocketPaths {
      * The default folder, whatever [IpcSocketDir.OVERRIDE_ENV] says: the folder the canonical on-disk name of a profile is
      * measured against ([canonicalDiskName]), so the hydration cache folder of a profile does not move with the socket.
      */
-    fun diskNameDirectory(): Path =
-        legacySocketDirectory(
-            Path.of(System.getProperty("java.io.tmpdir")),
-            Os.isWindows(),
-        )
-
-    private fun legacySocketDirectory(
-        tmpDir: Path,
-        windows: Boolean,
-    ): Path {
-        if (windows) return tmpDir.resolve(IpcSocketDir.WINDOWS_DIR_NAME)
-        return IpcSocketDir.posixSocketDirectory(tmpDir, OwnerOnly.posixUid())
-    }
+    fun diskNameDirectory(): Path = ProfileDiskName.diskNameDirectory()
 
     /**
      * Makes sure the folder of [socketPath] is there again (a temp cleanup took it, gkrost/unidrive-cli#794): made private like at

@@ -19,8 +19,12 @@ import java.nio.file.attribute.PosixFilePermissions
  * - Linux/macOS without `/run/user/<uid>`: `<java.io.tmpdir>/unidrive-ipc-<uid>`. The name is fixed so
  *   clients find the socket; the folder is created with mode 700, and an existing one must be a real
  *   directory (not a symbolic link) owned by this uid with mode 700.
+ *
+ * In the engine core since #265 E1: the canonical-name rule ([ProfileDiskName]) derives the folder a
+ * profile's on-disk name is measured against from these checks, and that rule must not depend on :app:sync.
+ * Public for the same reason (Kotlin `internal` is module-scoped; :app:sync reads it across the boundary).
  */
-internal object IpcSocketDir {
+object IpcSocketDir {
     const val WINDOWS_DIR_NAME = "unidrive-ipc"
 
     /**

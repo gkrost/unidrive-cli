@@ -44,7 +44,6 @@ import org.krost.unidrive.engine.loneSurrogatePathIssue
 import org.krost.unidrive.engine.Transfers
 import org.krost.unidrive.sync.model.*
 import org.slf4j.LoggerFactory
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -5251,47 +5250,16 @@ open class SyncEngine(
         const val FULL_ENUMERATION_FOLDERS_KEY: String = RemoteEnumeration.FULL_ENUMERATION_FOLDERS_KEY
         const val FULL_ENUMERATION_MS_KEY: String = RemoteEnumeration.FULL_ENUMERATION_MS_KEY
 
-        fun defaultHydrationCacheRoot(): Path =
-            System.getenv("XDG_CACHE_HOME")?.let { Paths.get(it) }
-                ?: Paths.get(System.getProperty("user.home"), ".cache")
+        // The cache layout lives in the engine core (HydrationCacheLayout, #265 E1); these delegating statics keep
+        // the callers (the daemon and mount commands, their tests) unchanged.
+        fun defaultHydrationCacheRoot(): Path = HydrationCacheLayout.defaultHydrationCacheRoot()
 
-        fun hydrationCacheRoot(cacheRoot: Path, cacheKey: String): Path =
-            cacheRoot
-                .resolve("unidrive/hydration")
-                // archive#135: the same canonical disk name the IPC socket uses, so the two never
-                // disagree about what identifies a profile on disk for long profile names.
-                .resolve(IpcServer.canonicalDiskName(cacheKey.ifBlank { "default" }, IpcServer.diskNameDirectory()))
+        fun hydrationCacheRoot(cacheRoot: Path, cacheKey: String): Path = HydrationCacheLayout.hydrationCacheRoot(cacheRoot, cacheKey)
 
-        /** archive#660: where a mount keeps the rule files it downloaded only to read them (beside the hydration cache, not in it). */
-        fun ignoreRuleFilesRoot(cacheRoot: Path, cacheKey: String): Path =
-            cacheRoot
-                .resolve("unidrive/ignore-rules")
-                .resolve(IpcServer.canonicalDiskName(cacheKey.ifBlank { "default" }, IpcServer.diskNameDirectory()))
+        fun ignoreRuleFilesRoot(cacheRoot: Path, cacheKey: String): Path = HydrationCacheLayout.ignoreRuleFilesRoot(cacheRoot, cacheKey)
 
-        /** Move a pre-canonical profile cache into the new directory before the daemon scans it. */
         fun migrateLegacyHydrationCacheRoot(cacheRoot: Path, cacheKey: String) {
-            val key = cacheKey.ifBlank { "default" }
-            val parent = cacheRoot.resolve("unidrive/hydration")
-            val legacy = parent.resolve(key)
-            val canonical = hydrationCacheRoot(cacheRoot, key)
-            if (legacy == canonical || !Files.exists(legacy, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
-
-            Files.createDirectories(parent)
-            if (Files.exists(canonical, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                val hasContents = Files.list(canonical).use { it.findAny().isPresent }
-                if (hasContents) {
-                    throw IllegalStateException(
-                        "Both legacy and canonical hydration cache directories exist for profile '$key'; " +
-                            "refusing to merge or discard either directory automatically.",
-                    )
-                }
-                Files.delete(canonical)
-            }
-            try {
-                Files.move(legacy, canonical, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(legacy, canonical)
-            }
+            HydrationCacheLayout.migrateLegacyHydrationCacheRoot(cacheRoot, cacheKey)
         }
     }
 }
