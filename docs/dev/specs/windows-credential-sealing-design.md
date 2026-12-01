@@ -34,8 +34,9 @@ Windows Hello prompt (or types the vault passphrase, or gives the recovery code)
 
 **Not yet sealed.** A credential written by a process that has not opened the vault keeps DPAPI only until a process
 that has opened it reads it again: the store then rewrites it sealed (`KeyedCredentialProtector.decode` reports it as
-unprotected). Today that is every `auth login`, `auth begin` and `auth complete` (their sealed write at once is
-gkrost/unidrive-cli#1178), and a daemon that started without the vault because its profile had no sealed file yet (it
+unprotected). Today that is an `auth begin` (its pending sign-in), an `auth login` or `auth complete` that could not
+open the vault (no passphrase source answered; its `--json` reply then carries a `warnings` entry saying so), a sign-in
+handed to a daemon whose vault is locked, and a daemon that started without the vault because its profile had no sealed file yet (it
 cannot see that sealing is on without opening the vault; a marker outside the vault is gkrost/unidrive-cli#1195). Until
 then such a credential is in the **DPAPI only** row.
 
@@ -88,8 +89,8 @@ sealed only once the client offers the enrollment.
   either way, so the client reads `profiles` and waits for each `files` to say `migrated`
   ([`unlock-helper-protocol.md`](unlock-helper-protocol.md), `seal-credentials` migrates).
 - A profile created afterwards is sealed from its first write by any process that opened the vault (a daemon, a CLI
-  command that reads the vault through the unlock helper). The sign-in commands join that set with
-  gkrost/unidrive-cli#1178.
+  command that reads the vault through the unlock helper). `auth login`, `auth complete` and `profile add` (when it
+  writes a secret field) open the vault before they write.
 - An unlock helper and a vault without a seal decision do not seal: the engine never infers Hello from the helper
   path.
 

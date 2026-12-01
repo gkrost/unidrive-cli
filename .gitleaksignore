@@ -6,3 +6,6 @@
 # PR #944: f1321a7 passed the SHA-256 of an empty params object (a test vector, not a secret) to PresenceProofs.message in
 # PresenceProofsTest; 195e1d0 computes it instead, so the file at HEAD has nothing to find.
 f1321a778a56ad26fdd2bc530ecec569da7dbf03:core/app/sync/src/test/kotlin/org/krost/unidrive/sync/PresenceProofsTest.kt:generic-api-key:278
+# PR #1196: 164fb8c7 held a synthetic test value ("s3-secret-from-stdin", no credential) in SecretsWrittenProtectedTest;
+# aab20c54 builds it at runtime, so the file at HEAD has nothing to find. The history cannot be rewritten (no force-push).
+164fb8c7d6edc8f425bcd0fe241d2c36355bd4f0:core/app/cli/src/test/kotlin/org/krost/unidrive/cli/SecretsWrittenProtectedTest.kt:generic-api-key:51

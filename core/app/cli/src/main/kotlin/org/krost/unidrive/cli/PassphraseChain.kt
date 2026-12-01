@@ -32,6 +32,8 @@ internal class PassphraseSources(
         { path, kind, keyring -> UnlockHelper.run(path, kind, keyring) },
     // The unlocked vault's copy of the secret, a fresh array the caller scrubs; null where the vault holds none.
     val vaultSecret: () -> CharArray? = { null },
+    // Reads a systemd credential file; a seam so a file that vanishes or turns unreadable after the check is testable.
+    val readCredential: (Path) -> String = { Files.readString(it) },
 ) {
     companion object {
         /** The sentinel env vars the chain's caller must never leak into a child process (#785). */
@@ -61,7 +63,7 @@ internal fun resolvePassphrase(
     sources.env("CREDENTIALS_DIRECTORY")?.let { dir ->
         val credential = Path.of(dir).resolve(credentialName)
         if (Files.isRegularFile(credential)) {
-            return PassphraseResolution.Secret(Files.readString(credential).trimEnd('\r', '\n').toCharArray())
+            return PassphraseResolution.Secret(sources.readCredential(credential).trimEnd('\r', '\n').toCharArray())
         }
     }
     // An unlocked vault that holds the secret answers ahead of the helper (the X-tra passphrase, issue#796).

@@ -13,7 +13,7 @@ object ConfigSecretSeal {
     /**
      * The protector of these fields (gkrost/unidrive-cli#859, #797): the vault-key seal over the host's platform
      * default, as the credential files have it. Without a seal key in the process, or with sealing off, it writes and
-     * reads exactly what the platform default did; a host without one (Linux) keeps plaintext fields until sealing is on.
+     * reads what the platform default does: on Linux the Secret Service where one answers (#1175), else the plain field.
      */
     fun defaultProtector(): CredentialProtector = sealableProtector(CredentialProtectors.atRestDefaultOrNull())
 
