@@ -301,8 +301,8 @@ class HydrationImpl(
     // #1073 hold helpers beside this file (and the retry admission) can read the gate's state.
     internal val pause: PauseGate = mount.pause
 
-    private val _events = MutableSharedFlow<HydrationEvent>(extraBufferCapacity = 64)
-    override val events: Flow<HydrationEvent> = _events.asSharedFlow()
+    private val _events = StampingEvents()
+    override val events: Flow<HydrationEvent> = _events.flow.asSharedFlow()
     override suspend fun emitInOrder(event: HydrationEvent): Boolean = true.also { _events.emit(event) } // #445 item 7
 
     private val handles = ConnectionHandles()

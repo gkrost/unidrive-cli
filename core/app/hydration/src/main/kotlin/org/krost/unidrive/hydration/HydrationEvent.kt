@@ -96,6 +96,8 @@ sealed class HydrationEvent {
          * (`cache_path`, `content_id`, `etag`, `size`, `excluded`) on a success. Null for every other completed.
          */
         val served: OpenResult.Ok? = null,
+        /** In-process only, never on the wire: the async read (#445 item 7) whose coroutine sent this, so it is told from a synchronous read's of the same handle id. */
+        val readTag: Any? = null,
     ) : HydrationEvent() {
         enum class Direction { DOWNLOAD, UPLOAD }
     }

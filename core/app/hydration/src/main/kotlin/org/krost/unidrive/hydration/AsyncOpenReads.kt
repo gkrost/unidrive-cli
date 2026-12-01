@@ -5,10 +5,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.krost.unidrive.io.ndjsonString
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 
 /**
  * gkrost/unidrive-cli#445 item 7: `hydration.open_read` with `"async":true`. The request is answered at once with
@@ -23,8 +27,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Exactly one `completed` goes out per async read. The engine's own `completed` for the handle (sent before the read returns)
  * is held back at the fan-out ([intercept]), and this one is sent through [Hydration.emitInOrder], so it reaches the fan-out
- * after every event the read sent. One handle id is pending at most once, on any connection; while it is, the first
- * download `completed` of that handle id is taken for the read's own.
+ * after every event the read sent. One handle id is pending at most once, on any connection; the read's own completed is told
+ * by the [AsyncReadTag] its coroutine carries ([StampingEvents]), so an earlier synchronous read's completed of the same id passes through.
  */
 internal class AsyncOpenReads(
     private val hydration: Hydration,
@@ -66,7 +70,12 @@ internal class AsyncOpenReads(
     private suspend fun run(p: Pending) {
         val result =
             try {
-                if (p.cancelled) OpenResult.Failed(HydrationError.Cancelled) else hydration.openForRead(p.connectionId, p.handleId, p.path)
+                if (p.cancelled) {
+                    OpenResult.Failed(HydrationError.Cancelled)
+                } else {
+                    // The tag marks every completed this read sends from the engine as this read's own (see [intercept]).
+                    withContext(AsyncReadTag(p)) { hydration.openForRead(p.connectionId, p.handleId, p.path) }
+                }
             } catch (e: CancellationException) {
                 // A daemon stop: no outcome, as for a synchronous read. Otherwise the read was cancelled through this class.
                 if (!p.cancelled) {
@@ -79,14 +88,22 @@ internal class AsyncOpenReads(
                 OpenResult.Failed(HydrationError.Generic(e.message ?: "open_read failed"))
             }
         withContext(NonCancellable) {
-            // A read that got its bytes after it was cancelled keeps no handle; one registered after its connection closed neither.
-            if (p.cancelled && result is OpenResult.Ok) hydration.closeReadHandle(p.connectionId, p.handleId)
             gate?.invoke("worker:before-decision")
+            // ONE terminal transition: a cancel and this completion compete for it under p's lock. If the cancel got there first
+            // the read ends cancelled and a handle it opened is closed; if this did, a cancel answers false from then on.
+            var closeHandle = false
+            val final =
+                synchronized(p) {
+                    val cancelled = p.cancelled
+                    closeHandle = cancelled && result is OpenResult.Ok
+                    val served = (result as? OpenResult.Ok)?.takeUnless { cancelled }
+                    val error = if (served != null) null else (result as? OpenResult.Failed)?.error?.takeUnless { cancelled } ?: HydrationError.Cancelled
+                    HydrationEvent.Completed(p.path, p.handleId, HydrationEvent.Completed.Direction.DOWNLOAD, ok = served != null, error = error, served = served, readTag = p)
+                        .also { p.final = it }
+                }
+            // A read that got its bytes after it was cancelled keeps no handle; one registered after its connection closed neither.
+            if (closeHandle) hydration.closeReadHandle(p.connectionId, p.handleId)
             if (p.connectionClosed) hydration.onConnectionClosed(p.connectionId)
-            val served = (result as? OpenResult.Ok)?.takeUnless { p.cancelled }
-            val error = if (served != null) null else (result as? OpenResult.Failed)?.error?.takeUnless { p.cancelled } ?: HydrationError.Cancelled
-            val final = HydrationEvent.Completed(p.path, p.handleId, HydrationEvent.Completed.Direction.DOWNLOAD, ok = served != null, error = error, served = served)
-            synchronized(p) { p.final = final }
             gate?.invoke("worker:after-decision")
             if (!hydration.emitInOrder(final)) intercept(final)
         }
@@ -99,6 +116,8 @@ internal class AsyncOpenReads(
     fun intercept(event: HydrationEvent): Boolean {
         if (event !is HydrationEvent.Completed || event.direction != HydrationEvent.Completed.Direction.DOWNLOAD) return false
         val p = byHandle[event.handleId] ?: return false
+        // Only a completed this read's own coroutine sent: an earlier synchronous read's of the same handle id passes through.
+        if (event.readTag !== p) return false
         synchronized(p) {
             when {
                 event === p.final -> byHandle.remove(p.handleId, p)
@@ -134,10 +153,32 @@ internal class AsyncOpenReads(
     fun holds(connectionId: String): Boolean = byHandle.values.any { it.connectionId == connectionId }
 
     private fun cancel(p: Pending): Boolean {
-        if (synchronized(p) { p.final != null }) return false
         gate?.invoke("cancel:before-lock")
-        p.cancelled = true
+        synchronized(p) {
+            if (p.final != null) return false
+            p.cancelled = true
+        }
         p.job?.cancel()
         return true
+    }
+}
+
+/** The coroutine-context mark of an async read; [StampingEvents] copies [owner] onto the download completed the read sends. */
+internal class AsyncReadTag(val owner: Any) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<AsyncReadTag>
+}
+
+/** The event bus of [HydrationImpl]: a download completed sent under an [AsyncReadTag] carries it as `readTag`. */
+internal class StampingEvents {
+    val flow = MutableSharedFlow<HydrationEvent>(extraBufferCapacity = 64)
+
+    suspend fun emit(event: HydrationEvent) = flow.emit(stamp(event))
+
+    fun tryEmit(event: HydrationEvent): Boolean = flow.tryEmit(event)
+
+    private suspend fun stamp(event: HydrationEvent): HydrationEvent {
+        if (event !is HydrationEvent.Completed || event.readTag != null || event.direction != HydrationEvent.Completed.Direction.DOWNLOAD) return event
+        val tag = coroutineContext[AsyncReadTag] ?: return event
+        return event.copy(readTag = tag.owner)
     }
 }
