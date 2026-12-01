@@ -307,7 +307,7 @@ hydration.rmdir   {path[,recursive[,discard_local]][,permanent][,sweep_total]} -
   it; a mark that fails stays owed; the fields clear when the last one lands, or when no marked delete reaches the
   engine for a while. A mark with no sweep under way starts one; a repeat of the same total keeps it; a different
   total starts the next sweep with a new id. An engine without the capability ignores the mark and answers as before.
-- `"sweep_id":"…"` (gkrost/unidrive-cli#798; `contract_level` 31; `daemon.status` lists
+- `"sweep_id":"…"` (gkrost/unidrive-cli#798; `contract_level` 32; `daemon.status` lists
   `deletes.sweep_guard`): the held-delete sweep token of section 3.11. The delete runs only when a **sealed sweep** —
   approved by `deletes.sweep_begin` under a presence proof — holds an unspent item that matches the verb, the path and
   **every flag exactly** (`recursive`, `discard_local`, `permanent`); that item is then spent. A spent item sent again
@@ -694,7 +694,7 @@ scope.set {included:[...], version[, dry_run]}  -> {"ok":true,"applied":true|fal
 ### 3.11 The held-delete sweep token (`deletes.sweep_*`, gkrost/unidrive-cli#798)
 
 The authorisation of one release of the client's delete hold (design 4a of
-[presence-destructive-verbs-design.md](presence-destructive-verbs-design.md); `contract_level` 31; `daemon.status` lists
+[presence-destructive-verbs-design.md](presence-destructive-verbs-design.md); `contract_level` 32; `daemon.status` lists
 `deletes.sweep_guard`). The client shows the user the exact list of deletes, gets a presence proof for it, and sends:
 
 ```
