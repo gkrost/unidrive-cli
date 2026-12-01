@@ -95,9 +95,19 @@ systemctl --user enable --now unidrive.service
 
 The installed unit runs `unidrive autostart`: mirror profiles use `sync --watch`, while mount profiles use `daemon run`. This keeps the background process aligned with the selected profile's fixed mode.
 
+#### Unattended vault unlock
+
+A daemon that starts without a person gets the vault passphrase from one of these, safest first. Where more than one is set, the engine takes the first in its own order (environment variable, systemd credential, the vault's own copy, unlock helper, console), so an environment variable set by mistake overrides the credential: leave it unset.
+
+1. **A systemd credential** (`LoadCredentialEncrypted=unidrive-vault-pass`, which the shipped units use). The passphrase sits encrypted in `~/.config/credstore.encrypted/`, bound to this machine by systemd's host key or TPM. systemd decrypts it into the unit's own memory-backed credential folder when the service starts. It is never in an environment, so it is not in `/proc/<pid>/environ`, not in a command line and not inherited by child processes. It can be read by the service's own user (through that folder) and by root; processes of other users cannot read it.
+2. **The unlock helper** (`[general] unlock_helper`, [protocol](docs/dev/specs/unlock-helper-protocol.md)). The engine starts the helper at its fixed absolute path and reads the passphrase from its standard output; nothing is stored in the engine's own files or environment. On POSIX the engine refuses a helper that group or others can write. Which other processes can obtain the passphrase is up to the helper (a helper that asks for the user's presence, such as Windows Hello, releases it only to a person); a helper that answers any caller releases it to any process of the same user that can run it.
+3. **The environment variable `UNIDRIVE_VAULT_PASS`** (the weakest, still supported). The passphrase sits in the process environment, so any process of the same user, and root, can read it from `/proc/<pid>/environ`, and wherever the launcher keeps it (a unit's `Environment=` line is readable with `systemctl show`). The engine does not pass it on to the processes it starts. Use it only where nothing above is available.
+
+A person can also unlock a started daemon later (`vault.unlock` over IPC) or type the passphrase at a console; neither is unattended.
+
 On Windows the tray client owns autostart: it starts each account at sign-in. The engine writes no logon entry there: `./gradlew :app:cli:deploy` removes the Startup-folder `unidrive.vbs` and the `unidrive-watch.cmd` restart loop an earlier deploy wrote, each only when its content is the one deploy wrote. `unidrive autostart` stays for the Linux units.
 
-Daemon log: `~/.local/share/unidrive/unidrive.log`. Quick triage: `scripts/dev/log-watch.sh --summary`.
+Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command writes the dated `unidrive.<yyyy-MM-dd>.log` there). Quick triage: `scripts/dev/log-watch.sh --summary`.
 
 ## Commands
 

@@ -23,6 +23,17 @@ secret_access_key = "..."
 
 `unidrive profile add --type s3 --mode mount --option bucket=... --json` creates the profile without a terminal: the key pair is taken from the environment (and not written to `config.toml`), or the secret is piped in with `--secret-stdin`. The endpoint is the regional one (`https://s3.fr-par.scw.cloud`), never one that begins with the bucket name.
 
+### At rest
+
+The key pair in `config.toml` is stored per platform as follows (the same as `SECURITY.md` and the root README):
+
+- **Linux:** the fields stay plain text in `config.toml`, which is owner-only (`0600`, in a `0700` folder). Linux has no native store a headless daemon can rely on. A key pair taken from the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) is not written to the file at all.
+- **Windows:** `access_key_id` and `secret_access_key` are written as DPAPI references for the current Windows user (a field protected on another computer is refused, never sent), in a file that is owner-only for the user, SYSTEM and Administrators.
+- **With sealing on** (`unidrive vault seal-credentials on`): each field is also sealed with AES-GCM under a key kept in the vault, over the platform protection above (on Linux over the plain field). A sealed field cannot be read while the vault is locked, and is lost with the vault: put the key pair into `config.toml` again.
+- **Out of the file altogether:** `unidrive vault encrypt` moves the secrets from `config.toml` into the passphrase-encrypted `vault.enc`.
+
+The keys go only to the S3 endpoint of the profile, as a SigV4 signature on each request. The full list of what the engine keeps on disk is in [`docs/user/local-data.md`](../../../docs/user/local-data.md).
+
 ## Vendors
 
 What differs between vendors is read off the endpoint's host (`S3Config.Vendor`):
