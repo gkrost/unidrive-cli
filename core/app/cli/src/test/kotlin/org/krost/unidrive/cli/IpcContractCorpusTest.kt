@@ -114,7 +114,7 @@ class IpcContractCorpusTest {
             // gkrost/unidrive-cli#860: before any enumeration, so the effect of the narrowing is the empty state's.
             "scope.get", "scope.set",
             "metrics.query", "sync.subscribe", "refresh.run", "sync.enumerate",
-            "history.list", "history.subscribe", "history.retry", "history.report", "ignore.explain", "share.create", "trash.restore",
+            "history.list", "history.subscribe", "history.retry", "history.report", "ignore.explain", "share.create", "trash.restore", "trash.list",
             // auth.logout deletes the corpus daemon's (absent) credential files and is idempotent; it must
             // run before daemon.shutdown, which stops the daemon the other verbs are replayed against.
             "auth.logout",
@@ -743,6 +743,24 @@ class IpcContractCorpusTest {
                 TrashItem("t3", false, "taken", originalParentId = "old", originalParentLive = true),
             )
         replayOneConnectionSession("trash-restore", "ipc-contract-trash-restore") { StubProvider(trashItems = trash) }
+    }
+
+    /**
+     * `sessions/trash-list.ndjson` (gkrost/unidrive-cli#664): the `trash.list` verb on a live mount daemon whose provider lists its
+     * own trash: `daemon.status` lists the `trash.list` capability, a prefix lists the items trashed from that folder or below
+     * (by path segment) one page at a time, a restore takes an item out of the next listing, and a malformed request is refused
+     * before the trash is read. The refusal shapes of a provider without a trash are `trash.list.ndjson`.
+     */
+    @Test
+    fun trash_list_session_matches_corpus_over_live_socket() = runBlocking {
+        val trash =
+            listOf(
+                TrashItem("t1", false, "a.txt", 5L, 1_700_000_000_000L, "old", true, "/Old/a.txt"),
+                TrashItem("t2", false, "b.txt", 7L, 1_700_000_000_000L, "sub", true, "/Old/sub/b.txt"),
+                TrashItem("t3", false, "taken", null, 1_700_000_000_000L, "old", true, "/Old/taken"),
+                TrashItem("t4", false, "c.txt", 1L, 1_700_000_000_000L, "other", true, "/Other/c.txt"),
+            )
+        replayOneConnectionSession("trash-list", "ipc-contract-trash-list") { StubProvider(trashItems = trash) }
     }
 
     private suspend fun replayOneConnectionSession(

@@ -225,4 +225,31 @@ class InternxtTrashRestoreTest {
     fun `the provider declares the restore capability`() {
         assertTrue(Capability.RemoteTrashRestore in provider().capabilities())
     }
+
+    @Test
+    fun `resolveTrashPaths names the folder each item was trashed from, one lookup per folder`() =
+        runTest {
+            seedTrashedFolderWithContent()
+            add("top", "top", false, "root", status = "TRASHED")
+            add("note", "note", false, "docs", status = "TRASHED")
+            val provider = provider()
+
+            val resolved = provider.resolveTrashPaths(provider.listTrash()).associate { it.id to it.originalPath }
+
+            assertEquals("/Docs/Projects" to "/Docs/note.txt", resolved["projects"] to resolved["note"])
+            assertEquals("/top.txt", resolved["top"], "an item of the drive's top is at the root")
+            assertTrue(provider.listTrash().all { it.originalPath == null }, "the plain listing stays without paths")
+        }
+
+    @Test
+    fun `an item whose folder cannot be read keeps no path`() =
+        runTest {
+            add("note", "note", false, "ghost", status = "TRASHED")
+            val provider = provider()
+            val item = provider.listTrash().single()
+
+            val resolved = resolveInternxtTrashPaths(provider.api, listOf(item)) { "root" }
+
+            assertEquals(listOf(item), resolved)
+        }
 }

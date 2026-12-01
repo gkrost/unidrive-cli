@@ -227,7 +227,7 @@ class IpcAuth(
             buildMap {
                 listOf(
                     "daemon.status", "hydration.list", "hydration.stat", "hydration.locate", "hydration.handle_status", "hydration.last_synced", "hydration.subscribe",
-                    "sync.subscribe", "hydration.close_read", "hydration.open_read", "history.list", "history.subscribe", "metrics.query", "ignore.explain", "view.page",
+                    "sync.subscribe", "hydration.close_read", "hydration.open_read", "history.list", "history.subscribe", "metrics.query", "ignore.explain", "view.page", "trash.list",
                 ).forEach { put(it, VerbClass.READ) }
                 // gkrost/unidrive-cli#860: scope.get answers from memory (and, asked, one bounded listing of the cloud root).
                 put("scope.get", VerbClass.READ)

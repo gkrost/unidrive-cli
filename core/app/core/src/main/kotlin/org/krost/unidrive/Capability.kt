@@ -37,7 +37,9 @@ sealed class Capability {
 
     /**
      * #664: the provider puts an item of its own trash back where it was trashed from ([CloudProvider.restoreTrash]).
-     * Declared beside [RemoteTrash], whose listing names the items.
+     * Declared beside [RemoteTrash], whose listing names the items. A provider with no listing of its trash (OneDrive: Graph
+     * restores by id and lists nothing) declares this alone: [restoreTrashItem] then hands the caller's id to the provider
+     * unchecked, and the provider answers `NotInTrash` itself.
      */
     object RemoteTrashRestore : Capability()
 

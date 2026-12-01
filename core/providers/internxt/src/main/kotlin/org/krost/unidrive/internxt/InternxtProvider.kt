@@ -2847,6 +2847,8 @@ class InternxtProvider(
     // #664: a restore is a move out of the trash (InternxtTrashRestore.kt).
     override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = restoreInternxtTrashItem(api, item) { authService.getValidCredentials().rootFolderId }
 
+    override suspend fun resolveTrashPaths(items: List<TrashItem>): List<TrashItem> = resolveInternxtTrashPaths(api, items) { authService.getValidCredentials().rootFolderId }
+
     override suspend fun emptyTrash(): TrashEmptyOutcome =
         if (api.emptyTrash() == "processing") TrashEmptyOutcome.Queued else TrashEmptyOutcome.Completed
 

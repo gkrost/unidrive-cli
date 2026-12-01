@@ -272,6 +272,13 @@ interface CloudProvider {
         throw UnsupportedCapabilityException(Capability.RemoteTrash, "Provider does not expose its trash")
 
     /**
+     * #664: [items] (as [listTrash] answered them) with [TrashItem.originalPath] filled in, the path each was trashed from. A
+     * lookup per distinct folder, so it is asked for only by the verbs that filter by path (`trash.list`), never by
+     * [listTrash]. An item whose path the provider cannot name stays as it is. The default names nothing.
+     */
+    suspend fun resolveTrashPaths(items: List<TrashItem>): List<TrashItem> = items
+
+    /**
      * #500: empty the provider's OWN trash for good. Never the default of any code path: only the operator verbs
      * (`trash purge --remote --all`) reach it, behind their own confirmation. Answers [TrashEmptyOutcome]: a
      * provider that only enqueues the deletion (Internxt's does above 10,000 items) answers [TrashEmptyOutcome.Queued],

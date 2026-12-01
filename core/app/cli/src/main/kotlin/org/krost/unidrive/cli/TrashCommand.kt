@@ -176,10 +176,13 @@ class TrashRestoreCommand : Callable<Int> {
 
     /** Restores the item the argument names, behind the consent; every refusal is a [LifecycleError]. */
     private fun restoreRemote(): TrashRestoreOutcome.Restored =
-        withRemoteTrashProvider(parent.parent, resolveFirst = json) { provider ->
+        withRemoteTrashProvider(parent.parent, resolveFirst = json, restoring = true) { provider ->
             // A provider that cannot restore is refused before any lookup or prompt can hide that behind not_in_trash or a consent.
             if (Capability.RemoteTrashRestore !in provider.capabilities()) throw LifecycleError("remote_trash_restore_unsupported", RESTORE_UNSUPPORTED)
-            val item = if (path.startsWith("/")) byOriginalPath(provider, provider.listTrash()) else byId(provider.listTrash())
+            // A provider with no listing of its trash (OneDrive) restores by the id alone: the id is the argument, nothing to look up.
+            val listed = Capability.RemoteTrash in provider.capabilities()
+            if (!listed && path.startsWith("/")) throw LifecycleError("remote_trash_unsupported", "the provider of this profile lists no trash to find '$path' in; name the item by its id")
+            val item = if (!listed) TrashItem(id = path, isFolder = false, name = path) else if (path.startsWith("/")) byOriginalPath(provider, provider.listTrash()) else byId(provider.listTrash())
             requireConsent("Restore the ${if (item.isFolder) "folder" else "file"} '${item.name}' from the provider's trash to the folder it was trashed from?")
             when (val outcome = restoreTrashItem(provider, item.id)) {
                 is TrashRestoreOutcome.Restored -> outcome
@@ -397,6 +400,8 @@ private fun <T> withRemoteTrashProvider(
     // A JSON caller gets the profile's refusals typed (config_not_found, profile_not_found, ...) instead of the
     // console's exit; the console path keeps its wording.
     resolveFirst: Boolean = false,
+    // #664: a restore needs no listing of the trash where the provider restores by id (Capability.RemoteTrashRestore alone).
+    restoring: Boolean = false,
     block: suspend (CloudProvider) -> T,
 ): T {
     if (resolveFirst) resolveProfileTarget(main, null)
@@ -404,7 +409,7 @@ private fun <T> withRemoteTrashProvider(
     return try {
         runBlocking(Priority.Foreground) {
             provider.authenticateOrSignIn()
-            requireRemoteTrash(provider)
+            if (!(restoring && Capability.RemoteTrashRestore in provider.capabilities())) requireRemoteTrash(provider)
             block(provider)
         }
     } catch (e: AuthenticationException) {

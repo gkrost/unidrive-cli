@@ -1599,7 +1599,7 @@ class GraphApiService(
      * acting on a request. A 409, 412 or 5xx other than 503 can mean the write took effect, so it
      * reaches the caller and is never repeated here.
      */
-    private suspend fun sendThrottled(
+    internal suspend fun sendThrottled(
         endpoint: String,
         method: HttpMethod,
         configure: suspend HttpRequestBuilder.() -> Unit = {},
