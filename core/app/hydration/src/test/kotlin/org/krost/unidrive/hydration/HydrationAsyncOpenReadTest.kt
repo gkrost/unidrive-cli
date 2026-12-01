@@ -1,8 +1,10 @@
 package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
@@ -54,10 +56,18 @@ class HydrationAsyncOpenReadTest {
     private var scope = CoroutineScope(SupervisorJob() + pool.asCoroutineDispatcher())
     private var ipc = HydrationIpcHandler(hydration)
 
-    // Starts [ipc] the way the daemon does, on [dispatcher]: the subscriber's lines go to [pushed], one collector feeds the fan-out.
-    private fun wire(executor: Executor = pool) {
-        scope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
+    // Lines read from [pushed] while checking that no further completed came, kept for the next read.
+    private val backlog = ArrayDeque<JsonObject>()
+
+    // Starts [ipc] the way the daemon does, on [dispatcher]: the subscriber's lines go to [pushed] (the writer, behind the real
+    // subscriber queue, parks on [writerGate] while it is set), one collector feeds the fan-out.
+    private fun wire(
+        dispatcher: CoroutineDispatcher = pool.asCoroutineDispatcher(),
+        writerGate: CompletableDeferred<Unit>? = null,
+    ) {
+        scope = CoroutineScope(SupervisorJob() + dispatcher)
         ipc.start(scope) { connectionId, line ->
+            writerGate?.await()
             if (connectionId == SUBSCRIBER) pushed.trySend(line)
             true
         }
@@ -87,16 +97,25 @@ class HydrationAsyncOpenReadTest {
 
     private fun asyncRead(handleId: String, path: String) = """{"verb":"hydration.open_read","handle_id":"$handleId","path":"$path","async":true}"""
 
-    // The lines pushed to the subscriber up to and including the first completed of [handleId].
+    private suspend fun nextLine(): JsonObject = backlog.removeFirstOrNull() ?: Json.parseToJsonElement(pushed.receive()).jsonObject
+
+    private fun JsonObject.isCompletedOf(handleId: String) = string("event") == "completed" && string("handle_id") == handleId
+
+    // The lines pushed to the subscriber up to and including the first completed of [handleId]; then, for [QUIET_MS], no
+    // other completed of that handle may follow (the lines that do come are kept for the next read).
     private suspend fun linesUntilCompleted(handleId: String): List<JsonObject> {
         val seen = mutableListOf<JsonObject>()
-        withTimeout(10_000) {
+        withTimeout(WAIT_MS) {
             while (true) {
-                val line = Json.parseToJsonElement(pushed.receive()).jsonObject
+                val line = nextLine()
                 seen += line
-                if (line.string("event") == "completed" && line.string("handle_id") == handleId) break
+                if (line.isCompletedOf(handleId)) break
             }
         }
+        val after = mutableListOf<JsonObject>()
+        withTimeoutOrNull(QUIET_MS) { while (true) after += Json.parseToJsonElement(pushed.receive()).jsonObject }
+        assertTrue(after.none { it.isCompletedOf(handleId) }, "exactly one completed of $handleId, then: $after")
+        backlog.addAll(after)
         return seen
     }
 
@@ -170,9 +189,9 @@ class HydrationAsyncOpenReadTest {
             release.complete(Unit)
 
             val done = mutableMapOf<String, JsonObject>()
-            withTimeout(10_000) {
+            withTimeout(WAIT_MS) {
                 while (done.size < 2) {
-                    val line = Json.parseToJsonElement(pushed.receive()).jsonObject
+                    val line = nextLine()
                     if (line.string("event") == "completed") done[line.string("handle_id")!!] = line
                 }
             }
@@ -233,7 +252,7 @@ class HydrationAsyncOpenReadTest {
     fun `a cancel that comes before the read reaches its download ends it without one`() =
         bounded {
             val held = HeldExecutor(pool)
-            wire(held)
+            wire(held.asCoroutineDispatcher())
             drive.seed("/a.txt", "hello".toByteArray())
             scan()
             subscribe()
@@ -302,6 +321,126 @@ class HydrationAsyncOpenReadTest {
             assertEquals(setOf("event", "seq", "path", "handle_id", "direction", "ok"), completed.keys, completed.toString())
         }
 
+    // Review finding 1: a cancel that lands while the read's body already runs and before anything else could publish its job.
+    // The dispatcher is Unconfined, so the body runs inside the request, before `launch` returns; the cancel is sent from the
+    // read's own entry into openForRead. It must stop the read: the download stays stalled and is never released here.
+    @Test
+    fun `a cancel that lands while the read starts is not lost`() =
+        bounded {
+            val cancels = mutableListOf<JsonObject>()
+            val hooked =
+                object : Hydration by hydration {
+                    override suspend fun openForRead(connectionId: String, handleId: String, path: String): OpenResult {
+                        cancels += Json.parseToJsonElement(ipc.handle(CLIENT, """{"verb":"hydration.cancel","path":"$path","handle_id":"$handleId"}""")).jsonObject
+                        return hydration.openForRead(connectionId, handleId, path)
+                    }
+                }
+            ipc = HydrationIpcHandler(hooked)
+            wire(Dispatchers.Unconfined)
+            drive.seed("/a.txt", "hello".toByteArray())
+            scan()
+            subscribe()
+            stallDownloads()
+
+            assertTrue(call(asyncRead("h1", "/a.txt")).bool("queued"))
+
+            assertTrue(cancels.single().bool("cancelled"), "the cancel found the read: $cancels")
+            assertEquals(HydrationError.CANCELLED_TOKEN, completedOf("h1").string("error"), "ended without the stalled download")
+            assertFalse(Files.exists(engine.resolveCachePath("/a.txt")), "no copy is left")
+            assertFalse(hydration.holdsHandles(CLIENT))
+        }
+
+    // Review finding 2: a read is known by its connection and its handle id. Another connection's read under the same id, sync
+    // or async, is neither refused nor held back.
+    @Test
+    fun `another connection's read under the same handle id is untouched`() =
+        bounded {
+            wire()
+            seedWithContentId("/a.txt", "hello")
+            seedWithContentId("/b.txt", "world")
+            scan()
+            subscribe()
+            assertTrue(call("""{"verb":"hydration.open_read","handle_id":"warm","path":"/b.txt"}""").bool("ok"))
+            linesUntilCompleted("warm")
+            val (reached, release) = stallDownloads()
+            assertTrue(call(asyncRead("h1", "/a.txt")).bool("queued"))
+            withTimeout(WAIT_MS) { reached.await() }
+
+            val sync = call("""{"verb":"hydration.open_read","handle_id":"h1","path":"/b.txt"}""", OTHER)
+            assertTrue(sync.bool("ok"), sync.toString())
+            val otherCompleted = completedOf("h1")
+            assertEquals("/b.txt", otherCompleted.string("path"), "the other connection's completed reaches the subscriber: $otherCompleted")
+            assertNull(otherCompleted["cache_path"], "it is a synchronous read's")
+            assertTrue(call(asyncRead("h1", "/b.txt"), OTHER).bool("queued"), "the same id on another connection is not busy")
+            val otherAsync = completedOf("h1")
+            assertEquals("/b.txt", otherAsync.string("path"))
+            assertEquals("world", Files.readString(Path.of(otherAsync.string("cache_path")!!)))
+
+            release.complete(Unit)
+            val mine = completedOf("h1")
+            assertEquals("/a.txt", mine.string("path"))
+            assertEquals("hello", Files.readString(Path.of(mine.string("cache_path")!!)))
+        }
+
+    // Review finding 4: the outcome never reaches the fan-out (the collector is gone). It is handed out directly after the
+    // delivery bound, and the read is forgotten: the handle id is free again and the connection no longer held by it.
+    @Test
+    fun `an outcome the collector never delivers is handed out and the read forgotten`() =
+        bounded {
+            val lostInOrder =
+                object : Hydration by hydration {
+                    override suspend fun emitInOrder(event: HydrationEvent): Boolean = true // accepted, never collected
+                }
+            ipc = HydrationIpcHandler(lostInOrder, asyncDeliveryTimeoutMs = 300)
+            wire()
+            seedWithContentId("/a.txt", "hello")
+            scan()
+            subscribe()
+
+            assertTrue(call(asyncRead("h1", "/a.txt")).bool("queued"))
+
+            val completed = completedOf("h1")
+            assertEquals("hello", Files.readString(Path.of(completed.string("cache_path")!!)), completed.toString())
+            assertTrue(call("""{"verb":"hydration.close_read","handle_id":"h1"}""").bool("ok"))
+            assertFalse(ipc.holdsConnectionState(CLIENT), "nothing holds the connection any more")
+            assertTrue(call(asyncRead("h1", "/a.txt")).bool("queued"), "the handle id is free again")
+        }
+
+    // Review point on the early subscriber: its writer is stuck while far more progress than its queue holds comes in; the
+    // async read's completed is still delivered (drop-oldest never drops an outcome), behind a `lost`.
+    @Test
+    fun `the completed of an async read survives a full subscriber queue`() =
+        bounded {
+            val gate = CompletableDeferred<Unit>()
+            wire(writerGate = gate)
+            seedWithContentId("/a.txt", "hello")
+            scan()
+            subscribe()
+            ipc.dispatchEvent(HydrationEvent.Hydrating("/p0")) // taken by the writer, which parks on the gate
+            repeat(HydrationIpcHandler.SUBSCRIBER_QUEUE_CAPACITY * 3) { ipc.dispatchEvent(HydrationEvent.Downloading("/p$it", "x$it", it.toLong(), 0L)) }
+
+            assertTrue(call(asyncRead("h1", "/a.txt")).bool("queued"))
+            kotlinx.coroutines.delay(QUIET_MS) // the read ends while the writer is still stuck
+            gate.complete(Unit)
+
+            val lines = linesUntilCompleted("h1")
+            assertTrue(lines.any { it.string("event") == "lost" }, "progress was dropped: ${lines.size} lines")
+            assertEquals("hello", Files.readString(Path.of(lines.last().string("cache_path")!!)))
+        }
+
+    @Test
+    fun `an async member that is not a boolean is refused, not read synchronously`() =
+        bounded {
+            wire()
+            drive.seed("/a.txt", "hello".toByteArray())
+            scan()
+            for (value in listOf("1", "null", "\"yes\"")) {
+                val reply = call("""{"verb":"hydration.open_read","handle_id":"h1","path":"/a.txt","async":$value}""")
+                assertEquals("invalid_async", reply.string("error"), "async:$value -> $reply")
+            }
+            assertTrue(drive.downloads.isEmpty(), "nothing was read")
+        }
+
     @Test
     fun `a handler that was never started refuses an async read`() =
         bounded {
@@ -335,7 +474,9 @@ class HydrationAsyncOpenReadTest {
     private companion object {
         const val CLIENT = "client"
         const val SUBSCRIBER = "subscriber"
+        const val OTHER = "other-client"
         const val WAIT_MS = 10_000L
         const val TEST_MS = 60_000L
+        const val QUIET_MS = 500L
     }
 }

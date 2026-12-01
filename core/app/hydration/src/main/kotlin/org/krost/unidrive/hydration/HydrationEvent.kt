@@ -97,6 +97,13 @@ sealed class HydrationEvent {
          */
         val served: OpenResult.Ok? = null,
     ) : HydrationEvent() {
+        /**
+         * In-process only, never on the wire and not part of equality (nor of [copy]): the IPC connection of the `open_read`
+         * whose download this ends (gkrost/unidrive-cli#445 item 7), set once by [readCompleted] before the event is emitted.
+         */
+        var connectionId: String? = null
+            internal set
+
         enum class Direction { DOWNLOAD, UPLOAD }
     }
 
@@ -220,6 +227,16 @@ sealed class HydrationEvent {
         const val VIEW_INVALIDATED_PATH_CAP = 256
     }
 }
+
+/** The [HydrationEvent.Completed] that ends the `open_read` of [handleId] on [connectionId]: a download's, the connection in-process only. */
+internal fun readCompleted(
+    path: String,
+    handleId: String,
+    connectionId: String,
+    ok: Boolean,
+    error: HydrationError? = null,
+): HydrationEvent.Completed =
+    HydrationEvent.Completed(path, handleId, HydrationEvent.Completed.Direction.DOWNLOAD, ok, error).also { it.connectionId = connectionId }
 
 /**
  * True when this event proves that the provider answered: a transfer that touched the network succeeded. A warm-cache

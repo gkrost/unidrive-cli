@@ -49,7 +49,8 @@ import java.util.concurrent.atomic.AtomicLong
  *                         size), or ok:false with the token the reply above would carry (a failed download and a cancel that
  *                         reached the download also send `failed` before it, as today). Exactly one completed per async read,
  *                         which handle_status also answers. Refused in the reply only: missing_handle_id, invalid_handle_id,
- *                         missing_path, invalid_path, and busy for a handle id an async read holds already (on any connection).
+ *                         missing_path, invalid_path, invalid_async (the member is not a flag), and busy for a handle id an
+ *                         async read of the same connection holds already. The completed goes to every subscriber, as every event.
  *                         A cancel, a close_read of the handle and the connection closing end it with `cancelled`.
  *   open_write  request:  {"verb":"hydration.open_write"[,"handle_id":"..."],"path":"/foo","cache_path":"/home/.../foo.txt"[,"base_etag":"..."][,"mtime_ms":N]}
  *               handle_id absent: the daemon issues the id and the reply adds ,"handle_id":"dh-<run>-<n>".
@@ -279,6 +280,8 @@ class HydrationIpcHandler(
     private val deleteSweep: DeleteSweepProgress? = null,
     // gkrost/unidrive-cli#437: the clock of the outcome table; a seam for tests.
     private val nowMs: () -> Long = System::currentTimeMillis,
+    // gkrost/unidrive-cli#445 item 7: how long an async read's outcome may take to reach the fan-out; a seam for tests.
+    asyncDeliveryTimeoutMs: Long = AsyncOpenReads.DELIVERY_TIMEOUT_MS,
 ) {
     /**
      * gkrost/unidrive-cli#437: the last outcome of every handle, kept [OUTCOME_TTL_MS] (at most [OUTCOME_CAP]) in memory. It is fed at the
@@ -336,7 +339,7 @@ class HydrationIpcHandler(
     }
 
     // gkrost/unidrive-cli#445 item 7: the open_reads with "async":true that wait for their outcome (AsyncOpenReads.kt).
-    private val asyncReads = AsyncOpenReads(hydration) { stream.dispatch(it) }
+    private val asyncReads = AsyncOpenReads(hydration, asyncDeliveryTimeoutMs) { stream.dispatch(it) }
 
     // Connections that have issued any hydration verb and are still connected — i.e. the
     // FUSE co-daemon serving this profile's view. `handle()` is only ever called for
@@ -513,7 +516,9 @@ class HydrationIpcHandler(
                 val handleId = request.string("handle_id") ?: return reply(ok = false, error = "missing_handle_id")
                 if (reservedHandleId(handleId)) return reply(ok = false, error = INVALID_HANDLE_ID)
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
-                if (request.bool("async") == true) return asyncReads.start(connectionId, handleId, path) // gkrost/unidrive-cli#445 item 7
+                // gkrost/unidrive-cli#445 item 7: a member that is not a boolean is refused, never read as a synchronous request.
+                if (request.has("async") && request.bool("async") == null) return reply(ok = false, error = "invalid_async")
+                if (request.bool("async") == true) return asyncReads.start(connectionId, handleId, path)
                 when (val r = hydration.openForRead(connectionId, handleId, path)) {
                     is OpenResult.Ok -> openOkReply(r)
                     is OpenResult.Failed -> reply(ok = false, error = r.error.message)

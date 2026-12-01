@@ -552,14 +552,19 @@ the provider's name for the bytes of the version the row records:
     `completed`.
 
   `path` is the one the request named (a read through a view alias names the alias). Only a request the engine cannot start
-  is refused in the reply: `missing_handle_id`, `invalid_handle_id`, `missing_path`, `invalid_path`, and `busy` when an async
-  read under that handle id is still pending (on any connection; one handle id is pending once). Without `async`, or with
-  `"async":false`, nothing changes: the reply waits for the bytes and the event carries no `cache_path`. An engine without the
-  capability ignores the member and answers when the bytes are ready, so a client sends it only to one that lists it.
+  is refused in the reply: `missing_handle_id`, `invalid_handle_id`, `missing_path`, `invalid_path`, `invalid_async` (the member
+  is there but is not a flag: `true`, `false`, or those words quoted, as every flag of the protocol reads; it is never read
+  as a synchronous request), and `busy` when an async read under that
+  handle id is still pending on the same connection. A read is known by its connection and its handle id: another
+  connection's read under the same id is not affected, but its `completed` names the same `handle_id`, so a client keeps its
+  ids unique among its connections when it reads the events of more than one. Without `async`, or with `"async":false`,
+  nothing changes: the reply waits for the bytes and the event carries no `cache_path`. An engine without the capability
+  ignores the member and answers when the bytes are ready, so a client sends it only to one that lists it.
 
   **One connection, many reads.** The reply does not wait, so one connection carries any number of reads that wait for
   their bytes, and their outcomes arrive on any connection that subscribed (`hydration.subscribe`): the requesting connection
-  need not be one. Lines are not ordered across connections, and a subscriber's pushed lines are not ordered with the replies
+  need not be one. Like every event, the `completed` (with its `cache_path`) goes to every subscriber of the daemon, not only
+  to the requesting connection; `path` was in every event before. Lines are not ordered across connections, and a subscriber's pushed lines are not ordered with the replies
   of its own connection either: a warm read's `completed` can arrive before its `queued` reply. A client registers its wait
   for the handle id before it sends the request. The handle the read registers is the requesting connection's, as for a
   synchronous read: `close_read` on that connection releases it, and that connection closing releases it.
@@ -569,7 +574,8 @@ the provider's name for the bytes of the version the row records:
   reading is disconnected (gkrost/unidrive-cli#845) and replays it with `since_seq`; after `replay:"gap"`, or with no
   subscriber at all, `hydration.handle_status` answers the same line (with `cache_path`) for ten minutes. A daemon that stops
   sends no outcome, as it sends no reply to a synchronous read: after a restart `handle_status` answers `unknown` and the read
-  is sent again.
+  is sent again. Should the daemon's own event pipeline stall, an outcome that has not reached the subscribers 30 seconds after
+  the read ended is handed to them directly and the read is forgotten, so its handle id and its connection are not held.
 
   **Ending it early.** `hydration.cancel {path, handle_id}` (or `{path}`, every read of the path), `close_read` of the handle on
   its connection, and that connection closing end a pending async read wherever it is, also before it waits for a download:
@@ -1051,7 +1057,8 @@ the cancel came keeps no handle and still ends `cancelled`.
 | `invalid_mtime_ms` | open_write | `mtime_ms` is present but not a whole number, or lies outside the years 0001 to 9999 UTC (`-62135596800000` to `253402300799999`; section 3.1); refused before anything is changed or queued |
 | `outside_scope` | create, mkdir, rename (both ends), open_write_begin | path outside the profile's sync_path set |
 | `read_only` | create, mkdir, unlink, rmdir, rename (either end), open_write_begin, open_write | the path is the trash or the backups root or lies below it (section 4.1), or is the root of a view or lies below it (section 4.2); nothing was touched or queued |
-| `busy` | dehydrate, replace-rename, unlink, rmdir; async open_read | an upload is in flight on that path (unlink, dehydrate), below it (rmdir), or on the source or destination of a replace-rename; nothing was touched, retry once the upload's `completed` event has arrived. An `open_read` with `"async":true` answers it when an async read under the same handle id is still pending: retry after its `completed` |
+| `busy` | dehydrate, replace-rename, unlink, rmdir; async open_read | an upload is in flight on that path (unlink, dehydrate), below it (rmdir), or on the source or destination of a replace-rename; nothing was touched, retry once the upload's `completed` event has arrived. An `open_read` with `"async":true` answers it when an async read under the same handle id is still pending on that connection: retry after its `completed` |
+| `invalid_async` | open_read | the `async` member is there but is not a flag (`true`, `false`, or those words quoted; `hydration.open_read_async`); nothing was read |
 | `name_clash` | create, mkdir, open_write, open_write_begin, rename, unlink, rmdir | the path names a name, or a folder above it, by another Unicode spelling (composed / decomposed) than the one a client used for it first (kept in state.db across restarts, section 3.9); both are one row and one cloud path, so the second would overwrite or delete the first. Nothing was touched or queued. The reply names the other spelling (`sibling`) and, when the NFC spelling is refused because the decomposed twin holds unsynced bytes, `"reason":"unsynced_bytes"`. `sibling` and `reason` are contract level 18 (`field:hydration.name_clash.sibling`, `field:hydration.name_clash.reason`); pinned by `hydration.create.ndjson`. Section 3.9 |
 | `excluded` | completed event, rename | keep-local name, never uploaded; a rename of a row that has a cloud copy onto such a name is refused with it (the row and the remote are untouched, `HydrationImpl.rename`) |
 | `cancelled` | completed event; open_read, hydrate (and their `failed` / `completed` events) | upload aborted by hydration.cancel; a wait for a download ended by hydration.cancel or by the connection closing (section 5): not a failure, the entry shows no `error`. Pinned by `events/failed-cancelled.ndjson` and `events/completed-download-cancelled.ndjson` |
