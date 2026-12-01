@@ -16,7 +16,7 @@ internal val Main.isNonInteractive: Boolean
 internal fun Main.effectivePassphraseSources(): PassphraseSources {
     val s = passphraseSourcesFactory()
     if (!isNonInteractive) return s
-    return PassphraseSources(env = s.env, consolePresent = { false }, consoleRead = { null }, helper = s.helper, vaultSecret = s.vaultSecret)
+    return PassphraseSources(env = s.env, consolePresent = { false }, consoleRead = { null }, helper = s.helper, vaultSecret = s.vaultSecret, readCredential = s.readCredential)
 }
 
 /**
