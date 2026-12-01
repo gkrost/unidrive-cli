@@ -199,9 +199,11 @@ class LauncherTemplateTest {
         assumeTrue("Windows PowerShell 5.1 only exists on Windows", System.getProperty("os.name").startsWith("Windows"))
         for (pass in listOf(arrayOf("autostart"), arrayOf("-p", "work", "autostart"), arrayOf("sync", "--watch"))) {
             assertTrue(launcherArgs(*pass).any { it.startsWith("-Xlog:gc*:file=") }, "GC log for ${pass.toList()}")
+            assertTrue(launcherArgs(*pass).contains("-XX:G1PeriodicGCInterval=300000"), "periodic GC for ${pass.toList()}")
         }
         for (pass in listOf(arrayOf("status"), arrayOf("sync", "--once"), arrayOf("-p", "work", "ls"))) {
             assertTrue(launcherArgs(*pass).none { it.startsWith("-Xlog:gc*") }, "no GC log for the one-shot ${pass.toList()}")
+            assertTrue(launcherArgs(*pass).none { it.startsWith("-XX:G1PeriodicGC") }, "no periodic GC for the one-shot ${pass.toList()}")
         }
     }
 

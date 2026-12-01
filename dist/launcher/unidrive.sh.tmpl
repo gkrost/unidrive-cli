@@ -84,6 +84,9 @@ if [[ "$gc_at" -ge 0 ]]; then
     fi
     [[ "$gc_profile" =~ ^[A-Za-z0-9_-]+$ ]] || gc_profile="default"
     diag_args+=("-Xlog:gc*:file=$diag_dir/gc-$gc_profile.log:time,uptime:filecount=5,filesize=10m")
+    # Daemon-only (gkrost/unidrive-cli#1028 item 8): a periodic G1 collection returns the heap an upload burst
+    # grew (649 MB RSS 39 min after a burst, 28.7 MB in use). Same value as DaemonAutospawn.G1_PERIODIC_GC_FLAG.
+    diag_args+=("-XX:G1PeriodicGCInterval=300000")
 fi
 # The OOM heap dump is one FIXED file per profile (heap-<profile>.hprof, the GC log's profile): HotSpot
 # does not overwrite an existing dump, so an OOM restart loop cannot stack a fresh ~2 GB hprof — which

@@ -191,6 +191,24 @@ class LauncherShTemplateTest {
         assertEquals("heap-default.hprof", dumpFile(run(j25, "status")))
     }
 
+    // gkrost/unidrive-cli#1028 item 8: an idle daemon returns the heap an upload burst grew through a periodic G1
+    // collection; a ~1 s one-shot JVM never reaches the interval, so it does not carry the flag.
+    @Test
+    fun `the launcher arms the periodic G1 collection for every daemon command`() {
+        val j25 = fakeJdk(dir.resolve("jvm"), "jdk-25", "25.0.4")
+        for (pass in listOf(arrayOf("daemon", "run"), arrayOf("-p", "work", "daemon", "run"), arrayOf("sync", "--watch"), arrayOf("autostart"))) {
+            assertTrue(run(j25, *pass).args.contains("-XX:G1PeriodicGCInterval=300000"), "periodic GC for ${pass.toList()}")
+        }
+    }
+
+    @Test
+    fun `the launcher arms no periodic G1 collection for a one-shot command`() {
+        val j25 = fakeJdk(dir.resolve("jvm"), "jdk-25", "25.0.4")
+        for (pass in listOf(arrayOf("status"), arrayOf("sync", "--once"), arrayOf("-p", "work", "ls"), arrayOf("daemon", "stop"))) {
+            assertTrue(run(j25, *pass).args.none { it.startsWith("-XX:G1PeriodicGC") }, "no periodic GC for ${pass.toList()}")
+        }
+    }
+
     // gkrost/unidrive-cli#201: the value of a valued option of `daemon run` is not the profile: --upload-concurrency 8
     // made the profile `8`, so every daemon started with that concurrency shared gc-8.log and heap-8.hprof.
     @Test
