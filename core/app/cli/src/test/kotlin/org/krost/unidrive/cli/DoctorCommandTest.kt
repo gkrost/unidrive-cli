@@ -1013,4 +1013,18 @@ class DoctorCommandTest {
         assertTrue("3 live, 5 dead" in line.summary && "1.67 dead per live row" in line.summary, line.summary)
         assertTrue(before.contentEquals(Files.readAllBytes(dbPath)), "doctor opened state.db read-only")
     }
+
+    @Test
+    fun `state-rows line says why the dead rows are still there`() {
+        seedDb { db ->
+            cloudRow(db, "/live", "l")
+            repeat(2) { cloudRow(db, "/dead-$it", "d$it") }
+            db.recovery.allEntriesAnyStatus().filter { it.path.startsWith("/dead-") }.forEach { db.upsertEntry(it.copy(status = EntryStatus.DELETED)) }
+        }
+
+        val line = result(runDoctor(), "state-rows")
+
+        assertEquals(DoctorCommand.Severity.OK, line.severity, "two dead rows are no pile-up")
+        assertTrue("of the dead: 0 purgeable now, 2 younger than 30 days, 0 held by a pending operation" in line.summary, line.summary)
+    }
 }

@@ -898,6 +898,7 @@ class StateDatabase(
             """,
             )
             stmt.executeUpdate(RefusedUploadsSql.CREATE_INDEX) // the few refused rows, for ParentBackOffers (#1162)
+            stmt.executeUpdate(DELETED_ROWS_INDEX) // the tombstones by date, for the purge's selection (#607)
             // Every item a gather brings is looked up by its effective remote path (getEntryByRemotePath), as two seeks
             // ([BY_REMOTE_PATH]): the few rows with a remote path of their own by idx_sync_entries_remote_path_set, the
             // rest by idx_sync_entries_path_alive. The index of the expression COALESCE(remote_path, path) it replaces
