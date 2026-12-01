@@ -25,6 +25,7 @@ import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -55,6 +56,13 @@ class WindowsSealDefaultTest {
         dir = Files.createTempDirectory("unidrive-seal-default-")
         // The helper must be an absolute path to a regular file (UnlockHelper.checkConfigured); it is never started here.
         helper = Files.writeString(dir.resolve("unidrive-unlock.exe"), "stand-in")
+        // POSIX: the helper and its folder must not be writable by group or others (UnlockHelperTrust). writeString follows
+        // the umask, so under 0002 the stand-in came out group-writable and was refused as helper_untrusted. Set the modes
+        // an installed helper has instead of inheriting them.
+        if (Files.getFileStore(dir).supportsFileAttributeView("posix")) {
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
+            Files.setPosixFilePermissions(helper, PosixFilePermissions.fromString("rwxr-xr-x"))
+        }
         CredentialSeal.clear()
     }
 
