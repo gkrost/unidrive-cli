@@ -222,6 +222,9 @@ class IpcContractLevelTest {
                 // handle's `completed` event carries what the reply would (cache_path, content_id, etag, size) or the failure token;
                 // an older engine ignores the member and answers when the bytes are ready, so the capability names it.
                 setOf("capability:hydration.open_read_async"),
+                // 31 (gkrost/unidrive-cli#606): daemon.status `cache.stats` {paths, placements, first_at_ms, last_access_at_ms} reports
+                // the hydration_stats satellite table's aggregate; the member is absent while the table has no rows, so the capability names it.
+                setOf("capability:hydration.cache_stats"),
             )
     }
 }
