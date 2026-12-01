@@ -1,6 +1,6 @@
 # Workflow plan: the security issues that are not post-MVP
 
-> **Status: plan of 2026-12-01, for review.** Measured at `origin/main` `e4eca89b` (2026-12-01 21:35). Nothing was run for it and no code was changed; every line number below was read at that commit. The owner's decisions are those recorded on the issues on 2026-12-01 (the maintainer questionnaire over #798's design note).
+> **Status: plan of 2026-12-01, for review.** Measured at `origin/main` `e4eca89b` (2026-12-01 21:35). The state of the other plan was re-checked before this was pushed: its wave 1 (E1, I1) is dispatched, and the sweep token of #798 is already cut as a branch. Nothing was run for it and no code was changed; every line number below was read at that commit. The owner's decisions are those recorded on the issues on 2026-12-01 (the maintainer questionnaire over #798's design note).
 
 Scope: the open issues that carry `security` and not `post-MVP` on 2026-12-01, **#798, #1046, #1119, #1161, #1195 and #1221**, plus **#1013**, which still carries `post-MVP` although the owner decided on 2026-12-01 that it is the path of #798's batch (its label is changed with this plan). Out of scope, by the label: #359 (`verify-signatures`), #44 (SFTP), #1005, #1007 and #1018 (X-tra), all after the MVP.
 
@@ -8,10 +8,10 @@ This plan is for coding agents. It gives the slices, what each touches, the test
 
 ## 0. Summary
 
-- **One lane, nine slices, one of them optional.** Lane S (security) runs beside lanes E and I of the #265/#266 plan, which had not started when this was measured (no E or I pull request was open). It takes a build slot only when fewer than two test runs are going (section 4).
+- **One lane, nine slices, one of them optional.** Lane S (security) runs beside lanes E and I of the #265/#266 plan, whose wave 1 (E1, I1) was dispatched while this was written (`.wt/p2-e1`, `.wt/p2-i1`). It takes a build slot only when fewer than two test runs are going (section 4).
 - **Three slices can start today on files neither E nor I edits first:** S1 (the sealing marker, #1195), S2 (the `LogPath` helper and its guard, #1161) and S3 (the two hardening items that need no decision, #1046).
 - **The CLI guard (S4, #1013) and the read-scope budget (S5, #1119) land before E5 moves their files.** E5 is wave 5 of the other plan; it moves `IpcAuth.kt` and `PresenceProofs.kt` into the new `:app:daemon`. A one-function change that merges before E5's branch is cut travels with the move and conflicts with nothing.
-- **The held-delete sweep token (S6, #798) is written typed, in its final module.** It waits for I6b and E5, so that the three new verbs are never hand-built and then retyped (decision D1). It is the only slice that raises `contract_level`.
+- **The held-delete sweep token (S6, #798) is already cut** by the ready-for-development run of 2026-12-01: branch `feat/798-held-delete-sweep-token`, worktree `.wt/p3-798-sweep`, no agent yet. This plan does not cut it again; it gives the slice its tests, its stored form and its order against the typed lane (decision D1: after I6b and E5 it is typed from its first commit; started earlier it is hand-built first and retyped by I5 and I6). It is the only slice that raises `contract_level`.
 - **The Linux mount is not touched.** `unidrive-mount-linux` at `1cf5b06` sends neither `sweep_total` nor a `presence` member (grep over `src`: nothing), so S6's `sweep_required` refusal cannot reach it, and S5's new token only appears for a read-scope client.
 - **#1221 is the owner's bucket policy.** The engine's part is one optional slice, a `doctor` probe (S9, decision D6).
 - **Every slice is test-only against accounts.** None needs a cloud account; the unlock helper is the test stand-in that `UnlockHelperTest` already uses.
@@ -137,7 +137,7 @@ Every slice is one agent in its own worktree, one branch, one draft PR, and ends
 #### S6 — the held-delete sweep token (#798)
 
 - **Goal.** The release of held deletes is bound to the user's approval at the component that deletes: one guarded `deletes.sweep_begin` over a count and a hash of the item list; each `hydration.unlink` and `hydration.rmdir` then carries `sweep_id` and must match an approved item exactly, flags included. Ordinary deletes stay unguarded.
-- **Branch** `feat/798-delete-sweep-token`.
+- **Branch** `feat/798-held-delete-sweep-token`, already cut at `e4eca89b` (`.wt/p3-798-sweep`); do not cut it again.
 - **The wire** (design note §4a, with the decisions of 2026-12-01): `deletes.sweep_begin {count, items_hash, presence}` → `{"ok":true,"sweep_id":"…"}` (ADMIN class, in `PRESENCE_DESTRUCTIVE_VERBS`; the proof binds `count` and `items_hash`); `deletes.sweep_add {sweep_id, items:[{op, path, recursive, discard_local, permanent}…]}` (WRITE class, unguarded; pages of the list; sealed when `count` items have arrived and their hash equals `items_hash`, the hash being SHA-256 over `PresenceProofs.canonical` of each item, one per line, in order); `deletes.sweep_cancel {sweep_id}` (unguarded, it can only reduce). Each delete with `sweep_id` runs only if the sweep is sealed and an unspent item matches `op`, `path` and every flag; otherwise `sweep_item_unknown`, nothing deleted. A spent item sent again answers `{"ok":true,"spent":true}` without running. A failed item stays owed. A marked delete without `sweep_id` answers `sweep_required` under `destructive`, and works as today under `off`. Errors: `sweep_mismatch`, `sweep_unknown`, `sweep_not_sealed`, `sweep_item_unknown`, `sweep_required`, `invalid_items`, `invalid_count`.
 - **The sweep survives a restart** (decision of 2026-12-01 on Q7): the sealed sweep is written owner-only in the profile folder, in one `OwnerOnlyAtomicWrite.replace`, only once sealed, with its items, their spent flags and its quiet expiry (`DeleteSweepProgress.SWEEP_QUIET_MS`); it is loaded at the daemon's start; `sweep_cancel` and the expiry remove it. An unsealed sweep is never written. A stored sweep resumes without a second prompt.
 - **Files:** new `core/app/hydration/src/main/kotlin/org/krost/unidrive/hydration/DeleteSweeps.kt` (the state machine over a clock: begin, add, seal, take an item, mark spent, expire; persistence behind two functions); `HydrationIpcHandler.kt` (the three verbs, and `sweep_id` beside `sweepMark` at `:650–679` and `:871`; the file is at zero headroom, so the verb bodies live in the new file and the arms shrink or stay); `DeleteSweepProgress.kt` (`declared` takes the begin's id instead of a fresh `UUID`); `IpcAuth.kt` (the verb classes and the destructive table); `DaemonRuntime.kt:480–484` (where `DeleteSweepProgress` is built and handed to `HydrationIpcHandler`; the file is at zero headroom, so the construction of the sweep handler goes behind one call into the new file); `StatusHealthJson.kt` (the capability `deletes.sweep_guard`); the corpus (the session `presence-delete-sweep.ndjson` of the note's §5); `ipc-write-protocol.md` (sections 3, 4 and 5), `ipc-authentication.md` §4a, and the design note (section 6 marked decided; 4a step 6 reworded for the restart).
@@ -186,7 +186,7 @@ Lanes E and I of the #265/#266 plan take two build slots. Lane S takes a slot on
 | `IpcAuth.kt` | S5 (the budget in the gate), E5 (the move), I4, S6 (in `:app:daemon` by then) | S5, E5, I4, S6 |
 | `PresenceProofs.kt` | S4a (two `internal` functions), I3 (`statusJson`), E5 (the move), I4 | S4a, E5, I3, I4 |
 | `HydrationIpcHandler.kt` | I1, I2, I5, I6b, S6 | I1, I2, I5, I6b, S6 |
-| `DaemonRuntime.kt` | I1 (the constant), E4, I3, E7, S6 (`:480–484`, the sweep handler) | I1, E4, I3, E7, S6 |
+| `DaemonRuntime.kt` | I1 (the constant), E4, I3, E7, the #37 slice of the ready-for-development run (`fix/37-log-leftovers`, the shutdown line), S6 (`:480–484`, the sweep handler) | I1, E4, I3, E7, #37, S6 |
 | `XtraCommand.kt` | S3 (the probe file), S4b (the exports) | S3, S4b |
 | `VaultCommand.kt`, `Vault.kt`, `DaemonVaultStart.kt`, `SealAtWrite.kt` | S1 only | — |
 | `DeleteSweepProgress.kt` | S6 only | — |
@@ -202,6 +202,7 @@ Section 5 of `ipc-model-and-engine-split-dev-plan.md` applies unchanged (worktre
 - **No account.** No slice signs in to a provider. The unlock helper in the tests is the stand-in script of `UnlockHelperTest`; the daemon in the tests is the one `IpcContractCorpusTest` drives.
 - **A decision that is open (section 9) stops its slice before the first edit,** not in the middle: S5 needs D2, S8 needs D3, S9 needs D6, S1 needs D5.
 - **The design note is the spec of S6:** `docs/dev/specs/presence-destructive-verbs-design.md`, sections 4a and 5, with the decisions of 2026-12-01 on #798 in place of its open questions.
+- **Build slots are shared with the ready-for-development run.** That run keeps two test runs at a time and serialises a full `check` through `flock .wt/gradle-lane.lock`; an agent of this lane takes the same lock for a full `check` and starts no test run while two are going.
 - **A refusal path proves `off` first:** every test class of S4, S5 and S6 starts with the test that shows the verb or command answering exactly as before under `require_presence = "off"`.
 
 ## 6. The clients
@@ -243,7 +244,7 @@ Each row names the test that enforces the invariant. If that test is removed or 
 
 ## 9. Decisions for the owner before the start
 
-- **D1. When the sweep token is built.** Recommended: after I6b and E5 of the #265/#266 plan, so that it is typed from its first commit and never moved. The alternative is before I1, if the held-delete batch should not wait for the typed lane (then it is hand-built first and retyped by I5 and I6).
+- **D1. When the sweep token is built.** Its branch exists and waits for a lane. Recommended: after I6b and E5 of the #265/#266 plan, so that it is typed from its first commit and never moved. The other run's rule is to start it when a lane frees; if it starts before I6b, it is hand-built first and retyped by I5 and I6, which costs a second pass and changes nothing for the client.
 - **D2. The read-scope budget.** Recommended: option 2 of the issue, per connection and per token, in the gate. The numbers are the owner's: the order of 600 `locate` ids a minute and 30 `open_read` a minute, beside the 10 s that `scope.get` has.
 - **D3. The three hardening items of #1046.** Item 2: attestation for the anchor, or the documented limit. Item 9: bind the age header to the seal, or record it as accepted (no consequence was found). Item 13: a whole-file fingerprint at resume, or the head-and-tail kept. Recommendations: 2 documented, 9 accepted, 13 whole-file if its cost at resume is under a second on a 2 GB file (to measure in the slice).
 - **D4. The path hash.** Recommended: keyed per install, 12 hex characters, the key owner-only in the config folder. The alternative, a plain SHA-256 prefix, lets anyone who knows a path confirm it from a log.
