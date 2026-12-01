@@ -544,6 +544,7 @@ open class SyncEngine(
     // (which launches the depth-0 batch in parallel) issues the root listing once.
     private var remoteTopLevelByName: Map<String, CloudItem>? = null
     private val remoteTopLevelMutex = kotlinx.coroutines.sync.Mutex()
+    private val implicitFolders = ImplicitFolders() // #575
 
     // The sync pass keeps its own cursor protocol; #265 is what merges it with RemoteGather's.
     private val cursorState = CursorState(db)
@@ -1547,6 +1548,7 @@ open class SyncEngine(
                     it !is SyncAction.DownloadContent && it !is SyncAction.Upload && it !in bytesInPassTwo
                 },
             )
+        implicitFolders.plan(provider, actions, skipTransfers)
         db.beginBatch()
         var batchCommitted = false
         // gkrost/unidrive-cli#439: the batch is committed between actions once PASS1_COMMIT_INTERVAL_MS have passed
@@ -1853,6 +1855,7 @@ open class SyncEngine(
             if (authFailure.get() == null && deferredStreak.failure == null) throw e
         }
 
+        implicitFolders.finish(provider, db, placeholder)
         // UD-222: AuthenticationException trumps everything — surface it to the caller so token
         // refresh / re-auth flows trigger instead of a silent "0 downloaded, many failed" result.
         authFailure.get()?.let { throw it }
@@ -1898,6 +1901,7 @@ open class SyncEngine(
         // guard, so an emptied remote directory is otherwise left behind. This
         // deletes only directories verified empty via listChildren, so it never
         // removes content the guard exists to protect.
+        implicitFolders.keepEmptied(provider, actions, db, placeholder)
         reapEmptyRemoteDirs(actions, remoteDeletedPaths)
 
         val duration = System.currentTimeMillis() - startTime
@@ -4187,6 +4191,7 @@ open class SyncEngine(
         if (fastBootstrapActive && adoptExistingTopLevelFolder(action, remotePath)) {
             return
         }
+        if (implicitFolders.defer(action)) return
         val result =
             try {
                 provider.createFolder(remotePath)

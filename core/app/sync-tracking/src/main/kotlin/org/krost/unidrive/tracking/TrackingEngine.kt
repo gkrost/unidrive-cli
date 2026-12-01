@@ -6,6 +6,7 @@ import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaCursorExpiredException
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.foldersBeforeUpload
 import org.krost.unidrive.io.LinkedEntries
 import org.krost.unidrive.io.engineKey
 import org.krost.unidrive.io.fileSha256Hex
@@ -399,7 +400,7 @@ class TrackingEngine(
         // to create /a/b before /a commits) is not enough. createFolder tolerates
         // an already-existing folder, so this is idempotent.
         if (existing?.remoteFileId == null) {
-            for (dir in ancestorDirsToRoot(path).reversed()) { // shallowest-first
+            for (dir in provider.foldersBeforeUpload(ancestorDirsToRoot(path)).reversed()) { // shallowest-first
                 try {
                     provider.createFolder(dir)
                 } catch (e: Exception) {
@@ -520,7 +521,7 @@ class TrackingEngine(
         //    are in flight stays a local change), and the landing is verified: a
         //    provider that auto-renames or merges the upload must not leave the
         //    row recording a path the bytes never reached.
-        for (dir in ancestorDirsToRoot(copyPath).reversed()) { // shallowest-first
+        for (dir in provider.foldersBeforeUpload(ancestorDirsToRoot(copyPath)).reversed()) { // shallowest-first
             try {
                 provider.createFolder(dir)
             } catch (e: Exception) {
