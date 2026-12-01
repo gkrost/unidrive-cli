@@ -199,10 +199,33 @@ class LauncherTemplateTest {
         assumeTrue("Windows PowerShell 5.1 only exists on Windows", System.getProperty("os.name").startsWith("Windows"))
         for (pass in listOf(arrayOf("autostart"), arrayOf("-p", "work", "autostart"), arrayOf("sync", "--watch"))) {
             assertTrue(launcherArgs(*pass).any { it.startsWith("-Xlog:gc*:file=") }, "GC log for ${pass.toList()}")
+            assertTrue(launcherArgs(*pass).contains("-XX:G1PeriodicGCInterval=300000"), "periodic GC for ${pass.toList()}")
         }
         for (pass in listOf(arrayOf("status"), arrayOf("sync", "--once"), arrayOf("-p", "work", "ls"))) {
             assertTrue(launcherArgs(*pass).none { it.startsWith("-Xlog:gc*") }, "no GC log for the one-shot ${pass.toList()}")
+            assertTrue(launcherArgs(*pass).none { it.startsWith("-XX:G1PeriodicGC") }, "no periodic GC for the one-shot ${pass.toList()}")
         }
+    }
+
+    @Test
+    fun `the powershell launcher arms the GC log for every spelling of sync watch and for no option value named like a command`() {
+        assumeTrue("Windows PowerShell 5.1 only exists on Windows", System.getProperty("os.name").startsWith("Windows"))
+        for (pass in listOf(arrayOf("sync", "-w"), arrayOf("sync", "--force-delete", "--watch"), arrayOf("sync", "-yw"), arrayOf("-p", "work", "sync", "--exclude", "*.tmp", "-w"))) {
+            assertTrue(launcherArgs(*pass).contains("-XX:G1PeriodicGCInterval=300000"), "periodic GC for ${pass.toList()}")
+        }
+        for (pass in listOf(arrayOf("-p", "autostart", "status"), arrayOf("--config-dir", "autostart", "ls"), arrayOf("sync", "--exclude", "-w"), arrayOf("ls", "--watch"))) {
+            assertTrue(launcherArgs(*pass).none { it.startsWith("-XX:G1PeriodicGC") || it.startsWith("-Xlog:gc*") }, "no GC flags for the one-shot ${pass.toList()}")
+        }
+    }
+
+    @Test
+    fun `the powershell launcher skips the value of every valued global and sync option`() {
+        fun names(prefix: String): Set<String> {
+            val line = templateFile().toFile().readLines().single { it.trimStart().startsWith(prefix) }
+            return Regex("'(--?[A-Za-z][A-Za-z-]*)'").findAll(line).map { it.groupValues[1] }.toSet()
+        }
+        assertEquals(LauncherValuedOptions.global() + "--profile", names("\$globalValued = @("))
+        assertEquals(LauncherValuedOptions.sync(), names("\$syncValued = @("))
     }
 
     // Every daemon writes its own GC log, gc-<profile>.log: two daemons (one per profile) sharing one file
