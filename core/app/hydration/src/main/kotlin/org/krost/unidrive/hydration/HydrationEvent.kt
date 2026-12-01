@@ -37,11 +37,14 @@ sealed class HydrationEvent {
      * per-provider transfer budget is busy). A client shows the file as
      * waiting until hydrating/failed arrives. Always followed by one of those. Sent again when a pause
      * aborts a transfer that was running (archive#778): the upload is back in the queue, not failed.
+     * [handleId] names the handle the waiting upload belongs to (additive; absent when there is none), so a client
+     * can tell which of its handles waits. The upload's own first `uploading` (bytes_done 0) says it took its slot:
+     * a client starts its settle clock there, not at hand-over.
      *
      * Wire shape (NDJSON line on `hydration.subscribe` stream):
-     *   `{"event":"queued","path":"/a/save.doc"}`
+     *   `{"event":"queued","path":"/a/save.doc","handle_id":"h1"}`
      */
-    data class Queued(override val path: String) : HydrationEvent()
+    data class Queued(override val path: String, val handleId: String? = null) : HydrationEvent()
 
     /**
      * Emitted instead of the hydrating/hydrated pair when a write lands on a

@@ -975,7 +975,10 @@ fun serialiseHydrationEvent(e: HydrationEvent): String = when (e) {
     is HydrationEvent.Hydrated   -> """{"event":"hydrated","path":${jsonEsc(e.path)},"bytes":${e.bytes}}"""
     is HydrationEvent.Dehydrated -> """{"event":"dehydrated","path":${jsonEsc(e.path)}}"""
     is HydrationEvent.Skipped    -> """{"event":"skipped","path":${jsonEsc(e.path)}}"""
-    is HydrationEvent.Queued     -> """{"event":"queued","path":${jsonEsc(e.path)}}"""
+    is HydrationEvent.Queued -> {
+        val handle = e.handleId?.let { ""","handle_id":${jsonEsc(it)}""" } ?: ""
+        """{"event":"queued","path":${jsonEsc(e.path)}$handle}"""
+    }
     is HydrationEvent.Uploading -> {
         """{"event":"uploading","path":${jsonEsc(e.path)},"handle_id":${jsonEsc(e.handleId)},""" +
             """"bytes_done":${e.bytesDone},"bytes_total":${e.bytesTotal}}"""
