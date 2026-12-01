@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.io.UnsupportedVaultVersionException
 import org.krost.unidrive.testing.TestScratch
 import java.nio.ByteBuffer
 import java.nio.file.Files

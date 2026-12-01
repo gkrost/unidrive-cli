@@ -1,6 +1,7 @@
 package org.krost.unidrive.xtra
 
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
+import org.krost.unidrive.io.VaultEnvelope
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyFactory
@@ -10,20 +11,17 @@ import java.security.interfaces.RSAPrivateCrtKey
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.RSAPublicKeySpec
 import javax.crypto.Cipher
-import javax.crypto.SecretKey
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.OAEPParameterSpec
-import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.PSource
-import javax.crypto.spec.SecretKeySpec
 
 /**
  * The RSA-2048 key pair of the X-tra layer (client-side encryption of a profile's file content, config key
  * `xtra_encryption`). One key per installation, beside the credential vault.
  *
- * Key file format: `salt (16 bytes) ‖ iv (12 bytes) ‖ AES-256-GCM(PKCS#8 private key)` — the same envelope as the
- * credential `Vault`: PBKDF2-HMAC-SHA256, 600,000 iterations, 16-byte salt → 256-bit key. The public key is derived
+ * Key file format: the versioned [VaultEnvelope] of the credential `Vault` under its own magic (`UD-XTRSA`):
+ * version, KDF id and iteration count bound as associated data, then salt ‖ iv ‖ AES-256-GCM(PKCS#8 private key);
+ * PBKDF2-HMAC-SHA256, 600,000 iterations. A file without the magic is the legacy `salt ‖ iv ‖ ciphertext`, still
+ * read, and rewritten as v1 by the next write. The public key is derived
  * from the private CRT key at load time; no second file.
  *
  * Per-file content keys are wrapped with RSA-OAEP (SHA-256), so the key pair exports to a second machine
@@ -31,14 +29,12 @@ import javax.crypto.spec.SecretKeySpec
  */
 class XtraKeyManager(private val keyPath: Path) {
     companion object {
-        private const val SALT_LENGTH = 16
-        private const val IV_LENGTH = 12
-        private const val KEY_LENGTH_BITS = 256
-        private const val PBKDF2_ITERATIONS = 600_000
-        private const val GCM_TAG_BITS = 128
         private const val RSA_KEY_SIZE = 2048
 
         const val MIN_PASSPHRASE_LENGTH = 8
+
+        // The legacy layout is the shortest: salt (16) + iv (12) + GCM tag (16).
+        private const val MIN_KEY_FILE_BYTES = 16 + 12 + 16
     }
 
     private var privateKey: java.security.PrivateKey? = null
@@ -71,14 +67,8 @@ class XtraKeyManager(private val keyPath: Path) {
 
     fun load(passphrase: CharArray) {
         val blob = Files.readAllBytes(keyPath)
-        if (blob.size < SALT_LENGTH + IV_LENGTH + GCM_TAG_BITS / 8) {
-            error("X-tra key file is corrupted or too short: $keyPath")
-        }
-        val salt = blob.copyOfRange(0, SALT_LENGTH)
-        val iv = blob.copyOfRange(SALT_LENGTH, SALT_LENGTH + IV_LENGTH)
-        val encrypted = blob.copyOfRange(SALT_LENGTH + IV_LENGTH, blob.size)
-
-        val pkcs8Bytes = decryptBlob(deriveKey(passphrase, salt), iv, encrypted)
+        val parsed = VaultEnvelope.XTRA_RSA.parse(blob)
+        val pkcs8Bytes = VaultEnvelope.XTRA_RSA.open(parsed, VaultEnvelope.XTRA_RSA.key(passphrase, parsed))
 
         val kf = KeyFactory.getInstance("RSA")
         val priv = kf.generatePrivate(PKCS8EncodedKeySpec(pkcs8Bytes))
@@ -131,7 +121,7 @@ class XtraKeyManager(private val keyPath: Path) {
             // Parseability needs a passphrase the import itself does not have; the length floor is what can be checked
             // here — the command loads the imported bytes from a temp path first, and a wrong file fails that load
             // instead of replacing a key.
-            require(data.size >= SALT_LENGTH + IV_LENGTH + GCM_TAG_BITS / 8) { "The imported bytes are not an X-tra key file (too short)" }
+            require(data.size >= MIN_KEY_FILE_BYTES) { "The imported bytes are not an X-tra key file (too short)" }
             if (!replaced) {
                 createKeyFileExclusively(keyPath, data) {}
                 return@withKeyFileLock
@@ -151,62 +141,25 @@ class XtraKeyManager(private val keyPath: Path) {
     }
 
     private fun writeKeyFile(passphrase: CharArray, pkcs8Bytes: ByteArray, createNew: Boolean = false): ByteArray {
-        val salt = randomBytes(SALT_LENGTH)
-        val iv = randomBytes(IV_LENGTH)
-        val key = deriveKey(passphrase, salt)
-        val encrypted = encryptBlob(key, iv, pkcs8Bytes)
+        val sealed = VaultEnvelope.XTRA_RSA.seal(passphrase, pkcs8Bytes)
+        val blob = sealed.blob
         Files.createDirectories(keyPath.parent)
         // archive#1053, the vault's rule: the key file is the only copy of what decrypts the account's content,
         // so the new bytes replace the old only once they decrypt back to what was written.
         val verify = { tmp: Path ->
             val onDisk = Files.readAllBytes(tmp)
-            check(onDisk.size >= SALT_LENGTH + IV_LENGTH + GCM_TAG_BITS / 8) { "The new key file is truncated; the old one was kept." }
-            val diskIv = onDisk.copyOfRange(SALT_LENGTH, SALT_LENGTH + IV_LENGTH)
-            val diskCiphertext = onDisk.copyOfRange(SALT_LENGTH + IV_LENGTH, onDisk.size)
-            check(decryptBlob(key, diskIv, diskCiphertext).contentEquals(pkcs8Bytes)) {
+            check(onDisk.contentEquals(blob)) { "The new key file is truncated; the old one was kept." }
+            check(VaultEnvelope.XTRA_RSA.open(VaultEnvelope.XTRA_RSA.parse(onDisk), sealed.key).contentEquals(pkcs8Bytes)) {
                 "The new key file is not what was written or does not decrypt; the old one was kept."
             }
         }
-        val blob = salt + iv + encrypted
         if (createNew) createKeyFileExclusively(keyPath, blob, verify) else OwnerOnlyAtomicWrite.replace(keyPath, blob, verify = verify)
         return blob
     }
 
-    private fun deriveKey(
-        passphrase: CharArray,
-        salt: ByteArray,
-    ): SecretKey {
-        val spec = PBEKeySpec(passphrase, salt, PBKDF2_ITERATIONS, KEY_LENGTH_BITS)
-        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        val raw = factory.generateSecret(spec).encoded
-        return SecretKeySpec(raw, "AES")
-    }
 
-    private fun encryptBlob(
-        key: SecretKey,
-        iv: ByteArray,
-        plaintext: ByteArray,
-    ): ByteArray {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        return cipher.doFinal(plaintext)
-    }
 
-    private fun decryptBlob(
-        key: SecretKey,
-        iv: ByteArray,
-        ciphertext: ByteArray,
-    ): ByteArray {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        return cipher.doFinal(ciphertext)
-    }
 
-    private fun randomBytes(length: Int): ByteArray {
-        val bytes = ByteArray(length)
-        SecureRandom().nextBytes(bytes)
-        return bytes
-    }
 }
 
 // The OAEP parameters the class KDoc names: an explicit spec, because OAEPParameterSpec.DEFAULT would silently
