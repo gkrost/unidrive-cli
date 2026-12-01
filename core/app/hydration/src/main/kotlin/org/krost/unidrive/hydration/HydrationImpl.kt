@@ -3322,7 +3322,7 @@ class HydrationImpl(
         val oldCache = mount.resolveCachePath(oldNorm)
         val newCache = mount.resolveCachePath(newNorm)
         try {
-            Files.createDirectories(newCache.parent)
+            org.krost.unidrive.io.ensureDirectory(newCache.parent)
             // archive#1086: a rename that only changes the case needs a name in between on a case-insensitive file system.
             moveFile(oldCache, newCache, replaceExisting = true)
             // archive#728: the same bytes under the new path.
