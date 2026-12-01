@@ -7,13 +7,24 @@ status, headers and body. A rules file (re-read on every request) injects
 faults; the engine points at this proxy through the INTERNXT_API_URL seam.
 
 Rules file, one rule per line, longest matching prefix wins, `#` comments:
-  503 <path-prefix>       answer 503 with a short JSON body, do not forward
+  5xx <path-prefix>       answer the given 500/502/503/504/... status with a
+                          short JSON body, do not forward
   delay <ms> <path-prefix>  sleep before forwarding
   cut                     accept the connection and close it without a response
 
 Request log, one line per request: time, method, path (uuids kept), the status
 or `cut`, and the response bytes. The log NEVER contains Authorization headers,
 cookies, tokens, passwords or request/response bodies; neither has stdout.
+
+Known behavior and limits:
+  - A faulted request's Content-Length body is drained before the synthesized
+    response is written, so the peer's next request on the keep-alive
+    connection is not parsed from the leftover bytes.
+  - Detection is completion-only: the log line appears when the response
+    completes, so rules cannot be flipped between a request's arrival and its
+    response. Two concurrent creates complete together; flip rules on a timer
+    (e.g. empty the rules file a couple of seconds after the first faulted
+    POST lands) instead of on arrival.
 
 Usage:
   internxt-fault-proxy.py --port 8787 --rules rules.txt --log requests.log
@@ -45,14 +56,14 @@ def parse_rules(path):
                 parts = line.split(None, 2)
                 if parts == ["cut"]:
                     cut = True
-                elif parts[0] == "503" and len(parts) >= 2:
+                elif parts[0].isdigit() and len(parts[0]) == 3 and parts[0][0] == "5" and len(parts) >= 2:
                     prefix = parts[1] if len(parts) == 2 else parts[2]
-                    rules.append((prefix, "503", None))
+                    rules.append((prefix, parts[0], None))
                 elif parts[0] == "delay" and len(parts) == 3:
                     rules.append((parts[2], "delay", int(parts[1])))
     except OSError:
         pass
-    # Longest matching prefix decides; a bare `cut` cuts everything not matched by a 503/delay rule.
+    # Longest matching prefix decides; a bare `cut` cuts everything not matched by a 5xx/delay rule.
     rules.sort(key=lambda rule: -len(rule[0]))
     return cut, rules
 
@@ -91,14 +102,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if kind == "delay":
             time.sleep(arg / 1000.0)
 
-        if kind == "503":
-            body = json.dumps({"error": "upstream", "retryable": True, "fault": "proxy-503"}).encode()
-            self.send_response(503)
+        if kind is not None and kind[0] == "5":
+            # Drain the request body first so the peer's next keep-alive request
+            # is not parsed from the leftover bytes.
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            body = json.dumps({"error": "upstream", "retryable": True, "fault": f"proxy-{kind}"}).encode()
+            self.send_response(int(kind))
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-            self.log_line(503, path_with_query, len(body))
+            self.log_line(int(kind), path_with_query, len(body))
             return
 
         # Pass-through: forward verbatim, answer with the upstream status, headers and body.
