@@ -13,6 +13,7 @@ import org.krost.unidrive.hydration.HydrationImpl
 import org.krost.unidrive.hydration.PauseGate
 import org.krost.unidrive.io.ndjsonString
 import org.krost.unidrive.sync.ProfileMode
+import org.krost.unidrive.sync.StateDbRecovery
 import org.krost.unidrive.sync.ignore.HeldBackDir
 
 /**
@@ -519,3 +520,7 @@ internal const val VAULT_UNLOCK_CAPABILITY = "vault-unlock:v1"
  */
 internal const val VAULT_XTRA_CAPABILITY = "vault-xtra:v1"
 
+
+/** The `state_recovery` object of `daemon.status` (gkrost/unidrive-cli#581): additive, present only after a corrupt state.db was moved aside. */
+internal fun stateRecoveryJson(r: StateDbRecovery): String =
+    """{"reason":"corrupt","moved_to":${ndjsonString(r.movedTo.toString())},"at_ms":${r.atMs},"local_changes_lost":true,"message":${ndjsonString(r.message)}}"""
