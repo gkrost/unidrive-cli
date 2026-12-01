@@ -1,0 +1,95 @@
+package org.krost.unidrive.sync
+
+import org.krost.unidrive.auth.AtRestProtection
+import org.krost.unidrive.auth.CredentialProtectionException
+import org.krost.unidrive.auth.CredentialSealKey
+import org.krost.unidrive.auth.KeyedCredentialProtector
+import org.krost.unidrive.testing.FakeSecretService
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+/**
+ * #1175: config.toml's provider secret fields under the Linux at-rest default (the Secret Service where one answers, the
+ * plain field where none does), with the vault seal over it as ConfigSecretSeal builds it. A fake store throughout.
+ */
+class ConfigSecretsLinuxAtRestTest {
+    private val dir: Path = Files.createTempDirectory("config-secrets-linux-at-rest")
+    private val configPath: Path = dir.resolve("config.toml")
+    private val store = FakeSecretService()
+    private var sealKey: CredentialSealKey? = null
+    private val s3Secret = "s3-secret-access-key-value"
+
+    @AfterTest
+    fun tearDown() {
+        dir.toFile().deleteRecursively()
+    }
+
+    private fun protector() = KeyedCredentialProtector(store.atRest()) { sealKey }
+
+    private fun config(secretValue: String) =
+        "[providers.s3a]\ntype = \"s3\"\nbucket = \"b\"\naccess_key_id = \"AKIAEXAMPLE\"\nsecret_access_key = \"$secretValue\"\n"
+
+    private fun stored(field: String): String =
+        assertNotNull(SyncConfig.parseRaw(Files.readString(configPath)).providers["s3a"]).let {
+            if (field == "secret_access_key") it.secret_access_key!! else it.access_key_id!!
+        }
+
+    private fun decoded(): RawProvider? =
+        ConfigSecrets.decode(SyncConfig.parseRaw(Files.readString(configPath)).providers["s3a"], "s3a", configPath, protector())
+
+    @Test
+    fun `with a Secret Service a plaintext config is migrated into it and no value is left in the file`() {
+        Files.writeString(configPath, config(s3Secret))
+
+        val migrated = assertNotNull(ConfigSecrets.migrateText(Files.readString(configPath), configPath, protector()))
+        Files.writeString(configPath, migrated.text)
+
+        assertEquals(2, migrated.count)
+        assertFalse(s3Secret in Files.readString(configPath))
+        assertFalse("AKIAEXAMPLE" in Files.readString(configPath))
+        assertEquals(AtRestProtection.SECRET_SERVICE, AtRestProtection.of(stored("secret_access_key")))
+        assertEquals(s3Secret, decoded()?.secret_access_key)
+        assertNull(ConfigSecrets.migrateText(Files.readString(configPath), configPath, protector()), "a second start has nothing to do")
+    }
+
+    @Test
+    fun `without a Secret Service the plain field stays and is not rewritten on every write`() {
+        store.reachable = false
+        val text = config(s3Secret)
+
+        assertEquals(text, ConfigSecrets.protectText(text, configPath, protector()))
+        assertNull(ConfigSecrets.migrateText(text, configPath, protector()))
+    }
+
+    @Test
+    fun `without a Secret Service but with the vault seal on the fields are sealed`() {
+        store.reachable = false
+        sealKey = CredentialSealKey(CredentialSealKey.generateSecret(), enabled = true)
+        Files.writeString(configPath, ConfigSecrets.protectText(config(s3Secret), configPath, protector()))
+
+        assertFalse(s3Secret in Files.readString(configPath))
+        assertEquals(AtRestProtection.SEALED, AtRestProtection.of(stored("secret_access_key")))
+        assertEquals(s3Secret, decoded()?.secret_access_key)
+    }
+
+    @Test
+    fun `another computer's reference is refused and left untouched, with or without a Secret Service`() {
+        for (reachable in listOf(true, false)) {
+            store.reachable = reachable
+            val text = config("unidrive-dpapi-v1:AAAA")
+            val written = ConfigSecrets.protectText(text, configPath, protector())
+            Files.writeString(configPath, written)
+            assertEquals("unidrive-dpapi-v1:AAAA", stored("secret_access_key"), "reachable=$reachable")
+            val e = assertFailsWith<CredentialProtectionException> { decoded() }
+            assertContains(e.message.orEmpty(), "another computer")
+        }
+    }
+}

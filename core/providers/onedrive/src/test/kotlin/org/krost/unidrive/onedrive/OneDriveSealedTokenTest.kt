@@ -9,12 +9,14 @@ import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.CompleteAuthResult
 import org.krost.unidrive.CredentialHealth
+import org.krost.unidrive.auth.AtRestProtection
 import org.krost.unidrive.auth.CredentialLockedException
 import org.krost.unidrive.auth.CredentialSealKey
 import org.krost.unidrive.auth.CredentialStore
 import org.krost.unidrive.auth.KeyedCredentialProtector
 import org.krost.unidrive.onedrive.model.Token
 import org.krost.unidrive.testing.FakePlatformProtector
+import org.krost.unidrive.testing.FakeSecretService
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -91,8 +93,11 @@ class OneDriveSealedTokenTest {
         }
     }
 
-    private fun factory(engine: MockEngine = deviceCodeThenTokenEngine()): OneDriveProviderFactory =
-        object : OneDriveProviderFactory(protector) {
+    private fun factory(
+        engine: MockEngine = deviceCodeThenTokenEngine(),
+        p: org.krost.unidrive.auth.CredentialProtector = protector,
+    ): OneDriveProviderFactory =
+        object : OneDriveProviderFactory(p) {
             override fun newOAuthServiceForBegin(
                 profileDir: Path,
                 config: OneDriveConfig,
@@ -203,6 +208,44 @@ class OneDriveSealedTokenTest {
                 runBlocking { factory().completeInteractiveAuth(dir, begun.continuationHandle, null, emptyMap()) }
             }
         assertTrue(PENDING_DEVICE_FLOW_FILE in e.message.orEmpty(), e.message)
+    }
+
+    // #1174: the Linux default (the seal over the Secret Service where one answers, else over the owner-only file).
+    private fun signInOnLinux(store: FakeSecretService) {
+        val factory = factory(p = KeyedCredentialProtector(store.atRest()) { current })
+        val outcome =
+            runBlocking {
+                val begun = factory.beginInteractiveAuth(dir, emptyMap())
+                factory.completeInteractiveAuth(dir, begun.continuationHandle, null, emptyMap())
+            }
+        assertIs<CompleteAuthResult.Success>(outcome, "$outcome")
+    }
+
+    private fun assertNoPlaintextToken() {
+        Files.walk(dir).use { paths ->
+            paths.filter(Files::isRegularFile).forEach { assertFalse("rt-fresh" in Files.readString(it), "the token is on disk in ${it.fileName}") }
+        }
+    }
+
+    @Test
+    fun `on Linux a fresh sign-in with a Secret Service leaves no plaintext token on disk`() {
+        val store = FakeSecretService()
+
+        signInOnLinux(store)
+
+        assertEquals(AtRestProtection.SECRET_SERVICE, AtRestProtection.ofFile(tokenFile))
+        assertNoPlaintextToken()
+        assertTrue(store.secrets.any { "rt-fresh" in it })
+    }
+
+    @Test
+    fun `on Linux a fresh sign-in without a Secret Service but with the vault seal leaves no plaintext token on disk`() {
+        unlock()
+
+        signInOnLinux(FakeSecretService().apply { reachable = false })
+
+        assertEquals(AtRestProtection.SEALED, AtRestProtection.ofFile(tokenFile))
+        assertNoPlaintextToken()
     }
 
     @Test

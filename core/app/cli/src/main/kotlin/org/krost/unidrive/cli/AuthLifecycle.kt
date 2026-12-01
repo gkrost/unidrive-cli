@@ -74,7 +74,7 @@ class AuthBeginCommand : Callable<Int> {
                 target,
                 viaDaemon = { endpoint -> askDaemonToSignIn(target, endpoint, buildJsonObject { put("verb", AuthLoginRpcHandler.BEGIN) }) },
             ) {
-                runBlocking(Priority.Foreground) { beginSignIn(target, factory) }
+                authCmd.parent.signInSealed(target) { runBlocking(Priority.Foreground) { beginSignIn(target, factory) } }
             }
         }
 }
@@ -124,7 +124,10 @@ class AuthCompleteCommand : Callable<Int> {
                     pollUntilDone(secret) { askDaemonToSignIn(target, endpoint, completeRequest(secret)) ?: return@daemon null }
                 },
             ) {
-                pollUntilDone(secret) { runBlocking(Priority.Foreground) { completeSignInOnce(target, factory, handle, secret) } }
+                // #1178: with sealing on, the token is written sealed at once (the vault is opened here first).
+                authCmd.parent.signInSealed(target) {
+                    pollUntilDone(secret) { runBlocking(Priority.Foreground) { completeSignInOnce(target, factory, handle, secret) } }
+                }
             }
         }
 
@@ -224,7 +227,7 @@ class AuthLoginCommand : Callable<Int> {
                     askDaemonToSignIn(target, endpoint, request)
                 },
             ) {
-                runBlocking(Priority.Foreground) { loginInternxt(target, account, password, code) }
+                authCmd.parent.signInSealed(target) { runBlocking(Priority.Foreground) { loginInternxt(target, account, password, code) } }
             }
         }
 

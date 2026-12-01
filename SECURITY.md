@@ -36,17 +36,24 @@ What the code on the default branch does, so that a report can say what it chang
   `secret-tool`, Windows DPAPI for the current user, macOS login Keychain); an unavailable or locked store is a failure,
   never a plaintext file. OneDrive's and Dropbox's tokens (Dropbox also its pending sign-in) are protected the same way
   on Windows (DPAPI) and macOS (Keychain) by default, and a `token.json` written earlier is protected the first time it
-  is read; a front-end that embeds the engine can pass its own `CredentialProtector`. On Linux the token stays
-  in `token.json` in the profile folder: written atomically, owner-only (`0600` in a `0700` folder on POSIX, an
-  owner-only ACL on Windows), not encrypted (a headless Linux daemon may have no Secret Service). The provider secret fields of `config.toml` (S3
-  `access_key_id` / `secret_access_key`, `password`, `client_id`, `client_secret`) are protected field by field with
-  DPAPI on Windows and the Keychain on macOS, and stay plain on Linux; S3 keys can also come from the environment. A
-  field protected on another computer is refused, never sent as a credential. Provider notes:
+  is read; a front-end that embeds the engine can pass its own `CredentialProtector`. On Linux they go to the Secret
+  Service where one answers (a plaintext `token.json` is moved there the next time it is read). Where none answers (a
+  headless daemon, no `secret-tool`, no D-Bus session), the token stays in `token.json` in the profile folder: written
+  atomically, owner-only (`0600` in a `0700` folder on POSIX), not encrypted; the engine logs that once, `unidrive
+  doctor` reports it as a warning, and a sign-in or `profile add` says so in its answer. The provider secret fields of
+  `config.toml` (S3 `access_key_id` / `secret_access_key`, `password`, `client_id`, `client_secret`) are protected field
+  by field the same way: DPAPI on Windows, the Keychain on macOS, the Secret Service on Linux where one answers, and plain
+  where none does; S3 keys can also come from the environment. `profile add --secret-stdin` writes the protected form at
+  once, and a plaintext field is protected by the next daemon or sync start. A field protected on another computer is
+  refused, never sent as a credential. Provider notes:
   [`core/providers/onedrive`](core/providers/onedrive/README.md), [`core/providers/internxt`](core/providers/internxt/README.md).
 - **The vault and the seal.** `vault.enc` is a passphrase-encrypted file for secrets a headless daemon needs. With
   `vault seal-credentials on`, the files above (the Internxt mnemonic, the OneDrive and Dropbox tokens and pending
   sign-ins) and the `config.toml` secret fields are sealed with AES-GCM under a key kept in the vault, inside the
-  platform protection (on Linux over the owner-only file or the plain field). A sealed file cannot be read while the
+  platform protection (on a Linux host without a Secret Service over the owner-only file or the plain field). A sign-in
+  or `profile add` opens the vault first and writes the sealed form at once; one that cannot open it (no passphrase
+  source, or a running daemon whose vault is locked) writes the platform form, says so, and the next unlocked process
+  seals it. A sealed file cannot be read while the
   vault is locked, and is lost with the vault: the recovery is a new sign-in (README, `vault`). The vault can also keep
   the X-tra passphrase and, opt-in, an Internxt password for the daemon's own re-sign-in; no command reads the password
   back. The passphrase reaches the engine on standard input or through the unlock helper

@@ -99,6 +99,8 @@ class ProfileAddCommand : Callable<Int> {
     var json: Boolean = false
 
     override fun call(): Int {
+        // #1175: with sealing on, the secret fields are written sealed at once (the vault is opened here first).
+        profileCmd.parent.openVaultForSealing()
         if (type == null && !json) return run()
         return try {
             val t = type ?: throw LifecycleError("missing_type", "--type is required for a non-interactive creation")
@@ -106,7 +108,7 @@ class ProfileAddCommand : Callable<Int> {
                 ProfileCreator.create(
                     profileCmd.parent.configBaseDir(),
                     NewProfile(t, nameOption, modeOption, syncRootOption, labelOption, options, makeDefault, secretStdin),
-                )
+                ).withProtectionNotes(profileCmd.parent.configBaseDir().resolve("config.toml"), profileCmd.parent.sealingExpected())
             if (json) {
                 emitJson(result)
             } else {

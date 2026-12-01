@@ -43,6 +43,21 @@ class LinuxSecretServiceCredentialProtector(
         if (runCatching { UUID.fromString(revision) }.isSuccess) clear(keyFor(id), revision)
     }
 
+    /**
+     * Whether the Secret Service answers at all (#1174): a lookup of an entry that cannot exist, which reads nothing and
+     * writes nothing. "No such entry" is an answer; `secret-tool` missing, no D-Bus session, or a store that cannot be
+     * unlocked is not.
+     */
+    fun isReachable(): Boolean =
+        try {
+            lookup(keyFor(PROBE_ID), UUID.randomUUID().toString())
+            true
+        } catch (_: CredentialBackendUnavailableException) {
+            false
+        } catch (e: CredentialProtectionException) {
+            e.message == NO_ENTRY_MESSAGE
+        }
+
     private fun lookup(key: String, revision: String): String =
         run(listOf("lookup", "application", "unidrive", "credential", key, "revision", revision), "")
             .trimEnd('\n', '\r')
@@ -148,6 +163,7 @@ class LinuxSecretServiceCredentialProtector(
 
     companion object {
         const val STORED_PREFIX = "unidrive-secret-service-v1:"
-        private const val NO_ENTRY_MESSAGE = "Linux Secret Service has no entry for this credential (it was removed); sign in again"
+        private const val PROBE_ID = "unidrive-secret-service-probe"
+        private const val NO_ENTRY_MESSAGE ="Linux Secret Service has no entry for this credential (it was removed); sign in again"
     }
 }
