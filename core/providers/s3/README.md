@@ -27,9 +27,9 @@ secret_access_key = "..."
 
 The key pair in `config.toml` is stored per platform as follows (the same as `SECURITY.md` and the root README):
 
-- **Linux:** the fields stay plain text in `config.toml`, which is owner-only (`0600`, in a `0700` folder). Linux has no native store a headless daemon can rely on. A key pair taken from the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) is not written to the file at all.
+- **Linux:** the Secret Service where one answers: `profile add --secret-stdin` writes the references at once, and plain fields written earlier are moved there at the next daemon or sync start. Where none answers (a headless daemon) the fields stay plain text in `config.toml`, which is owner-only (`0600`, in a `0700` folder); `profile add` says so in its `warnings` and `unidrive doctor` names it. A key pair taken from the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) is not written to the file at all.
 - **Windows:** `access_key_id` and `secret_access_key` are written as DPAPI references for the current Windows user (a field protected on another computer is refused, never sent), in a file that is owner-only for the user, SYSTEM and Administrators.
-- **With sealing on** (`unidrive vault seal-credentials on`): each field is also sealed with AES-GCM under a key kept in the vault, over the platform protection above (on Linux over the plain field). A sealed field cannot be read while the vault is locked, and is lost with the vault: put the key pair into `config.toml` again.
+- **With sealing on** (`unidrive vault seal-credentials on`): each field is also sealed with AES-GCM under a key kept in the vault, over the platform protection above (on Linux without a Secret Service over the plain field). `profile add` opens the vault first, so the fields are sealed as they are written. A sealed field cannot be read while the vault is locked, and is lost with the vault: put the key pair into `config.toml` again.
 - **Out of the file altogether:** `unidrive vault encrypt` moves the secrets from `config.toml` into the passphrase-encrypted `vault.enc`.
 
 The keys go only to the S3 endpoint of the profile, as a SigV4 signature on each request. The full list of what the engine keeps on disk is in [`docs/user/local-data.md`](../../../docs/user/local-data.md).
