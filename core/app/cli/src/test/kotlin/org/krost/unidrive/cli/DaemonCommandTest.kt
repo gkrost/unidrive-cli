@@ -323,4 +323,69 @@ class DaemonCommandTest {
         assertEquals(null, daemonStartCredentialRefusal("p", CredentialHealth.ExpiresIn(2, "2h", remainingMs = 7_200_000)))
         assertEquals(null, daemonStartCredentialRefusal("p", CredentialHealth.ExpiresIn(3, "3h")))
     }
+
+    // gkrost/unidrive-cli#1166: invariants of the keyring wait, one test each.
+    private val keyringLocked = CredentialHealth.Missing("Linux Secret Service timed out; unlock the user keyring and retry", retryable = true)
+
+    @Test
+    fun `keyring-wait-starts-as-soon-as-the-keyring-answers`() {
+        var clock = 0L
+        var looks = 0
+        val result =
+            awaitKeyring(
+                keyringLocked,
+                recheck = { if (++looks == 3) CredentialHealth.Ok else keyringLocked },
+                sleep = { clock += it },
+                now = { clock },
+                budgetMs = 600_000,
+                intervalMs = 15_000,
+            )
+        assertEquals(CredentialHealth.Ok, result)
+        assertEquals(3, looks)
+        assertEquals(45_000L, clock, "waited exactly the three intervals")
+    }
+
+    @Test
+    fun `keyring-wait-is-bounded-and-returns-the-last-reading`() {
+        var clock = 0L
+        var looks = 0
+        val result =
+            awaitKeyring(
+                keyringLocked,
+                recheck = { looks++; keyringLocked },
+                sleep = { clock += it },
+                now = { clock },
+                budgetMs = 60_000,
+                intervalMs = 15_000,
+            )
+        assertEquals(keyringLocked, result)
+        assertEquals(4, looks, "60 s budget, 15 s interval")
+        assertEquals(60_000L, clock)
+    }
+
+    @Test
+    fun `keyring-wait-ignores-a-credential-that-is-simply-missing`() {
+        var slept = false
+        val missing = CredentialHealth.Missing("No credentials file")
+        val result = awaitKeyring(missing, recheck = { error("must not look again") }, sleep = { slept = true })
+        assertEquals(missing, result)
+        assertEquals(false, slept, "a missing credential is a sign-in, never a wait")
+    }
+
+    @Test
+    fun `only-a-retryable-missing-reads-as-a-keyring-problem`() {
+        assertTrue(keyringUnavailable(keyringLocked))
+        // The same words without the flag are a store that answered: the entry is gone, waiting cannot bring it back.
+        assertEquals(false, keyringUnavailable(CredentialHealth.Missing("Linux Secret Service has no entry for this credential")))
+        assertEquals(false, keyringUnavailable(CredentialHealth.Missing("No credentials file")))
+        assertEquals(false, keyringUnavailable(CredentialHealth.ExpiresIn(0, "JWT expired")))
+        assertEquals(false, keyringUnavailable(CredentialHealth.Ok))
+    }
+
+    @Test
+    fun `a-keyring-refusal-exits-with-a-code-the-unit-restarts`() {
+        // The unit lists 78 under SuccessExitStatus (a clean stop, no restart); a locked keyring must not use it.
+        assertEquals(75, TRANSIENT_REFUSAL_EXIT)
+        assertTrue(TRANSIENT_REFUSAL_EXIT != Main().MODE_REFUSAL_EXIT)
+    }
 }

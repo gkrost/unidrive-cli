@@ -87,8 +87,15 @@ private fun credentialHealthGate(
     profile: org.krost.unidrive.sync.ProfileInfo,
     startLocked: Boolean,
 ) {
-    val health = parent.checkCredentialHealth(profile, parent.providerConfigDir(), useVault = !startLocked)
+    var health = parent.checkCredentialHealth(profile, parent.providerConfigDir(), useVault = !startLocked)
     if (!startLocked) {
+        // gkrost/unidrive-cli#1166: a keyring that is not unlocked yet (autostart at login) is a wait, not a refusal.
+        if (keyringUnavailable(health)) {
+            System.err.println(
+                "unidrive daemon: waiting up to ${KEYRING_WAIT_BUDGET_MS / 60_000} min for the user keyring (profile '${profile.name}')",
+            )
+            health = awaitKeyring(health, { parent.checkCredentialHealth(profile, parent.providerConfigDir(), useVault = true) })
+        }
         daemonStartCredentialRefusal(profile.name, health, parent.providerConfigDir())?.let { refusal ->
             // gkrost/unidrive-cli#861: an expired Internxt session (never a missing one) is signed in again with the vaulted
             // password first; a two-factor account is not, and the refusal says why.
@@ -98,9 +105,42 @@ private fun credentialHealthGate(
             System.err.println(
                 if (relogin == InternxtVaultRelogin.Outcome.TOTP_REQUIRED) "$refusal (totp_required: the vaulted password needs a two-factor code)" else refusal,
             )
-            kotlin.system.exitProcess(parent.MODE_REFUSAL_EXIT)
+            // A keyring still locked after the wait exits 75, which the unit restarts (78 is a clean stop, no restart).
+            kotlin.system.exitProcess(if (keyringUnavailable(health)) TRANSIENT_REFUSAL_EXIT else parent.MODE_REFUSAL_EXIT)
         }
     }
+}
+
+/** Exit code of a start refused for a reason that passes by itself (a locked keyring): EX_TEMPFAIL, restarted by the unit. */
+internal const val TRANSIENT_REFUSAL_EXIT: Int = 75
+
+/** How long a start waits for the user keyring to unlock before it refuses, and how often it looks again. */
+internal const val KEYRING_WAIT_BUDGET_MS: Long = 10 * 60_000L
+internal const val KEYRING_WAIT_INTERVAL_MS: Long = 15_000L
+
+/**
+ * gkrost/unidrive-cli#1166: the credential check could not reach the store (keyring locked, service not running yet)
+ * and may succeed later. A store that answered "no such entry" is not this: nothing will change by waiting.
+ */
+internal fun keyringUnavailable(health: CredentialHealth): Boolean =
+    health is CredentialHealth.Missing && health.retryable
+
+/** Looks again every [intervalMs] while the keyring is unavailable, for at most [budgetMs]; returns the last reading. */
+internal fun awaitKeyring(
+    first: CredentialHealth,
+    recheck: () -> CredentialHealth,
+    sleep: (Long) -> Unit = Thread::sleep,
+    now: () -> Long = System::currentTimeMillis,
+    budgetMs: Long = KEYRING_WAIT_BUDGET_MS,
+    intervalMs: Long = KEYRING_WAIT_INTERVAL_MS,
+): CredentialHealth {
+    val deadline = now() + budgetMs
+    var health = first
+    while (keyringUnavailable(health) && now() < deadline) {
+        sleep(intervalMs)
+        health = recheck()
+    }
+    return health
 }
 
 @Command(name = "run", description = ["Run the daemon in the foreground until SIGTERM"], mixinStandardHelpOptions = true)

@@ -28,7 +28,7 @@ class LinuxSecretServiceCredentialProtectorTest {
             """
             #!/bin/sh
             set -eu
-            [ ! -e '$unavailable' ] || exit 1
+            [ ! -e '$unavailable' ] || { echo 'secret-tool: Cannot autolaunch D-Bus without X11' >&2; exit 1; }
             [ ! -e '$hang' ] || exec sleep 20
             command="${'$'}1"
             shift
@@ -92,9 +92,31 @@ class LinuxSecretServiceCredentialProtectorTest {
         val protector = LinuxSecretServiceCredentialProtector(executable.toString())
         val marker = "unidrive-secret-service-v1:00000000-0000-0000-0000-000000000001"
 
-        assertFailsWith<CredentialProtectionException> {
+        val error = assertFailsWith<CredentialProtectionException> {
             protector.decode("/profile/credentials.json", marker)
         }
+
+        // gkrost/unidrive-cli#1166: a completed lookup that found nothing is final, never a reason to wait.
+        assertFalse(error is CredentialBackendUnavailableException, "an absent entry is not a temporary failure")
+        assertTrue(error.message.orEmpty().contains("no entry"))
+    }
+
+    @Test
+    fun `an unreachable Secret Service is reported as a temporary failure`() {
+        Files.createFile(unavailable)
+        val protector = LinuxSecretServiceCredentialProtector(executable.toString())
+        val marker = "unidrive-secret-service-v1:00000000-0000-0000-0000-000000000001"
+
+        assertFailsWith<CredentialBackendUnavailableException> { protector.decode("/profile/credentials.json", marker) }
+    }
+
+    @Test
+    fun `a missing secret-tool executable is not a temporary failure`() {
+        val protector = LinuxSecretServiceCredentialProtector(dir.resolve("no-such-tool").toString())
+        val marker = "unidrive-secret-service-v1:00000000-0000-0000-0000-000000000001"
+
+        val error = assertFailsWith<CredentialProtectionException> { protector.decode("/profile/credentials.json", marker) }
+        assertFalse(error is CredentialBackendUnavailableException)
     }
 
     @Test
@@ -107,6 +129,7 @@ class LinuxSecretServiceCredentialProtectorTest {
         }
 
         assertTrue(error.message.orEmpty().contains("timed out"))
+        assertTrue(error is CredentialBackendUnavailableException, "a timeout may pass: it is a temporary failure")
     }
 
     @Test
