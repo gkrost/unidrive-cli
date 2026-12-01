@@ -12,7 +12,7 @@ This plan is for coding agents working in parallel. It gives the slices, what ea
 ## 0. Summary
 
 - **Two lanes, at most two heavy builds at a time.** Lane E (engine split, 8 slices) and Lane I (typed IPC, 7 slices) start together on disjoint files and meet at `DaemonRuntime.kt`, which both rewrite. Lane E goes first there; Lane I's `daemon.status` slice waits for it.
-- **17 PRs, every one green on its own.** No PR changes behaviour on the wire or on disk, except one: I1 moves free provider text from `error` to a new `message` member. That one is transparent to all three clients (section 2.4) and ships with a contract-level bump and a capability.
+- **16 PRs in this repository, every one green on its own, plus one small PR in the Windows client.** No PR changes behaviour on the wire or on disk, except one: I1 moves free provider text from `error` to a new `message` member. That one is transparent to all three clients (section 2.4) and ships with a contract-level bump and a capability.
 - **`SyncEngine`'s public constructor does not change** in this plan. The Android app builds it directly through a composite build, and so do 96 + 72 + 11 test files.
 - **The mount test suite runs on both hosts before the switch.** A test factory (E3) lets the same 1,256 hydration tests run against the bare core host and against `SyncEngine`; the daemon switches in E4 only after both are green.
 - **Packages stay where they are when classes move modules.** `IpcServer`, `IpcAuth`, `ProcessLock`, `ProfileMode` and the rest keep `org.krost.unidrive.sync` (the precedent is `StateDatabase`), so no import changes anywhere, and the Android substitutions keep working.
@@ -244,7 +244,7 @@ Every slice is one agent in its own worktree, one branch, one draft PR. Each end
 
 #### I6 — the CLI handlers (two agents, disjoint files)
 
-- **Branches** `feat/266-typed-cli-handlers-a` and `-b`, cut after I1 and E4 merge. `:app:cli` gains the dependency on `:app:ipc-model`.
+- **Branches** `feat/266-typed-cli-handlers-a` and `-b`. `:app:cli` gains the dependency on `:app:ipc-model`. I6a is cut after I1 merges; I6b after I1, I2 and E4 merge (it edits `RefreshRpcHandler.kt`, which I2 and E4 change first).
 - **I6a**: `VaultRpcHandler` (14), `PauseRpcHandler` (6), `MetricsRpcHandler` (4), `EnumerateRpcHandler` (3), `IgnoreRpcHandler` (3), `AuthLogoutRpcHandler` (3).
 - **I6b**: `ShareRpcHandler` (4), `TrashRestoreRpcHandler` (4; it has three detekt findings from #1130 — add none), `TrashListRpcHandler` (2), `HistoryRpcHandler` (3 and `HistoryReportVerb`), `AuthLoginRpcHandler` (2), `AuthCheck` (2), `ScopeRpcHandler` (1 and its bodies), `PreProviderIpc` (1), the `refresh.run` accepted reply (`RefreshRpcHandler.kt:195`).
 - **Invariants**: one round trip per verb's fixture line; the reply bodies built with `buildJsonObject` today are typed too where the corpus pins them; `IpcContractLevelTest` level-neutral.
@@ -262,12 +262,12 @@ Two coding lanes at a time, two Gradle test runs at a time (the build machine ha
 |---|---|---|---|
 | 1 | E1 | I1 | disjoint: `:app:sync` → `:app:engine-core` versus `:app:ipc-model`, `:app:hydration`, the four handlers' `provider_error` lines |
 | 2 | E2 | I2 | disjoint; I2 must be done before E5 moves `IpcServer.kt` |
-| 3 | E3 | I6a | both mechanical; test sources versus handler files |
+| 3 | E3 | I6a, and the Windows client (section 6) | both mechanical; test sources versus handler files |
 | 4 | E4 | I5 | E4 takes `DaemonRuntime.kt`'s construction; I5 stays in `:app:hydration` |
 | 5 | E5 | I6b | E5 moves files, I6b edits handlers that stay |
 | 6 | E6 (flip, list the failures) | I3 | I3 needs E4's and E5's result in `DaemonRuntime.kt` and `PresenceProofs.kt` |
 | 7 | E6 fixes (two agents on disjoint files) | I4 | I4 needs E5's module |
-| 8 | E7 | Windows client (section 6) | E7 closes the test edge once the suite is green on the core host |
+| 8 | E7 | — | E7 closes the test edge once the suite is green on the core host |
 | 9 | E8 | I7 | documentation, ratchet, the two issues closed |
 
 **Collision matrix** (the files two slices edit; the later one is cut after the earlier one merges):
