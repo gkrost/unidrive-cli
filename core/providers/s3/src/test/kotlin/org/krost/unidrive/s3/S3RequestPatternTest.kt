@@ -14,7 +14,6 @@ import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -173,33 +172,19 @@ class S3RequestPatternTest {
     }
 
     @Test
-    fun `creating a folder is one marker PUT per folder`() {
+    fun `creating a folder is one marker PUT per folder`() {  // a folder made on its own: the user's empty folder keeps its marker
         createFolders()
         val requests = snapshot()
 
         // Today: five folders, five requests, each a PUT of the key `<folder>/` without a body and without a guard.
-        // gkrost/unidrive-cli#575 asks for no markers unless needed; the test below is its target.
         val report = report(requests)
         assertEquals(tree.folders.map { "$it/" }.toSet(), perKey(requests).keys, report)
         assertTrue(requests.all { it.method == HttpMethod.Put && it.body.isEmpty() }, "folders: one marker PUT each; $report")
         assertEquals(tree.folders.size, requests.size, "folders: ${tree.folders.size} folders, one request each; $report")
     }
 
-    // Open and undesigned (gkrost/unidrive-cli#575): the provider cannot know that a child follows, so the issue's options are an
-    // engine that skips createFolder for such a folder, or a marker written only for a folder left empty at the end of the pass.
-    // This test calls createFolder itself and then uploads, so under either option it still sees the marker: whoever lands one
-    // rewrites it for that design (the engine option makes it an engine-level test).
-    @Ignore("#575 is open and has no design yet; rewrite this for the design that lands (the provider alone cannot satisfy it)")
-    @Test
-    fun `a folder that gets a child in the same pass gets no marker`() {
-        val local = writeLocal()
-        createFolders()
-        uploadAll(local)
-        val requests = snapshot()
-
-        val markers = requests.filter { it.method == HttpMethod.Put && it.key!!.endsWith("/") }
-        assertTrue(markers.isEmpty(), "${markers.size} marker PUTs for folders that hold files; ${report(requests, markers.map { it.key!! })}")
-    }
+    // gkrost/unidrive-cli#575 is the engine's: it does not call createFolder for a folder that gets a file in the same pass
+    // (ImplicitFoldersTest in the sync module), so the test above still holds for a folder made on its own.
 
     // ── download ──
 

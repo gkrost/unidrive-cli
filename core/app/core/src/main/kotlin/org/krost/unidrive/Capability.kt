@@ -47,6 +47,14 @@ sealed class Capability {
      */
     object Backups : Capability()
 
+    /**
+     * #575: the provider has no folder objects of its own: a folder exists as long as an item lies below it (S3 keys). The
+     * engine then skips the `createFolder` of a folder that gets an upload in the same pass, and the provider reports it
+     * ([CloudProvider.implicitFolder]) without a request. A folder still empty at the end of the pass gets its
+     * [CloudProvider.createFolder], so an empty folder is never invisible to another client.
+     */
+    object ImplicitFolders : Capability()
+
     /** The provider can list the view [kind] ([CloudProvider.listView]); one entry per kind it has. */
     data class View(
         val kind: ViewKind,

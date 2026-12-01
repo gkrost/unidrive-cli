@@ -305,6 +305,12 @@ interface CloudProvider {
     suspend fun createFolder(path: String): CloudItem
 
     /**
+     * #575: the folder item of [path] with no request, for a folder that is going to hold an item (the engine's end-of-pass
+     * check writes the folder itself when it does not). Providers that declare [Capability.ImplicitFolders] override this.
+     */
+    fun implicitFolder(path: String): CloudItem = throw UnsupportedCapabilityException(Capability.ImplicitFolders, "Folders of this provider are not implicit")
+
+    /**
      * UD-368: create multiple folders in a single round-trip when the underlying API
      * supports it (e.g. Internxt's polymorphic `POST /folders` bulk form, capped at 5
      * per call). Default implementation loops [createFolder] one at a time so providers

@@ -36,7 +36,7 @@ import java.util.HexFormat
  * A bucket on Amazon S3 or an S3-compatible service.
  *
  * - **Keys and paths:** the path `/a/b.txt` is the key `a/b.txt`, and the key is the item's id. Folders are key
- *   prefixes. A folder made here gets a marker object (`a/`); one implied by keys below it is reported all the same.
+ *   prefixes. A folder made on its own (empty) gets a marker object (`a/`); one that gets a file in the same sync pass gets none (#575), and one implied by keys below it is reported all the same.
  * - **Changes:** S3 has no change feed. [delta] lists the whole bucket ([deltaIsFullListing]), so the engine finds
  *   deletions by absence. Through the scan context, a listing cut off half-way resumes after the last key it kept.
  * - **Uploads:** above [S3Config.multipartThreshold], multipart, with parts streamed from the file and the open upload
@@ -89,7 +89,7 @@ class S3Provider(
     // #268: a key names one object.
     override val allowsDuplicateNames: Boolean get() = false
 
-    override fun capabilities(): Set<Capability> = setOf(Capability.Delta, Capability.Share, Capability.VerifyItem, Capability.PermanentDelete)
+    override fun capabilities(): Set<Capability> = setOf(Capability.Delta, Capability.Share, Capability.VerifyItem, Capability.PermanentDelete, Capability.ImplicitFolders)
 
     override fun hashAlgorithm(): HashAlgorithm = HashAlgorithm.Md5Hex
 
@@ -714,6 +714,10 @@ class S3Provider(
         } while (token != null)
         return keys
     }
+
+    // #575: a folder that holds an object needs no marker; the engine asks for this one, and for createFolder only when the
+    // folder is empty at the end of the pass or the user made it.
+    override fun implicitFolder(path: String): CloudItem = folderItem(path)
 
     override suspend fun createFolder(path: String): CloudItem {
         val key = keyOf(path)

@@ -42,7 +42,27 @@ class FakeCloudProvider : CloudProvider {
             add(org.krost.unidrive.Capability.Delta)
             add(org.krost.unidrive.Capability.VerifyItem)
             if (supportsFastBootstrap) add(org.krost.unidrive.Capability.FastBootstrap)
+            if (implicitFolders) add(org.krost.unidrive.Capability.ImplicitFolders)
         }
+
+    // #575: declares ImplicitFolders, as S3 does; implicitFolder answers without a request and is counted.
+    var implicitFolders = false
+    val implicitFolderCalls: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+
+    override fun implicitFolder(path: String): CloudItem {
+        implicitFolderCalls.add(path)
+        return CloudItem(
+            id = "id-$path",
+            name = path.substringAfterLast("/"),
+            path = path,
+            size = 0,
+            isFolder = true,
+            modified = null,
+            created = null,
+            hash = null,
+            mimeType = null,
+        )
+    }
 
     override suspend fun deltaFromLatest(scanContext: org.krost.unidrive.ScanContext?): org.krost.unidrive.CapabilityResult<DeltaPage> {
         deltaFromLatestCalls++
