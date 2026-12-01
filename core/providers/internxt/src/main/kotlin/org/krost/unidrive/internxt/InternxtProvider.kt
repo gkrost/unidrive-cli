@@ -3731,7 +3731,8 @@ class InternxtProvider(
 
         // A poll re-delivers the items of the rewound window; the unchanged folders above them are
         // answered by the engine's rows (archive#936), as on the offset path.
-        val (verifiedFiles, verifiedFolders) = reapLaggedDeletions(files.values.toList(), folders.values.toList())
+        val echoes = echoedFolders(folders.values, cursor, authService.getValidCredentials().rootFolderId, mnemonicOrNull(), scanContext?.trackedRow)
+        val (verifiedFiles, verifiedFolders) = reapLaggedDeletions(files.values.toList(), folders.values.filter { it.uuid !in echoes })
         val page =
             assembleFullDelta(
                 verifiedFiles,
