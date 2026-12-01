@@ -492,13 +492,10 @@ class HydrationImpl(
         val DEFAULT_UPLOAD_RETRY_DELAYS_MS = listOf(2_000L, 10_000L)
 
         /**
-         * gkrost/unidrive-cli#1211: the attempts a mount folder create gets with the provider (see [mkdirRetryDelaysMs]).
-         * 3 × 3 = the worst case for a provider that runs its own ladder (Internxt, #1209): 3 mount attempts × 3 provider
-         * attempts, each bounded.
+         * gkrost/unidrive-cli#1211: delays preceding the 2nd and 3rd attempt of a mount folder create
+         * ([mkdirRetryDelaysMs]); the list's length is the retry count, so the default 3 attempts total (3 × 3 = the
+         * worst case for a provider that runs its own ladder, Internxt's via #1209).
          */
-        private const val MKDIR_MOUNT_ATTEMPTS = 3
-
-        /** Delays preceding the 2nd and 3rd attempt of a mount folder create (see [mkdirRetryDelaysMs]). */
         val DEFAULT_MKDIR_RETRY_DELAYS_MS = listOf(250L, 1_000L)
 
         /** gkrost/unidrive-cli#1211: the provider statuses a mount folder create retries (see [isTransientFolderCreateFailure]). */
@@ -3059,14 +3056,14 @@ class HydrationImpl(
     /**
      * gkrost/unidrive-cli#1211: the provider ask of [mkdir] with a small bounded retry around it, so one transient provider
      * 5xx (Graph and Dropbox retry only 503 themselves) or one dropped connection no longer fails a user's FUSE mkdir. At
-     * most [MKDIR_MOUNT_ATTEMPTS] attempts total, [mkdirRetryDelaysMs] exponential between them; [Retry-After] is not
-     * honoured because no exception type at this seam carries one ([ProviderException] states [ProviderException.httpStatus]
-     * only). Retried are the statuses in [RETRYABLE_FOLDER_CREATE_STATUSES] and the transport failures
-     * [HttpRetryBudget.isRetriableIoException] names. A retry is safe even when the lost attempt landed provider-side: the
-     * second ask answers a conflict, and mkdir's own conflict path adopts the folder that is already in the cloud, so the
-     * caller still gets the folder and a truthful answer. Every refusal that keeps the folder locally (a refused name, a
-     * parent that blocks it) and every 4xx fails on the first attempt as before; this is the folder create only — rename,
-     * move and delete keep their single ask (#1210).
+     * most [mkdirRetryDelaysMs] length + 1 attempts total (the default 3), [mkdirRetryDelaysMs] exponential between them;
+     * [Retry-After] is not honoured because no exception type at this seam carries one ([ProviderException] states
+     * [ProviderException.httpStatus] only). Retried are the statuses in [RETRYABLE_FOLDER_CREATE_STATUSES] and the
+     * transport failures [HttpRetryBudget.isRetriableIoException] names. A retry is safe even when the lost attempt landed
+     * provider-side: the second ask answers a conflict, and mkdir's own conflict path adopts the folder that is already in
+     * the cloud, so the caller still gets the folder and a truthful answer. Every refusal that keeps the folder locally (a
+     * refused name, a parent that blocks it) and every 4xx fails on the first attempt as before; this is the folder create
+     * only — rename, move and delete keep their single ask (#1210).
      */
     private suspend fun createFolderRetryingTransient(path: String): org.krost.unidrive.CloudItem {
         var attempt = 1
@@ -3078,7 +3075,14 @@ class HydrationImpl(
             } catch (e: Exception) {
                 val waitMs = mkdirRetryDelaysMs.getOrNull(attempt - 1)
                 if (waitMs == null || !isTransientFolderCreateFailure(e)) throw e
-                log.warn("mkdir attempt {}/{} failed for {}: {}; retrying in {} ms", attempt, MKDIR_MOUNT_ATTEMPTS, path, e.message, waitMs)
+                log.warn(
+                    "mkdir attempt {}/{} failed for {}: {}; retrying in {} ms",
+                    attempt,
+                    mkdirRetryDelaysMs.size + 1,
+                    path,
+                    e.message,
+                    waitMs,
+                )
                 delay(waitMs)
                 attempt++
             }
