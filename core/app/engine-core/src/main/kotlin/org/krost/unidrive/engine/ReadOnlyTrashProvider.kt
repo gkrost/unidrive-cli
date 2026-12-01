@@ -1,12 +1,10 @@
 package org.krost.unidrive.engine
 
 import org.krost.unidrive.CloudItem
-import org.krost.unidrive.BatchDeleteProvider
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeleteRequest
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.TypedDeleteProvider
-import org.krost.unidrive.deleteManyOrEach
 import java.nio.file.Path
 
 /** A write was addressed to the trash namespace, which the engine never writes to. */
@@ -39,18 +37,12 @@ class ReadOnlyTrashProvider(
     private val trash: TrashNamespace,
     private val views: ViewNamespaces = ViewNamespaces.NONE,
     private val backups: BackupsNamespace = BackupsNamespace(),
-) : CloudProvider by inner, TypedDeleteProvider, BatchDeleteProvider {
+) : CloudProvider by inner, TypedDeleteProvider {
     override fun newNameIssue(path: String): String? = inner.newNameIssue(path)
 
     override fun existingNameIssue(path: String): String? = inner.existingNameIssue(path)
 
     override val strictNameMode: Boolean? get() = inner.strictNameMode
-
-    val supportsNativeBatchDelete: Boolean
-        get() = when (inner) {
-            is ReadOnlyTrashProvider -> inner.supportsNativeBatchDelete
-            else -> inner is BatchDeleteProvider
-        }
 
     // A path in a namespace, then [remoteId] of an item placed in one (null names none): the first one that holds refuses.
     private fun refuse(
@@ -119,7 +111,7 @@ class ReadOnlyTrashProvider(
                 false
             }
         }
-        inner.deleteManyOrEach(passed.map { items[it] }).forEachIndexed { k, answer -> answers[passed[k]] = answer }
+        inner.deleteMany(passed.map { items[it] }).forEachIndexed { k, answer -> answers[passed[k]] = answer }
         return answers.toList()
     }
 

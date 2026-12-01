@@ -106,7 +106,9 @@ class MountEngineOperationsTest {
         val batches = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         val batching =
-            object : CloudProvider by provider, BatchDeleteProvider {
+            object : CloudProvider by provider {
+                override fun capabilities() = provider.capabilities() + org.krost.unidrive.Capability.BatchDelete
+
                 override suspend fun deleteMany(items: List<DeleteRequest>): List<Throwable?> {
                     batches += items.map { it.remoteId }
                     gate.await()

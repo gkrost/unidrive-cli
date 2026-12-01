@@ -68,6 +68,14 @@ class S3Exception(
     requestId: String? = null,
 ) : ProviderException(message, requestId = requestId, httpStatus = status)
 
+/** A key `DeleteObjects` did not delete, as the call's `<Error>` reports it. */
+data class S3DeleteRefusal(
+    val key: String,
+    val code: String,
+    val message: String,
+    val requestId: String?,
+)
+
 /** One object as a listing or a HEAD reports it. [etag] is without quotes; [mtime] is `x-amz-meta-mtime` when a HEAD read it. */
 data class S3Object(
     val key: String,
@@ -426,15 +434,37 @@ class S3Api(
         if (response.status.value != 404) requireOk(response)
     }
 
-    /** Deletes up to 1,000 keys in one call; returns the keys S3 could not delete. */
-    suspend fun deleteMany(keys: List<String>): List<String> {
+    /**
+     * Deletes up to 1,000 keys in one call; returns what S3 refused, with its code, message and the call's request id.
+     * Every key must be one an XML body can carry ([S3Keys.isXmlSafe]); the caller deletes the others one by one.
+     */
+    suspend fun deleteMany(keys: List<String>): List<S3DeleteRefusal> {
         require(keys.size <= MAX_BATCH_DELETE)
+        require(keys.all(S3Keys::isXmlSafe)) { "a key XML 1.0 cannot carry goes through a single delete" }
         S3Keys.requireAddressable(keys)
         val body =
             keys.joinToString("", "<Delete><Quiet>true</Quiet>", "</Delete>") { "<Object><Key>${escapeXml(it)}</Key></Object>" }.toByteArray(Charsets.UTF_8)
         val response = send(HttpMethod.Post, null, listOf("delete" to ""), mapOf("Content-MD5" to md5Base64(body)), SigV4Signer.sha256Hex(body)) { body }
-        return xml(requireOk(response).bodyAsText()).children("Error").mapNotNull { it.text("Key") }
+        val requestId = response.headers["x-amz-request-id"]
+        return xml(requireOk(response).bodyAsText()).children("Error").mapNotNull { e ->
+            e.text("Key")?.let { S3DeleteRefusal(it, e.text("Code") ?: "", e.text("Message") ?: "", requestId) }
+        }
     }
+
+    /** The error a single DELETE of [refusal]'s key would have raised for the same S3 code: a credential code is an authentication failure, anything else that key's own refusal. */
+    fun refusalError(refusal: S3DeleteRefusal): Exception {
+        val code = refusal.code.ifEmpty { "Unknown" }
+        val message = "S3 DELETE of '${refusal.key}' failed ($code): ${truncateErrorBody(refusal.message.ifEmpty { code })}"
+        return if (code in CREDENTIAL_CODES) AuthenticationException(message, requestId = refusal.requestId) else S3Exception(message, refusalStatus(code), code, refusal.requestId)
+    }
+
+    private fun refusalStatus(code: String): Int =
+        when (code) {
+            "AccessDenied", "AllAccessDisabled", "ObjectLocked" -> 403
+            "InternalError" -> 500
+            "SlowDown", "ServiceUnavailable" -> 503
+            else -> 400
+        }
 
     /** A presigned GET of [key] valid for [seconds]. */
     fun presign(
@@ -685,8 +715,9 @@ class S3Api(
         private fun parseHttpDate(text: String): Instant? =
             runCatching { ZonedDateTime.parse(text, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().truncatedTo(ChronoUnit.SECONDS) }.getOrNull()
 
+        // A literal CR in element text is read back as LF (XML end-of-line handling): a numeric reference survives the parse.
         private fun escapeXml(text: String): String =
-            text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+            text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;").replace("\r", "&#13;")
 
         // No DTDs, no external entities: an answer is data, never a reason to fetch anything.
         private val documents =
