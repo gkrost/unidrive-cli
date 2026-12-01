@@ -103,4 +103,28 @@ class TrashRestoreItemTest {
             assertEquals(TrashRestoreOutcome.NotInTrash, restoreTrashItem(provider, "i1"))
             assertTrue(provider.asked.isEmpty())
         }
+
+    // A provider with no listing of its trash restores by the id alone (OneDrive).
+    private class ByIdProvider(
+        private val answer: TrashRestoreOutcome,
+    ) : CloudProvider by Provider(emptyList()) {
+        val asked = mutableListOf<TrashItem>()
+
+        override fun capabilities(): Set<Capability> = setOf(Capability.RemoteTrashRestore)
+
+        override suspend fun listTrash(): List<TrashItem> = error("a provider without the listing is never listed")
+
+        override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = answer.also { asked += item }
+    }
+
+    @Test
+    fun `a provider with the restore but no listing is handed the id unchecked and its answer stands`() =
+        runTest {
+            for (answer in listOf(TrashRestoreOutcome.Restored("/a.txt"), TrashRestoreOutcome.NotInTrash, TrashRestoreOutcome.NameTaken, TrashRestoreOutcome.ParentGone)) {
+                val provider = ByIdProvider(answer)
+
+                assertEquals(answer, restoreTrashItem(provider, "i9"))
+                assertEquals(listOf("i9"), provider.asked.map { it.id })
+            }
+        }
 }

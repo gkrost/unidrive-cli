@@ -215,6 +215,9 @@ class IpcContractLevelTest {
                 // upload's first `uploading` (bytes_done 0) is sent when it takes its slot; an older engine sends neither, so the
                 // capability names them.
                 setOf("capability:hydration.queued_handle"),
+                // 29 (gkrost/unidrive-cli#664): `trash.list {prefix, limit, cursor}` (read class) lists the provider's own trash by the path
+                // the items were trashed from, one page at a time; the capability is listed where the provider has a trash of its own.
+                setOf("verb:trash.list", "capability:trash.list"),
             )
     }
 }
