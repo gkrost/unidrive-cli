@@ -48,14 +48,14 @@ class VaultSealMigrationTest {
             [providers.one]
             type = "onedrive"
             mode = "mirror"
-            sync_root = "${dir.resolve("sync-one")}"
+            sync_root = "${toml(dir.resolve("sync-one"))}"
             client_id = "app-one"
             client_secret = "$clientSecret"
 
             [providers.two]
             type = "onedrive"
             mode = "mirror"
-            sync_root = "${dir.resolve("sync-two")}"
+            sync_root = "${toml(dir.resolve("sync-two"))}"
             client_id = "app-two"
             """.trimIndent(),
         )
@@ -76,6 +76,8 @@ class VaultSealMigrationTest {
         val profileDir = Files.createDirectories(dir.resolve(profile))
         Files.writeString(profileDir.resolve(file), """{"accessToken":"$accessSecret","refreshToken":"$refreshSecret"}""")
     }
+
+    private fun toml(p: Path) = p.toString().replace('\\', '/')
 
     private fun sealed(
         profile: String,
