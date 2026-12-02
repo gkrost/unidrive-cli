@@ -3,6 +3,8 @@ package org.krost.unidrive.internxt
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.auth.AtRestProtection
+import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.io.defaultTokenPath
 import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
@@ -27,7 +29,29 @@ import org.krost.unidrive.testing.TestScratch
  * Gated: UNIDRIVE_INTEGRATION_TESTS=true plus the profile's credentials.json. Without them each
  * test reports as skipped (not as a silent pass).
  *
- * Not yet hand-validated against a live account; run it once with the test profile before relying on it.
+ * Credentials (#1234): the profile is loaded the way `unidrive auth` loads it. A seeded Secret Service
+ * reference (`unidrive-secret-service-v1:<uuid>`, what a real profile has carried since #1196) resolves
+ * through [internxtCredentialProtector], the shipped `InternxtProviderFactory` default. That default
+ * ignores the test scrub's `unidrive.secret-service=off` (core/build.gradle.kts, Test scope — the property
+ * blinds `CredentialProtectors.atRestDefaultOrNull`, not Internxt's own
+ * `CredentialProtectors.forCurrentPlatform`), so the opt-in here is explicit and form-dependent: plain
+ * JSON keeps the protector off — the nightly's shape (`nightly.yml` writes its repo secret as plain
+ * JSON), which must not grow a keyring write on the keyring-less runner. A vault-key-sealed profile
+ * (`unidrive-keyed-v1:`) stays unsupported here: the test JVM holds no vault key.
+ *
+ * Local run against the developer's own (sealed) profile:
+ *   1. The test task scrubs HOME to `core/providers/internxt/build/test-home` (core/build.gradle.kts,
+ *      Test scope), so the profile lives at `<test-home>/.config/unidrive/internxt_test/`. Seed it from
+ *      the real profile either by unsealing the reference (`secret-tool lookup application unidrive
+ *      credential <sha256 hex of the real credentials.json's canonical path> revision <uuid>`, written
+ *      mode 0600, never printed or logged) or by symlinking the profile directory in — a reference is
+ *      bound to the file's canonical path, so a *copied* reference resolves to nothing.
+ *   2. Forward the env var into a fresh JVM (the Gradle daemon inherits the env it was started with):
+ *      `UNIDRIVE_INTEGRATION_TESTS=true ./gradlew --no-daemon -q --console=plain :providers:internxt:test
+ *      --tests 'org.krost.unidrive.internxt.InternxtSmokeLiveTest' --rerun` — seeded files are not
+ *      tracked task inputs, so `--rerun` is required every time.
+ *
+ * Hand-validated 2026-12-02 against `internxt_test` (#189).
  */
 class InternxtSmokeLiveTest {
     private val profile = System.getenv("UNIDRIVE_LIVE_INTERNXT_PROFILE") ?: "internxt_test"
@@ -41,8 +65,20 @@ class InternxtSmokeLiveTest {
         )
     }
 
+    /**
+     * #1234: the protector of the seeded credentials.json, read from the file's on-disk form alone
+     * ([AtRestProtection] never decodes and never logs). Secret Service reference → the platform
+     * protector, i.e. exactly what `unidrive auth` uses; anything else (plain JSON above all) → null,
+     * so a plaintext seed parses without touching a keyring.
+     */
+    private fun credentialsProtector(): CredentialProtector? =
+        when (AtRestProtection.ofFile(tokenPath.resolve("credentials.json"))) {
+            AtRestProtection.SECRET_SERVICE -> internxtCredentialProtector()
+            else -> null
+        }
+
     private suspend fun withProvider(block: suspend (InternxtProvider, String) -> Unit) {
-        val provider = InternxtProvider(InternxtConfig(credentialProtector = null, tokenPath = tokenPath))
+        val provider = InternxtProvider(InternxtConfig(credentialProtector = credentialsProtector(), tokenPath = tokenPath))
         provider.authenticate()
         val folder = "/ud-smoke-${System.currentTimeMillis()}"
         provider.createFolder(folder)
