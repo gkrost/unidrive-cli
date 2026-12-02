@@ -492,6 +492,8 @@ class S3Api(
      * the endpoint was not reached. One request, never retried, body unread: the check asks whether the door is open,
      * not what is behind it. A redirect carries the bucket region its answer names, when it does.
      */
+    // Whatever fails in the probe, the answer "not an anonymous bucket" swallows it — only a cancellation escapes.
+    @Suppress("TooGenericExceptionCaught")
     suspend fun anonymousProbe(): AnonymousProbeAnswer? =
         try {
             val response =
