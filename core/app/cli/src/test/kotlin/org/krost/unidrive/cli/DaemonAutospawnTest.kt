@@ -510,6 +510,34 @@ class DaemonAutospawnTest {
         Files.readString(stat).substringAfterLast(')').trim().split(' ')[3].toLong()
 
     @Test
+    fun `a detached start preserves the previous console log and puts the new one in its place`() {
+        assumeTrue("the shell this test drives is installed", Files.isExecutable(Path.of("/bin/sh")))
+        val dir = TestScratch.directory("autospawn-console-rotate")
+        val log = dir.resolve("spawn.log")
+        Files.writeString(log, "the previous run's output\n")
+        val first = startDetached(listOf("sh", "-c", "echo new-run"), log)
+        assertTrue(first.waitFor(10, java.util.concurrent.TimeUnit.SECONDS), "the first child ended")
+        assertEquals("the previous run's output\n", Files.readString(dir.resolve("spawn.log.previous")), "the previous console log survives")
+        assertEquals("new-run\n", Files.readString(log), "the new log is where the old code put it")
+        // A second start gives way: one generation of previous console log is kept.
+        val second = startDetached(listOf("sh", "-c", "echo second-run"), log)
+        assertTrue(second.waitFor(10, java.util.concurrent.TimeUnit.SECONDS), "the second child ended")
+        assertEquals("new-run\n", Files.readString(dir.resolve("spawn.log.previous")))
+        assertEquals("second-run\n", Files.readString(log))
+    }
+
+    @Test
+    fun `a detached start with no console log yet creates no previous one`() {
+        assumeTrue("the shell this test drives is installed", Files.isExecutable(Path.of("/bin/sh")))
+        val dir = TestScratch.directory("autospawn-console-first")
+        val log = dir.resolve("spawn.log")
+        val child = startDetached(listOf("sh", "-c", "echo first-run"), log)
+        assertTrue(child.waitFor(10, java.util.concurrent.TimeUnit.SECONDS), "the child ended")
+        assertFalse(Files.exists(dir.resolve("spawn.log.previous")))
+        assertEquals("first-run\n", Files.readString(log))
+    }
+
+    @Test
     fun `logTail of a missing file is empty`() {
         assertEquals("", logTail(Path.of("no-such-dir", "no.log")))
     }

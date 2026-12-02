@@ -28,7 +28,8 @@ internal object StateDbColumnClasses {
         cols("sync_entries", "remote_id parent_uuid path remote_hash remote_size remote_modified local_mtime local_size is_folder is_pinned is_hydrated last_synced status") +
             cols("sync_state", "key value") + cols("pin_rules", "id pattern pinned") + cols("name_spellings", "nfc_path raw_path") +
             cols("rename_intents", "old_path new_path remote_id") + cols("upload_handles", "path handle_id") +
-            cols("replace_intents", "parking_path source_path dest_path source_remote_id dest_remote_id")
+            cols("replace_intents", "parking_path source_path dest_path source_remote_id dest_remote_id") +
+            cols("hydration_stats", "path first last count last_type") // gkrost/unidrive-cli#606: every column NOT NULL
 
     /** The columns of [tables] (table -> columns) that no class holds, as `table.column`. */
     fun unclassified(tables: Map<String, Set<String>>): List<String> =

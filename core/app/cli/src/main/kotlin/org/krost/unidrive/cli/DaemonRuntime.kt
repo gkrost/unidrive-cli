@@ -177,6 +177,9 @@ class DaemonRuntime(
     @Volatile
     private var statusHandler: (suspend () -> String)? = null
 
+    /** issue#37: the client that asked the daemon to stop over IPC (`daemon.shutdown`), as `name (scope wire)`; null without the verb. The pre-provider handler sets it, the run record's stop line reads it. */
+    @Volatile internal var shutdownRequester: String? = null
+
     /**
      * archive#652: how the transfer history file is opened; a seam for tests, which need an open to fail on demand (and to
      * keep hold of the history to see it closed). Default retention (90 days or 200 MB) applies. [resolveHistoryFile] renames an old telemetry.db first (#1181), a seam too.
@@ -318,7 +321,7 @@ class DaemonRuntime(
             val pre =
                 servePreProviderIpc(
                     ipcTokenDir, profileName, socketPath, profileMode, vault, presence,
-                    PreProviderHooks({ ipcServer = it }, { statusHandler }, { startedAtMs }, { startedAtMs = it }, { close() }, { closeSignal.await() }),
+                    PreProviderHooks({ ipcServer = it }, { statusHandler }, { startedAtMs }, { startedAtMs = it }, { close() }, { closeSignal.await() }, { shutdownRequester = it }),
                 )
             if (pre.shutDownWhileLocked) {
                 // A locked daemon honored daemon.shutdown (issue#796 review): the tail's closeSignal
@@ -468,7 +471,7 @@ class DaemonRuntime(
                             cacheMaxBytes = hydrationCacheMaxBytes,
                             uploadQueueDepth = uploadQueueDepth,
                             cacheAccessGraceMs = cacheAccessGraceMs,
-                            history = transferHistory,
+                            history = transferHistory, statsFlushMs = org.krost.unidrive.hydration.HydrationStats.DEFAULT_FLUSH_MS, // gkrost/unidrive-cli#606
                         )
                     } else {
                         null
@@ -479,8 +482,7 @@ class DaemonRuntime(
                 val deleteSweep = DeleteSweepProgress() // gkrost/unidrive-cli#851: the released-hold sweep progress the status reports
                 val sweeps = org.krost.unidrive.hydration.DeleteSweepAuthorizations(ipcTokenDir.resolve(org.krost.unidrive.hydration.DeleteSweepAuthorizations.FILE), deleteSweep = deleteSweep)
                 val hydrationIpc: HydrationIpcHandler? =
-                    // gkrost/unidrive-cli#24: the name_clash guard's first spellings persist in state.db, so a restart keeps them.
-                    hydration?.let { h ->
+                    hydration?.let { h -> // gkrost/unidrive-cli#24: the name_clash guard's first spellings persist in state.db, so a restart keeps them
                         HydrationIpcHandler(h, spellingsStore = db?.let { StateDbNameSpellingStore(it) }, deleteSweep = deleteSweep, sweeps = sweeps, markedDeleteNeedsSweep = presence.policy == org.krost.unidrive.sync.PresencePolicy.DESTRUCTIVE).also { hydrationLink.bind(h, it) }
                     }
 
@@ -1210,10 +1212,11 @@ class DaemonRuntime(
         // connection (IpcAuth, docs/dev/specs/ipc-authentication.md).
         const val IPC_PROTOCOL_VERSION: Int = IpcAuth.PROTOCOL_VERSION
 
-        // contract_level (gkrost/unidrive-cli#445): an integer raised by one with every additive IPC change (a new verb,
-        // capability or field), so a client orders engine builds by what they answer; protocol_version moves only on a
-        // breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the surface of each level
-        // and fails on a raise-less change (8: #851; 9: #848's history verbs; 31: #266's error split; 32 PROVISIONAL, #798).
+        // contract_level (gkrost/unidrive-cli#445): an integer raised by one with every additive IPC change (a new
+        // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
+        // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
+        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798).
+        const val IPC_CONTRACT_LEVEL: Int = 33
         const val IPC_CONTRACT_LEVEL: Int = 32
 
         /**
@@ -1228,7 +1231,3 @@ class DaemonRuntime(
         ): Boolean = !authEnabled || scope == IpcAuth.Scope.FULL.wire
     }
 }
-
-/** The `state_recovery` object of `daemon.status` (gkrost/unidrive-cli#581): additive, present only after a corrupt state.db was moved aside. */
-internal fun stateRecoveryJson(r: StateDbRecovery): String =
-    """{"reason":"corrupt","moved_to":${ndjsonString(r.movedTo.toString())},"at_ms":${r.atMs},"local_changes_lost":true,"message":${ndjsonString(r.message)}}"""
