@@ -161,6 +161,35 @@ class DaemonRuntimeTest {
         }
 
     @Test
+    fun `a daemon_shutdown stop line names the client that asked and its scope`() =
+        runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            val runtime = startDaemon(StubProvider())
+            val recordFile = tempDir.resolve("daemon.run")
+            val stopLines = mutableListOf<String>()
+            val record = DaemonRunRecord(recordFile, now = { java.time.Instant.now() }, info = { stopLines += it }, warn = {})
+            record.begin()
+            val daemonJob = launch { runtime.start() }
+            try {
+                awaitSocket(daemonJob)
+                // A full-scope connection under a client name of its own: the handshake's `hello.client`.
+                IpcAuthClient.connect(IpcEndpoint(socketPath, tempDir, "test_profile"), IpcAuth.Scope.FULL, client = "mount-app").use { ch ->
+                    ch.configureBlocking(false)
+                    ch.write(ByteBuffer.wrap("{\"verb\":\"daemon.shutdown\"}\n".toByteArray()))
+                    assertEquals("""{"ok":true}""", readFirstReplyLine(ch, 5_000))
+                }
+                withTimeout(30_000) { daemonJob.join() }
+            } finally {
+                runtime.close()
+                daemonJob.join()
+            }
+            // What the command's runRecord.around does at the end of the run (requestedBy is wired to the runtime).
+            record.requested(runtime.shutdownRequester)
+            assertEquals(1, stopLines.size, stopLines.toString())
+            assertTrue(stopLines.single().contains("daemon.shutdown"), stopLines.toString())
+            assertTrue(stopLines.single().contains("asked by mount-app (scope full)"), stopLines.toString())
+        }
+
+    @Test
     fun `the daemon rotates its tokens at every start`() =
         runBlocking(kotlinx.coroutines.Dispatchers.IO) {
             val first = startDaemon(StubProvider())

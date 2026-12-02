@@ -49,6 +49,22 @@ class CorpusRoundTripTest {
         refusals.forEach { assertRoundTrip(it, ErrorReply.serializer()) }
     }
 
+    /** Contract level 31 (`error.tokens:v1`): a refusal may carry `message` (the provider's redacted text beside `provider_error`); a line with one reads and writes byte for byte, and a null one stays omitted. */
+    @Test
+    fun an_error_reply_with_a_message_round_trips_byte_for_byte() {
+        // A real corpus line of the shape: share.create's provider that shares nothing.
+        val line = """{"ok":false,"error":"unsupported","message":"Provider does not support generating share links"}"""
+        assertTrue(line in replyLines("share.create"), "precondition: the corpus pins the shape")
+        assertRoundTrip(line, ErrorReply.serializer())
+
+        // The generic answer of the split: provider_error with the redacted text in message.
+        val providerLine = """{"ok":false,"error":"provider_error","message":"the provider answered, but not usably"}"""
+        assertRoundTrip(providerLine, ErrorReply.serializer())
+
+        // A null message is omitted, not written: the two-field refusal is the line an older client read.
+        assertEquals("""{"ok":false,"error":"busy"}""", ErrorReply(error = "busy").encode())
+    }
+
     @Test
     fun the_plain_ok_reply_is_its_corpus_line() {
         assertTrue("""{"ok":true}""" in replyLines("hydration.hydrate"))
