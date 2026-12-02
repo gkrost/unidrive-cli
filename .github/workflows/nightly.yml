@@ -214,13 +214,15 @@ jobs:
           distribution: temurin
           java-version: '25'
 
-      # The test reads ~/.config/unidrive/internxt_test/credentials.json (its default profile).
+      # The test's HOME is scrubbed to the subproject's build/test-home (core/build.gradle.kts, tasks.withType<Test>),
+      # so the credentials must land at that path, not the runner's real home (#1244): defaultTokenPath reads
+      # $HOME/.config/unidrive/internxt_test/credentials.json with the scrubbed HOME.
       - name: Write the test profile credentials
         if: ${{ steps.gate.outputs.run == 'true' }}
         env:
           INTERNXT_CREDENTIALS_JSON: ${{ secrets.UNIDRIVE_LIVE_INTERNXT_CREDENTIALS_JSON }}
         run: |
-          dir="$HOME/.config/unidrive/internxt_test"
+          dir="$GITHUB_WORKSPACE/core/providers/internxt/build/test-home/.config/unidrive/internxt_test"
           mkdir -p "$dir"
           umask 077
           printf '%s' "$INTERNXT_CREDENTIALS_JSON" > "$dir/credentials.json"
