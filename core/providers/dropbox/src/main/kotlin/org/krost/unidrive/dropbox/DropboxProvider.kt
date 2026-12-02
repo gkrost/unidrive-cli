@@ -791,24 +791,30 @@ class DropboxProvider(
         }
     }
 
-    override suspend fun listShares(path: String): CapabilityResult<List<ShareInfo>> {
+    override suspend fun listShares(path: String): CapabilityResult<List<ShareInfo>> =
+        CapabilityResult.Success(sharedLinksOf(obj("path" to apiPath(path), "direct_only" to true)))
+
+    // gkrost/unidrive-cli#1207: `share --list` without a path asks for every link of the account; Dropbox's
+    // listing answers exactly that when the request omits the path.
+    override suspend fun listAllShares(): CapabilityResult<List<ShareInfo>> =
+        CapabilityResult.Success(sharedLinksOf(obj("direct_only" to true)))
+
+    private suspend fun sharedLinksOf(request: JsonObject): List<ShareInfo> {
         ready()
-        val answer = api.rpc("sharing/list_shared_links", obj("path" to apiPath(path), "direct_only" to true))
-        val links =
-            answer["links"]?.jsonArray.orEmpty().map { it.jsonObject }.map { link ->
-                val permissions = link["link_permissions"]?.jsonObject
-                val visibility =
-                    permissions?.get("resolved_visibility")?.jsonObject?.get(".tag")?.jsonPrimitive?.contentOrNull ?: "public"
-                ShareInfo(
-                    id = link["url"]!!.jsonPrimitive.content,
-                    url = link["url"]!!.jsonPrimitive.content,
-                    type = "view",
-                    scope = visibility,
-                    hasPassword = visibility == "password",
-                    expiration = link["expires"]?.jsonPrimitive?.contentOrNull,
-                )
-            }
-        return CapabilityResult.Success(links)
+        val answer = api.rpc("sharing/list_shared_links", request)
+        return answer["links"]?.jsonArray.orEmpty().map { it.jsonObject }.map { link ->
+            val permissions = link["link_permissions"]?.jsonObject
+            val visibility =
+                permissions?.get("resolved_visibility")?.jsonObject?.get(".tag")?.jsonPrimitive?.contentOrNull ?: "public"
+            ShareInfo(
+                id = link["url"]!!.jsonPrimitive.content,
+                url = link["url"]!!.jsonPrimitive.content,
+                type = "view",
+                scope = visibility,
+                hasPassword = visibility == "password",
+                expiration = link["expires"]?.jsonPrimitive?.contentOrNull,
+            )
+        }
     }
 
     override suspend fun revokeShare(
