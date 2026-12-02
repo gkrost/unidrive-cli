@@ -229,6 +229,12 @@ class IpcContractLevelTest {
                 // 32 (gkrost/unidrive-cli#606): daemon.status `cache.stats` {paths, placements, first_at_ms, last_access_at_ms} reports
                 // the hydration_stats satellite table's aggregate; the member is absent while the table has no rows, so the capability names it.
                 setOf("capability:hydration.cache_stats"),
+                // 33 (PROVISIONAL, gkrost/unidrive-cli#798): the held-delete sweep token — deletes.sweep_begin (presence-guarded,
+                // the proof binds count and items_hash), deletes.sweep_add, deletes.sweep_cancel, and a `sweep_id` on
+                // hydration.unlink / hydration.rmdir that must match an approved item exactly, flags included; under
+                // require_presence = "destructive" a marked delete without one is refused sweep_required. The final level
+                // is the next free one at merge time (main's #606 took 32; the next free level at merge time is mine).
+                setOf("verb:deletes.sweep_begin", "verb:deletes.sweep_add", "verb:deletes.sweep_cancel", "capability:deletes.sweep_guard"),
             )
     }
 }

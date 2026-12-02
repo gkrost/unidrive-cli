@@ -2,6 +2,7 @@ package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import org.krost.unidrive.hydration.DeleteSweepAuthorizations.DeleteSweepAuth
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.io.ndjsonString
 import org.krost.unidrive.ipc.ErrorReply
@@ -278,43 +279,16 @@ class HydrationIpcHandler(
     // gkrost/unidrive-cli#851: the released-hold sweep progress daemon.status reports; null = untracked (tests, a
     // mirror daemon), so a marked delete still answers exactly as before.
     private val deleteSweep: DeleteSweepProgress? = null,
+    // gkrost/unidrive-cli#798: the held-delete sweep authorisations (deletes.sweep_begin / _add / _cancel and the
+    // sweep_id matching); null = none (tests without a store), so the verbs answer unsupported.
+    private val sweeps: DeleteSweepAuthorizations? = null,
+    // gkrost/unidrive-cli#798: true under `require_presence = "destructive"`: a marked delete without a `sweep_id` is refused sweep_required.
+    private val markedDeleteNeedsSweep: Boolean = false,
     // gkrost/unidrive-cli#437: the clock of the outcome table; a seam for tests.
     private val nowMs: () -> Long = System::currentTimeMillis,
     // gkrost/unidrive-cli#445 item 7: how long an async read's outcome may take to reach the fan-out; a seam for tests.
     asyncDeliveryTimeoutMs: Long = AsyncOpenReads.DELIVERY_TIMEOUT_MS,
 ) {
-    /**
-     * gkrost/unidrive-cli#437: the last outcome of every handle, kept [OUTCOME_TTL_MS] (at most [OUTCOME_CAP]) in memory. It is fed at the
-     * single fan-out site, so it does not depend on a subscriber being connected: a client that reconnects asks
-     * `hydration.handle_status` instead of listing rows to guess whether its transfer ended. The table does not survive a daemon
-     * restart; the upload does, and its replay reports under the client's handle id ([HydrationImpl.replayPendingUploads]).
-     */
-    private class OutcomeTable(private val nowMs: () -> Long) {
-        private class Outcome(val atMs: Long, val line: String)
-
-        private val byHandle = LinkedHashMap<String, Outcome>()
-
-        @Synchronized
-        fun record(handleId: String, line: String) {
-            byHandle.remove(handleId) // re-insert at the end: the map stays in age order
-            byHandle[handleId] = Outcome(nowMs(), line)
-            expire()
-            while (byHandle.size > OUTCOME_CAP) byHandle.remove(byHandle.keys.first())
-        }
-
-        @Synchronized
-        fun lookup(handleId: String): String? {
-            expire()
-            return byHandle[handleId]?.line
-        }
-
-        private fun expire() {
-            val cutoff = nowMs() - OUTCOME_TTL_MS
-            val it = byHandle.values.iterator()
-            while (it.hasNext() && it.next().atMs < cutoff) it.remove()
-        }
-    }
-
     private val outcomes = OutcomeTable(nowMs)
 
     // Write-handle ids the daemon issues (open_write or create without handle_id): this run's prefix and a counter.
@@ -420,8 +394,9 @@ class HydrationIpcHandler(
         const val SUBSCRIBER_QUEUE_CAPACITY = 64
 
         // gkrost/unidrive-cli#437: how long and how many `completed` outcomes `hydration.handle_status` can answer.
-        const val OUTCOME_TTL_MS = 10 * 60_000L
-        const val OUTCOME_CAP = 4096
+        // The outcome table's own constants; the qualified names stay on the handler for its readers.
+        val OUTCOME_TTL_MS: Long get() = OutcomeTable.OUTCOME_TTL_MS
+        val OUTCOME_CAP: Int get() = OutcomeTable.OUTCOME_CAP
 
         // Outcomes one subscriber's queue keeps before it is disconnected (#845): a memory bound; [fellBehindRing] acts first.
         const val SUBSCRIBER_TERMINAL_HARD_CAP = 1024
@@ -459,6 +434,9 @@ class HydrationIpcHandler(
             "hydration.mkdir",
             "hydration.unlink",
             "hydration.rmdir",
+            DeleteSweepAuthorizations.BEGIN,
+            DeleteSweepAuthorizations.ADD,
+            DeleteSweepAuthorizations.CANCEL,
             "hydration.create",
             "hydration.rename",
             "hydration.cancel",
@@ -500,7 +478,7 @@ class HydrationIpcHandler(
         // what a status UI's list asks for, not a mount.
         if (verb != VIEW_PAGE) mountConnections.add(connectionId)
         return try {
-            nfcWins.around(verb, request.string("path")) { dispatch(connectionId, verb, request) }
+            nfcWins.around(verb, request.string("path")) { dispatch(connectionId, verb, request, jsonRequest) }
         } catch (_: InvalidLogicalPath) {
             reply(ok = false, error = HydrationError.INVALID_PATH_TOKEN)
         }
@@ -510,6 +488,7 @@ class HydrationIpcHandler(
         connectionId: String,
         verb: String,
         request: HydrationRequest,
+        line: String,
     ): String {
         return when (verb) {
             "hydration.open_read" -> {
@@ -647,36 +626,8 @@ class HydrationIpcHandler(
                     is MkdirResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
-            "hydration.unlink" -> {
-                val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
-                // archive#1178: "permanent":true deletes for good (rm --permanent); the provider must be able to.
-                val permanent = request.bool("permanent") == true
-                // gkrost/unidrive-cli#851: the mark is declared before the delete runs, so a failed first op stays owed.
-                val sweepTotal = sweepMark(request)
-                nameClash(rawPath(request, "path"))?.let { return it }
-                when (val r = hydration.unlink(path, permanent)) {
-                    is UnlinkResult.Ok -> deleteOk(rawPath(request, "path"), sweepTotal)
-                    UnlinkResult.PathIsFolder -> reply(ok = false, error = "path_is_folder")
-                    UnlinkResult.Busy -> reply(ok = false, error = "busy")
-                    is UnlinkResult.Failed -> reply(ok = false, error = r.error)
-                }
-            }
-            "hydration.rmdir" -> {
-                val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
-                // archive#1035: plain rmdir is strict; "recursive":true is the client meaning the whole tree.
-                val recursive = request.bool("recursive") == true
-                val permanent = request.bool("permanent") == true
-                // gkrost/unidrive-cli#851: one rmdir, recursive or not, is one item of the sweep, like the client counts it.
-                val sweepTotal = sweepMark(request)
-                nameClash(rawPath(request, "path"))?.let { return it }
-                when (val r = if (recursive && request.bool("discard_local") == true) hydration.rmdirDiscardingLocal(path, permanent) else hydration.rmdir(path, recursive, permanent)) {
-                    is RmdirResult.Ok -> deleteOk(rawPath(request, "path"), sweepTotal)
-                    RmdirResult.PathIsFile -> reply(ok = false, error = "path_is_file")
-                    is RmdirResult.NotEmpty -> notEmptyReply(r)
-                    RmdirResult.Busy -> reply(ok = false, error = "busy")
-                    is RmdirResult.Failed -> reply(ok = false, error = r.error)
-                }
-            }
+            "hydration.unlink" -> unlinkVerb(request)
+            "hydration.rmdir" -> rmdirVerb(request)
             "hydration.create" -> {
                 // handle_id is OPTIONAL like open_write's: absent, the reply carries the id the daemon issued.
                 val clientHandleId = request.string("handle_id")
@@ -704,6 +655,9 @@ class HydrationIpcHandler(
                 }
             }
             LOCATE -> locateReply(request)
+            DeleteSweepAuthorizations.BEGIN -> sweeps?.beginVerb(line) ?: reply(ok = false, error = "unsupported")
+            DeleteSweepAuthorizations.ADD -> sweeps?.addVerb(line) ?: reply(ok = false, error = "unsupported")
+            DeleteSweepAuthorizations.CANCEL -> sweeps?.cancelVerb(line) ?: reply(ok = false, error = "unsupported")
             REFUSE_NAME -> {
                 // Not guarded by name_clash: two spellings of one name are exactly what this verb reports.
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
@@ -865,20 +819,75 @@ class HydrationIpcHandler(
 
     private fun rawPath(request: HydrationRequest, key: String): String = request.string(key).orEmpty()
 
+    // The delete verbs (gkrost/unidrive-cli#798): the sweep check runs before anything is claimed or deleted.
+    private suspend fun unlinkVerb(request: HydrationRequest): String {
+        val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
+        // archive#1178: "permanent":true deletes for good (rm --permanent); the provider must be able to.
+        val permanent = request.bool("permanent") == true
+        val sweep = sweepAuth(DeleteSweepAuthorizations.OP_UNLINK, path, request, recursive = false, discardLocal = false, permanent)
+        if (sweep is DeleteSweepAuth.Refused) return reply(ok = false, error = sweep.token)
+        if (sweep is DeleteSweepAuth.SpentAlready) return """{"ok":true,"spent":true}"""
+        // gkrost/unidrive-cli#851: the mark is declared before the delete runs, so a failed first op stays owed.
+        val sweepTotal = sweepMark(request, request.string("sweep_id"))
+        nameClash(rawPath(request, "path"))?.let { return it }
+        return when (val r = hydration.unlink(path, permanent)) {
+            is UnlinkResult.Ok -> deleteOk(rawPath(request, "path"), sweepTotal, sweep)
+            UnlinkResult.PathIsFolder -> reply(ok = false, error = "path_is_folder")
+            UnlinkResult.Busy -> reply(ok = false, error = "busy")
+            is UnlinkResult.Failed -> reply(ok = false, error = r.error)
+        }
+    }
+
+    private suspend fun rmdirVerb(request: HydrationRequest): String {
+        val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
+        // archive#1035: plain rmdir is strict; "recursive":true is the client meaning the whole tree.
+        val recursive = request.bool("recursive") == true
+        val permanent = request.bool("permanent") == true
+        val sweep = sweepAuth(DeleteSweepAuthorizations.OP_RMDIR, path, request, recursive, request.bool("discard_local") == true, permanent)
+        if (sweep is DeleteSweepAuth.Refused) return reply(ok = false, error = sweep.token)
+        if (sweep is DeleteSweepAuth.SpentAlready) return """{"ok":true,"spent":true}"""
+        // gkrost/unidrive-cli#851: one rmdir, recursive or not, is one item of the sweep, like the client counts it.
+        val sweepTotal = sweepMark(request, request.string("sweep_id"))
+        nameClash(rawPath(request, "path"))?.let { return it }
+        val r = if (recursive && request.bool("discard_local") == true) hydration.rmdirDiscardingLocal(path, permanent) else hydration.rmdir(path, recursive, permanent)
+        return when (r) {
+            is RmdirResult.Ok -> deleteOk(rawPath(request, "path"), sweepTotal, sweep)
+            RmdirResult.PathIsFile -> reply(ok = false, error = "path_is_file")
+            is RmdirResult.NotEmpty -> notEmptyReply(r)
+            RmdirResult.Busy -> reply(ok = false, error = "busy")
+            is RmdirResult.Failed -> reply(ok = false, error = r.error)
+        }
+    }
+
     // gkrost/unidrive-cli#851: the ok reply of a marked delete counts one item off the sweep; the first spelling is
     // forgotten like before. One helper for unlink and rmdir, whose ok branches are otherwise identical.
-    private fun deleteOk(raw: String, sweepTotal: Int): String {
+    // gkrost/unidrive-cli#798: a delete that ran under a sweep_id counts through the sweep record instead: its item is
+    // spent (persisted), and the released-hold progress reports the sweep the user approved (the begin's id and count).
+    private fun deleteOk(raw: String, sweepTotal: Int, sweep: DeleteSweepAuth?): String {
         spellings.forget(raw)
-        if (sweepTotal > 0) deleteSweep?.completed(sweepTotal)
+        val sweepItem = (sweep as? DeleteSweepAuth.Approved)?.item
+        when {
+            sweepItem != null -> sweeps?.confirmDelete(sweepItem)
+            sweepTotal > 0 -> deleteSweep?.completed(sweepTotal)
+        }
         return reply(ok = true)
+    }
+
+    // gkrost/unidrive-cli#798: the sweep authorisation of a delete; with no store only the destructive mark rule applies.
+    private fun sweepAuth(op: String, path: String, request: HydrationRequest, recursive: Boolean, discardLocal: Boolean, permanent: Boolean): DeleteSweepAuth {
+        val sweepId = request.string("sweep_id")
+        val marked = (request.count("sweep_total", 0, 1..DeleteSweepProgress.SWEEP_TOTAL_MAX) ?: 0) > 0
+        return sweeps?.authoriseDelete(DeleteSweepAuthorizations.DeleteFacts(op, path, recursive, discardLocal, permanent), sweepId, marked, markedDeleteNeedsSweep)
+            ?: if (markedDeleteNeedsSweep && marked && sweepId == null) DeleteSweepAuth.Refused(DeleteSweepAuthorizations.SWEEP_REQUIRED) else DeleteSweepAuth.Approved(null)
     }
 
     // gkrost/unidrive-cli#851: the request's sweep_total, 0 when it marks nothing. The mark declares the sweep (or keeps
     // it, or starts the next one) in [DeleteSweepProgress.declared] before the verb runs; the ok reply completes the
-    // same total, so a delete of an earlier sweep that lands late does not count against the next one.
-    private fun sweepMark(request: HydrationRequest): Int {
+    // same total, so a delete of an earlier sweep that lands late does not count against the next one. A request that
+    // carries a sweep_id (gkrost/unidrive-cli#798) ignores the mark: the sweep record owns the progress.
+    private fun sweepMark(request: HydrationRequest, sweepId: String?): Int {
         val total = request.count("sweep_total", 0, 1..DeleteSweepProgress.SWEEP_TOTAL_MAX) ?: 0
-        if (total > 0) deleteSweep?.declared(total)
+        if (total > 0 && sweepId == null) deleteSweep?.declared(total)
         return total
     }
 
@@ -1003,12 +1012,3 @@ private fun serialiseViewPage(r: ViewPageResult.Ok): String {
 // routinely carries a newline, and one raw newline (or NEL, U+2028, U+2029) in a reply or event line splits the framing for
 // the reader.
 internal fun jsonEsc(s: String): String = ndjsonString(s)
-
-// The members of an open's ok reply after cache_path (and the issued handle_id): also an async open_read's completed (#445 item 7).
-internal fun servedTail(r: OpenResult.Ok): String {
-    val excluded = if (r.excluded) ""","excluded":true""" else ""
-    val contentId = r.contentId?.let { ""","content_id":${jsonEsc(it)}""" } ?: ""
-    val etag = r.etag?.let { ""","etag":${jsonEsc(it)}""" } ?: ""
-    val size = r.size?.let { ""","size":$it""" } ?: ""
-    return "$excluded$contentId$etag$size"
-}

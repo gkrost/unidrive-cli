@@ -27,6 +27,7 @@ import org.krost.unidrive.ViewRef
 import org.krost.unidrive.engine.ViewSpec
 import org.krost.unidrive.hydration.CreateResult
 import org.krost.unidrive.hydration.DehydrateResult
+import org.krost.unidrive.hydration.DeleteSweepAuthorizations
 import org.krost.unidrive.hydration.HydrateResult
 import org.krost.unidrive.hydration.Hydration
 import org.krost.unidrive.hydration.HydrationError
@@ -169,8 +170,14 @@ class IpcContractCorpusTest {
 
     @Test
     fun hydration_verb_replies_match_corpus() = runBlocking {
-        // A fixed run part, so the write-handle ids the daemon issues are the ones the corpus spells.
-        val handler = HydrationIpcHandler(ScriptedHydration(), handleIdRun = "0123456789ab")
+        // A fixed run part, so the write-handle ids the daemon issues are the ones the corpus spells; the sweep store
+        // likewise pins its ids (deletes.sweep_begin answers sw-1, sw-2, ...) over its own scratch record file.
+        val handler =
+            HydrationIpcHandler(
+                ScriptedHydration(),
+                handleIdRun = "0123456789ab",
+                sweeps = DeleteSweepAuthorizations(TestScratch.directory("ipc-contract-sweeps").resolve("deletes.sweep"), newSweepId = counterSweepIds()),
+            )
         for (verb in HydrationIpcHandler.VERBS) {
             for ((request, expectedReply) in loadPairs(verb)) {
                 val reply = handler.handle(connectionId = "conn-contract", jsonRequest = request)
@@ -423,6 +430,74 @@ class IpcContractCorpusTest {
     private fun counterNonces(): () -> ByteArray {
         var counter = 0
         return { ByteArray(32).also { ByteBuffer.wrap(it).putInt(++counter) } }
+    }
+
+    /** gkrost/unidrive-cli#798: the sweep ids the corpus spells (sw-1, sw-2, ...), in the order the store issues them. */
+    private fun counterSweepIds(): () -> String {
+        var counter = 0
+        return { "sw-${++counter}" }
+    }
+
+    /**
+     * `sessions/presence-delete-sweep.ndjson` (gkrost/unidrive-cli#798): the held-delete sweep token on a live mount
+     * daemon with `require_presence = "destructive"` and a vault, replayed in order on ONE connection. An ordinary
+     * delete runs unguarded; a delete marked `sweep_total` without a `sweep_id` is refused `sweep_required`; the
+     * guarded `deletes.sweep_begin` is refused without a proof, enrolls (the passphrase co-factor), then runs with one;
+     * the sealed list makes a marked delete with the begin's `sweep_id` run (the redundant mark ignored), a spent item
+     * answer `spent:true` without deleting again, and a delete with other flags or an unlisted path refuse; after a
+     * `deletes.sweep_cancel` the sweep's deletes are `sweep_unknown`. The begin's `sweep_id` is the run's: the
+     * transcript's `SWEEP-ID` stands in for it from the begin's reply on.
+     */
+    @Test
+    fun presence_delete_sweep_session_matches_corpus_over_live_socket() = runBlocking {
+        val pairs = loadSession("presence-delete-sweep")
+        val tempDir = TestScratch.directory("ipc-contract-delete-sweep-token")
+        val socketPath = tempDir.resolve("daemon.sock")
+        seedSweepRows(tempDir.resolve("state.db"))
+        val runtime = DaemonRuntime(
+            profileMode = ProfileMode.MOUNT,
+            profileName = "contract_profile",
+            lockFile = tempDir.resolve(".lock"),
+            dbPath = tempDir.resolve("state.db"),
+            syncRoot = tempDir,
+            socketPath = socketPath,
+            providerFactory = { StubProvider(deletesLand = true) },
+            providerHasQuota = false,
+        )
+        runtime.vault = scriptedVault()
+        runtime.scopeConfig = {}
+        runtime.presence = PresenceSettings(PresencePolicy.DESTRUCTIVE, counterNonces())
+        val daemonJob = launch { runtime.start() }
+        try {
+            awaitDaemonSocket(socketPath)
+            val session = IpcAuthClient.connect(IpcEndpoint(socketPath, tempDir, "contract_profile"), IpcAuth.Scope.FULL)
+            try {
+                session.configureBlocking(false)
+                var sweepId: String? = null
+                for ((request, expectedReply) in pairs) {
+                    val id = sweepId
+                    val req = if (id != null) request.replace("SWEEP-ID", id) else request
+                    session.write(ByteBuffer.wrap((req + "\n").toByteArray()))
+                    val reply = readFirstLine(session, timeoutMs = 5_000)
+                    // The begin's reply names the run's sweep_id: the transcript's SWEEP-ID stands in for it from here on.
+                    if (sweepId == null && "sweep_id" in expectedReply) {
+                        sweepId = ((Json.parseToJsonElement(reply) as JsonObject)["sweep_id"] as JsonPrimitive).content
+                    }
+                    val expected = expectedReply.replace("SWEEP-ID", sweepId ?: "SWEEP-ID")
+                    assertJsonMatches(
+                        expected = Json.parseToJsonElement(expected),
+                        actual = Json.parseToJsonElement(reply),
+                        at = "presence-delete-sweep: reply to ${req.take(120)}",
+                    )
+                }
+            } finally {
+                session.close()
+            }
+        } finally {
+            runtime.close()
+            daemonJob.join()
+            runCatching { tempDir.toFile().deleteRecursively() }
+        }
     }
 
     /**

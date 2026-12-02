@@ -54,7 +54,7 @@ class DeleteSweepProgress(private val nowMs: () -> Long = System::currentTimeMil
 
     /**
      * A request marked `sweep_total` arrived. The first mark of a sweep starts it; a repeat of the same total (the
-     * client re-declares on the ops it sends later, or after its own restart) keeps the sweep with its counted
+     * client re-declares on the ops it sent later, or after its own restart) keeps the sweep with its counted
      * completions; a different total is a new hold — a new sweep with a new id and a full remaining.
      */
     @Synchronized
@@ -67,6 +67,21 @@ class DeleteSweepProgress(private val nowMs: () -> Long = System::currentTimeMil
             return
         }
         active = Sweep(UUID.randomUUID().toString(), total, remaining = total, startedAtMs = now, lastActivityAtMs = now)
+    }
+
+    /**
+     * gkrost/unidrive-cli#798: a held-delete sweep was sealed (`deletes.sweep_add` completed the approved list): the
+     * sweep starts here with the BEGIN's `sweep_id` (not a fresh UUID) and the approved count, so the status bar is the
+     * sweep the user approved. A landing delete counts off through [completed] with the same total.
+     */
+    @Synchronized
+    fun beginSealed(
+        sweepId: String,
+        total: Int,
+    ) {
+        if (total <= 0) return
+        val now = nowMs()
+        active = Sweep(sweepId, total, remaining = total, startedAtMs = now, lastActivityAtMs = now)
     }
 
     /**

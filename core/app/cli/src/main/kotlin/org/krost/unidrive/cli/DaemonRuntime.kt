@@ -479,12 +479,11 @@ class DaemonRuntime(
                 if (hydration != null) {
                     log.info(hydrationLimitsLine(mount.transferBudgetSize, uploadQueueDepth, cacheAccessGraceMs))
                 }
-                // gkrost/unidrive-cli#851: the released-hold sweep progress — the hydration verbs feed it, daemon.status reads it.
-                val deleteSweep = DeleteSweepProgress()
+                val deleteSweep = DeleteSweepProgress() // gkrost/unidrive-cli#851: the released-hold sweep progress the status reports
+                val sweeps = org.krost.unidrive.hydration.DeleteSweepAuthorizations(ipcTokenDir.resolve(org.krost.unidrive.hydration.DeleteSweepAuthorizations.FILE), deleteSweep = deleteSweep)
                 val hydrationIpc: HydrationIpcHandler? =
-                    // gkrost/unidrive-cli#24: the name_clash guard's first spellings persist in state.db, so a restart keeps them.
-                    hydration?.let { h ->
-                        HydrationIpcHandler(h, spellingsStore = db?.let { StateDbNameSpellingStore(it) }, deleteSweep = deleteSweep).also { hydrationLink.bind(h, it) }
+                    hydration?.let { h -> // gkrost/unidrive-cli#24: the name_clash guard's first spellings persist in state.db, so a restart keeps them
+                        HydrationIpcHandler(h, spellingsStore = db?.let { StateDbNameSpellingStore(it) }, deleteSweep = deleteSweep, sweeps = sweeps, markedDeleteNeedsSweep = presence.policy == org.krost.unidrive.sync.PresencePolicy.DESTRUCTIVE).also { hydrationLink.bind(h, it) }
                     }
 
                 // The construction order from here on is explicit: every handler and the poller exist
@@ -1216,8 +1215,8 @@ class DaemonRuntime(
         // contract_level (gkrost/unidrive-cli#445): an integer raised by one with every additive IPC change (a new
         // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
-        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats).
-        const val IPC_CONTRACT_LEVEL: Int = 32
+        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798).
+        const val IPC_CONTRACT_LEVEL: Int = 33
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

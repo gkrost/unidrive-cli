@@ -40,6 +40,10 @@ class PresenceProofsTest {
     private var counter = 0
     private val passphrase = "right-pass"
 
+    // The items_hash of one and of two approved deletes (the sweep fixtures' item list, gkrost/unidrive-cli#798).
+    private val hashOneItem = "siQIjmaWlNJ4fqMiwmrrnae-gW5KDpmubLR1eflBo5Q"
+    private val hashTwoItems = "pguEt6-tzwWu9okCjXa2aN_7ov5wNbDcTvb-j3UP9Fw"
+
     @BeforeTest
     fun setUp() {
         dir = TestScratch.directory("presence-proofs-test")
@@ -150,7 +154,7 @@ class PresenceProofsTest {
             IpcAuth.PRESENCE_DESTRUCTIVE_VERBS,
             IpcAuth.VERB_CLASSES.keys.filter { PresencePolicy.DESTRUCTIVE.guards(it) }.toSet(),
         )
-        assertEquals(setOf("auth.logout"), IpcAuth.PRESENCE_DESTRUCTIVE_VERBS)
+        assertEquals(setOf("auth.logout", "deletes.sweep_begin"), IpcAuth.PRESENCE_DESTRUCTIVE_VERBS)
     }
 
     @Test
@@ -201,6 +205,27 @@ class PresenceProofsTest {
             val key = keyPair()
             enrolled(p, key)
             assertNull(p.gate("auth.logout", """{"verb":"auth.logout","presence":${proof(p, key)}}"""))
+        }
+
+    // ── the held-delete sweep token (gkrost/unidrive-cli#798): the begin's proof binds count and items_hash ──
+
+    @Test
+    fun a_sweep_begin_proof_binds_the_count_and_the_items_hash() =
+        runTest {
+            val p = proofs()
+            val key = keyPair()
+            enrolled(p, key)
+            val bound = JsonObject(mapOf("count" to JsonPrimitive(2), "items_hash" to JsonPrimitive(hashTwoItems)))
+            // A proof for one list never authorises the begin of another one, nor of another count.
+            val forOther =
+                """{"verb":"deletes.sweep_begin","count":2,"items_hash":"$hashOneItem","presence":${proof(p, key, "deletes.sweep_begin", bound)}}"""
+            assertEquals("presence_invalid", error(p.gate("deletes.sweep_begin", forOther)), "a proof for another list is worthless")
+            val forOtherCount =
+                """{"verb":"deletes.sweep_begin","count":3,"items_hash":"$hashTwoItems","presence":${proof(p, key, "deletes.sweep_begin", bound)}}"""
+            assertEquals("presence_invalid", error(p.gate("deletes.sweep_begin", forOtherCount)), "a proof for another count is worthless")
+            val forBound =
+                """{"verb":"deletes.sweep_begin","count":2,"items_hash":"$hashTwoItems","presence":${proof(p, key, "deletes.sweep_begin", bound)}}"""
+            assertNull(p.gate("deletes.sweep_begin", forBound), "the proof of the exact list lets its begin through")
         }
 
     @Test

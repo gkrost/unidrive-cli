@@ -1,0 +1,344 @@
+package org.krost.unidrive.hydration
+
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.krost.unidrive.auth.CredentialSeal
+import org.krost.unidrive.auth.CredentialSealKey
+import org.krost.unidrive.auth.KeyedCredentialProtector
+import org.krost.unidrive.sync.model.EntryStatus
+import org.krost.unidrive.testing.TestScratch
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * The held-delete sweep token (gkrost/unidrive-cli#798, design 4a): `deletes.sweep_begin` (presence-guarded by the
+ * gate, whose proof binding PresenceProofsTest pins) opens the authorisation, the pages seal it, and a marked delete
+ * with the `sweep_id` runs only against an unspent item whose op, path and every flag match exactly. One named test
+ * per invariant; the quiet expiry, the restart survival and the at-rest sealing of the stored record are invariants
+ * of the store itself.
+ */
+class DeleteSweepAuthorizationsTest {
+    private val dirs = mutableListOf<Path>()
+
+    @AfterTest
+    fun tearDown() {
+        dirs.forEach { it.toFile().deleteRecursively() }
+        CredentialSeal.clear()
+    }
+
+    private fun scratch(): Path = TestScratch.directory("delete-sweep-auth-test").also(dirs::add)
+
+    private fun store(nowMs: () -> Long = System::currentTimeMillis): DeleteSweepAuthorizations =
+        DeleteSweepAuthorizations(scratch().resolve("deletes.sweep"), nowMs = nowMs)
+
+    private fun itemJson(path: String, op: String = "unlink"): String = """{"op":"$op","path":"$path"}"""
+
+    private fun hashOf(vararg itemJsons: String): String = DeleteSweepAuthorizations.itemsHashOf(itemJsons.map { Json.parseToJsonElement(it) })
+
+    private fun error(reply: String): String = Json.parseToJsonElement(reply).jsonObject.getValue("error").jsonPrimitive.content
+
+    /** The ok reply of `deletes.sweep_begin` over a one-item list of [path]; returns the sweep_id. */
+    private suspend fun beginSealedOne(
+        handler: HydrationIpcHandler,
+        path: String = "/a.txt",
+        op: String = "unlink",
+    ): String {
+        val beginReply = handler.handle("conn", """{"verb":"deletes.sweep_begin","count":1,"items_hash":"${hashOf(itemJson(path, op))}"}""")
+        assertTrue(beginReply.contains("\"ok\":true"), "begin refused: $beginReply")
+        val sweepId = Json.parseToJsonElement(beginReply).jsonObject.getValue("sweep_id").jsonPrimitive.content
+        val addReply = handler.handle("conn", """{"verb":"deletes.sweep_add","sweep_id":"$sweepId","items":[${itemJson(path, op)}]}""")
+        assertEquals("""{"ok":true,"sealed":true}""", addReply.trim(), "the one-item page seals the sweep")
+        return sweepId
+    }
+
+    private fun handler(
+        env: HydrationTestEnv,
+        sweeps: DeleteSweepAuthorizations,
+        markedDeleteNeedsSweep: Boolean = true,
+        deleteSweep: DeleteSweepProgress? = null,
+    ) = HydrationIpcHandler(env.hydration, deleteSweep = deleteSweep, sweeps = sweeps, markedDeleteNeedsSweep = markedDeleteNeedsSweep)
+
+    /** The row at [path] is a tombstone: the delete ran. */
+    private fun deleted(env: HydrationTestEnv, path: String) = assertEquals(EntryStatus.DELETED, env.stateDb.statusOf(path), "the delete ran")
+
+    /** The row at [path] is untouched. */
+    private fun untouched(env: HydrationTestEnv, path: String) = assertEquals(EntryStatus.EXISTS, env.stateDb.statusOf(path), "nothing was deleted")
+
+    // ── the destructive mark rule ──────────────────────────────────────────────────────────────
+
+    @Test
+    fun `a_marked_delete_without_a_sweep_id_is_refused_sweep_required_under_destructive`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val h = handler(env, store())
+
+        val reply = h.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_total":2}""")
+
+        assertEquals("sweep_required", error(reply.trim()), "a client that forgot the guard fails closed")
+        untouched(env, "/a.txt")
+    }
+
+    @Test
+    fun `an_ordinary_delete_stays_unguarded_under_destructive`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        env.stateDb.insertUnhydratedEntry("/b.txt", remoteSize = 5)
+        val h = handler(env, store())
+
+        assertEquals("""{"ok":true}""", h.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt"}""").trim())
+        assertEquals("""{"ok":true}""", h.handle("conn", """{"verb":"hydration.unlink","path":"/b.txt"}""").trim(), "an unmarked delete needs no sweep and no proof")
+
+        deleted(env, "/a.txt")
+    }
+
+    @Test
+    fun `a_marked_delete_under_the_off_policy_behaves_as_before`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val sweep = DeleteSweepProgress()
+        val h = handler(env, store(), markedDeleteNeedsSweep = false, deleteSweep = sweep)
+
+        val reply = h.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_total":3}""")
+
+        assertEquals("""{"ok":true}""", reply.trim(), "with the policy off the mark works as before")
+        assertEquals(2, assertNotNull(sweep.snapshot()).remaining)
+    }
+
+    // ── the approved release runs; nothing else does ───────────────────────────────────────────
+
+    @Test
+    fun `a_marked_delete_with_a_matching_sweep_id_runs_and_spends_the_item`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val h = handler(env, store())
+        val sweepId = beginSealedOne(h, "/a.txt")
+
+        val reply = h.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_id":"$sweepId"}""")
+
+        assertEquals("""{"ok":true}""", reply.trim())
+        deleted(env, "/a.txt")
+    }
+
+    @Test
+    fun `a_spent_item_answers_ok_without_running_the_delete_again`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val h = handler(env, store())
+        val sweepId = beginSealedOne(h, "/a.txt")
+        assertEquals("""{"ok":true}""", h.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_id":"$sweepId"}""").trim())
+        // The ok reply was lost and the client retried; a NEW file now sits at the path.
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 7)
+
+        val reply = h.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_id":"$sweepId"}""")
+
+        assertEquals("""{"ok":true,"spent":true}""", reply.trim(), "the new file at the path must not go")
+        untouched(env, "/a.txt")
+    }
+
+    @Test
+    fun `a_delete_with_mismatched_flags_is_refused_sweep_item_unknown`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val h = handler(env, store())
+        val sweepId = beginSealedOne(h, "/a.txt")
+
+        // The approval covers a plain unlink of /a.txt: trashing never covers permanent, an rmdir never covers unlink.
+        assertEquals(
+            "sweep_item_unknown",
+            error(h.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_id":"$sweepId","permanent":true}""").trim()),
+            "an approval for trashing does not cover a permanent delete",
+        )
+        assertEquals(
+            "sweep_item_unknown",
+            error(h.handle("conn", """{"verb":"hydration.rmdir","path":"/a.txt","sweep_id":"$sweepId"}""").trim()),
+            "an unlink item does not cover a delete-folder verb",
+        )
+        untouched(env, "/a.txt")
+    }
+
+    @Test
+    fun `an_rmdir_approval_covers_its_recursive_and_discard_local_flags_exactly`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/sub", remoteSize = 0, isFolder = true)
+        val h = handler(env, store())
+        val sweepId = beginSealedOne(h, "/sub", op = "rmdir")
+
+        assertEquals(
+            "sweep_item_unknown",
+            error(h.handle("conn", """{"verb":"hydration.rmdir","path":"/sub","recursive":true,"sweep_id":"$sweepId"}""").trim()),
+            "a plain rmdir approval does not cover the recursive tree",
+        )
+        assertEquals("""{"ok":true}""", h.handle("conn", """{"verb":"hydration.rmdir","path":"/sub","sweep_id":"$sweepId"}""").trim(), "the exact flags run")
+        deleted(env, "/sub")
+    }
+
+    @Test
+    fun `a_delete_of_an_unlisted_path_is_refused_sweep_item_unknown`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        env.stateDb.insertUnhydratedEntry("/b.txt", remoteSize = 5)
+        val h = handler(env, store())
+        val sweepId = beginSealedOne(h, "/a.txt")
+
+        val reply = h.handle("conn", """{"verb":"hydration.unlink","path":"/b.txt","sweep_id":"$sweepId"}""")
+
+        assertEquals("sweep_item_unknown", error(reply.trim()), "the approved release and the deletes sent are the same")
+        untouched(env, "/b.txt")
+    }
+
+    @Test
+    fun `a_delete_before_the_seal_is_refused_sweep_not_sealed`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val h = handler(env, store())
+        val beginReply = h.handle("conn", """{"verb":"deletes.sweep_begin","count":1,"items_hash":"${hashOf(itemJson("/a.txt"))}"}""")
+        val sweepId = Json.parseToJsonElement(beginReply).jsonObject.getValue("sweep_id").jsonPrimitive.content
+
+        val reply = h.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_id":"$sweepId"}""")
+
+        assertEquals("sweep_not_sealed", error(reply.trim()), "a sweep is unusable until its list arrived and checked out")
+        untouched(env, "/a.txt")
+    }
+
+    // ── the list binding ───────────────────────────────────────────────────────────────────────
+
+    @Test
+    fun `a_page_that_fails_the_items_hash_is_sweep_mismatch_and_drops_the_sweep`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val h = handler(env, store())
+        val beginReply = h.handle("conn", """{"verb":"deletes.sweep_begin","count":1,"items_hash":"${hashOf(itemJson("/a.txt"))}"}""")
+        val sweepId = Json.parseToJsonElement(beginReply).jsonObject.getValue("sweep_id").jsonPrimitive.content
+
+        val addReply = h.handle("conn", """{"verb":"deletes.sweep_add","sweep_id":"$sweepId","items":[${itemJson("/other.txt")}]}""")
+
+        assertEquals("sweep_mismatch", error(addReply.trim()), "a list the proof did not bind is dropped")
+        assertEquals("sweep_unknown", error(h.handle("conn", """{"verb":"hydration.unlink","path":"/other.txt","sweep_id":"$sweepId"}""").trim()), "the sweep is gone")
+    }
+
+    @Test
+    fun `sweep_cancel_drops_the_sweep_and_its_record`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val record = scratch().resolve("deletes.sweep")
+        val h = handler(env, DeleteSweepAuthorizations(record))
+        val sweepId = beginSealedOne(h, "/a.txt")
+        assertTrue(Files.exists(record), "the sealed sweep is on file")
+
+        assertEquals("""{"ok":true}""", h.handle("conn", """{"verb":"deletes.sweep_cancel","sweep_id":"$sweepId"}""").trim())
+        assertEquals("sweep_unknown", error(h.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_id":"$sweepId"}""").trim()), "the cancelled sweep approves nothing")
+        assertFalse(Files.exists(record), "the cancelled authorisation leaves no stored record behind")
+    }
+
+    // ── the authorisation outlives the process ─────────────────────────────────────────────────
+
+    @Test
+    fun `the_sealed_sweep_survives_a_daemon_restart_and_quiet_expiry_does_not_reset`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val record = scratch().resolve("deletes.sweep")
+        var now = 1_700_000_000_000L
+        val first = HydrationIpcHandler(env.hydration, deleteSweep = null, sweeps = DeleteSweepAuthorizations(record, nowMs = { now }), markedDeleteNeedsSweep = true)
+        val beginReply = first.handle("conn", """{"verb":"deletes.sweep_begin","count":1,"items_hash":"${hashOf(itemJson("/a.txt"))}"}""")
+        val sweepId = Json.parseToJsonElement(beginReply).jsonObject.getValue("sweep_id").jsonPrimitive.content
+        assertEquals("""{"ok":true,"sealed":true}""", first.handle("conn", """{"verb":"deletes.sweep_add","sweep_id":"$sweepId","items":[${itemJson("/a.txt")}]}""").trim())
+
+        // The restart: a new runtime, same stored file. It resumes the sweep without a second prompt.
+        val second = HydrationIpcHandler(env.hydration, deleteSweep = null, sweeps = DeleteSweepAuthorizations(record, nowMs = { now }), markedDeleteNeedsSweep = true)
+        assertEquals("""{"ok":true}""", second.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_id":"$sweepId"}""").trim(), "the resumed sweep runs the approved delete")
+        deleted(env, "/a.txt")
+
+        // The quiet expiry still applies across the restart: the stored window is not reset by loading it.
+        now += DeleteSweepProgress.SWEEP_QUIET_MS + 1
+        assertEquals("sweep_unknown", error(second.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_id":"$sweepId"}""").trim()), "the expired sweep approves nothing")
+    }
+
+    @Test
+    fun `a_quiet_expired_sweep_is_refused_sweep_unknown`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        var now = 1_700_000_000_000L
+        val h = handler(env, DeleteSweepAuthorizations(scratch().resolve("deletes.sweep"), nowMs = { now }))
+        val sweepId = beginSealedOne(h, "/a.txt")
+
+        now += DeleteSweepProgress.SWEEP_QUIET_MS + 1
+
+        assertEquals("sweep_unknown", error(h.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_id":"$sweepId"}""").trim()), "a sweep whose deletes stopped landing is forgotten")
+        untouched(env, "/a.txt")
+    }
+
+    @Test
+    fun `the_stored_sweep_record_is_owner_only_and_sealed_before_it_is_written`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val record = scratch().resolve("deletes.sweep")
+        CredentialSeal.install(CredentialSealKey(CredentialSealKey.generateSecret(), enabled = true))
+        try {
+            val h = handler(env, DeleteSweepAuthorizations(record))
+            val sweepId = beginSealedOne(h, "/a.txt")
+            assertTrue(Files.exists(record), "the record is written")
+            assertTrue(KeyedCredentialProtector.isSealed(record), "the record is sealed under the vault key before it is written")
+            val permissions = Files.getPosixFilePermissions(record)
+            assertTrue(
+                permissions.none { it != PosixFilePermission.OWNER_READ && it != PosixFilePermission.OWNER_WRITE },
+                "the record is owner-only: $permissions",
+            )
+            // And it does not open without the key in the process (a locked start): no sweep is resumed, fail closed.
+            CredentialSeal.clear()
+            val auth = DeleteSweepAuthorizations(record).authoriseDelete(DeleteSweepAuthorizations.DeleteFacts("unlink", "/a.txt", recursive = false, discardLocal = false, permanent = false), sweepId, marked = false, needsSweep = true)
+            assertEquals("sweep_unknown", (auth as DeleteSweepAuthorizations.DeleteSweepAuth.Refused).token, "a record the process cannot open approves nothing")
+        } finally {
+            CredentialSeal.clear()
+        }
+    }
+
+    @Test
+    fun `a_spent_item_survives_a_restart_as_spent`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val record = scratch().resolve("deletes.sweep")
+        val first = HydrationIpcHandler(env.hydration, deleteSweep = null, sweeps = DeleteSweepAuthorizations(record), markedDeleteNeedsSweep = true)
+        val sweepId = beginSealedOne(first, "/a.txt")
+        assertEquals("""{"ok":true}""", first.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_id":"$sweepId"}""").trim())
+        deleted(env, "/a.txt")
+        // A restart, then a retry of the spent delete (a lost ok reply across the restart): nothing runs again.
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 7)
+        val second = HydrationIpcHandler(env.hydration, deleteSweep = null, sweeps = DeleteSweepAuthorizations(record), markedDeleteNeedsSweep = true)
+
+        val reply = second.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_id":"$sweepId"}""")
+
+        assertEquals("""{"ok":true,"spent":true}""", reply.trim(), "the spent mark is part of the stored record")
+        untouched(env, "/a.txt")
+    }
+
+    // ── the released-hold progress carries the begin's identity ────────────────────────────────
+
+    @Test
+    fun `the_delete_sweep_status_reports_the_begin_s_sweep_id_and_count`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        env.stateDb.insertUnhydratedEntry("/b.txt", remoteSize = 5)
+        val sweep = DeleteSweepProgress()
+        // Production wires the SAME tracker into the store (the seal starts the sweep) and the handler (marks count it off).
+        val h = handler(env, DeleteSweepAuthorizations(scratch().resolve("deletes.sweep"), deleteSweep = sweep), deleteSweep = sweep)
+        val beginReply = h.handle("conn", """{"verb":"deletes.sweep_begin","count":2,"items_hash":"${hashOf(itemJson("/a.txt"), itemJson("/b.txt"))}"}""")
+        val sweepId = Json.parseToJsonElement(beginReply).jsonObject.getValue("sweep_id").jsonPrimitive.content
+        h.handle("conn", """{"verb":"deletes.sweep_add","sweep_id":"$sweepId","items":[${itemJson("/a.txt")},${itemJson("/b.txt")}]}""")
+
+        val snap = assertNotNull(sweep.snapshot(), "the sealed sweep starts the released-hold progress")
+        assertEquals(sweepId, snap.sweepId, "the status bar is the sweep the user approved (the begin's id)")
+        assertEquals(2, snap.total)
+        assertEquals("""{"ok":true}""", h.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_id":"$sweepId","sweep_total":2}""").trim())
+        assertEquals(1, assertNotNull(sweep.snapshot()).remaining, "a landing delete counts off, the redundant mark is ignored")
+    }
+}

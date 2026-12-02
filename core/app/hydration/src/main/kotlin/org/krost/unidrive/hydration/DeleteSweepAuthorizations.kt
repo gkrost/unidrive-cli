@@ -1,0 +1,434 @@
+package org.krost.unidrive.hydration
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import org.krost.unidrive.auth.CredentialProtector
+import org.krost.unidrive.auth.CredentialProtectionException
+import org.krost.unidrive.auth.CredentialProtectors
+import org.krost.unidrive.io.OwnerOnlyAtomicWrite
+import org.krost.unidrive.io.ndjsonString
+import org.slf4j.LoggerFactory
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.UUID
+
+/**
+ * The held-delete sweep token (gkrost/unidrive-cli#798, design 4a of the presence-destructive verbs): the authorisation
+ * a presence proof buys for a release of the client's delete hold. The client shows the user the exact list of deletes,
+ * gets a proof (`presence.challenge`, the prompt) and sends
+ *
+ * - `deletes.sweep_begin {count, items_hash}` — GUARDED (`IpcAuth.PRESENCE_DESTRUCTIVE_VERBS`): the proof binds the
+ *   count and the hash of the item list. Replies `{"ok":true,"sweep_id":"…"}`; a new begin drops the previous sweep.
+ * - `deletes.sweep_add {sweep_id, items:[…]}` — the list follows in pages (the 64 KiB request cap). Each item is
+ *   `{"op":"unlink"|"rmdir","path":"/a"[,"recursive":…[,"discard_local":…]][,"permanent":…]}`; unknown members are
+ *   allowed (the hash binds them). When `count` items have arrived, the daemon hashes their canonical text (one
+ *   [canonical] line per item, each terminated by `\n`) against `items_hash`: a match seals the sweep
+ *   (`{"ok":true,"sealed":true}`), a mismatch answers `sweep_mismatch` and drops it. A page before that answers
+ *   `{"ok":true,"sealed":false,"received":N}`.
+ * - `deletes.sweep_cancel {sweep_id}` — drops the sweep (it can only reduce deleting).
+ * - every `hydration.unlink` / `hydration.rmdir` may carry `sweep_id`: the engine runs it only when a sealed sweep
+ *   holds an unspent item that matches op, path and every flag exactly (`sweep_item_unknown` otherwise), and a spent
+ *   item answers `{"ok":true,"spent":true}` without running the delete again (a new file at that path must not go).
+ *   Under `[general] require_presence = "destructive"` a delete marked `sweep_total` without a `sweep_id` is refused
+ *   `sweep_required` (fail closed); an ordinary (unmarked) delete stays unguarded — the recorded limit of the design.
+ *
+ * The sweep is an authorisation that outlives the process (owner decision Q7): its stored form is [FILE], an
+ * owner-only file in the profile folder beside the IPC tokens, written only through [sealer] — the same at-rest
+ * sealing the credential files get ([CredentialProtectors.sealableAtRestDefault]: the vault-key seal over the
+ * platform store, the owner-only file where a host has none). A daemon restart reloads it and resumes without a
+ * second prompt; the quiet expiry ([DeleteSweepProgress.SWEEP_QUIET_MS] of no landed delete) still applies, and the
+ * `last_activity_ms` it is measured from is part of the stored record. One sweep at a time, in memory and on disk.
+ * Honest limit, as the design records: an unmarked recursive `rmdir` has no ceiling under `destructive` — this
+ * guards the approved release, not a stolen token.
+ */
+class DeleteSweepAuthorizations(
+    private val file: Path,
+    // The released-hold progress the status reports: a sealed sweep starts it with the begin's sweep_id and count.
+    private val deleteSweep: DeleteSweepProgress? = null,
+    // The at-rest seal of the stored record; the id is the file's own path, as for the credential files.
+    private val sealer: CredentialProtector = CredentialProtectors.sealableAtRestDefault(),
+    // A seam, so a test (and the contract corpus) can pin the ids the daemon issues.
+    private val newSweepId: () -> String = { UUID.randomUUID().toString() },
+    // The quiet-expiry clock (wall time: the window outlives the process).
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) {
+    /** One approved delete of the item list, flags materialised exactly as the engine will run them. */
+    class SweepItem(
+        val op: String,
+        val path: String,
+        val recursive: Boolean,
+        val discardLocal: Boolean,
+        val permanent: Boolean,
+        var spent: Boolean,
+    ) {
+        fun matches(
+            op: String,
+            path: String,
+            recursive: Boolean,
+            discardLocal: Boolean,
+            permanent: Boolean,
+        ): Boolean = this.op == op && this.path == path && this.recursive == recursive && this.discardLocal == discardLocal && this.permanent == permanent
+    }
+
+    /** The delete as the request will run it: the verb, the path and every flag, exactly what an approved item must match. */
+    data class DeleteFacts(
+        val op: String,
+        val path: String,
+        val recursive: Boolean,
+        val discardLocal: Boolean,
+        val permanent: Boolean,
+    )
+
+    /** What a guarded delete may do after the sweep check: run the delete ([Approved]), answer `spent:true` ([SpentAlready]), or the refusal. */
+    sealed interface DeleteSweepAuth {
+        /** Run the delete; [item] is the approved sweep item to confirm when the delete lands ok (null: no sweep is involved). */
+        data class Approved(
+            val item: SweepItem?,
+        ) : DeleteSweepAuth
+
+        /** The approved item was already spent: the delete must not run again. */
+        data object SpentAlready : DeleteSweepAuth
+
+        data class Refused(
+            val token: String,
+        ) : DeleteSweepAuth
+    }
+
+    /** The live sweep: the count and hash its proof bound, the items that arrived (as sent, and materialised), and the quiet-expiry stamp. */
+    private class Sweep(
+        val sweepId: String,
+        val count: Int,
+        val itemsHash: String,
+        // The items as the client sent them (the hash's text), and the same items materialised for the match.
+        val raw: MutableList<JsonElement>,
+        val items: MutableList<SweepItem>,
+        var sealed: Boolean,
+        var lastActivityMs: Long,
+    )
+
+    private var sweep: Sweep? = load()
+
+    // ---- the verbs ----
+
+    /** `deletes.sweep_begin` (the presence proof was checked by the gate before this): opens a draft over the item list's count and hash. */
+    @Synchronized
+    fun beginVerb(jsonRequest: String): String {
+        val body = parseObject(jsonRequest) ?: return errorReply(INVALID_COUNT)
+        val count = body.countOf("count") ?: return errorReply(INVALID_COUNT)
+        if (count == 0) return errorReply(INVALID_COUNT)
+        val itemsHash = body.stringOf("items_hash")?.takeIf { decodeHash(it) != null } ?: return errorReply(INVALID_ITEMS_HASH)
+        return try {
+            beginLocked(count, itemsHash)
+            """{"ok":true,"sweep_id":${ndjsonString(sweep?.sweepId.orEmpty())}}"""
+        } catch (_: SweepStoreUnavailable) {
+            errorReply(SWEEP_STORE_FAILED)
+        }
+    }
+
+    /** `deletes.sweep_add`: one page of the item list; the page that completes it checks the hash and seals the sweep. */
+    @Synchronized
+    fun addVerb(jsonRequest: String): String {
+        val body = parseObject(jsonRequest) ?: return errorReply(INVALID_ITEMS)
+        val sweepId = body.stringOf("sweep_id") ?: return errorReply(MISSING_SWEEP_ID)
+        val current = live(sweepId) ?: return errorReply(SWEEP_UNKNOWN)
+        if (current.sealed) {
+            dropLocked()
+            return errorReply(SWEEP_MISMATCH)
+        }
+        val parsed = body.items() ?: return errorReply(INVALID_ITEMS)
+        if (current.raw.size + parsed.size > current.count) return dropAndReply(SWEEP_MISMATCH)
+        current.raw += parsed.map { it.first }
+        current.items += parsed.map { it.second }
+        current.lastActivityMs = nowMs()
+        if (current.items.size < current.count) {
+            try {
+                persistLocked()
+            } catch (e: java.io.IOException) {
+                log.warn("deletes.sweep: the page of {} cannot be written: {}", current.sweepId, e.message)
+                return dropAndReply(SWEEP_STORE_FAILED)
+            }
+            return """{"ok":true,"sealed":false,"received":${current.items.size}}"""
+        }
+        // The list is complete: its hash over the items AS SENT must be the one the proof bound, or the sweep is dropped.
+        if (itemsHashOf(current.raw) != current.itemsHash) return dropAndReply(SWEEP_MISMATCH)
+        current.sealed = true
+        try {
+            persistLocked()
+        } catch (e: java.io.IOException) {
+            log.warn("deletes.sweep: the sealed record of {} cannot be written: {}", current.sweepId, e.message)
+            return dropAndReply(SWEEP_STORE_FAILED)
+        }
+        deleteSweep?.beginSealed(current.sweepId, current.count)
+        return """{"ok":true,"sealed":true}"""
+    }
+
+    /** `deletes.sweep_cancel`: drops the sweep; a sweep that is already gone (never was, expired, a restart) is `sweep_unknown`. */
+    @Synchronized
+    fun cancelVerb(jsonRequest: String): String {
+        val body = parseObject(jsonRequest) ?: return errorReply(MISSING_SWEEP_ID)
+        val sweepId = body.stringOf("sweep_id") ?: return errorReply(MISSING_SWEEP_ID)
+        if (live(sweepId) == null) return errorReply(SWEEP_UNKNOWN)
+        dropLocked()
+        return """{"ok":true}"""
+    }
+
+    // ---- the delete gate ----
+
+    /**
+     * The sweep check of one `hydration.unlink` / `hydration.rmdir`, after its path and flags are read, before anything
+     * is deleted. [sweepId] null and !marked: no sweep is involved ([DeleteSweepAuth.Approved] with a null item). The
+     * flags are the ones the request will run with: an approval for trashing never covers `permanent` or `discard_local`.
+     */
+    @Synchronized
+    fun authoriseDelete(
+        delete: DeleteFacts,
+        sweepId: String?,
+        marked: Boolean,
+        needsSweep: Boolean,
+    ): DeleteSweepAuth {
+        if (sweepId == null) {
+            // A marked delete without a sweep_id fails closed under the destructive policy; unmarked deletes are unguarded.
+            return if (needsSweep && marked) DeleteSweepAuth.Refused(SWEEP_REQUIRED) else DeleteSweepAuth.Approved(null)
+        }
+        val current = live(sweepId) ?: return DeleteSweepAuth.Refused(SWEEP_UNKNOWN)
+        if (!current.sealed) return DeleteSweepAuth.Refused(SWEEP_NOT_SEALED)
+        val item =
+            current.items.firstOrNull { it.matches(delete.op, delete.path, delete.recursive, delete.discardLocal, delete.permanent) }
+                ?: return DeleteSweepAuth.Refused(SWEEP_ITEM_UNKNOWN)
+        return if (item.spent) DeleteSweepAuth.SpentAlready else DeleteSweepAuth.Approved(item)
+    }
+
+    /**
+     * The approved delete landed ok: the item is spent for good (persisted before the caller answers, so a lost reply
+     * cannot make the engine delete a re-created file), the sweep's quiet window restarts, and the released-hold
+     * progress counts one item off. A failed persist keeps the in-memory spend (a retry in this process answers
+     * spent:true) and only logs: the delete has run, a refusal would lie.
+     */
+    @Synchronized
+    fun confirmDelete(item: SweepItem) {
+        val current = sweep ?: return
+        item.spent = true
+        current.lastActivityMs = nowMs()
+        tryPersist(current)
+        deleteSweep?.completed(current.count)
+    }
+
+    // ---- state ----
+
+    private fun beginLocked(
+        count: Int,
+        itemsHash: String,
+    ) {
+        sweep = Sweep(newSweepId(), count, itemsHash, mutableListOf(), mutableListOf(), sealed = false, lastActivityMs = nowMs())
+        try {
+            persistLocked()
+        } catch (e: java.io.IOException) {
+            // The authorisation must not exist in memory alone: fail the begin, the client retries.
+            sweep = null
+            throw SweepStoreUnavailable(e)
+        }
+    }
+
+    /** The stored record of [current], best effort; a failure is logged (the in-memory state stands). */
+    private fun tryPersist(current: Sweep): Boolean =
+        try {
+            persistLocked()
+            true
+        } catch (e: java.io.IOException) {
+            log.warn("deletes.sweep: the record of {} cannot be written: {}", current.sweepId, e.message)
+            false
+        }
+
+    /** [sweep] if it is the named one and not quiet-expired; an expired sweep is dropped on the spot. */
+    private fun live(sweepId: String): Sweep? {
+        val current = sweep ?: return null
+        if (current.sweepId != sweepId) return null
+        if (nowMs() - current.lastActivityMs > DeleteSweepProgress.SWEEP_QUIET_MS) {
+            dropLocked()
+            return null
+        }
+        return current
+    }
+
+    private fun dropLocked() {
+        sweep = null
+        runCatching { Files.deleteIfExists(file) }.onFailure { log.warn("deletes.sweep: the stored sweep cannot be removed: {}", it.message) }
+    }
+
+    private fun dropAndReply(token: String): String {
+        dropLocked()
+        return errorReply(token)
+    }
+
+    /** The stored record, sealed; never a plain write, whatever the host's protector answers. */
+    @Throws(java.io.IOException::class)
+    private fun persistLocked() {
+        val current = sweep ?: return
+        val record =
+            JsonObject(
+                linkedMapOf(
+                    "count" to JsonPrimitive(current.count),
+                    "items" to JsonArray(current.raw),
+                    "items_hash" to JsonPrimitive(current.itemsHash),
+                    "last_activity_ms" to JsonPrimitive(current.lastActivityMs),
+                    "sealed" to JsonPrimitive(current.sealed),
+                    "spent" to JsonArray(current.items.map { JsonPrimitive(it.spent) }),
+                    "sweep_id" to JsonPrimitive(current.sweepId),
+                    "version" to JsonPrimitive(1),
+                ),
+            )
+        val stored = sealer.protect(file.toString(), record.toString())
+        OwnerOnlyAtomicWrite.replace(file, (stored + "\n").toByteArray(StandardCharsets.UTF_8))
+    }
+
+    /** The sweep of the stored record, or null (no file, an unreadable one, a record this engine cannot trust). */
+    private fun load(): Sweep? {
+        if (!Files.exists(file)) return null
+        val stored =
+            try {
+                Files.readString(file, StandardCharsets.UTF_8).trim()
+            } catch (_: java.io.IOException) {
+                log.warn("deletes.sweep: {} cannot be read; no sweep is resumed", file)
+                return null
+            }
+        val record =
+            try {
+                sealer.decode(file.toString(), stored).plaintext
+            } catch (e: CredentialProtectionException) {
+                // Sealed under the vault key with the vault locked (or a damaged file): no sweep is resumed, fail closed.
+                log.warn("deletes.sweep: {} does not open ({}); no sweep is resumed", file, e.javaClass.simpleName)
+                return null
+            }
+        val body = (runCatching { Json.parseToJsonElement(record) }.getOrNull() as? JsonObject) ?: return null.also { log.warn("deletes.sweep: {} holds no record", file) }
+        if ((body["version"] as? JsonPrimitive)?.let { !it.isString && it.content == "1" } != true) return null.also { log.warn("deletes.sweep: {} holds an unknown record version", file) }
+        val sweepId = body.stringOf("sweep_id") ?: return null.also { log.warn("deletes.sweep: {} holds no sweep id", file) }
+        val count = body.countOf("count")?.takeIf { it in 1..DeleteSweepProgress.SWEEP_TOTAL_MAX } ?: return null.also { log.warn("deletes.sweep: {} holds no usable count", file) }
+        val itemsHash = body.stringOf("items_hash")?.takeIf { decodeHash(it) != null } ?: return null.also { log.warn("deletes.sweep: {} holds no usable items hash", file) }
+        val lastActivityMs = (body["last_activity_ms"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
+        val spent = (body["spent"] as? JsonArray)?.map { (it as? JsonPrimitive)?.booleanOrNull == true }
+        val parsed = body.items() ?: return null.also { log.warn("deletes.sweep: {} holds no usable items", file) }
+        if (parsed.size > count) return null.also { log.warn("deletes.sweep: {} holds more items than its count", file) }
+        if (spent != null && spent.size != parsed.size) return null.also { log.warn("deletes.sweep: {} holds a spent array of another length", file) }
+        val loaded = Sweep(sweepId, count, itemsHash, parsed.map { it.first }.toMutableList(), parsed.map { it.second }.toMutableList(), sealed = body.boolOf("sealed"), lastActivityMs = lastActivityMs)
+        spent?.forEachIndexed { i, s -> loaded.items[i].spent = s }
+        if (loaded.sealed && itemsHashOf(loaded.raw) != itemsHash) return null.also { log.warn("deletes.sweep: {} fails its own items hash", file) }
+        return loaded
+    }
+
+    /** A begin whose record cannot be written: the sweep does not exist, and the verb answers `sweep_store_failed`. */
+    private class SweepStoreUnavailable(
+        cause: Throwable,
+    ) : RuntimeException(cause)
+
+    companion object {
+        private val log = LoggerFactory.getLogger(DeleteSweepAuthorizations::class.java)
+
+        const val BEGIN: String = "deletes.sweep_begin"
+        const val ADD: String = "deletes.sweep_add"
+        const val CANCEL: String = "deletes.sweep_cancel"
+        const val OP_UNLINK: String = "unlink"
+        const val OP_RMDIR: String = "rmdir"
+
+        /** The stored sweep of the profile folder, beside the IPC tokens and the presence anchor. */
+        const val FILE: String = "deletes.sweep"
+
+        const val MISSING_SWEEP_ID: String = "missing_sweep_id"
+        const val SWEEP_UNKNOWN: String = "sweep_unknown"
+        const val SWEEP_NOT_SEALED: String = "sweep_not_sealed"
+        const val SWEEP_ITEM_UNKNOWN: String = "sweep_item_unknown"
+        const val SWEEP_REQUIRED: String = "sweep_required"
+        const val SWEEP_MISMATCH: String = "sweep_mismatch"
+        const val INVALID_ITEMS: String = "invalid_items"
+        const val INVALID_COUNT: String = "invalid_count"
+        const val INVALID_ITEMS_HASH: String = "invalid_items_hash"
+        const val SWEEP_STORE_FAILED: String = "sweep_store_failed"
+
+        private fun errorReply(token: String): String = """{"ok":false,"error":"$token"}"""
+
+        private val BOOLEAN_FLAGS = listOf("recursive", "discard_local", "permanent")
+
+        /**
+         * The canonical text of [element]: no whitespace, object members sorted by name (UTF-16 code units, as RFC 8785),
+         * numbers as their literal — the text [itemsHashOf] hashes, one line per item.
+         */
+        internal fun canonical(element: JsonElement): String =
+            when (element) {
+                is JsonObject -> element.entries.sortedBy { it.key }.joinToString(",", "{", "}") { (k, v) -> "${JsonPrimitive(k)}:${canonical(v)}" }
+                is JsonArray -> element.joinToString(",", "[", "]") { canonical(it) }
+                JsonNull -> "null"
+                is JsonPrimitive -> element.toString()
+            }
+
+        /** The hash `sweep_begin` binds: SHA-256 over one canonical line per item AS THE CLIENT SENT IT, each terminated by `\n`, base64url (unpadded). */
+        internal fun itemsHashOf(items: List<JsonElement>): String {
+            val text = items.joinToString("") { canonical(it) + "\n" }
+            return encode(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(StandardCharsets.UTF_8)))
+        }
+
+        private fun encode(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+
+        // base64url's alphabet: ASCII letters and digits, plus '-' and '_'.
+        private fun isHashChar(c: Char): Boolean = (c.isLetterOrDigit() && c.code < 128) || c == '-' || c == '_'
+
+
+        /** The bytes of an unpadded base64url text, or null unless [text] is exactly the encoding of them. */
+        private fun decodeHash(text: String): ByteArray? {
+            if (text.isEmpty() || text.length > 512) return null
+            if (text.any { !isHashChar(it) }) return null
+            val bytes = runCatching { Base64.getUrlDecoder().decode(text) }.getOrNull() ?: return null
+            return bytes.takeIf { encode(it) == text }
+        }
+
+        // The members a stored or arriving item may carry; unknown members stay (the hash binds them), unknown types refuse.
+        private fun JsonObject.stringOf(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+        private fun JsonObject.boolOf(key: String): Boolean = (this[key] as? JsonPrimitive)?.booleanOrNull == true
+
+        // A whole-number member (digits only, as the request parser counts); null when absent or not one.
+        private fun JsonObject.countOf(key: String): Int? {
+            val digits = (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.content ?: return null
+            if (digits.isEmpty() || digits.length > 10 || !digits.all { it in '0'..'9' }) return null
+            return digits.toIntOrNull()?.takeIf { it >= 0 }
+        }
+
+        /** The item objects of the `items` member, as sent and materialised; null when it is not an array of well-formed items. */
+        private fun JsonObject.items(): List<Pair<JsonElement, SweepItem>>? {
+            val array = (this["items"] as? JsonArray) ?: return null
+            val items = mutableListOf<Pair<JsonElement, SweepItem>>()
+            for (entry in array) {
+                val obj = entry as? JsonObject ?: return null
+                val op = obj.stringOf("op")?.takeIf { it == OP_UNLINK || it == OP_RMDIR } ?: return null
+                val path = obj.stringOf("path")?.takeIf(::validPath) ?: return null
+                // A flag that is present but not a boolean refuses the list: the hash binds what was sent, the match runs what was meant.
+                for (flag in BOOLEAN_FLAGS) {
+                    if (obj[flag] != null && (obj[flag] as? JsonPrimitive)?.booleanOrNull == null) return null
+                }
+                items += entry to SweepItem(op, path, obj.boolOf("recursive"), obj.boolOf("discard_local"), obj.boolOf("permanent"), spent = false)
+            }
+            return items
+        }
+
+    }
+}
+
+private fun parseObject(line: String): JsonObject? = runCatching { Json.parseToJsonElement(line) as? JsonObject }.getOrNull()
+
+/** The same rule the hydration verbs apply to a path (HydrationIpcHandler.requireLogicalPath): an approved list holds only paths a delete could name. */
+private fun validPath(path: String): Boolean {
+    val segments = path.split('/')
+    for ((i, segment) in segments.withIndex()) {
+        val emptyInside = segment.isEmpty() && i != 0 && i != segments.lastIndex
+        if (emptyInside || segment == "." || segment == "..") return false
+        // The longest name NTFS and the common Linux file systems hold (HydrationIpcHandler.MAX_SEGMENT_UTF16_UNITS).
+        if (segment.length > 255 || segment.any { it < ' ' }) return false
+    }
+    return true
+}

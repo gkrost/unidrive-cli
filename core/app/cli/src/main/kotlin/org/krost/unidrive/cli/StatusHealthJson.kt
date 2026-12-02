@@ -136,6 +136,15 @@ internal const val QUEUED_HANDLE_CAPABILITY = "hydration.queued_handle"
 /** gkrost/unidrive-cli#445 item 7: `hydration.open_read` takes `"async":true`, answers `queued` at once and ends with the handle's `completed`. */
 internal const val OPEN_READ_ASYNC_CAPABILITY = "hydration.open_read_async"
 
+/**
+ * gkrost/unidrive-cli#798: `deletes.sweep_begin` (presence-guarded), `deletes.sweep_add` and `deletes.sweep_cancel` hold
+ * the authorisation of one release of the client's delete hold, and `hydration.unlink` / `hydration.rmdir` take a
+ * `sweep_id` that must match an approved item exactly, flags included. Under `require_presence = "destructive"` a delete
+ * marked `sweep_total` without a `sweep_id` is refused `sweep_required`; a client detects the guard through this
+ * capability (an older client's release stops working under `destructive` — deliberate, fail closed).
+ */
+internal const val DELETES_SWEEP_GUARD_CAPABILITY = "deletes.sweep_guard"
+
 /** The `daemon.status` capability that says `ignore.explain` answers a batch of `paths` (gkrost/unidrive-cli#445). */
 internal const val IGNORE_EXPLAIN_BATCH_CAPABILITY = "ignore.explain_batch"
 
@@ -491,7 +500,7 @@ internal fun daemonCapabilitiesJson(
 ): String =
     (
         profileMode.capabilities + NOTIFICATIONS_STATUS_CAPABILITY + ERROR_TOKENS_CAPABILITY +
-            (if (hydration) listOf(RUNNING_UPLOADS_CAPABILITY, MATCHES_LOCAL_CAPABILITY, REFUSE_NAME_CAPABILITY, LIST_LIVE_CAPABILITY, LIST_CONTENT_ID_CAPABILITY, HYDRATION_STAT_CAPABILITY, CANCEL_READ_CAPABILITY, HANDLE_STATUS_CAPABILITY, HYDRATION_LOCATE_CAPABILITY, SUBSCRIBE_REPLAY_CAPABILITY, LIST_COMPLETE_CAPABILITY, RMDIR_DISCARD_LOCAL_CAPABILITY, OPEN_READ_ETAG_CAPABILITY, RMDIR_NOT_EMPTY_REASON_CAPABILITY, LIST_CHANGED_BY_CAPABILITY, SWEEP_PROGRESS_CAPABILITY, OPEN_WRITE_MTIME_CAPABILITY, CREATE_PARENTS_CAPABILITY, OPEN_READ_SIZE_CAPABILITY, LIST_PAGING_CAPABILITY, PARENT_GONE_CAPABILITY, org.krost.unidrive.hydration.HydrationIpcHandler.PARENT_GONE_RESOLVE, QUEUED_HANDLE_CAPABILITY, OPEN_READ_ASYNC_CAPABILITY, CACHE_STATS_CAPABILITY) else emptyList()) +
+            (if (hydration) listOf(RUNNING_UPLOADS_CAPABILITY, MATCHES_LOCAL_CAPABILITY, REFUSE_NAME_CAPABILITY, LIST_LIVE_CAPABILITY, LIST_CONTENT_ID_CAPABILITY, HYDRATION_STAT_CAPABILITY, CANCEL_READ_CAPABILITY, HANDLE_STATUS_CAPABILITY, HYDRATION_LOCATE_CAPABILITY, SUBSCRIBE_REPLAY_CAPABILITY, LIST_COMPLETE_CAPABILITY, RMDIR_DISCARD_LOCAL_CAPABILITY, OPEN_READ_ETAG_CAPABILITY, RMDIR_NOT_EMPTY_REASON_CAPABILITY, LIST_CHANGED_BY_CAPABILITY, SWEEP_PROGRESS_CAPABILITY, OPEN_WRITE_MTIME_CAPABILITY, CREATE_PARENTS_CAPABILITY, OPEN_READ_SIZE_CAPABILITY, LIST_PAGING_CAPABILITY, PARENT_GONE_CAPABILITY, org.krost.unidrive.hydration.HydrationIpcHandler.PARENT_GONE_RESOLVE, QUEUED_HANDLE_CAPABILITY, OPEN_READ_ASYNC_CAPABILITY, CACHE_STATS_CAPABILITY, DELETES_SWEEP_GUARD_CAPABILITY) else emptyList()) +
             (if (historyOpen) listOf(HISTORY_ORDER_CAPABILITY, HISTORY_RETRY_CAPABILITY, HISTORY_REPORT_CAPABILITY, HISTORY_REPORT_COUNT_CAPABILITY, HISTORY_SUPERSEDED_CAPABILITY) else emptyList()) +
             (if (uploadIgnore) listOf(IGNORE_EXPLAIN_BATCH_CAPABILITY) else emptyList()) +
             (if (viewNamespaces.isEmpty()) emptyList() else listOf("views", "view_page")) +

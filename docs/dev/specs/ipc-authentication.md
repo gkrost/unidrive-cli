@@ -109,7 +109,7 @@ Classified by the exact wire string; a verb that is not listed is `admin` (defau
 |---|---|
 | read | `hydration.close_read`, `daemon.status`, `hydration.list`, `hydration.stat`, `hydration.locate`, `hydration.handle_status`, `hydration.last_synced`, `hydration.subscribe`, `sync.subscribe`, `hydration.open_read`, `history.list`, `history.subscribe`, `metrics.query`, `ignore.explain`, `view.page`, `scope.get`, `trash.list` |
 | write | `hydration.hydrate`, `hydration.dehydrate`, `hydration.create`, `hydration.open_write`, `hydration.open_write_begin`, `hydration.close_handle`, `hydration.mkdir`, `hydration.unlink`, `hydration.rmdir`, `hydration.rename`, `hydration.cancel`, `sync.enumerate`, `hydration.matches_local`, `hydration.refuse_name`, `share.create`, `history.retry`, `history.report`, `trash.restore`, `uploads.parent_gone.resolve` |
-| admin | `daemon.shutdown`, `daemon.pause`, `daemon.resume`, `refresh.run`, `auth.logout`, `auth.begin`, `auth.complete`, `auth.login`, `auth.check`, `vault.unlock`, `vault.lock`, `vault.internxt_password.set`, `vault.internxt_password.clear`, `scope.set`, `presence.enroll`, `presence.challenge` |
+| admin | `daemon.shutdown`, `daemon.pause`, `daemon.resume`, `refresh.run`, `auth.logout`, `auth.begin`, `auth.complete`, `auth.login`, `auth.check`, `vault.unlock`, `vault.lock`, `vault.internxt_password.set`, `vault.internxt_password.clear`, `scope.set`, `presence.enroll`, `presence.challenge`, `deletes.sweep_begin`, `deletes.sweep_add`, `deletes.sweep_cancel` |
 
 Scope `full` may call every verb; scope `read` only the read class. A refused request gets
 `{"ok":false,"error":"forbidden","scope":"read"}` and the connection stays open. For a `read`
@@ -156,11 +156,14 @@ Any other value is a configuration error: `daemon run` exits 78 and names the va
 - `profile remove --stop` sends `daemon.shutdown`, so under `admin` it fails until the daemon is stopped another way or the policy is lowered.
 - `unidrive daemon stop` does not turn that refusal into a kill. It prints that the daemon requires a presence proof for `daemon.shutdown` and exits 1; `daemon stop --force` terminates the process without its shutdown hooks.
 - `unidrive auth logout` against a running daemon fails with `presence_required` under `destructive` and `admin`: the sign-out is `auth.logout`. The sign-in steps (`auth login`, `auth begin`, `auth complete`, `auth check`) fail the same way under `admin`. Each says that the daemon needs a presence proof for that verb: do it from the app that can sign, or stop the daemon and run the command on the stopped profile.
-The `destructive` row is `IpcAuth.PRESENCE_DESTRUCTIVE_VERBS`. Of the design's destructive list, only `auth.logout` is an
-IPC verb today. `profile remove`, `trash purge --remote`, `relocate --delete-source`, `xtra export-key` and
-`vault change-passphrase` are CLI commands that run without the daemon. The client's drain of its delete hold
-(the marked `hydration.unlink` / `hydration.rmdir` requests, one per item) is a series of requests, not one. The daemon
-guards none of these yet.
+The `destructive` row is `IpcAuth.PRESENCE_DESTRUCTIVE_VERBS`: `auth.logout` and the held-delete sweep's
+`deletes.sweep_begin` (gkrost/unidrive-cli#798), whose proof binds the count and the hash of the approved item list
+(design 4a of presence-destructive-verbs-design.md; the sweep's pages and its cancel are not guarded — the begin carried
+the proof, and the cancel can only reduce deleting). The rest of the design's destructive list — `profile remove`,
+`trash purge --remote`, `relocate --delete-source`, `xtra export-key`, `vault change-passphrase` — runs without the
+daemon and is guarded CLI-side (gkrost/unidrive-cli#1013). Under `destructive` a delete marked `sweep_total` without a
+`sweep_id` is refused `sweep_required` by the delete verbs themselves; an ordinary (unmarked) delete stays unguarded,
+the design's recorded limit.
 
 **Anchor.** The RSA public key (at least 2048 bits) the daemon verifies against, one per profile:
 `presence.anchor` beside the IPC tokens, one line holding the base64url of its X.509 SubjectPublicKeyInfo (DER),

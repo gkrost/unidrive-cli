@@ -266,16 +266,23 @@ class IpcAuth(
                 // gkrost/unidrive-cli#798: presence.enroll carries the vault passphrase of a first enrollment and replaces the
                 // anchor; presence.challenge issues the nonces of the guarded verbs, which are all admin. Owner-only both.
                 listOf(PresenceProofs.ENROLL, PresenceProofs.CHALLENGE).forEach { put(it, VerbClass.ADMIN) }
+                // gkrost/unidrive-cli#798: the held-delete sweep verbs are mount semantics (the drain of a released hold)
+                // and owner-only; the BEGIN is guarded (see PRESENCE_DESTRUCTIVE_VERBS), the pages and the cancel are not.
+                // The wire names are literals here: :app:sync must not depend on the mount front-end (checkModuleEdges).
+                listOf("deletes.sweep_begin", "deletes.sweep_add", "deletes.sweep_cancel").forEach { put(it, VerbClass.ADMIN) }
             }
 
         /**
          * `[general] require_presence = "destructive"` (gkrost/unidrive-cli#798): the IPC verbs that
-         * need a presence proof ([PresencePolicy]). Of the design's destructive list only `auth.logout` is an IPC verb; the
-         * others are CLI commands that run without the daemon (`profile remove`, `trash purge --remote`, `relocate
-         * --delete-source`, `xtra export-key`, `vault change-passphrase`) or a client's drain of its delete hold (marked
-         * `hydration.unlink` / `hydration.rmdir`, one request per item), and are not guarded here.
+         * need a presence proof ([PresencePolicy]). `auth.logout` and the held-delete sweep's `deletes.sweep_begin` are
+         * IPC verbs; the sweep proof binds the count and the hash of the approved item list (design 4a of the presence
+         * note). The rest of the design's destructive list runs without the daemon (`profile remove`, `trash purge
+         * --remote`, `relocate --delete-source`, `xtra export-key`, `vault change-passphrase`) and is guarded CLI-side
+         * (gkrost/unidrive-cli#1013); the sweep's pages (`deletes.sweep_add`) and its cancel are not guarded — the begin
+         * carried the proof and the cancel can only reduce deleting. An ordinary (unmarked) delete stays unguarded: the
+         * design's recorded limit.
          */
-        val PRESENCE_DESTRUCTIVE_VERBS: Set<String> = setOf("auth.logout")
+        val PRESENCE_DESTRUCTIVE_VERBS: Set<String> = setOf("auth.logout", "deletes.sweep_begin")
 
         fun classOf(verb: String): VerbClass = VERB_CLASSES[verb] ?: VerbClass.ADMIN
 
