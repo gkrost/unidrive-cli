@@ -347,9 +347,9 @@ class InternxtVaultPasswordTest {
 
     @Test
     fun `the capability is listed for an Internxt daemon with a vault only`() {
-        val on = daemonCapabilitiesJson(org.krost.unidrive.sync.ProfileMode.MOUNT, false, false, org.krost.unidrive.engine.ViewNamespaces.NONE, false, vaultUnlockable = true, internxtPassword = true)
-        val off = daemonCapabilitiesJson(org.krost.unidrive.sync.ProfileMode.MOUNT, false, false, org.krost.unidrive.engine.ViewNamespaces.NONE, false, vaultUnlockable = true)
-        assertTrue("\"$VAULT_INTERNXT_PASSWORD_CAPABILITY\"" in on)
+        val on = daemonCapabilities(org.krost.unidrive.sync.ProfileMode.MOUNT, false, false, org.krost.unidrive.engine.ViewNamespaces.NONE, false, vaultUnlockable = true, internxtPassword = true)
+        val off = daemonCapabilities(org.krost.unidrive.sync.ProfileMode.MOUNT, false, false, org.krost.unidrive.engine.ViewNamespaces.NONE, false, vaultUnlockable = true)
+        assertTrue(VAULT_INTERNXT_PASSWORD_CAPABILITY in on)
         assertFalse(VAULT_INTERNXT_PASSWORD_CAPABILITY in off)
     }
 }

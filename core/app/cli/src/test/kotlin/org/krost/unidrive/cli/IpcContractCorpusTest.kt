@@ -51,6 +51,8 @@ import org.krost.unidrive.hydration.StatResult
 import org.krost.unidrive.hydration.UnlinkResult
 import org.krost.unidrive.hydration.ViewPageResult
 import org.krost.unidrive.hydration.serialiseHydrationEvent
+import org.krost.unidrive.ipc.DaemonStatusReply
+import org.krost.unidrive.ipc.IpcWire
 import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
@@ -213,6 +215,36 @@ class IpcContractCorpusTest {
 
     @Test
     fun hand_built_hydration_verb_replies_stay_byte_identical() = assertRepliesByteIdentical(handBuiltHydrationVerbs)
+
+    /**
+     * gkrost/unidrive-cli#266: daemon.status's reply is the typed `DaemonStatusReply` (:app:ipc-model). Every
+     * daemon.status reply the corpus pins — here and in the sessions, every variant the optional fragments cover
+     * (trash, backups, views, delete_sweep, paused, locked) — must read into the typed reply and write back byte
+     * for byte: field order, omission and escaping are what a co-client's reader sees. The live daemon's reply
+     * itself carries run-dependent instants, so its bytes cannot be pinned; the handler emits the same class this
+     * test pins. IpcAuth's minimal pre-auth answer (`auth_required`, no `contract_level`) is a different, still
+     * hand-built shape and is pinned by the auth fixtures.
+     */
+    @Test
+    fun daemon_status_replies_round_trip_byte_for_byte_through_the_typed_model() {
+        val corpusDir = Paths.get(checkNotNull(javaClass.getResource("/ipc-contract")).toURI())
+        val files = Files.walk(corpusDir).use { stream -> stream.filter { it.toString().endsWith(".ndjson") }.sorted().toList() }
+        val replies = mutableListOf<Pair<String, String>>()
+        for (file in files) {
+            val lines = Files.readAllLines(file).filter { it.isNotBlank() }
+            for (i in 0 until lines.lastIndex) {
+                val verb = ((Json.parseToJsonElement(lines[i]) as? JsonObject)?.get("verb") as? JsonPrimitive)?.content
+                if (verb == "daemon.status") replies += "${file.fileName}:${i + 2}" to lines[i + 1]
+            }
+        }
+        assertEquals(30, replies.size, "every daemon.status request in the corpus pins its reply")
+        val preAuth = replies.filter { "contract_level" !in it.second }
+        assertEquals(2, preAuth.size, "the IpcAuth pre-auth minimal replies, a hand-built shape of their own: ${preAuth.map { it.first }}")
+        for ((where, line) in replies) {
+            if ("contract_level" !in line) continue
+            assertEquals(line, IpcWire.json.decodeFromString(DaemonStatusReply.serializer(), line).encode(), "round trip of $where")
+        }
+    }
 
     @Test
     fun daemon_verb_replies_match_corpus_over_live_socket() = runBlocking {

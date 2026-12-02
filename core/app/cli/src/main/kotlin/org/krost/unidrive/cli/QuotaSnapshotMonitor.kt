@@ -1,6 +1,9 @@
 package org.krost.unidrive.cli
 
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.engine.QuotaState
 import org.krost.unidrive.sync.StateDatabase
@@ -257,12 +260,14 @@ internal class QuotaSnapshotMonitor(
  * `near_full` (#1073) is present exactly while the snapshot says at or above 95 % of total used — a client's
  * warning banner clears by the member's absence.
  */
-internal fun quotaStatusJson(snapshot: QuotaSnapshot?): String {
+internal fun quotaStatusJson(snapshot: QuotaSnapshot?): JsonObject {
     val snap = snapshot ?: QuotaSnapshot()
-    val errorJson = snap.error?.let { org.krost.unidrive.io.ndjsonString(it) } ?: "null"
-    return """{"used_bytes":${snap.usedBytes ?: "null"},""" +
-        """"total_bytes":${snap.totalBytes ?: "null"},""" +
-        """"fetched_at_ms":${snap.fetchedAtMs ?: "null"},"stale":${snap.stale},"error":$errorJson""" +
-        (if (quotaSnapshotNearFull(snapshot)) ""","near_full":true""" else "") +
-        "}"
+    return buildJsonObject {
+        put("used_bytes", snap.usedBytes)
+        put("total_bytes", snap.totalBytes)
+        put("fetched_at_ms", snap.fetchedAtMs)
+        put("stale", snap.stale)
+        put("error", snap.error)
+        if (quotaSnapshotNearFull(snapshot)) put("near_full", true)
+    }
 }

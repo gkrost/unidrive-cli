@@ -31,7 +31,9 @@ import org.krost.unidrive.hydration.StateDbNameSpellingStore
 import org.krost.unidrive.hydration.provesProviderReachable
 import org.krost.unidrive.hydration.serialiseHydrationEvent
 import org.krost.unidrive.io.Os
-import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.DaemonStatusReply
+import org.krost.unidrive.ipc.PresenceStatus
+import org.krost.unidrive.ipc.StateRows
 import org.krost.unidrive.sync.DEFAULT_TOMBSTONE_RETENTION_DAYS
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcServer
@@ -39,11 +41,12 @@ import org.krost.unidrive.sync.PerScanMdc
 import org.krost.unidrive.sync.ProcessLock
 import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.PendingUploads
+import org.krost.unidrive.sync.PresenceProofs
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.StateDbCorruptException
 import org.krost.unidrive.sync.StateDbRecovery
 import org.krost.unidrive.sync.SyncEngine
-import org.krost.unidrive.sync.deadLiveStatusJson
+import org.krost.unidrive.sync.deadLiveGaugeOrNull
 import org.krost.unidrive.sync.purgeTombstonesEvery
 import org.krost.unidrive.sync.maintainAtStart
 import org.krost.unidrive.telemetry.TransferHistory
@@ -762,13 +765,12 @@ class DaemonRuntime(
                 // mode + capabilities (archive#603 U4): what this daemon serves, so a client can check the
                 // hosting contract before it sends a verb the profile refuses (additive, read-only). Fixed for the run, so
                 // rendered once here, not at every status request (gkrost/unidrive-cli#442).
-                val modeJson = ndjsonString(profileMode.wireName)
                 // gkrost/unidrive-cli#860: scope.get / scope.set; a mount daemon swaps its scope live, a mirror's stays as started.
                 val scopeRpc = registerScopeVerbs(server, engine.mountWiring.takeIf { mountMode }, scopeWriteGate, syncPaths, scopeConfig, cloud, { trash.contains(it) || backups.contains(it) || viewNamespaces.contains(it) }, { event -> runCatching { server.emit(serialiseHydrationEvent(event)) }; hydrationIpc?.dispatchEvent(event) }, serveScope, if (mountMode) ({ enumerateHandler.runGuarded(reset = false) }) else null)
                 val trashVerbs = registerTrashRestoreVerb(server, provider, serveScope, { event -> runCatching { server.emit(serialiseHydrationEvent(event)) }; hydrationIpc?.dispatchEvent(event) }, if (mountMode) ({ enumerateHandler.runGuarded(reset = false)?.let { it.ok && !it.skipped } == true }) else null) // #664
                 // The history verbs' capabilities (gkrost/unidrive-cli#848) serve only where a history is open.
-                val capabilitiesJson =
-                    daemonCapabilitiesJson(profileMode, hydration != null, engine.uploadIgnore != null, viewNamespaces, shareCapable, historyOpen = transferHistory != null, vaultUnlockable = vault != null, scopeSettable = scopeRpc.isSettable, internxtPassword = vault?.internxtProfile != null, trashVerbs = trashVerbs)
+                val capabilities =
+                    daemonCapabilities(profileMode, hydration != null, engine.uploadIgnore != null, viewNamespaces, shareCapable, historyOpen = transferHistory != null, vaultUnlockable = vault != null, scopeSettable = scopeRpc.isSettable, internxtPassword = vault?.internxtProfile != null, trashVerbs = trashVerbs)
 
                 // daemon.status verb (spec §4.3). protocol_version is the
                 // additive cross-repo handshake field (IPC_PROTOCOL_VERSION):
@@ -790,16 +792,9 @@ class DaemonRuntime(
                     val clientCount = server.clientCount
                     val refreshInFlight = refreshHandler.isInFlight()
                     val refreshJobId = refreshHandler.inFlightJobId()
-                    val jobIdJson = if (refreshJobId != null) "\"$refreshJobId\"" else "null"
                     // sync_paths: the effective scope (the sync_path entries, as scope.set last changed them; empty = whole drive).
-                    val syncPathsJson = scopeRpc.included().joinToString(",", "[", "]") { ndjsonString(it) }
-                    val providerJson = ndjsonString(provider.id)
-                    val providerNameJson = ndjsonString(provider.displayName)
+                    val syncPaths = scopeRpc.included()
                     val enumerationStatus = mount.enumerationStatus()
-                    val enumerationJson = enumerationStatus.toJson().toString()
-                    val engineVersionJson = ndjsonString(BuildInfo.versionString())
-                    // engine_build_time_ms: when the build was made (epoch ms UTC; the commit time of a reproducible build); null when unknown.
-                    val engineBuildTimeJson = BuildInfoReport.buildTimeMs()?.toString() ?: "null"
                     // uploads / cache / provider_health (archive#658): the engine's own account of whether everything
                     // is uploaded, how much the hydration cache holds and when the provider last answered.
                     // uploads and cache exist only where a hydration layer does (a mount profile): a mirror
@@ -808,14 +803,14 @@ class DaemonRuntime(
                     // behind state.db or the cache directory: the previous reading is served (uploadHealthSnapshot),
                     // and the cache walk runs off this request (bytes null until the first).
                     hydration?.requestCacheMeasurement()
-                    val uploadsJson = hydration?.uploadHealthSnapshot()?.toJson()?.toString()
-                    val cacheJson = hydration?.cacheHealth()?.toJson()?.toString()
+                    val uploads = hydration?.uploadHealthSnapshot()?.toJson()
+                    val cache = hydration?.cacheHealth()?.toJson()
                     val lastContactMs = lastProviderContactMs(enumerationStatus.lastSuccessAtMs, mount.lastProviderContactAtMs)
                     // strict_names (issue 29): present only for a provider with a strict-name mode; the count reads the rows
                     // (the same ones `uploads.blocked` lists), so a busy state.db can hold the reply briefly, like any reader.
                     // skipped (gkrost/unidrive-cli#405): the listing entries the provider leaves out — OneDrive's
                     // Personal Vault stub and its package entries. Present only while the run has skipped some.
-                    val skippedJson =
+                    val skipped =
                         (cloud as? org.krost.unidrive.EntrySkipReporting)?.skippedEntries()?.let { skipped ->
                             if (skipped.vault == 0L && skipped.packageEntries == 0L) null
                             else skippedEntriesJson(skipped.vault, skipped.packageEntries)
@@ -824,33 +819,13 @@ class DaemonRuntime(
                         providerHealthJson(
                             lastContactMs,
                             provider.strictNameMode?.let { on -> strictNamesStatusJson(on, mount.strictNameBlockedCount()) },
-                            skippedJson,
+                            skipped,
                         )
-                    // requests (gkrost/unidrive-cli#74): the provider's own account of its HTTP calls, so a stalled
-                    // transfer can be diagnosed without reading the log: per endpoint class how many calls are in
-                    // flight and how old the oldest is, and per throttle budget the free slots. Present only for a
-                    // provider whose HTTP layer can account for its calls; absent otherwise, like quota.
-                    val requestsJson =
-                        (cloud as? org.krost.unidrive.RequestStatusReporting)?.requestStatus()?.let { status ->
-                            val inFlightJson =
-                                status.inFlight.joinToString(",", "[", "]") { open ->
-                                    """{"class":${ndjsonString(open.endpointClass)},"count":${open.count},"oldest_ms":${open.oldestMs}}"""
-                                }
-                            val slotsJson =
-                                status.freeSlots.entries.sortedBy { it.key }.joinToString(",") { "${ndjsonString(it.key)}:${it.value}" }
-                            // total (gkrost/unidrive-cli#460): attempts per endpoint class since the daemon started.
-                            val totalJson =
-                                status.totals.entries.joinToString(",") { "${ndjsonString(it.key)}:${it.value}" }
-                            """{"in_flight":$inFlightJson,"free_slots":{$slotsJson},"total":{$totalJson}}"""
-                        }
                     // credential_health (archive#586): the last offline check, or `expired` at once when the provider rejected the
                     // credentials after the check (a transfer or an enumeration failed authentication and nothing worked since).
                     val credentialReading =
                         credentialHealth.reading()
                             .withRejection(rejectionAfterSignIn(mount.authRejectedAtMs, signedInAtMs), lastContactMs)
-                    val credentialHealthJson = credentialReading.toJson(System.currentTimeMillis())
-                    // auth (unidrive-cli#387): the same reading as a sign-in question, with the profile folder the check looked in.
-                    val authJson = authStatusOf(credentialReading.state, lockFile.parent, totpRequired = vaultRelogin?.totpRequired == true).toJson().toString()
                     // quota (archive#655): the account's storage plan snapshot. Absent entirely for providers
                     // without an account quota (ProviderMetadata hasQuota=false — localfs probes machine storage).
                     // A client-connected status request is also the refresh trigger; a quota hold (#1073) keeps
@@ -858,89 +833,88 @@ class DaemonRuntime(
                     if (providerHasQuota) {
                         quotaMonitor.maybeTriggerQuotaRefresh(clientCount, serveScope, paused = pause.isPaused, quotaHold = pause.current?.reason == PauseGate.QUOTA_HOLD_REASON)
                     }
-                    val quotaJson = if (!providerHasQuota) null else quotaStatusJson(quotaMonitor.quotaSnapshot)
-                    // poll_interval_ms (archive#463): the effective interval of the remote poll (0 = off). The
-                    // next attempt after a failure is enumeration.next_attempt_at_ms (additive, read-only).
-                    // engine_version (archive#554): the build a co-client is talking to — behaviour fixes do
-                    // not move IPC_PROTOCOL_VERSION, so this is the age signal a client gates its
-                    // engine minimum on (additive, read-only). archive#574: a dev build carries the commit id
-                    // as semver build metadata (VERSION+COMMIT[.dirty]), so the release part orders.
-                    // gkrost/unidrive-cli#442: the members in the order the IPC contract corpus pins; JsonMembers writes the
-                    // separators, and a null value leaves its member out.
-                    JsonMembers()
-                        .put("ok", "true")
-                        .put("protocol_version", IPC_PROTOCOL_VERSION.toString())
-                        .put("contract_level", IPC_CONTRACT_LEVEL.toString())
-                        .put("engine_version", engineVersionJson)
-                        .put("engine_build_time_ms", engineBuildTimeJson)
-                        .put("mode", modeJson)
-                        .put("capabilities", pre.presence.withCapability(capabilitiesJson)).put("presence", pre.presence.statusJson()) // #798
-                        .put("uptime_ms", uptimeMs.toString())
-                        .put("clients_connected", clientCount.toString())
-                        .put("refresh_in_flight", refreshInFlight.toString())
-                        .put("refresh_job_id", jobIdJson)
-                        .put("sync_paths", syncPathsJson)
-                        .put("provider", providerJson)
-                        .put("provider_name", providerNameJson)
-                        .put("authenticated", provider.isAuthenticated.toString())
-                        .put("enumeration", enumerationJson)
-                        .put("poll_interval_ms", pollIntervalMs.toString())
-                        .put("quota", quotaJson)
+                    // The typed reply (gkrost/unidrive-cli#266): members in the order the IPC contract corpus pins; a
+                    // member the daemon has nothing to report is left out by its default, an always-written one that can
+                    // be unknown (engine_build_time_ms, refresh_job_id, upload_concurrency, bandwidth_limit_kib) as an
+                    // explicit null. The health objects ride as the kotlinx objects their builders wrote.
+                    DaemonStatusReply(
+                        protocolVersion = IPC_PROTOCOL_VERSION,
+                        contractLevel = IPC_CONTRACT_LEVEL,
+                        engineVersion = BuildInfo.versionString(),
+                        engineBuildTimeMs = BuildInfoReport.buildTimeMs(),
+                        mode = profileMode.wireName,
+                        capabilities = if (pre.presence.enrolled) capabilities + PresenceProofs.CAPABILITY else capabilities, // #798
+                        presence = PresenceStatus(policy = pre.presence.policy.wire, enrolled = pre.presence.enrolled),
+                        uptimeMs = uptimeMs,
+                        clientsConnected = clientCount,
+                        refreshInFlight = refreshInFlight,
+                        refreshJobId = refreshJobId,
+                        syncPaths = syncPaths,
+                        provider = provider.id,
+                        providerName = provider.displayName,
+                        authenticated = provider.isAuthenticated,
+                        enumeration = enumerationStatus.toJson(),
+                        pollIntervalMs = pollIntervalMs,
+                        quota = if (!providerHasQuota) null else quotaStatusJson(quotaMonitor.quotaSnapshot),
                         // uploads and cache: a mount profile's hydration layer only; uploads also only once the queue was read.
-                        .put("uploads", uploadsJson)
-                        .put("cache", cacheJson)
-                        .put("provider_health", providerHealth.toString())
-                        .put("requests", requestsJson)
-                        .put("credential_health", credentialHealthJson.toString())
+                        uploads = uploads,
+                        cache = cache,
+                        providerHealth = providerHealth,
+                        // requests (gkrost/unidrive-cli#74): the provider's own account of its HTTP calls; absent for a
+                        // provider whose HTTP layer cannot account for them, like quota.
+                        requests = requestStatusJson((cloud as? org.krost.unidrive.RequestStatusReporting)?.requestStatus()),
+                        credentialHealth = credentialReading.toJson(System.currentTimeMillis()),
                         // state_recovery (gkrost/unidrive-cli#581): present only when this start found state.db corrupt and moved it aside.
-                        .put("state_recovery", stateRecovery?.let { stateRecoveryJson(it) })
-                        .put("auth", authJson)
+                        stateRecovery = stateRecovery?.let(::stateRecoveryJson),
+                        // auth (unidrive-cli#387): the same reading as a sign-in question, with the profile folder the check looked in.
+                        auth = authStatusOf(credentialReading.state, lockFile.parent, totpRequired = vaultRelogin?.totpRequired == true).toJson(),
                         // notifications (archive#111): the provider's remote-change push channel; `unsupported` where it has none.
-                        .put("notifications", notificationsStatusJson(provider.remoteChangeChannelStatus()).toString())
+                        notifications = notificationsStatusJson(provider.remoteChangeChannelStatus()),
                         // ignore (archive#660): present where the ignore rules apply; held_back counts the folders
                         // whose uploads wait for a rule file that cannot be read.
-                        .put("ignore", engine.uploadIgnore?.let { ignoreHealthJson(it.heldBack()).toString() })
+                        ignore = engine.uploadIgnore?.let { ignoreHealthJson(it.heldBack()) },
                         // trash: present only while something is in the provider's trash. The read-only folder that shows it,
                         // by the path it has now, the name it has on disk (suffixed when a live top-level item holds the
                         // configured name) and the name the profile asks for (trash_folder_name).
-                        .put("trash", trash.rootPath()?.let { trashStatusJson(it, trash.configuredName).toString() })
+                        trash = trash.rootPath()?.let { trashStatusJson(it, trash.configuredName) },
                         // backups: present only while the backups folder exists (the profile shows them and the account has a
                         // backup device), as trash, with the number of devices listed in it.
-                        .put(
-                            "backups",
+                        backups =
                             backups.rootPath()?.let { root ->
                                 val devices = db?.listDirectChildren(root)?.count { it.isFolder } ?: 0
-                                backupsStatusJson(root, backups.configuredName, devices).toString()
+                                backupsStatusJson(root, backups.configuredName, devices)
                             },
-                        )
                         // views: present only while the profile shows a read-only view (Recents, ...), one object per view; the
                         // state of each is the last answer the provider gave (nothing here asks it).
-                        .put("views", hydration?.viewStatuses()?.takeIf { it.isNotEmpty() }?.let { viewsStatusJson(it).toString() })
+                        views = hydration?.viewStatuses()?.takeIf { it.isNotEmpty() }?.let { viewsStatusJson(it) },
                         // remote_incomplete: present only while a truncated cloud object is remembered (count only, no names).
-                        .put("remote_incomplete", mount.remoteIncompleteCount().takeIf { it > 0 }?.let { remoteIncompleteJson(it).toString() })
+                        remoteIncomplete = mount.remoteIncompleteCount().takeIf { it > 0 }?.let { remoteIncompleteJson(it) },
                         // delete_sweep (gkrost/unidrive-cli#851): present only while a released hold's sweep is under way
                         // (the sweep's total, remaining, start time and id; counts only, no paths).
-                        .put("delete_sweep", deleteSweep.snapshot()?.toJson()?.toString())
+                        deleteSweep = deleteSweep.snapshot()?.toJson(),
                         // paused (archive#778): present only while the daemon is paused; uploads and quota above keep reporting.
-                        .put("paused", pause.current?.toJson()?.toString())
+                        paused = pause.current?.toJson(),
                         // locked (issue#796): present only while the vault data is unavailable — the
                         // paused dependents of a vault.lock, or a start that never got here.
-                        .put("locked", if (vault?.gate?.locked == true) "true" else null)
+                        locked = vault?.gate?.locked == true,
                         // archive#578: the effective part parallelism of the provider's multipart uploads
                         // (null when it does not upload in parts). Additive, read-only.
-                        .put("upload_concurrency", provider.multipartUploadConcurrency()?.let { kotlinx.serialization.json.JsonPrimitive(it).toString() } ?: "null")
+                        uploadConcurrency = provider.multipartUploadConcurrency(),
                         // gkrost/unidrive-cli#392: how many hydration downloads a client should run at once (the download
                         // budget's small-file width, the transfer cap for a while after a throttle). Additive, read-only.
-                        .put("transfer_budget", mount.downloadBudget.recommended.toString())
-                        .putIpcLimits(mount.transferBudgetSize, server.maxClients)
+                        transferBudget = mount.downloadBudget.recommended,
+                        uploadBudget = mount.transferBudgetSize,
+                        maxClients = server.maxClients,
+                        maxRequestBytes = IpcServer.MAX_REQUEST_BYTES,
                         // gkrost/unidrive-cli#715: the byte-rate cap in KiB/s, explicit null when none. Additive; an engine without it omits it.
-                        .put("bandwidth_limit_kib", maxBandwidthKib?.toString() ?: "null")
+                        bandwidthLimitKib = maxBandwidthKib,
                         // gkrost/unidrive-cli#508: the cold downloads' no-progress limit in seconds and its source (default, config).
-                        .put("download_stall_timeout", downloadStallTimeoutJson(downloadStallTimeout))
+                        downloadStallTimeout = downloadStallTimeoutJson(downloadStallTimeout),
                         // ipc (gkrost/unidrive-cli#460): the requests each verb's handler served since the daemon started, so a
                         // client's change of verbs can be checked on a live daemon. Additive, read-only, always present.
-                        .put("ipc", ipcStatusJson(server.requestCounts()).toString()).put("state_rows", db?.deadLiveStatusJson())
-                        .render()
+                        ipc = ipcStatusJson(server.requestCounts()),
+                        stateRows = db?.deadLiveGaugeOrNull()?.let { StateRows(it.live, it.dead) },
+                    ).encode()
                 }
 
                 // ignore.explain (archive#660): a read verb; the daemon's own rules answer it, so it says what the upload path

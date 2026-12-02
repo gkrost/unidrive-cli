@@ -64,7 +64,6 @@ class DeadLiveGaugeTest {
         assertEquals(DeadLiveGauge(live = 3, dead = 5), gauge)
         assertEquals(5.0 / 3, gauge.deadPerLive)
         assertEquals(0.625, gauge.deadShare)
-        assertEquals("""{"live":3,"dead":5}""", gauge.statusJson())
         assertTrue("3 live, 5 dead" in gauge.summary() && "1.67 dead per live row" in gauge.summary(), gauge.summary())
     }
 
@@ -75,7 +74,6 @@ class DeadLiveGaugeTest {
         assertEquals(DeadLiveGauge(0, 0), gauge)
         assertNull(gauge.deadPerLive)
         assertEquals(0.0, gauge.deadShare)
-        assertEquals("""{"live":0,"dead":0}""", gauge.statusJson())
         assertTrue("0 live, 0 dead" in gauge.summary() && "per live" !in gauge.summary(), gauge.summary())
     }
 
@@ -101,7 +99,7 @@ class DeadLiveGaugeTest {
         val before = bytes()
 
         db.deadLiveGauge()
-        db.deadLiveStatusJson()
+        db.deadLiveGaugeOrNull()
 
         before.zip(bytes()).forEach { (b, a) -> assertContentEquals(b, a) }
         db.close()
