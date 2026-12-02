@@ -32,7 +32,6 @@ import org.krost.unidrive.hydration.provesProviderReachable
 import org.krost.unidrive.hydration.serialiseHydrationEvent
 import org.krost.unidrive.io.Os
 import org.krost.unidrive.ipc.DaemonStatusReply
-import org.krost.unidrive.ipc.PresenceStatus
 import org.krost.unidrive.ipc.StateRows
 import org.krost.unidrive.sync.DEFAULT_TOMBSTONE_RETENTION_DAYS
 import org.krost.unidrive.sync.IpcAuth
@@ -41,7 +40,6 @@ import org.krost.unidrive.sync.PerScanMdc
 import org.krost.unidrive.sync.ProcessLock
 import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.PendingUploads
-import org.krost.unidrive.sync.PresenceProofs
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.StateDbCorruptException
 import org.krost.unidrive.sync.StateDbRecovery
@@ -837,14 +835,16 @@ class DaemonRuntime(
                     // member the daemon has nothing to report is left out by its default, an always-written one that can
                     // be unknown (engine_build_time_ms, refresh_job_id, upload_concurrency, bandwidth_limit_kib) as an
                     // explicit null. The health objects ride as the kotlinx objects their builders wrote.
+                    // #798: one reading of the enrolment for both presence members, so the capability list and the flag agree.
+                    val presence = presenceMembers(capabilities, pre.presence)
                     DaemonStatusReply(
                         protocolVersion = IPC_PROTOCOL_VERSION,
                         contractLevel = IPC_CONTRACT_LEVEL,
                         engineVersion = BuildInfo.versionString(),
                         engineBuildTimeMs = BuildInfoReport.buildTimeMs(),
                         mode = profileMode.wireName,
-                        capabilities = if (pre.presence.enrolled) capabilities + PresenceProofs.CAPABILITY else capabilities, // #798
-                        presence = PresenceStatus(policy = pre.presence.policy.wire, enrolled = pre.presence.enrolled),
+                        capabilities = presence.capabilities,
+                        presence = presence.status,
                         uptimeMs = uptimeMs,
                         clientsConnected = clientCount,
                         refreshInFlight = refreshInFlight,
