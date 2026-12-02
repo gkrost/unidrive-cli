@@ -158,15 +158,16 @@ class DeleteSweepAuthorizations(
             return """{"ok":true,"sealed":false,"received":${current.items.size}}"""
         }
         // The list is complete: its hash over the items AS SENT must be the one the proof bound, or the sweep is dropped.
-        val sealedOk = itemsHashOf(current.raw) == current.itemsHash && tryPersist(current)
-        return if (sealedOk) {
-            current.sealed = true
-            tryPersist(current)
-            deleteSweep?.beginSealed(current.sweepId, current.count)
-            """{"ok":true,"sealed":true}"""
-        } else {
-            dropAndReply(SWEEP_MISMATCH)
+        if (itemsHashOf(current.raw) != current.itemsHash) return dropAndReply(SWEEP_MISMATCH)
+        current.sealed = true
+        try {
+            persistLocked()
+        } catch (e: java.io.IOException) {
+            log.warn("deletes.sweep: the sealed record of {} cannot be written: {}", current.sweepId, e.message)
+            return dropAndReply(SWEEP_STORE_FAILED)
         }
+        deleteSweep?.beginSealed(current.sweepId, current.count)
+        return """{"ok":true,"sealed":true}"""
     }
 
     /** `deletes.sweep_cancel`: drops the sweep; a sweep that is already gone (never was, expired, a restart) is `sweep_unknown`. */
