@@ -1032,7 +1032,7 @@ class DoctorCommandTest {
 
     @Test
     fun `an_anonymous_bucket_is_reported`() {
-        val line = DoctorCommand().checkBucketExposure(200, "bench")
+        val line = DoctorCommand().checkBucketExposure(DoctorCommand.BucketAnswer.Status(200), "bench")
 
         assertEquals(DoctorCommand.Severity.WARN, line.severity)
         assertTrue("bench" in line.summary && "no credentials" in line.summary, line.summary)
@@ -1041,7 +1041,7 @@ class DoctorCommandTest {
 
     @Test
     fun `a_closed_bucket_is_clean`() {
-        val line = DoctorCommand().checkBucketExposure(403, "bench")
+        val line = DoctorCommand().checkBucketExposure(DoctorCommand.BucketAnswer.Status(403), "bench")
 
         assertEquals(DoctorCommand.Severity.OK, line.severity)
         assertTrue("403" in line.summary, line.summary)
@@ -1050,12 +1050,59 @@ class DoctorCommandTest {
 
     @Test
     fun `a_bucket_that_cannot_be_reached_says_not_checked`() {
-        val unreachable = DoctorCommand().checkBucketExposure(null, "bench")
+        val unreachable = DoctorCommand().checkBucketExposure(DoctorCommand.BucketAnswer.Unreachable, "bench")
         assertEquals(DoctorCommand.Severity.OK, unreachable.severity)
         assertTrue("not checked" in unreachable.summary, unreachable.summary)
 
-        val gone = DoctorCommand().checkBucketExposure(404, "bench")
+        val gone = DoctorCommand().checkBucketExposure(DoctorCommand.BucketAnswer.Status(404), "bench")
         assertEquals(DoctorCommand.Severity.OK, gone.severity)
         assertTrue("not checked" in gone.summary && "404" in gone.summary, gone.summary)
+    }
+
+    @Test
+    fun `a_timed_out_probe_says_it_waited_and_gave_up`() {
+        val line = DoctorCommand().checkBucketExposure(DoctorCommand.BucketAnswer.TimedOut, "bench")
+
+        assertEquals(DoctorCommand.Severity.OK, line.severity)
+        assertTrue("not checked" in line.summary && "10 s" in line.summary, line.summary)
+    }
+
+    @Test
+    fun `a_redirect_names_the_region_the_profile_did_not_say`() {
+        val line = DoctorCommand().checkBucketExposure(DoctorCommand.BucketAnswer.Status(301, "fr-par"), "bench")
+
+        assertEquals(DoctorCommand.Severity.OK, line.severity)
+        assertTrue("not checked" in line.summary && "fr-par" in line.summary, line.summary)
+    }
+
+    @Test
+    fun `the_offline_switch_skips_the_network_check_without_probing`() {
+        val cmd = DoctorCommand()
+        cmd.offline = true
+        val profile =
+            org.krost.unidrive.sync.ProfileInfo(
+                name = "bench",
+                type = "s3",
+                syncRoot = syncRoot,
+                rawProvider = org.krost.unidrive.sync.RawProvider(type = "s3", bucket = "bench", endpoint = "http://localhost:9/"),
+            )
+
+        val line = cmd.bucketExposureCheck(profile)
+
+        assertEquals(DoctorCommand.Severity.OK, line!!.severity)
+        assertTrue("not checked: --offline" in line.summary, line.summary)
+    }
+
+    @Test
+    fun `a_non_s3_profile_contributes_no_bucket_line`() {
+        val profile =
+            org.krost.unidrive.sync.ProfileInfo(
+                name = "i",
+                type = "internxt",
+                syncRoot = syncRoot,
+                rawProvider = null,
+            )
+
+        assertEquals(null, DoctorCommand().bucketExposureCheck(profile))
     }
 }
