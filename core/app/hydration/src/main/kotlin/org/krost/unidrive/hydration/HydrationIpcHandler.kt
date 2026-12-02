@@ -861,13 +861,13 @@ class HydrationIpcHandler(
 
     // gkrost/unidrive-cli#851: the ok reply of a marked delete counts one item off the sweep; the first spelling is
     // forgotten like before. One helper for unlink and rmdir, whose ok branches are otherwise identical.
-    // gkrost/unidrive-cli#798: a delete that ran under a sweep_id counts through the sweep record instead: its item is
-    // spent (persisted), and the released-hold progress reports the sweep the user approved (the begin's id and count).
+    // gkrost/unidrive-cli#798: a delete under a sweep_id counts through the sweep record instead: its item was spent
+    // in authoriseDelete BEFORE the delete ran, so ok only restarts the quiet clock; a null item is no sweep, counts nothing.
     private fun deleteOk(raw: String, sweepTotal: Int, sweep: DeleteSweepAuth?): String {
         spellings.forget(raw)
         val sweepItem = (sweep as? DeleteSweepAuth.Approved)?.item
         when {
-            sweepItem != null -> sweeps?.confirmDelete(sweepItem)
+            sweepItem != null -> sweeps?.confirmDelete()
             sweepTotal > 0 -> deleteSweep?.completed(sweepTotal)
         }
         return reply(ok = true)

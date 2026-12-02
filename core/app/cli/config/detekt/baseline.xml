@@ -8,9 +8,9 @@
     <ID>CyclomaticComplexMethod:MigrateConvertCommand.kt$LegacyConversion$internal fun execute( setup: Setup, rawMode: String, rawDisposition: String?, restart: Boolean, verbose: Boolean, ): Int</ID>
     <ID>CyclomaticComplexMethod:ProfileCommand.kt$ProfileAddCommand$private fun run(): Int</ID>
     <ID>CyclomaticComplexMethod:SyncCommand.kt$SyncCommand$private fun runSync()</ID>
+    <ID>EmptyElseBlock:TrashRestoreRpcHandlerTest.kt$TrashRestoreRpcHandlerTest$if (passes == 1) gate.await()</ID>
     <ID>FunctionOnlyReturningConstant:GlyphRenderer.kt$GlyphRenderer$fun orphanLabel(): String</ID>
     <ID>FunctionOnlyReturningConstant:GlyphRenderer.kt$GlyphRenderer$fun trackingSetLabel(): String</ID>
-    <ID>InstanceOfCheckForException:DaemonRuntime.kt$DaemonRuntime$e !is IpcAuth.StartupRefused</ID>
     <ID>InstanceOfCheckForException:QuotaCommand.kt$QuotaCommand$e is IpcAuthException</ID>
     <ID>InstanceOfCheckForException:RefreshRpcHandler.kt$RefreshRpcHandler$e is IllegalStateException</ID>
     <ID>LargeClass:DaemonRuntimeTest.kt$DaemonRuntimeTest</ID>
@@ -23,7 +23,6 @@
     <ID>LongMethod:SyncCommand.kt$SyncCommand$private fun runSync()</ID>
     <ID>LongParameterList:LegacyInventory.kt$LegacyInventory.Row$( val remoteId: String, val path: String, val isFolder: Boolean, val isHydrated: Boolean, val status: String, val remoteHash: String?, val localHash: String?, val cacheBacked: Boolean?, val uploadRefused: String?, val lastErrorAt: String?, val downloadQuarantined: Boolean, )</ID>
     <ID>NestedBlockDepth:CoroutineDebug.kt$CoroutineDebug$fun dumpCoroutines(dir: Path)</ID>
-    <ID>NestedBlockDepth:DaemonAutospawn.kt$DaemonAutospawn$fun daemonAnswers( profileName: String, socketPath: Path, configDir: Path, replyTimeoutMs: Long = IpcAuthClient.HANDSHAKE_TIMEOUT_MS, ): Boolean</ID>
     <ID>NestedBlockDepth:DaemonRuntime.kt$DaemonRuntime$private suspend fun lifecycle()</ID>
     <ID>NestedBlockDepth:DaemonStatusJsonEscapeTest.kt$DaemonStatusJsonEscapeTest$private fun statusLine(): String</ID>
     <ID>NestedBlockDepth:DoctorCommand.kt$DoctorCommand$internal fun checkHydrationCache( cacheDir: Path, budgetBytes: Long, ): CheckResult</ID>
@@ -31,11 +30,11 @@
     <ID>NestedBlockDepth:LegacyInventory.kt$LegacyInventory$private fun readRows(c: Connection): List&lt;Row&gt;</ID>
     <ID>NestedBlockDepth:LegacyInventory.kt$LegacyInventory$private fun readState(inputs: Inputs): State?</ID>
     <ID>NestedBlockDepth:MigrateConvertCommand.kt$LegacyConversion$internal fun execute( setup: Setup, rawMode: String, rawDisposition: String?, restart: Boolean, verbose: Boolean, ): Int</ID>
-    <ID>NestedBlockDepth:RelocateCommand.kt$RelocateCommand$internal suspend fun deleteSourceRecursive( provider: CloudProvider, prefix: String, ): Int</ID>
     <ID>NestedBlockDepth:StatusCommand.kt$StatusCommand$private fun renderTable( groups: List&lt;ProviderGroup&gt;, ansi: Boolean, )</ID>
     <ID>NestedBlockDepth:StatusCommand.kt$internal fun discoverProfilesFromRaw( raw: RawSyncConfig, baseDir: Path, ): List&lt;ProfileInfo&gt;</ID>
     <ID>NestedBlockDepth:StatusCommand.kt$internal fun readTrackingDbCounts(dbPath: Path): TrackingDbCounts?</ID>
     <ID>NestedBlockDepth:SweepCommand.kt$SweepCommand$private fun isAllNullSampled( file: Path, size: Long, ): Boolean</ID>
+    <ID>NestedBlockDepth:TrashRestoreRpcHandler.kt$internal fun trashRestoreFollowUp( publish: (HydrationEvent) -&gt; Unit, enumerate: (suspend () -&gt; Boolean)?, retryMs: Long = RESTORE_REFRESH_RETRY_MS, ): suspend (String?) -&gt; Unit</ID>
     <ID>SpreadOperator:AutostartCommand.kt$AutostartCommand$( *autostartArguments(mode, profile.name, parent.configDir, parent.verbose).toTypedArray(), )</ID>
     <ID>SpreadOperator:Main.kt$(*args)</ID>
     <ID>SwallowedException:LifecycleJson.kt$e: java.io.IOException</ID>
@@ -46,7 +45,6 @@
     <ID>SwallowedException:ProfileDefaultCommand.kt$ProfileDefaultCommand$e: IOException</ID>
     <ID>SwallowedException:ProfileSettings.kt$ProfileSetCommand$e: IOException</ID>
     <ID>SwallowedException:ProfileSettings.kt$ProfileSettings$e: IllegalArgumentException</ID>
-    <ID>SwallowedException:RelocateCommand.kt$RelocateCommand$e: Exception</ID>
     <ID>SwallowedException:RelocateCommandTest.kt$RelocateCommandTest$e: RuntimeException</ID>
     <ID>SwallowedException:WindowsArgv.kt$WindowsArgv$e: Throwable</ID>
     <ID>ThrowsCount:AuthLifecycleTest.kt$AuthLifecycleTest$@Test fun `login maps the provider's failures to tokens without echoing their messages`()</ID>
@@ -54,7 +52,6 @@
     <ID>ThrowsCount:EnumeratePoller.kt$EnumeratePoller.Companion$fun parseIntervalMs(raw: String): Long</ID>
     <ID>ThrowsCount:LifecycleJson.kt$internal fun resolveProfileTarget( main: Main, profileOption: String?, ): ProfileTarget</ID>
     <ID>ThrowsCount:Main.kt$Main$private fun loadVaultData(): Map&lt;String, Map&lt;String, String&gt;&gt;</ID>
-    <ID>ThrowsCount:ProfileCreate.kt$ProfileCreator$fun create( configDir: Path, req: NewProfile, ): JsonObject</ID>
     <ID>ThrowsCount:ProfileCreate.kt$ProfileCreator$private fun parseOptions( prompts: List&lt;org.krost.unidrive.PromptSpec&gt;, options: List&lt;String&gt;, ): Map&lt;String, String&gt;</ID>
     <ID>ThrowsCount:ProfileSettings.kt$ProfileSetCommand$private fun applyChange(): JsonObject</ID>
     <ID>ThrowsCount:ProfileSettings.kt$ProfileSettings$private fun syncPathToml( profile: String, raw: String, ): String</ID>
@@ -77,7 +74,6 @@
     <ID>TooGenericExceptionCaught:QuotaSnapshotMonitor.kt$QuotaSnapshotMonitor$e: Exception</ID>
     <ID>TooGenericExceptionCaught:RefreshRpcHandler.kt$RefreshRpcHandler$e: Exception</ID>
     <ID>TooGenericExceptionCaught:RefreshRpcHandler.kt$RefreshRpcHandler$t: Throwable</ID>
-    <ID>TooGenericExceptionCaught:RelocateCommand.kt$RelocateCommand$e: Exception</ID>
     <ID>TooGenericExceptionCaught:ShareCommand.kt$ShareCommand$e: Exception</ID>
     <ID>TooGenericExceptionCaught:StoragePermissions.kt$StoragePermissions$e: Exception</ID>
     <ID>TooGenericExceptionCaught:SyncCommand.kt$SyncCommand$e: Exception</ID>
@@ -87,6 +83,7 @@
     <ID>TooGenericExceptionThrown:CliExtensionLoaderTest.kt$CliExtensionLoaderTest.&lt;no name provided&gt;$throw RuntimeException("intentional")</ID>
     <ID>TooGenericExceptionThrown:RelocateCommandTest.kt$RelocateCommandTest$throw RuntimeException("boom")</ID>
     <ID>TooManyFunctions:CliProgressReporter.kt$CliProgressReporter : ProgressReporter</ID>
+    <ID>TooManyFunctions:DaemonCommand.kt$org.krost.unidrive.cli.DaemonCommand.kt</ID>
     <ID>TooManyFunctions:GlyphRenderer.kt$GlyphRenderer</ID>
     <ID>TooManyFunctions:LegacyInventory.kt$LegacyInventory</ID>
     <ID>TooManyFunctions:Main.kt$Main : Runnable</ID>
@@ -99,7 +96,7 @@
     <ID>UseCheckOrError:RelocateCommand.kt$RelocateCommand$throw IllegalStateException("Insufficient target quota")</ID>
     <ID>UseCheckOrError:RelocateCommand.kt$RelocateCommand$throw IllegalStateException("Run 'unidrive -p $fromProvider auth' first")</ID>
     <ID>UseCheckOrError:RelocateCommand.kt$RelocateCommand$throw IllegalStateException("Run 'unidrive -p $toProvider auth' first")</ID>
-    <ID>UseCheckOrError:VaultCommand.kt$throw IllegalStateException("unreachable")</ID>
+    <ID>UseCheckOrError:TrashRestoreRpcHandlerTest.kt$TrashRestoreRpcHandlerTest$throw IllegalStateException("boom")</ID>
     <ID>VariableNaming:Main.kt$Main$/** Exit code of a hosting-contract refusal (archive#603): config-shaped, like [MountCommand.EX_CONFIG]. */ val MODE_REFUSAL_EXIT: Int = 78</ID>
     <ID>VariableNaming:StatusAuditTest.kt$StatusAuditTest$// Byte sizes picked to match the 2026-04-19 MCP probe numbers quoted in the // UD-316 ticket. UD-238 relabelled the formatter from GB to GiB (the math was // always binary); numbers are unchanged, only the suffix flips. private val GiB = 1024L * 1024 * 1024</ID>
   </CurrentIssues>
