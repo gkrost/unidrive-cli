@@ -122,8 +122,8 @@ class DeleteSweepAuthorizations(
     @Synchronized
     fun beginVerb(jsonRequest: String): String {
         val body = parseObject(jsonRequest) ?: return errorReply(INVALID_COUNT)
-        val count = body.countOf("count") ?: return errorReply(INVALID_COUNT)
-        if (count == 0) return errorReply(INVALID_COUNT)
+        // The same cap the mark applies and load() enforces: a larger count would open a sweep whose record no restart takes.
+        val count = body.countOf("count")?.takeIf { it in 1..DeleteSweepProgress.SWEEP_TOTAL_MAX } ?: return errorReply(INVALID_COUNT)
         val itemsHash = body.stringOf("items_hash")?.takeIf { decodeHash(it) != null } ?: return errorReply(INVALID_ITEMS_HASH)
         return try {
             beginLocked(count, itemsHash)
@@ -151,8 +151,8 @@ class DeleteSweepAuthorizations(
         if (current.items.size < current.count) {
             try {
                 persistLocked()
-            } catch (e: java.io.IOException) {
-                log.warn("deletes.sweep: the page of {} cannot be written: {}", current.sweepId, e.message)
+            } catch (e: SweepStoreUnavailable) {
+                log.warn("deletes.sweep: the page of {} cannot be written: {}", current.sweepId, e.cause)
                 return dropAndReply(SWEEP_STORE_FAILED)
             }
             return """{"ok":true,"sealed":false,"received":${current.items.size}}"""
@@ -162,8 +162,9 @@ class DeleteSweepAuthorizations(
         current.sealed = true
         try {
             persistLocked()
-        } catch (e: java.io.IOException) {
-            log.warn("deletes.sweep: the sealed record of {} cannot be written: {}", current.sweepId, e.message)
+        } catch (e: SweepStoreUnavailable) {
+            // The sealed sweep must not stay live in memory over a record that says sealed=false on disk.
+            log.warn("deletes.sweep: the sealed record of {} cannot be written: {}", current.sweepId, e.cause)
             return dropAndReply(SWEEP_STORE_FAILED)
         }
         deleteSweep?.beginSealed(current.sweepId, current.count)
@@ -203,19 +204,22 @@ class DeleteSweepAuthorizations(
         val item =
             current.items.firstOrNull { it.matches(delete.op, delete.path, delete.recursive, delete.discardLocal, delete.permanent) }
                 ?: return DeleteSweepAuth.Refused(SWEEP_ITEM_UNKNOWN)
-        return if (item.spent) DeleteSweepAuth.SpentAlready else DeleteSweepAuth.Approved(item)
+        if (item.spent) return DeleteSweepAuth.SpentAlready
+        // The spend goes to disk BEFORE the delete runs: a write that fails refuses the delete (nothing runs off an
+        // unwritten spend, the client retries), and a delete that then fails leaves its item spent — the safe direction.
+        item.spent = true
+        if (!tryPersist(current)) return DeleteSweepAuth.Refused(SWEEP_STORE_FAILED)
+        return DeleteSweepAuth.Approved(item)
     }
 
     /**
-     * The approved delete landed ok: the item is spent for good (persisted before the caller answers, so a lost reply
-     * cannot make the engine delete a re-created file), the sweep's quiet window restarts, and the released-hold
-     * progress counts one item off. A failed persist keeps the in-memory spend (a retry in this process answers
-     * spent:true) and only logs: the delete has run, a refusal would lie.
+     * The approved delete landed ok: the item's spend was already persisted in [authoriseDelete] before the delete ran,
+     * so only the sweep's quiet window restarts here, and the released-hold progress counts one item off. A failed
+     * persist of the clock keeps the in-memory stamp (a retry in this process answers spent:true) and only logs.
      */
     @Synchronized
     fun confirmDelete(item: SweepItem) {
         val current = sweep ?: return
-        item.spent = true
         current.lastActivityMs = nowMs()
         tryPersist(current)
         deleteSweep?.completed(current.count)
@@ -230,10 +234,10 @@ class DeleteSweepAuthorizations(
         sweep = Sweep(newSweepId(), count, itemsHash, mutableListOf(), mutableListOf(), sealed = false, lastActivityMs = nowMs())
         try {
             persistLocked()
-        } catch (e: java.io.IOException) {
+        } catch (e: SweepStoreUnavailable) {
             // The authorisation must not exist in memory alone: fail the begin, the client retries.
             sweep = null
-            throw SweepStoreUnavailable(e)
+            throw e
         }
     }
 
@@ -242,8 +246,8 @@ class DeleteSweepAuthorizations(
         try {
             persistLocked()
             true
-        } catch (e: java.io.IOException) {
-            log.warn("deletes.sweep: the record of {} cannot be written: {}", current.sweepId, e.message)
+        } catch (e: SweepStoreUnavailable) {
+            log.warn("deletes.sweep: the record of {} cannot be written: {}", current.sweepId, e.cause)
             false
         }
 
@@ -268,8 +272,13 @@ class DeleteSweepAuthorizations(
         return errorReply(token)
     }
 
-    /** The stored record, sealed; never a plain write, whatever the host's protector answers. */
-    @Throws(java.io.IOException::class)
+    /**
+     * The stored record, sealed; never a plain write, whatever the host's protector answers. A seal the protector
+     * refuses ([CredentialProtectionException], the vault locked or the backend down) and a write that fails are the
+     * same failure to the callers: [SweepStoreUnavailable]; the reference [CredentialProtector.protect] added is
+     * discarded when the write after it fails (the keyring must not keep a revision for a record that never landed).
+     */
+    @Throws(SweepStoreUnavailable::class)
     private fun persistLocked() {
         val current = sweep ?: return
         val record =
@@ -285,8 +294,19 @@ class DeleteSweepAuthorizations(
                     "version" to JsonPrimitive(1),
                 ),
             )
-        val stored = sealer.protect(file.toString(), record.toString())
-        OwnerOnlyAtomicWrite.replace(file, (stored + "\n").toByteArray(StandardCharsets.UTF_8))
+        val stored =
+            try {
+                sealer.protect(file.toString(), record.toString())
+            } catch (e: CredentialProtectionException) {
+                throw SweepStoreUnavailable(e)
+            }
+        try {
+            OwnerOnlyAtomicWrite.replace(file, (stored + "\n").toByteArray(StandardCharsets.UTF_8))
+        } catch (e: java.io.IOException) {
+            runCatching { sealer.discard(file.toString(), stored) }
+                .onFailure { d -> log.warn("deletes.sweep: the superseded reference of {} cannot be discarded: {}", current.sweepId, d.message) }
+            throw SweepStoreUnavailable(e)
+        }
     }
 
     /** The sweep of the stored record, or null (no file, an unreadable one, a record this engine cannot trust). */

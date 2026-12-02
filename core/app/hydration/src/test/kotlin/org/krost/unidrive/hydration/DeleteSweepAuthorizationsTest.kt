@@ -5,6 +5,11 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.krost.unidrive.auth.CredentialBackendUnavailableException
+import org.krost.unidrive.auth.CredentialLockedException
+import org.krost.unidrive.auth.CredentialProtectionException
+import org.krost.unidrive.auth.CredentialProtector
+import org.krost.unidrive.auth.CredentialProtectors
 import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.auth.CredentialSealKey
 import org.krost.unidrive.auth.KeyedCredentialProtector
@@ -340,5 +345,111 @@ class DeleteSweepAuthorizationsTest {
         assertEquals(2, snap.total)
         assertEquals("""{"ok":true}""", h.handle("conn", """{"verb":"hydration.unlink","path":"/a.txt","sweep_id":"$sweepId","sweep_total":2}""").trim())
         assertEquals(1, assertNotNull(sweep.snapshot()).remaining, "a landing delete counts off, the redundant mark is ignored")
+    }
+
+    // ── the store's failure paths (gkrost/unidrive-cli#1249) ───────────────────────────────────
+
+    /** A protector over the store's real default whose n-th `protect` answers a refusing protector instead. */
+    private class RefusingProtector(
+        private val refuseOnCall: Int,
+        private val delegate: CredentialProtector = CredentialProtectors.sealableAtRestDefault(),
+        private val refuse: () -> CredentialProtectionException = { CredentialLockedException("the vault is locked (test stand-in)") },
+    ) : CredentialProtector by delegate {
+        private var calls = 0
+        override fun protect(id: String, plaintext: String): String {
+            if (++calls == refuseOnCall) throw refuse()
+            return delegate.protect(id, plaintext)
+        }
+    }
+
+    private fun storeOver(record: Path, sealer: CredentialProtector = CredentialProtectors.sealableAtRestDefault()) =
+        DeleteSweepAuthorizations(record, sealer = sealer)
+
+    private fun beginOne(store: DeleteSweepAuthorizations, path: String = "/a.txt"): String {
+        val beginReply = store.beginVerb("""{"count":1,"items_hash":"${hashOf(itemJson(path))}"}""")
+        assertTrue(beginReply.contains("\"ok\":true"), "begin refused: $beginReply")
+        return Json.parseToJsonElement(beginReply).jsonObject.getValue("sweep_id").jsonPrimitive.content
+    }
+
+    private fun facts(path: String = "/a.txt", op: String = "unlink") =
+        DeleteSweepAuthorizations.DeleteFacts(op, path, recursive = false, discardLocal = false, permanent = false)
+
+    @Test
+    fun `a_seal_that_refuses_is_sweep_store_failed_on_begin_and_on_the_sealing_page`() {
+        // The begin's own seal refuses (the keyring down, the other refusing subclass): the verb answers the store's
+        // failure token where it used to throw out of the verb.
+        val refusedBegin =
+            storeOver(scratch().resolve("deletes.sweep"), sealer = RefusingProtector(refuseOnCall = 1, refuse = { CredentialBackendUnavailableException("the keyring is down (test stand-in)") }))
+        assertEquals(
+            """{"ok":false,"error":"sweep_store_failed"}""",
+            refusedBegin.beginVerb("""{"count":1,"items_hash":"${hashOf(itemJson("/a.txt"))}"}"""),
+        )
+        // The begin seals; the page that completes the list meets the vault that refuses: the same token.
+        val refusedSeal = storeOver(scratch().resolve("deletes.sweep"), sealer = RefusingProtector(refuseOnCall = 2))
+        val sweepId = beginOne(refusedSeal)
+        assertEquals(
+            "sweep_store_failed",
+            error(refusedSeal.addVerb("""{"sweep_id":"$sweepId","items":[${itemJson("/a.txt")}]}""")),
+        )
+    }
+
+    @Test
+    fun `a_refused_sealing_page_leaves_no_sealed_sweep_in_memory`() {
+        val store = storeOver(scratch().resolve("deletes.sweep"), sealer = RefusingProtector(refuseOnCall = 2))
+        val sweepId = beginOne(store)
+
+        assertEquals(
+            "sweep_store_failed",
+            error(store.addVerb("""{"sweep_id":"$sweepId","items":[${itemJson("/a.txt")}]}""")),
+            "the sealing page refuses rather than leaving a live sweep over an unsealed record",
+        )
+        val auth = store.authoriseDelete(facts(), sweepId, marked = false, needsSweep = true)
+        assertEquals(
+            "sweep_unknown",
+            (auth as DeleteSweepAuthorizations.DeleteSweepAuth.Refused).token,
+            "the begin's id approves nothing: no sweep is live in memory while the disk says sealed=false",
+        )
+    }
+
+    @Test
+    fun `a_spend_is_on_disk_before_the_delete_runs`() {
+        val record = scratch().resolve("deletes.sweep")
+        val store = storeOver(record)
+        val sweepId = beginOne(store)
+        assertEquals("""{"ok":true,"sealed":true}""", store.addVerb("""{"sweep_id":"$sweepId","items":[${itemJson("/a.txt")}]}"""))
+        assertTrue(
+            store.authoriseDelete(facts(), sweepId, marked = false, needsSweep = true) is DeleteSweepAuthorizations.DeleteSweepAuth.Approved,
+        )
+        // No delete ran and confirmDelete is deliberately not called: the spend itself must already be on disk,
+        // so a store over the same file (the restart) sees the item spent.
+        val replay = storeOver(record).authoriseDelete(facts(), sweepId, marked = false, needsSweep = true)
+        assertTrue(replay is DeleteSweepAuthorizations.DeleteSweepAuth.SpentAlready, "the spend was on disk before the delete ran, not after")
+    }
+
+    @Test
+    fun `a_spend_that_cannot_be_written_refuses_the_delete_sweep_store_failed`() {
+        // The third seal is the spend's persist (the begin and the sealing page were the first two): it refuses.
+        val store = storeOver(scratch().resolve("deletes.sweep"), sealer = RefusingProtector(refuseOnCall = 3))
+        val sweepId = beginOne(store)
+        assertEquals("""{"ok":true,"sealed":true}""", store.addVerb("""{"sweep_id":"$sweepId","items":[${itemJson("/a.txt")}]}"""))
+
+        val auth = store.authoriseDelete(facts(), sweepId, marked = false, needsSweep = true)
+        assertEquals(
+            "sweep_store_failed",
+            (auth as DeleteSweepAuthorizations.DeleteSweepAuth.Refused).token,
+            "a spend that cannot reach the disk refuses the delete: nothing runs off an unwritten spend",
+        )
+    }
+
+    @Test
+    fun `a_count_past_the_mark_cap_is_refused_invalid_count`() {
+        val store = storeOver(scratch().resolve("deletes.sweep"))
+        for (count in listOf(DeleteSweepProgress.SWEEP_TOTAL_MAX + 1, 2_000_000_000)) {
+            assertEquals(
+                """{"ok":false,"error":"invalid_count"}""",
+                store.beginVerb("""{"count":$count,"items_hash":"${hashOf(itemJson("/a.txt"))}"}"""),
+                "a count the stored record could never hold is refused before it is opened",
+            )
+        }
     }
 }
