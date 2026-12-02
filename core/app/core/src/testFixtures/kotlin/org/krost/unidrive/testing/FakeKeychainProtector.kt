@@ -35,6 +35,8 @@ class FakeKeychainProtector : CredentialProtector {
     override fun delete(id: String) = items.clear()
 
     override fun discard(id: String, reference: String) {
+        // The platform stores ignore a reference that is not theirs; so does the fake, before it asks the bound ids.
+        if (!reference.startsWith(PREFIX)) return
         val revision = reference.removePrefix(PREFIX)
         if (boundIds[revision] != id) return
         if (failDiscards > 0) {
