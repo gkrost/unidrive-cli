@@ -218,7 +218,7 @@ class DeleteSweepAuthorizations(
      * persist of the clock keeps the in-memory stamp (a retry in this process answers spent:true) and only logs.
      */
     @Synchronized
-    fun confirmDelete(item: SweepItem) {
+    fun confirmDelete() {
         val current = sweep ?: return
         current.lastActivityMs = nowMs()
         tryPersist(current)

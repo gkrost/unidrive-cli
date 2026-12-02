@@ -867,7 +867,9 @@ class HydrationIpcHandler(
         spellings.forget(raw)
         val sweepItem = (sweep as? DeleteSweepAuth.Approved)?.item
         when {
-            sweepItem != null -> sweeps?.confirmDelete(sweepItem)
+            // The item's spend was persisted in authoriseDelete before the delete ran; the ok reply only
+            // restarts the sweep's quiet clock (an Approved(null) item is no sweep at all, it counts nothing).
+            sweepItem != null -> sweeps?.confirmDelete()
             sweepTotal > 0 -> deleteSweep?.completed(sweepTotal)
         }
         return reply(ok = true)
