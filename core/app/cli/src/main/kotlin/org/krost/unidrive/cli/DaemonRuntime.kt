@@ -1217,7 +1217,6 @@ class DaemonRuntime(
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
         // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798).
         const val IPC_CONTRACT_LEVEL: Int = 33
-        const val IPC_CONTRACT_LEVEL: Int = 32
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a
