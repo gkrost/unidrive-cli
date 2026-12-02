@@ -123,9 +123,9 @@ class XtraPassphraseVaultTest {
 
     @Test
     fun `the vault-xtra capability is advertised with vault-unlock only`() {
-        val on = daemonCapabilitiesJson(org.krost.unidrive.sync.ProfileMode.MOUNT, false, false, org.krost.unidrive.engine.ViewNamespaces.NONE, false, vaultUnlockable = true)
-        val off = daemonCapabilitiesJson(org.krost.unidrive.sync.ProfileMode.MOUNT, false, false, org.krost.unidrive.engine.ViewNamespaces.NONE, false)
-        assertTrue("\"$VAULT_XTRA_CAPABILITY\"" in on && "\"$VAULT_UNLOCK_CAPABILITY\"" in on)
+        val on = daemonCapabilities(org.krost.unidrive.sync.ProfileMode.MOUNT, false, false, org.krost.unidrive.engine.ViewNamespaces.NONE, false, vaultUnlockable = true)
+        val off = daemonCapabilities(org.krost.unidrive.sync.ProfileMode.MOUNT, false, false, org.krost.unidrive.engine.ViewNamespaces.NONE, false)
+        assertTrue(VAULT_XTRA_CAPABILITY in on && VAULT_UNLOCK_CAPABILITY in on)
         assertTrue(VAULT_XTRA_CAPABILITY !in off)
     }
 

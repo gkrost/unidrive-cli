@@ -44,14 +44,13 @@ fun DeadLiveGauge.summary(): String {
     return "state.db rows: $live live, $dead dead (tombstones)$ratio"
 }
 
-/** The `daemon.status` member `state_rows`: `{"live":n,"dead":n}`. */
-fun DeadLiveGauge.statusJson(): String = """{"live":$live,"dead":$dead}"""
-
 /**
- * [statusJson] of this state.db's gauge for a status reply; null when the read fails (a status reply does not fail over a gauge).
- * Uncached on purpose: a status reply must show the rows as they are now. The scan costs about 0.4 s at 2 million rows (measured).
+ * The gauge of this state.db for a status reply; null when the read fails (a status reply does not fail over a
+ * gauge — the reply leaves `state_rows` out). Uncached on purpose: a status reply must show the rows as they are
+ * now. The scan costs about 0.4 s at 2 million rows (measured). The wire member itself is the typed model's
+ * (`StateRows`, gkrost/unidrive-cli#266).
  */
-fun StateDatabase.deadLiveStatusJson(): String? = runCatching { deadLiveGauge().statusJson() }.getOrNull()
+fun StateDatabase.deadLiveGaugeOrNull(): DeadLiveGauge? = runCatching { deadLiveGauge() }.getOrNull()
 
 /**
  * gkrost/unidrive-cli#607: `doctor` warns from here on. The dead rows outnumber the live ones [DEAD_PER_LIVE_WARN] to 1 and number
