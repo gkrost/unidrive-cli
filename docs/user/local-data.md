@@ -51,6 +51,7 @@ None of these holds file content or credentials. They hold paths and metadata, w
 | `daemon.run` | profile folder | The record of the last daemon run: its process id, its start time, the time it was last seen alive (rewritten about once a minute while it runs), whether it stopped in order, and, when it did not, the error class or that the shutdown timed out. The next start reports a run that did not stop in order in one line. | Owner-only profile folder. Not encrypted. |
 | `localfs-root-seen` | profile folder, local-directory provider | An empty marker that the root was seen. | Owner-only profile folder. |
 | `ipc.token`, `ipc.read.token` | profile folder | The random tokens a client presents to the profile's daemon (full and read-only). | Owner-only files; the daemon refuses to start when it cannot create and verify them. The same on Linux and Windows. |
+| `deletes.sweep` | profile folder | Only while a release of the client's delete hold is under way: the approved list of deletes (paths and flags, counts only, no file contents) its deletes may run against. | Owner-only file, written only once sealed; where a vault exists it is sealed under the vault key like the credential files. Gone when the sweep is cancelled or its quiet window passes. |
 | `conversion-journal.json`, `conversion-*/manifest.json` | profile folder | Only after a `migrate convert`: the record of the files it moved. | Owner-only profile folder. |
 | `tracking.db` | profile folder | Only for the frozen tracking engine (`ts`): its entries. | Like `state.db`. |
 
