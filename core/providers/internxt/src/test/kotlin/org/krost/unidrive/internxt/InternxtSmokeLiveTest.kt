@@ -2,6 +2,7 @@ package org.krost.unidrive.internxt
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
+import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.auth.AtRestProtection
 import org.krost.unidrive.auth.CredentialProtector
@@ -41,9 +42,10 @@ import org.krost.unidrive.testing.TestScratch
  *
  * Visibility (#1235): Internxt's folder-content and delta routes lag the create — the folder create
  * returning 201 does not mean the next content GET answers — the same eventual consistency documented
- * for the trash listing (`LAGGING_LISTING_WINDOW`). Every visibility point polls [awaitVisible]
- * (90 s deadline, 3 s interval, failure names the last observation) instead of asserting immediate
- * visibility; the asserted conditions themselves are unchanged.
+ * for the trash listing (`LAGGING_LISTING_WINDOW`). Every visibility point polls
+ * `SmokeVisibility.awaitVisible` (90 s deadline, 3 s interval, failure names the last observation)
+ * instead of asserting immediate visibility; the asserted conditions themselves are unchanged. The
+ * folder lifecycle waits inside its cleanup, so a failed wait still removes the folder.
  *
  * Local run against the developer's own (sealed) profile:
  *   1. The test task scrubs HOME to `core/providers/internxt/build/test-home` (core/build.gradle.kts,
@@ -60,9 +62,8 @@ import org.krost.unidrive.testing.TestScratch
  * Hand-validated 2026-12-02 against `internxt_test` (#189).
  */
 class InternxtSmokeLiveTest {
-    // #1235: the upper lag the smoke tolerates per visibility point and how often it re-observes.
-    private val visibilityDeadlineMs = 90_000L
-    private val visibilityPollIntervalMs = 3_000L
+    // #1235: every visibility point polls; the lag the smoke tolerates per point is the seam's default.
+    private val visibility = SmokeVisibility()
 
     private val profile = System.getenv("UNIDRIVE_LIVE_INTERNXT_PROFILE") ?: "internxt_test"
     private val tokenPath = defaultTokenPath(profile)
@@ -90,57 +91,31 @@ class InternxtSmokeLiveTest {
     private suspend fun withProvider(block: suspend (InternxtProvider, String) -> Unit) {
         val provider = InternxtProvider(InternxtConfig(credentialProtector = credentialsProtector(), tokenPath = tokenPath))
         provider.authenticate()
-        val folder = "/ud-smoke-${System.currentTimeMillis()}"
-        provider.createFolder(folder)
-        // #1235: the create returned, but the folder is not listable yet — getMetadata resolves through the
-        // parent's content listing, the same route the sync's scope-root lookup walks, so no test starts
-        // before the folder answers there.
-        awaitVisible("smoke folder $folder in the drive listing") {
-            runCatching { provider.getMetadata(folder) }.getOrNull()
-        }
-        try {
-            block(provider, folder)
-        } finally {
-            runCatching { provider.delete(folder) }
-            provider.close()
-        }
+        visibility.withFolder(LiveSmokeRemote(provider)) { folder -> block(provider, folder) }
     }
 
-    /**
-     * #1235: re-observes [observe] every [visibilityPollIntervalMs] until it yields a value or the
-     * [visibilityDeadlineMs] deadline passes, then fails naming [what], the elapsed time and the last
-     * observation (a lagging route's error, e.g. the fresh folder's content-listing 404). The caller's
-     * condition is unchanged — it is the same assertion, just given the deadline instead of demanding
-     * immediate visibility. A route error is retried like an absent answer, so the failure message shows
-     * the state the deadline actually ended on.
-     */
-    private suspend fun <T> awaitVisible(
-        what: String,
-        observe: suspend () -> T?,
-    ): T {
-        val startedAt = System.currentTimeMillis()
-        var lastObservation = "nothing observed yet"
-        while (true) {
-            val elapsedMs = System.currentTimeMillis() - startedAt
-            try {
-                observe()?.let { return it }
-                lastObservation = "absent"
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastObservation = "${e::class.simpleName}: ${e.message}"
-            }
-            if (elapsedMs >= visibilityDeadlineMs) {
-                error("$what did not become visible within ${visibilityDeadlineMs / 1000} s (polled for $elapsedMs ms); last observation: $lastObservation")
-            }
-            kotlinx.coroutines.delay(visibilityPollIntervalMs)
+    /** The live provider behind the lifecycle's seam ([SmokeRemote]). */
+    private class LiveSmokeRemote(private val provider: InternxtProvider) : SmokeRemote {
+        override suspend fun createFolder(path: String) {
+            provider.createFolder(path)
+        }
+
+        override suspend fun getMetadata(path: String): CloudItem = provider.getMetadata(path)
+
+        override suspend fun delete(path: String) {
+            provider.delete(path)
+        }
+
+        override fun close() {
+            provider.close()
         }
     }
 
     /** The folder's content listing answers (a fresh folder's content route 404s for a while after its create). */
     private suspend fun awaitContentListingAnswers(provider: InternxtProvider, folder: String) {
-        awaitVisible("content listing of $folder") {
-            runCatching { provider.listChildren(folder); Unit }.getOrNull()
+        visibility.awaitVisible("content listing of $folder") {
+            provider.listChildren(folder)
+            Unit
         }
     }
 
@@ -155,11 +130,11 @@ class InternxtSmokeLiveTest {
                 val src = tempFile("delete me")
                 try {
                     provider.upload(src, path, existingRemoteId = null)
-                    awaitVisible("to-delete.txt in $folder") {
+                    visibility.awaitVisible("to-delete.txt in $folder") {
                         provider.listChildren(folder).find { it.name == "to-delete.txt" }
                     }
                     provider.delete(path)
-                    awaitVisible("to-delete.txt gone from the folder listing of $folder after delete") {
+                    visibility.awaitVisible("to-delete.txt gone from the folder listing of $folder after delete") {
                         if (provider.listChildren(folder).none { it.name == "to-delete.txt" }) Unit else null
                     }
                 } finally {
@@ -184,7 +159,7 @@ class InternxtSmokeLiveTest {
                     provider.upload(src, path, existingRemoteId = null)
                     // #1235: the incremental delta from the taken cursor is drained from scratch on every
                     // poll — the same full drain the immediate version ran once — until it carries the file.
-                    val seen = awaitVisible("after-cursor.txt in the incremental delta from the taken cursor") {
+                    val seen = visibility.awaitVisible("after-cursor.txt in the incremental delta from the taken cursor") {
                         var next = provider.delta(cursor)
                         val drained = next.items.toMutableList()
                         while (next.hasMore) {
@@ -221,7 +196,7 @@ class InternxtSmokeLiveTest {
                     awaitContentListingAnswers(provider, folder)
                     engine.syncOnce()
 
-                    awaitVisible("local-create.txt in $folder after the sync uploaded it") {
+                    visibility.awaitVisible("local-create.txt in $folder after the sync uploaded it") {
                         provider.listChildren(folder).find { it.name == "local-create.txt" }
                     }
 
@@ -254,7 +229,7 @@ class InternxtSmokeLiveTest {
 
                     // #1235: the gather must see the file in the scope folder's listing for it to download,
                     // so the listing has to answer with the file before the sync starts.
-                    awaitVisible("remote-create.txt in $folder before the sync") {
+                    visibility.awaitVisible("remote-create.txt in $folder before the sync") {
                         provider.listChildren(folder).find { it.name == "remote-create.txt" }
                     }
                     engine.syncOnce()
@@ -263,7 +238,7 @@ class InternxtSmokeLiveTest {
 
                     provider.delete(remote)
                     // Same for the delete: the gather must see it gone from the listing before it applies.
-                    awaitVisible("remote-create.txt gone from the folder listing of $folder after delete") {
+                    visibility.awaitVisible("remote-create.txt gone from the folder listing of $folder after delete") {
                         if (provider.listChildren(folder).none { it.name == "remote-create.txt" }) Unit else null
                     }
                     engine.syncOnce()
