@@ -19,6 +19,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.contentLength
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -67,6 +68,12 @@ class S3Exception(
     val code: String,
     requestId: String? = null,
 ) : ProviderException(message, requestId = requestId, httpStatus = status)
+
+/** The credential-less doctor probe's answer: the [status], and the bucket region a redirect names when it does. */
+class AnonymousProbeAnswer(
+    val status: Int,
+    val bucketRegion: String? = null,
+)
 
 /** A key `DeleteObjects` did not delete, as the call's `<Error>` reports it. */
 data class S3DeleteRefusal(
@@ -475,6 +482,32 @@ class S3Api(
         val path = path(key)
         return base + path.removePrefix(basePath()) + "?" + signer.presignQuery(config.host, path, seconds).joinToString("&") { "${it.first}=${it.second}" }
     }
+
+    // ── doctor probe ──
+
+    /**
+     * The one credential-less request of the doctor's bucket-exposure check (gkrost/unidrive-cli#1221, plan S9): a GET
+     * of the bucket's first listing page with no Authorization header at all. The status is the whole answer — 200 says
+     * the bucket lists for anyone, 403 says it refuses, anything else is not an answer this check can read; null when
+     * the endpoint was not reached. One request, never retried, body unread: the check asks whether the door is open,
+     * not what is behind it. A redirect carries the bucket region its answer names, when it does.
+     */
+    suspend fun anonymousProbe(): AnonymousProbeAnswer? =
+        try {
+            val response =
+                httpClient.request {
+                    url(base.removeSuffix(basePath()) + path(null) + "?list-type=2&max-keys=1")
+                    this.method = HttpMethod.Get
+                    // No signer call, deliberately: the request goes out with no credentials at all — that is the thing being asked.
+                }
+            AnonymousProbeAnswer(response.status.value, response.headers["x-amz-bucket-region"])
+        } catch (e: CancellationException) {
+            // The caller's timeout guard cancels this request; a cancellation is not an answer (review of #1232).
+            throw e
+        } catch (e: Exception) {
+            log.info("the anonymous-bucket probe of {} was not answered: {}", config.host, e.message)
+            null
+        }
 
     // ── plumbing ──
 

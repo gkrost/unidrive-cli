@@ -36,7 +36,7 @@ class S3ProviderFactory : ProviderFactory {
         val bucket = required(properties, "bucket")
         val accessKey = required(properties, "access_key_id")
         val secretKey = required(properties, "secret_access_key")
-        val region = properties["region"]?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_REGION
+        val region = properties["region"]?.trim()?.takeIf { it.isNotEmpty() } ?: S3Config.DEFAULT_REGION
         val endpoint = properties["endpoint"]?.trim()?.takeIf { it.isNotEmpty() } ?: S3Config.awsEndpoint(region)
         if (!endpoint.startsWith("https://") && !endpoint.startsWith("http://")) {
             throw ConfigurationException(id, "'endpoint' must be an http(s) URL, got '$endpoint'")
@@ -116,7 +116,7 @@ class S3ProviderFactory : ProviderFactory {
     override fun credentialPrompts(): List<PromptSpec> =
         listOf(
             PromptSpec(key = "bucket", label = "S3 bucket"),
-            PromptSpec(key = "region", label = "S3 region", default = DEFAULT_REGION, required = false),
+            PromptSpec(key = "region", label = "S3 region", default = S3Config.DEFAULT_REGION, required = false),
             PromptSpec(key = "endpoint", label = "S3 endpoint (empty for AWS in that region)", required = false),
             PromptSpec(key = "access_key_id", label = "Access key ID"),
             PromptSpec(key = "secret_access_key", label = "Secret access key", isMasked = true),
@@ -130,7 +130,6 @@ class S3ProviderFactory : ProviderFactory {
         )
 
     private companion object {
-        const val DEFAULT_REGION = "us-east-1"
         val BUCKET_NAME = Regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
     }
 }
