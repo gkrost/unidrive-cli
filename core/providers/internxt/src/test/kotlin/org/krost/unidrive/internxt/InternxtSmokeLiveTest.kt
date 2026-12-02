@@ -39,6 +39,12 @@ import org.krost.unidrive.testing.TestScratch
  * JSON), which must not grow a keyring write on the keyring-less runner. A vault-key-sealed profile
  * (`unidrive-keyed-v1:`) stays unsupported here: the test JVM holds no vault key.
  *
+ * Visibility (#1235): Internxt's folder-content and delta routes lag the create — the folder create
+ * returning 201 does not mean the next content GET answers — the same eventual consistency documented
+ * for the trash listing (`LAGGING_LISTING_WINDOW`). Every visibility point polls [awaitVisible]
+ * (90 s deadline, 3 s interval, failure names the last observation) instead of asserting immediate
+ * visibility; the asserted conditions themselves are unchanged.
+ *
  * Local run against the developer's own (sealed) profile:
  *   1. The test task scrubs HOME to `core/providers/internxt/build/test-home` (core/build.gradle.kts,
  *      Test scope), so the profile lives at `<test-home>/.config/unidrive/internxt_test/`. Seed it from
@@ -54,6 +60,10 @@ import org.krost.unidrive.testing.TestScratch
  * Hand-validated 2026-12-02 against `internxt_test` (#189).
  */
 class InternxtSmokeLiveTest {
+    // #1235: the upper lag the smoke tolerates per visibility point and how often it re-observes.
+    private val visibilityDeadlineMs = 90_000L
+    private val visibilityPollIntervalMs = 3_000L
+
     private val profile = System.getenv("UNIDRIVE_LIVE_INTERNXT_PROFILE") ?: "internxt_test"
     private val tokenPath = defaultTokenPath(profile)
 
@@ -82,11 +92,55 @@ class InternxtSmokeLiveTest {
         provider.authenticate()
         val folder = "/ud-smoke-${System.currentTimeMillis()}"
         provider.createFolder(folder)
+        // #1235: the create returned, but the folder is not listable yet — getMetadata resolves through the
+        // parent's content listing, the same route the sync's scope-root lookup walks, so no test starts
+        // before the folder answers there.
+        awaitVisible("smoke folder $folder in the drive listing") {
+            runCatching { provider.getMetadata(folder) }.getOrNull()
+        }
         try {
             block(provider, folder)
         } finally {
             runCatching { provider.delete(folder) }
             provider.close()
+        }
+    }
+
+    /**
+     * #1235: re-observes [observe] every [visibilityPollIntervalMs] until it yields a value or the
+     * [visibilityDeadlineMs] deadline passes, then fails naming [what], the elapsed time and the last
+     * observation (a lagging route's error, e.g. the fresh folder's content-listing 404). The caller's
+     * condition is unchanged — it is the same assertion, just given the deadline instead of demanding
+     * immediate visibility. A route error is retried like an absent answer, so the failure message shows
+     * the state the deadline actually ended on.
+     */
+    private suspend fun <T> awaitVisible(
+        what: String,
+        observe: suspend () -> T?,
+    ): T {
+        val startedAt = System.currentTimeMillis()
+        var lastObservation = "nothing observed yet"
+        while (true) {
+            val elapsedMs = System.currentTimeMillis() - startedAt
+            try {
+                observe()?.let { return it }
+                lastObservation = "absent"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastObservation = "${e::class.simpleName}: ${e.message}"
+            }
+            if (elapsedMs >= visibilityDeadlineMs) {
+                error("$what did not become visible within ${visibilityDeadlineMs / 1000} s (polled for $elapsedMs ms); last observation: $lastObservation")
+            }
+            kotlinx.coroutines.delay(visibilityPollIntervalMs)
+        }
+    }
+
+    /** The folder's content listing answers (a fresh folder's content route 404s for a while after its create). */
+    private suspend fun awaitContentListingAnswers(provider: InternxtProvider, folder: String) {
+        awaitVisible("content listing of $folder") {
+            runCatching { provider.listChildren(folder); Unit }.getOrNull()
         }
     }
 
@@ -101,12 +155,13 @@ class InternxtSmokeLiveTest {
                 val src = tempFile("delete me")
                 try {
                     provider.upload(src, path, existingRemoteId = null)
-                    assertTrue(provider.listChildren(folder).any { it.name == "to-delete.txt" })
+                    awaitVisible("to-delete.txt in $folder") {
+                        provider.listChildren(folder).find { it.name == "to-delete.txt" }
+                    }
                     provider.delete(path)
-                    assertFalse(
-                        provider.listChildren(folder).any { it.name == "to-delete.txt" },
-                        "file must be gone from the folder listing after delete",
-                    )
+                    awaitVisible("to-delete.txt gone from the folder listing of $folder after delete") {
+                        if (provider.listChildren(folder).none { it.name == "to-delete.txt" }) Unit else null
+                    }
                 } finally {
                     Files.deleteIfExists(src)
                 }
@@ -127,14 +182,19 @@ class InternxtSmokeLiveTest {
                 val src = tempFile("new after cursor")
                 try {
                     provider.upload(src, path, existingRemoteId = null)
-                    var next = provider.delta(cursor)
-                    val seen = next.items.toMutableList()
-                    while (next.hasMore) {
-                        next = provider.delta(next.cursor)
-                        seen.addAll(next.items)
+                    // #1235: the incremental delta from the taken cursor is drained from scratch on every
+                    // poll — the same full drain the immediate version ran once — until it carries the file.
+                    val seen = awaitVisible("after-cursor.txt in the incremental delta from the taken cursor") {
+                        var next = provider.delta(cursor)
+                        val drained = next.items.toMutableList()
+                        while (next.hasMore) {
+                            next = provider.delta(next.cursor)
+                            drained.addAll(next.items)
+                        }
+                        drained.find { it.path.removePrefix("/") == path.removePrefix("/") && !it.deleted }
                     }
                     assertNotNull(
-                        seen.find { it.path.removePrefix("/") == path.removePrefix("/") && !it.deleted },
+                        seen,
                         "incremental delta must contain the file uploaded after the cursor",
                     )
                 } finally {
@@ -156,7 +216,14 @@ class InternxtSmokeLiveTest {
                     Files.createDirectories(local.parent)
                     Files.writeString(local, content)
 
+                    // #1235: the gather lists the scope folder's content itself and a fresh folder's
+                    // content route 404s for a while — the sync must not start into that window.
+                    awaitContentListingAnswers(provider, folder)
                     engine.syncOnce()
+
+                    awaitVisible("local-create.txt in $folder after the sync uploaded it") {
+                        provider.listChildren(folder).find { it.name == "local-create.txt" }
+                    }
 
                     val dest = TestScratch.file("ud-smoke-dl", ".txt")
                     try {
@@ -185,11 +252,20 @@ class InternxtSmokeLiveTest {
                     }
                     val local = syncRoot.resolve(remote.removePrefix("/"))
 
+                    // #1235: the gather must see the file in the scope folder's listing for it to download,
+                    // so the listing has to answer with the file before the sync starts.
+                    awaitVisible("remote-create.txt in $folder before the sync") {
+                        provider.listChildren(folder).find { it.name == "remote-create.txt" }
+                    }
                     engine.syncOnce()
                     assertTrue(Files.exists(local), "remote file must appear locally after sync")
                     assertEquals("remote create", Files.readString(local))
 
                     provider.delete(remote)
+                    // Same for the delete: the gather must see it gone from the listing before it applies.
+                    awaitVisible("remote-create.txt gone from the folder listing of $folder after delete") {
+                        if (provider.listChildren(folder).none { it.name == "remote-create.txt" }) Unit else null
+                    }
                     engine.syncOnce()
                     assertFalse(Files.exists(local), "remote delete must remove the local file after sync")
                 }
