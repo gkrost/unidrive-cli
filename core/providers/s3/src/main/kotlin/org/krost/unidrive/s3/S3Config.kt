@@ -78,11 +78,15 @@ data class S3Config(
         const val MULTIPART_THRESHOLD: Long = 100L * 1024 * 1024
         const val MIN_PART_SIZE: Long = 16L * 1024 * 1024
 
+        /** The region when the profile names none — the factory's prompt default and [awsEndpoint]'s special case. */
+        const val DEFAULT_REGION = "us-east-1"
+
         /** S3's own bounds: a part (and a single copy) holds at most 5 GiB, every part but the last at least 5 MiB. */
         const val MAX_PART_SIZE: Long = 5L * 1024 * 1024 * 1024
         const val MAX_SINGLE_COPY: Long = 5L * 1024 * 1024 * 1024
 
         /** The endpoint when the profile names none: AWS in [region]. */
-        fun awsEndpoint(region: String): String = if (region == "us-east-1") "https://s3.amazonaws.com" else "https://s3.$region.amazonaws.com"
+        fun awsEndpoint(region: String): String =
+            if (region == DEFAULT_REGION) "https://s3.amazonaws.com" else "https://s3.$region.amazonaws.com"
     }
 }

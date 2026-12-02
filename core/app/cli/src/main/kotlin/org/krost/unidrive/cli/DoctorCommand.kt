@@ -9,6 +9,10 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import org.krost.unidrive.s3.S3Api
+import org.krost.unidrive.s3.S3Config
 import org.krost.unidrive.engine.CursorState
 import org.krost.unidrive.engine.CursorStateView
 import org.krost.unidrive.engine.QuotaState
@@ -21,6 +25,7 @@ import org.krost.unidrive.sync.StateDbCorruptException
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.UploadRefusals
+import org.krost.unidrive.sync.ProfileInfo
 import org.krost.unidrive.sync.DEFAULT_TOMBSTONE_RETENTION_DAYS
 import org.krost.unidrive.sync.accumulating
 import org.krost.unidrive.sync.deadLiveGauge
@@ -128,7 +133,8 @@ class DoctorCommand : Runnable {
                 cacheBudgetBytes = cacheBudget,
                 mode = profile.mode,
                 tombstoneRetentionDays = runCatching { parent.loadSyncConfig().tombstoneRetentionDays(profile.name) }.getOrDefault(DEFAULT_TOMBSTONE_RETENTION_DAYS),
-            ) + credentialProtectionCheck(profileDir, parent.configBaseDir().resolve("config.toml"), profile.name)
+            ) + credentialProtectionCheck(profileDir, parent.configBaseDir().resolve("config.toml"), profile.name) +
+            listOfNotNull(bucketExposureCheck(profile))
         if (json) {
             println(renderJson(checks))
         } else {
@@ -750,6 +756,65 @@ class DoctorCommand : Runnable {
         return CheckResult(name, severity, summary, detail)
     }
 
+    /**
+     * **Check 8 — Bucket exposure (gkrost/unidrive-cli#1221, plan S9).** S3 profiles only, and the one doctor check
+     * that touches the network: one credential-less GET of the bucket's first listing page
+     * ([S3Api.anonymousListStatus]). A 200 is the finding — the bucket lists for anyone, so the stored keys guard
+     * nothing; a 403 is the clean answer; anything else (404 gone, a redirect, an error page) and an unreachable
+     * endpoint are "not checked". Never writes. Every other provider type contributes no line, so the doctor output
+     * of a non-S3 profile stays exactly as it was.
+     */
+    internal fun checkBucketExposure(
+        status: Int?,
+        bucket: String,
+    ): CheckResult {
+        val name = "bucket-exposure"
+        return when (status) {
+            200 ->
+                CheckResult(
+                    name,
+                    Severity.WARN,
+                    "the bucket '$bucket' answers a listing with no credentials at all (its policy lets anyone list it; the stored keys guard nothing)",
+                    listOf(
+                        "close the bucket's public access in the provider's console, then re-run this check:",
+                        "a refused (403) answer is the clean state (gkrost/unidrive-cli#1221)",
+                    ),
+                )
+            403 -> CheckResult(name, Severity.OK, "the bucket refuses a credential-less listing (403)", emptyList())
+            else ->
+                CheckResult(
+                    name,
+                    Severity.OK,
+                    if (status == null) {
+                        "not checked: the endpoint was not reached"
+                    } else {
+                        "not checked: the endpoint answered $status, which is no exposure answer (a gone bucket, a redirect, an error page)"
+                    },
+                    emptyList(),
+                )
+        }
+    }
+
+    /** The live wiring of Check 8: the resolved profile's bucket, probed once, blocked. Null for every non-S3 profile. */
+    private fun bucketExposureCheck(profile: ProfileInfo): CheckResult? {
+        if (profile.type != "s3") return null
+        val properties = parent.rawProviderToProperties(profile.rawProvider)
+        val bucket = properties["bucket"]?.trim()?.takeIf { it.isNotEmpty() }
+        val region = properties["region"]?.trim()?.takeIf { it.isNotEmpty() } ?: S3Config.DEFAULT_REGION
+        val endpoint = properties["endpoint"]?.trim()?.takeIf { it.isNotEmpty() } ?: S3Config.awsEndpoint(region)
+        val bucketName =
+            bucket ?: return CheckResult("bucket-exposure", Severity.OK, "not checked: the profile names no bucket", emptyList())
+        // Empty keys on purpose: the probe carries no credentials — that is the thing being asked. The keys the profile
+        // stores are never read here (doctor stays read-only over the credential files).
+        val config = S3Config(bucketName, region, endpoint, accessKey = "", secretKey = "")
+        val status = runBlocking {
+            withTimeoutOrNull(BUCKET_PROBE_TIMEOUT_MS) {
+                S3Api(config).use { it.anonymousListStatus() }
+            }
+        }
+        return checkBucketExposure(status, bucketName)
+    }
+
     // ────────────────────────────────────────────────────────────────────────
     // Rendering.
     // ────────────────────────────────────────────────────────────────────────
@@ -831,6 +896,9 @@ class DoctorCommand : Runnable {
         // with high probability while keeping disk I/O bounded.
         internal const val HYDRATION_SAMPLE = 5_000
         internal const val ORPHAN_SAMPLE = 5_000
+
+        // The bucket-exposure probe is one request; ten seconds is generous for it (gkrost/unidrive-cli#1221).
+        private const val BUCKET_PROBE_TIMEOUT_MS = 10_000L
 
         // Per-check sample size for detail blocks (sample worst-N paths).
         internal const val SAMPLE_DETAIL = 5

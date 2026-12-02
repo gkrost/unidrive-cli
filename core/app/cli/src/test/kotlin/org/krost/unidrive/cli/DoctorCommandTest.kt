@@ -1027,4 +1027,35 @@ class DoctorCommandTest {
         assertEquals(DoctorCommand.Severity.OK, line.severity, "two dead rows are no pile-up")
         assertTrue("of the dead: 0 purgeable now, 2 younger than 30 days, 0 held by a pending operation" in line.summary, line.summary)
     }
+
+    // ──── Check 8 — Bucket exposure (gkrost/unidrive-cli#1221, plan S9) ────
+
+    @Test
+    fun `an_anonymous_bucket_is_reported`() {
+        val line = DoctorCommand().checkBucketExposure(200, "bench")
+
+        assertEquals(DoctorCommand.Severity.WARN, line.severity)
+        assertTrue("bench" in line.summary && "no credentials" in line.summary, line.summary)
+        assertTrue(line.detail.isNotEmpty(), "the finding names the remedy")
+    }
+
+    @Test
+    fun `a_closed_bucket_is_clean`() {
+        val line = DoctorCommand().checkBucketExposure(403, "bench")
+
+        assertEquals(DoctorCommand.Severity.OK, line.severity)
+        assertTrue("403" in line.summary, line.summary)
+        assertTrue(line.detail.isEmpty())
+    }
+
+    @Test
+    fun `a_bucket_that_cannot_be_reached_says_not_checked`() {
+        val unreachable = DoctorCommand().checkBucketExposure(null, "bench")
+        assertEquals(DoctorCommand.Severity.OK, unreachable.severity)
+        assertTrue("not checked" in unreachable.summary, unreachable.summary)
+
+        val gone = DoctorCommand().checkBucketExposure(404, "bench")
+        assertEquals(DoctorCommand.Severity.OK, gone.severity)
+        assertTrue("not checked" in gone.summary && "404" in gone.summary, gone.summary)
+    }
 }
