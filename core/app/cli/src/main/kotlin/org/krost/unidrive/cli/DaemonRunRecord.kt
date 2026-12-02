@@ -6,15 +6,18 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * gkrost/unidrive-cli#37: why a daemon stopped, and whether its previous run stopped in order.
  *
- * The run record is `daemon.run` in the profile's config folder: `pid`, `started` and `clean` as `key=value` lines,
- * written at start with `clean=false` and rewritten with `clean=true` by an orderly stop (for a signal: once the cleanup
- * has finished within its deadline). Writes are serialised and replace the file atomically, owner-only. A hard kill (TerminateProcess
+ * The run record is `daemon.run` in the profile's config folder: `pid`, `started`, `last_seen` and `clean` as `key=value`
+ * lines, written at start with `clean=false` and rewritten with `clean=true` by an orderly stop (for a signal: once the
+ * cleanup has finished within its deadline). While the run is alive, [touch] rewrites it with the current `last_seen`
+ * ([TOUCH_INTERVAL_MS], the health line's cadence), so a run that did not stop in order says when it was last alive.
+ * Writes are serialised and replace the file atomically, owner-only. A hard kill (TerminateProcess
  * on Windows skips the shutdown hooks) leaves it unmarked, and the next start says so in one line. A record that is
- * missing, unreadable or cannot be written never stops a daemon from starting.
+ * missing, unreadable or cannot be written never stops a daemon from starting — nor breaks a touch.
  */
 internal class DaemonRunRecord(
     private val file: Path,
@@ -25,7 +28,7 @@ internal class DaemonRunRecord(
     private val beforeCommit: (Path) -> Unit = {}, // test seam: runs once the temp file is written, before it replaces the record
 ) {
     /** What the record of a previous run says. */
-    internal data class Previous(val pid: String?, val started: String?, val clean: Boolean, val fatal: String?)
+    internal data class Previous(val pid: String?, val started: String?, val lastSeen: String?, val clean: Boolean, val fatal: String?)
 
     private val stopLogged = AtomicBoolean(false)
     private var started: String = ""
@@ -38,6 +41,7 @@ internal class DaemonRunRecord(
         previous()?.takeUnless { it.clean }?.let {
             warn(
                 "the previous daemon did not stop in order (pid ${it.pid ?: "unknown"}, started ${it.started ?: "unknown"}" +
+                    (it.lastSeen?.let { ls -> ", last seen $ls" } ?: "") +
                     (it.fatal?.let { f -> ", ended with $f" } ?: "") + ")",
             )
         }
@@ -45,6 +49,32 @@ internal class DaemonRunRecord(
         begun = true
         write(clean = false, fatal = null)
     }
+
+    /**
+     * issue#37: rewrites the record with the current `last_seen`, so a run that did not stop in order says when it
+     * was last alive. A no-op before [begin] and once a stop was seen (it can never overwrite the stop's outcome).
+     * Like every write of the record, a failing one is a warn line, never a break of the run.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    @Synchronized
+    fun touch() {
+        if (!begun || stopLogged.get()) return
+        runCatching { write(clean = false, fatal = null, lastSeen = now().toString()) }
+            .onFailure { warn("the daemon run record $file could not be touched (${it.javaClass.simpleName})") }
+    }
+
+    /** issue#37: [touch] every [intervalMs] on a daemon thread of its own, until the process ends; late touches are no-ops. */
+    fun touchEvery(intervalMs: Long) {
+        thread(isDaemon = true, name = "daemon-run-record-touch") {
+            while (true) {
+                Thread.sleep(intervalMs)
+                touch()
+            }
+        }
+    }
+
+    /** issue#37: who asked for the stop over IPC, read once the run ends ([requested] names it); the command wires it to the runtime. */
+    internal var requestedBy: () -> String? = { null }
 
     /** Runs the serve loop: its return is a requested stop, an error out of it a fatal one (rethrown). */
     @Suppress("TooGenericExceptionCaught")
@@ -56,7 +86,7 @@ internal class DaemonRunRecord(
                 fatal(e)
                 throw e
             }
-        requested()
+        requested(requestedBy())
         return result
     }
 
@@ -78,8 +108,8 @@ internal class DaemonRunRecord(
         if (awaitingOutcome) write(clean, why)
     }
 
-    /** A stop asked for over IPC (`daemon.shutdown`), or the serve loop ending without a signal. */
-    fun requested() = stop("daemon.shutdown (or the end of the run)", clean = true)
+    /** A stop asked for over IPC (`daemon.shutdown`, asked by [by] — the client's name and scope), or the serve loop ending without a signal. */
+    fun requested(by: String? = null) = stop("daemon.shutdown (or the end of the run)" + (by?.let { ", asked by $it" } ?: ""), clean = true)
 
     /** A stop by an error that ended the run; the record stays unmarked and names the error's type. */
     fun fatal(e: Throwable) = stop("fatal error ${e.javaClass.name}", clean = false, fatal = e.javaClass.name)
@@ -110,7 +140,7 @@ internal class DaemonRunRecord(
                     warn("the daemon run record $file is unreadable; ignored")
                     null
                 } else {
-                    Previous(kv["pid"], kv["started"], kv["clean"] == "true", kv["fatal"])
+                    Previous(kv["pid"], kv["started"], kv["last_seen"], kv["clean"] == "true", kv["fatal"])
                 }
             }
         } catch (e: java.io.IOException) {
@@ -121,9 +151,12 @@ internal class DaemonRunRecord(
     private fun write(
         clean: Boolean,
         fatal: String?,
+        lastSeen: String? = null,
     ) {
         try {
-            val text = listOfNotNull("pid=$pid", "started=$started", "clean=$clean", fatal?.let { "fatal=$it" }).joinToString("\n", postfix = "\n")
+            val text =
+                listOfNotNull("pid=$pid", "started=$started", lastSeen?.let { "last_seen=$it" }, "clean=$clean", fatal?.let { "fatal=$it" })
+                    .joinToString("\n", postfix = "\n")
             OwnerOnlyAtomicWrite.replace(file, text.toByteArray(Charsets.UTF_8), beforeCommit = beforeCommit)
         } catch (e: java.io.IOException) {
             warn("the daemon run record $file could not be written (${e.javaClass.simpleName})")
@@ -132,6 +165,10 @@ internal class DaemonRunRecord(
 
     companion object {
         const val FILE_NAME = "daemon.run"
+
+        /** issue#37: how often the run's `last_seen` is rewritten — the health line's cadence (`daemon run` passes the same). */
+        const val TOUCH_INTERVAL_MS: Long = 60_000L
+
         private val log = LoggerFactory.getLogger(DaemonRunRecord::class.java)
     }
 }

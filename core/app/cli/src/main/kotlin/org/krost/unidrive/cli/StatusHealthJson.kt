@@ -6,6 +6,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.krost.unidrive.RemoteChangeChannelStatus
 import org.krost.unidrive.engine.ViewNamespaces
 import org.krost.unidrive.engine.ViewStatus
@@ -191,15 +192,33 @@ internal fun HydrationImpl.BlockedUploads.toJson(): JsonObject =
         }
     }
 
-/** `cache`: `bytes` is null until the cache directory has been measured, `budget_bytes` null without a budget. */
+/** `cache`: `bytes` is null until the cache directory has been measured, `budget_bytes` null without a budget. `stats` (gkrost/unidrive-cli#606) rides once the hydration_stats table has rows. */
 internal fun HydrationImpl.CacheHealth.toJson(): JsonObject =
     buildJsonObject {
         put("bytes", bytes)
         put("budget_bytes", budgetBytes)
+        stats?.takeIf { it.paths > 0 }?.let { s ->
+            putJsonObject("stats") {
+                put("paths", s.paths)
+                put("placements", s.placements)
+                put("first_at_ms", s.firstAtMs)
+                put("last_access_at_ms", s.lastAccessAtMs)
+            }
+        }
     }
+
+/** The `daemon.status` capability that says the `cache` member can carry the hydration_stats `stats` object (gkrost/unidrive-cli#606). */
+internal const val CACHE_STATS_CAPABILITY = "hydration.cache_stats"
 
 /** The `daemon.status` capability that says the reply carries [notificationsStatusJson]. */
 internal const val NOTIFICATIONS_STATUS_CAPABILITY = "notifications.status"
+
+/**
+ * The `daemon.status` capability of contract level 31 (gkrost/unidrive-cli#266): every wire `error` is a stable token of
+ * `IpcErrorTokens`, and a provider failure answers `provider_error` with its redacted text in the reply's `message`
+ * member instead of in `error`.
+ */
+internal const val ERROR_TOKENS_CAPABILITY = "error.tokens:v1"
 
 /**
  * `notifications` in `daemon.status` (archive#111): the provider's remote-change push channel. A provider that reports none
@@ -471,8 +490,8 @@ internal fun daemonCapabilitiesJson(
     trashVerbs: List<String> = emptyList(),
 ): String =
     (
-        profileMode.capabilities + NOTIFICATIONS_STATUS_CAPABILITY +
-            (if (hydration) listOf(RUNNING_UPLOADS_CAPABILITY, MATCHES_LOCAL_CAPABILITY, REFUSE_NAME_CAPABILITY, LIST_LIVE_CAPABILITY, LIST_CONTENT_ID_CAPABILITY, HYDRATION_STAT_CAPABILITY, CANCEL_READ_CAPABILITY, HANDLE_STATUS_CAPABILITY, HYDRATION_LOCATE_CAPABILITY, SUBSCRIBE_REPLAY_CAPABILITY, LIST_COMPLETE_CAPABILITY, RMDIR_DISCARD_LOCAL_CAPABILITY, OPEN_READ_ETAG_CAPABILITY, RMDIR_NOT_EMPTY_REASON_CAPABILITY, LIST_CHANGED_BY_CAPABILITY, SWEEP_PROGRESS_CAPABILITY, OPEN_WRITE_MTIME_CAPABILITY, CREATE_PARENTS_CAPABILITY, OPEN_READ_SIZE_CAPABILITY, LIST_PAGING_CAPABILITY, PARENT_GONE_CAPABILITY, org.krost.unidrive.hydration.HydrationIpcHandler.PARENT_GONE_RESOLVE, QUEUED_HANDLE_CAPABILITY, OPEN_READ_ASYNC_CAPABILITY) else emptyList()) +
+        profileMode.capabilities + NOTIFICATIONS_STATUS_CAPABILITY + ERROR_TOKENS_CAPABILITY +
+            (if (hydration) listOf(RUNNING_UPLOADS_CAPABILITY, MATCHES_LOCAL_CAPABILITY, REFUSE_NAME_CAPABILITY, LIST_LIVE_CAPABILITY, LIST_CONTENT_ID_CAPABILITY, HYDRATION_STAT_CAPABILITY, CANCEL_READ_CAPABILITY, HANDLE_STATUS_CAPABILITY, HYDRATION_LOCATE_CAPABILITY, SUBSCRIBE_REPLAY_CAPABILITY, LIST_COMPLETE_CAPABILITY, RMDIR_DISCARD_LOCAL_CAPABILITY, OPEN_READ_ETAG_CAPABILITY, RMDIR_NOT_EMPTY_REASON_CAPABILITY, LIST_CHANGED_BY_CAPABILITY, SWEEP_PROGRESS_CAPABILITY, OPEN_WRITE_MTIME_CAPABILITY, CREATE_PARENTS_CAPABILITY, OPEN_READ_SIZE_CAPABILITY, LIST_PAGING_CAPABILITY, PARENT_GONE_CAPABILITY, org.krost.unidrive.hydration.HydrationIpcHandler.PARENT_GONE_RESOLVE, QUEUED_HANDLE_CAPABILITY, OPEN_READ_ASYNC_CAPABILITY, CACHE_STATS_CAPABILITY) else emptyList()) +
             (if (historyOpen) listOf(HISTORY_ORDER_CAPABILITY, HISTORY_RETRY_CAPABILITY, HISTORY_REPORT_CAPABILITY, HISTORY_REPORT_COUNT_CAPABILITY, HISTORY_SUPERSEDED_CAPABILITY) else emptyList()) +
             (if (uploadIgnore) listOf(IGNORE_EXPLAIN_BATCH_CAPABILITY) else emptyList()) +
             (if (viewNamespaces.isEmpty()) emptyList() else listOf("views", "view_page")) +

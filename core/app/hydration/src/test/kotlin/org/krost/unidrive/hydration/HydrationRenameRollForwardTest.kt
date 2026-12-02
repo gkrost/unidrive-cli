@@ -269,12 +269,12 @@ class HydrationRenameRollForwardTest {
         assertEquals(RenameResult.Ok, rig.impl.rename("/a.txt", "/b.txt"))
 
         assertEquals(
-            OpenResult.Failed(HydrationError.Generic("busy")),
+            OpenResult.Failed(HydrationError.Busy),
             rig.impl.openForRead("c", "h1", "/b.txt"),
             "a read at the new name would download over the edit still at the old one",
         )
         assertEquals(
-            CreateResult.Failed(HydrationError.Generic("busy")),
+            CreateResult.Failed(HydrationError.Busy),
             rig.impl.create("c", "h2", "/a.txt"),
             "a file created at the old name would truncate the edit",
         )

@@ -3,6 +3,7 @@ package org.krost.unidrive.cli
 import org.krost.unidrive.io.Os
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 
 /**
  * gkrost/unidrive-cli#455: starts [command] so that it outlives the client's terminal. Redirecting the output alone does
@@ -23,11 +24,27 @@ internal fun startDetached(
     setsid: () -> Path? = ::setsidOnPath,
 ): Process {
     Files.createDirectories(logFile.parent)
+    preservePreviousConsoleLog(logFile)
     val pb = ProcessBuilder(detachedCommand(command, windows, setsid))
     pb.redirectErrorStream(true)
     pb.redirectOutput(ProcessBuilder.Redirect.appendTo(logFile.toFile()))
     pb.redirectInput(ProcessBuilder.Redirect.from(nullDevice(windows)))
     return pb.start()
+}
+
+/**
+ * issue#37: the previous console log survives a new detached start. The engine side starts the daemon's console
+ * output into one file (the autospawn's `daemon-spawn.log`); the Windows client's start script keeps the previous
+ * ones, and so does the engine now: the existing log is renamed to `<name>.previous` (one generation, an older one
+ * gives way) before the child's output lands, so every start begins with its own fresh file. A rename that fails
+ * (the file held open, the folder unwritable) is not a failed start: the child then appends to the log as before,
+ * and nothing is lost either way.
+ */
+private fun preservePreviousConsoleLog(logFile: Path) {
+    if (!Files.exists(logFile)) return
+    runCatching {
+        Files.move(logFile, logFile.resolveSibling(logFile.fileName.toString() + ".previous"), StandardCopyOption.REPLACE_EXISTING)
+    }
 }
 
 /** The null device of the platform: what the detached child reads as stdin. */
