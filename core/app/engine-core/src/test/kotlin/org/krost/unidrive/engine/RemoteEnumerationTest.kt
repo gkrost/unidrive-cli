@@ -1,5 +1,9 @@
 package org.krost.unidrive.engine
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -14,11 +18,13 @@ import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.EnumerationStatus
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.sync.model.EntryStatus
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -2081,6 +2087,197 @@ class RemoteEnumerationTest {
             assertTrue(result.ok)
             assertNotNull(db.getEntry("/f.txt"), "the placeholder stays alive")
             assertEquals(0, result.reaped, "nothing is reaped")
+        }
+
+    // ---- gkrost/unidrive-cli#1220: the hold-back of the lagging-listing suppression warns once per id ----
+
+    // An alive row the mount can tombstone through. The tests below tombstone it with a receipt (mountDelete), so the
+    // id sits in the fresh-receipt set while the window lasts.
+    private fun seedRow(
+        path: String,
+        id: String,
+    ) = db.upsertEntry(
+        org.krost.unidrive.sync.model.SyncEntry(
+            path = path, remoteId = id, remoteHash = null, remoteSize = 1, remoteModified = null,
+            localMtime = null, localSize = null, isFolder = false, isPinned = false, isHydrated = false,
+            lastSynced = Instant.now(),
+        ),
+    )
+
+    // A second connection, as an older receipt has no writer of its own in StateDatabase.
+    private fun rawUpdate(statement: String) {
+        java.sql.DriverManager.getConnection("jdbc:sqlite:${tmp.resolve("state.db")}").use { c ->
+            c.createStatement().use { it.executeUpdate(statement) }
+        }
+    }
+
+    private fun rewindReceipt(path: String) {
+        val lapsed = Instant.now().minus(RemoteGather.LAGGING_LISTING_WINDOW).minusSeconds(60)
+        rawUpdate("UPDATE sync_entries SET mount_deleted_at = '$lapsed' WHERE path = '$path'")
+    }
+
+    private fun mountDeletedAtOf(path: String): String? =
+        java.sql.DriverManager.getConnection("jdbc:sqlite:${tmp.resolve("state.db")}").use { c ->
+            val rs = c.createStatement().executeQuery("SELECT mount_deleted_at FROM sync_entries WHERE path = '$path'")
+            rs.next()
+            rs.getString(1).takeUnless { rs.wasNull() }
+        }
+
+    private class Warns(val logger: Logger, val appender: ListAppender<ILoggingEvent>, val previous: Level?) {
+        fun restore() {
+            logger.detachAppender(appender)
+            logger.level = previous
+            appender.stop()
+        }
+    }
+
+    // The gather and the enumeration log on this test class's logger; the aggregated restore-suspected warning is
+    // the only #1220 WARN line on it.
+    private fun captureWarns(): Warns {
+        val logger = LoggerFactory.getLogger(RemoteEnumerationTest::class.java) as Logger
+        val previous = logger.level
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.level = Level.DEBUG
+        logger.addAppender(appender)
+        return Warns(logger, appender, previous)
+    }
+
+    private fun restoreWarnings(capture: Warns): List<ILoggingEvent> =
+        capture.appender.list.filter { it.level == Level.WARN && it.message.contains("#1220") }
+
+    // The merge's hold-back is also what a provider-trash restore looks like: while the receipt sits inside the
+    // window the listing's item waits, and once it has lapsed the delivery flows through and the new-row merge
+    // resurrects the row — announcing the real-local path to the view, dropping the receipt.
+    @Test
+    fun `a listing after the lagging window resurrects a restored item and invalidates the view`() =
+        runTest {
+            seedRow("/a.txt", "id-a")
+            db.markDeleted("/a.txt", mountDelete = true)
+            rewindReceipt("/a.txt")
+            provider.items = listOf(file("id-a", "/a.txt"))
+
+            val result = enumeration().enumerate(reset = true)
+
+            assertTrue(result.ok)
+            val resurrected = assertNotNull(db.getEntry("/a.txt"), "the receipt lapsed, so the delivery resurrects the row")
+            assertEquals("id-a", resurrected.remoteId)
+            assertNull(mountDeletedAtOf("/a.txt"), "the resurrection drops the receipt")
+            assertTrue(invalidations.any { "/a.txt" in it.first }, "the view learns the path")
+        }
+
+    @Test
+    fun `a listing inside the lagging window holds restored items back and warns once, aggregated`() =
+        runTest {
+            val capture = captureWarns()
+            try {
+                seedRow("/a.txt", "id-a")
+                seedRow("/b.txt", "id-b")
+                db.markDeleted("/a.txt", mountDelete = true)
+                db.markDeleted("/b.txt", mountDelete = true)
+                provider.items = listOf(file("id-a", "/a.txt"), file("id-b", "/b.txt"))
+                val enumeration = enumeration() // one engine, as a daemon's is: the warn-once latch lives across passes
+                enumeration.enumerate(reset = true)
+
+                assertNull(db.getEntry("/a.txt"), "held back inside the window")
+                assertNull(db.getEntry("/b.txt"))
+                val warned = restoreWarnings(capture)
+                assertEquals(1, warned.size, "one aggregated line for the pass, not one per item or per poll")
+                assertTrue(warned.single().formattedMessage.contains("2 item(s)"))
+                assertTrue(warned.single().formattedMessage.contains("/a.txt"))
+                assertTrue(warned.single().formattedMessage.contains("/b.txt"))
+                assertTrue(warned.single().formattedMessage.contains("listing-lag window (2h)"))
+
+                capture.appender.list.clear()
+                enumeration.enumerate(reset = true) // the same episode: the listing still lags, the latch holds
+                assertNull(db.getEntry("/a.txt"))
+                assertEquals(0, restoreWarnings(capture).size, "warn-once within one episode")
+            } finally {
+                capture.restore()
+            }
+        }
+
+    @Test
+    fun `a delta re-delivery of a tombstoned id inside the window warns once and stays silent after`() =
+        runTest {
+            val capture = captureWarns()
+            try {
+                provider.fullListing = false // an unambiguously incremental delta from here on
+                provider.items = emptyList()
+                val enumeration = enumeration()
+                enumeration.enumerate(reset = false) // a first listing that stores the cursor
+
+                seedRow("/a.txt", "id-a")
+                db.markDeleted("/a.txt", mountDelete = true)
+                provider.items = listOf(file("id-a", "/a.txt"))
+                enumeration.enumerate(reset = false) // a delta delivers the tombstoned id
+
+                assertNull(db.getEntry("/a.txt"), "the delta re-delivery is held back inside the window")
+                assertEquals(1, restoreWarnings(capture).size, "a delta hold-back warns like any delivery kind")
+
+                enumeration.enumerate(reset = false) // the delta re-delivers the same id
+
+                assertNull(db.getEntry("/a.txt"))
+                assertEquals(1, restoreWarnings(capture).size, "the re-delivery of a warned id stays silent")
+            } finally {
+                capture.restore()
+            }
+        }
+
+    @Test
+    fun `a second suppression episode warns again once the first window lapsed`() =
+        runTest {
+            val capture = captureWarns()
+            try {
+                seedRow("/a.txt", "id-a")
+                db.markDeleted("/a.txt", mountDelete = true)
+                provider.items = listOf(file("id-a", "/a.txt"))
+                val enumeration = enumeration()
+                enumeration.enumerate(reset = true)
+
+                assertNull(db.getEntry("/a.txt"))
+                assertEquals(1, restoreWarnings(capture).size, "episode 1")
+
+                rewindReceipt("/a.txt")
+                enumeration.enumerate(reset = true)
+
+                assertNotNull(db.getEntry("/a.txt"), "the window lapsed and the delivery resurrects the row")
+                assertEquals(1, restoreWarnings(capture).size, "a resurrection is not held back, so no warning")
+
+                db.markDeleted("/a.txt", mountDelete = true) // deleted again: a fresh receipt, a new episode
+                enumeration.enumerate(reset = true)
+
+                assertNull(db.getEntry("/a.txt"), "held back again")
+                assertEquals(2, restoreWarnings(capture).size, "the new episode warns again")
+            } finally {
+                capture.restore()
+            }
+        }
+
+    // The echo of the engine's own upload carries its own id, which holds no receipt: it is not a restore suspect.
+    @Test
+    fun `an upload echo inside the window merges and raises no restore warning`() =
+        runTest {
+            val capture = captureWarns()
+            try {
+                seedRow("/gone.txt", "id-gone")
+                db.markDeleted("/gone.txt", mountDelete = true)
+                db.upsertEntry(
+                    org.krost.unidrive.sync.model.SyncEntry(
+                        path = "/new.txt", remoteId = "id-new", remoteHash = null, remoteSize = 1, remoteModified = null,
+                        localMtime = null, localSize = null, isFolder = false, isPinned = false, isHydrated = false,
+                        lastSynced = Instant.now(), changedBy = "local",
+                    ),
+                )
+                provider.items = listOf(file("id-new", "/new.txt"))
+
+                enumeration().enumerate(reset = true)
+
+                assertNotNull(db.getEntry("/new.txt"), "the echo merges")
+                assertEquals(EntryStatus.DELETED, db.statusOf("/gone.txt"), "the fresh tombstone still holds")
+                assertEquals(0, restoreWarnings(capture).size, "an echo is not held back, so it warns nothing")
+            } finally {
+                capture.restore()
+            }
         }
 
     // One page per listing; every cursor names the listing that produced it.

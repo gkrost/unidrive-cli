@@ -175,6 +175,23 @@ class StateDatabaseTombstoneRetentionTest {
         assertEquals(listOf("/mount-deleted.txt"), paths())
     }
 
+    // gkrost/unidrive-cli#1220's other side: a tombstone a lagging listing was held back for (the receipt inside the
+    // window is what kept it) purges once the retention has passed and the receipt has left the window; the delivery
+    // after the purge then re-creates the row alive (the merge's new-row path, pinned by RemoteMergeLaggingDeleteTest's
+    // lag-window test and RemoteEnumerationTest's post-window resurrection).
+    @Test
+    fun `a restore-suppressed tombstone purges once the retention passed and the receipt left the window`() {
+        tombstone("/restore-suppressed.txt")
+        sql("UPDATE sync_entries SET mount_deleted_at = '${now.minus(Duration.ofHours(3))}' WHERE path = '/restore-suppressed.txt'")
+        tombstone("/fresh-receipt.txt")
+        sql("UPDATE sync_entries SET mount_deleted_at = '${now.minusSeconds(600)}' WHERE path = '/fresh-receipt.txt'")
+        tombstone("/free.txt")
+
+        assertEquals(2, db.purgeExpiredTombstones(30, now))
+
+        assertEquals(listOf("/fresh-receipt.txt"), paths())
+    }
+
     @Test
     fun `a purge is chunked and counts every row it removed`() {
         db.batch { for (i in 0 until 12_345) tombstone("/bulk/f$i.txt") }
