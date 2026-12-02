@@ -31,17 +31,17 @@ class SealMigrationPolicyTest {
             [providers.running]
             type = "onedrive"
             mode = "mirror"
-            sync_root = "${dir.resolve("s1")}"
+            sync_root = "${toml(dir.resolve("s1"))}"
 
             [providers.stopped]
             type = "onedrive"
             mode = "mirror"
-            sync_root = "${dir.resolve("s2")}"
+            sync_root = "${toml(dir.resolve("s2"))}"
 
             [providers.broken]
             type = "onedrive"
             mode = "mirror"
-            sync_root = "${dir.resolve("s3")}"
+            sync_root = "${toml(dir.resolve("s3"))}"
             """.trimIndent(),
         )
         for (name in listOf("running", "stopped", "broken")) {
@@ -58,6 +58,8 @@ class SealMigrationPolicyTest {
     }
 
     private fun holder(it: Path) = if (it.fileName.toString() == "running") ProfileLockHolder.DAEMON else ProfileLockHolder.NONE
+
+    private fun toml(p: Path) = p.toString().replace('\\', '/')
 
     @Test
     fun `a profile a running daemon holds is pending and its files are not touched`() {

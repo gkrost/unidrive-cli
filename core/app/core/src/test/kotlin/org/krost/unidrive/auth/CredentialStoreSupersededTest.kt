@@ -1,6 +1,7 @@
 package org.krost.unidrive.auth
 
 import kotlinx.serialization.Serializable
+import org.junit.Assume.assumeTrue
 import org.krost.unidrive.testing.FakeKeychainProtector
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Path
@@ -122,6 +123,11 @@ class CredentialStoreSupersededTest {
 
     @Test
     fun `an absent entry under one id does not settle a transient failure under the other id`() {
+        assumeTrue(
+            "OwnerOnly refuses to restrict a link or junction on Windows and CredentialStore.saveSerialized requires " +
+                "the dir it is given owner-only, so a store behind a symlink cannot be written there",
+            !System.getProperty("os.name").lowercase().contains("win"),
+        )
         val real = java.nio.file.Files.createDirectories(dir.resolve("real"))
         val link = java.nio.file.Files.createSymbolicLink(dir.resolve("link"), real)
         val keychain = IdBoundKeychain(owner = real.toRealPath().resolve("credentials.json").toString())
