@@ -1,7 +1,9 @@
 # Presence-guarded destructive verbs — Design
 
-**Status:** Design, not implemented. gkrost/unidrive-cli#798 (next batch). Client counterpart: gkrost/unidrive-windows#1409.
-CLI-side guards: gkrost/unidrive-cli#1013.
+**Status:** The decisions below are implemented where this note's sections name them: the presence mechanism and the
+policy (PR #944), and, of section 6's answers, the held-delete sweep token of section 4a (PR: branch
+`feat/798-held-delete-sweep-token`, the stored sweep of Q7 included). The CLI-side guards of sections 3's (A)/(B)
+decision stay with #1013. Client counterpart: gkrost/unidrive-windows#1409.
 **Verified against:** main `a5124792` (2026-12-01). Every `file:line` below is from that commit.
 **Owner decisions it builds on:** 2026-11-27 (issue #798): this batch guards profile remove, trash empty/purge, send held
 deletes and X-tra export-key; `relocate --delete-source` and vault re-key come later. 2026-12-01: design the IPC verbs first.
@@ -17,8 +19,8 @@ deletes and X-tra export-key; `relocate --delete-source` and vault re-key come l
   verb adds is bound by the proof automatically; the design work is choosing members so that the bound request names
   exactly one target.
 - The signed message carries the profile name (`PresenceProofs.kt:335-341`), so a proof never crosses profiles.
-- `require_presence = "destructive"` guards `IpcAuth.PRESENCE_DESTRUCTIVE_VERBS = setOf("auth.logout")`
-  (`IpcAuth.kt:271-278`; its KDoc says the other destructive actions are CLI-only). `admin` guards every ADMIN-class verb
+- `require_presence = "destructive"` guards `IpcAuth.PRESENCE_DESTRUCTIVE_VERBS = setOf("auth.logout", "deletes.sweep_begin")`
+  (the sweep token of section 4a; the other destructive actions are CLI-only, #1013's to guard). `admin` guards every ADMIN-class verb
   (`PresenceProofs.kt:47-49`); an unlisted verb is ADMIN (`IpcAuth.kt:280`).
 - None of the four actions is an IPC verb today:
   - `profile remove` is `ProfileRemover.remove` (`core/app/cli/.../cli/ProfileRemove.kt:218-323`). It refuses a profile a
@@ -206,8 +208,8 @@ against a stolen token, and the engine has no mass-delete ceiling of its own (`m
    `{"ok":true,"sweep_id":"<id>"}`. `params_hash` binds `count` and `items_hash`.
 2. The item list cannot fit one request (64 KiB, `IpcServer.kt:969`), so it follows in pages, unguarded:
    `{"verb":"deletes.sweep_add","sweep_id":"…","items":[{"op":"unlink"|"rmdir","path":"/a","recursive":…,"discard_local":…,"permanent":…}, …]}`.
-   `items_hash` is SHA-256 over the canonical text of each item (section 4a of ipc-authentication.md), one per line,
-   in order. When `count` items have arrived and their hash equals `items_hash`, the sweep is sealed
+   `items_hash` is SHA-256 over the canonical text of each item **as the client sent it** (section 4a of
+   ipc-authentication.md), one line per item, each terminated by a newline, in order. When `count` items have arrived and their hash equals `items_hash`, the sweep is sealed
    (`{"ok":true,"sealed":true}`); a mismatch is `sweep_mismatch` and the sweep is dropped.
 3. Each delete carries `sweep_id` and its own flags. The engine runs it only if the sweep is sealed and an unspent item
    matches `op`, `path` and every flag exactly; otherwise `sweep_item_unknown` (nothing deleted). The flags are part of the
@@ -222,10 +224,17 @@ against a stolen token, and the engine has no mass-delete ceiling of its own (`m
    **Compatibility:** today's client marks with `sweep_total` and knows no `sweep_id`, so under `destructive` its release of
    held deletes stops working after the engine update. A new client detects this through the `deletes.sweep_guard`
    capability, an old one cannot. This is a deliberate decision (fail closed) and goes into the release notes.
-6. Lifetime: in memory, one sweep at a time (as the tracker). A new `sweep_begin` drops the previous one.
-   `deletes.sweep_cancel {sweep_id}` drops it (unguarded: it can only reduce deleting). A sweep with no landing for
-   `SWEEP_QUIET_MS` (10 min, `DeleteSweepProgress.kt:112`) expires; a daemon restart loses it. **Resume** = a new
-   `sweep_begin` over the items still owed in the client's journal, with a new prompt. No proof outlives the process.
+6. Lifetime (Q7, owner decision 2026-12-01 — the sweep outlives the process): one sweep at a time, in memory and on
+   disk. A new `sweep_begin` drops the previous one. `deletes.sweep_cancel {sweep_id}` drops it (unguarded: it can
+   only reduce deleting). A sweep with no landing for `SWEEP_QUIET_MS` (10 min, `DeleteSweepProgress.SWEEP_QUIET_MS`)
+   expires, and the quiet window is part of the stored record, so a restart does not reset it. **Stored form**
+   (implemented): `deletes.sweep` in the profile folder, beside the IPC tokens — one owner-only JSON record (the
+   items as sent, the hash, the count, the sealed flag, the spent marks, the quiet stamp), written only through the
+   credential files' at-rest sealing (`CredentialProtectors.sealableAtRestDefault()`) and rewritten on every spend,
+   so a lost ok reply cannot make the engine delete a re-created file after a restart. A daemon restart reloads it
+   and resumes without a second prompt; a record the process cannot open (the vault locked) resumes nothing, fail
+   closed. The client's journal remains the source of what is still owed; **Resume** after expiry or cancel = a new
+   `sweep_begin` over it, with a new prompt.
 7. Progress events: none new. `delete_sweep` already carries what a progress bar needs.
 
 Errors added: `sweep_mismatch`, `sweep_unknown` (no live sweep with that id, including after expiry or restart),
@@ -268,13 +277,14 @@ One named test per invariant (engine side; `PresenceProofsTest`, the handler tes
 | `trash.empty` deletes nothing when the count moved | `trash_empty_refuses_changed_count_before_provider_call` |
 | no key bytes in any reply | `export_key_reply_carries_no_key_material` |
 | export never overwrites and never lands in a synced folder | `export_key_is_create_new`, `export_key_refuses_sync_root`, `export_key_refuses_symlink_into_sync_root`; with `export-age` adopted: `export_age_requires_presence`, `export_age_refuses_sync_root` |
-| a sweep is unusable until sealed and hash-checked | `sweep_rejects_deletes_before_seal`, `sweep_mismatch_drops_sweep` |
-| only listed items with identical flags run | `sweep_refuses_unlisted_path`, `sweep_refuses_item_with_other_flags` |
-| a spent item is not deleted twice | `sweep_spent_item_answers_ok_without_delete` |
-| a failed item stays owed and retries | `sweep_failed_item_stays_owed` |
-| `delete_sweep` reports the begin's id and counts | `delete_sweep_status_uses_sweep_id_and_count` |
-| ordinary deletes stay unguarded under `destructive` | `unmarked_unlink_and_rmdir_need_no_proof` |
-| a marked delete without `sweep_id` fails closed under `destructive` | `sweep_total_without_sweep_id_is_sweep_required` |
+| a sweep is unusable until sealed and hash-checked | implemented: `DeleteSweepAuthorizationsTest.a_delete_before_the_seal_is_refused_sweep_not_sealed`, `.a_page_that_fails_the_items_hash_is_sweep_mismatch_and_drops_the_sweep` |
+| only listed items with identical flags run | implemented: `.a_delete_of_an_unlisted_path_is_refused_sweep_item_unknown`, `.a_delete_with_mismatched_flags_is_refused_sweep_item_unknown`, `.an_rmdir_approval_covers_its_recursive_and_discard_local_flags_exactly` |
+| a spent item is not deleted twice | implemented: `.a_spent_item_answers_ok_without_running_the_delete_again`, `.a_spent_item_survives_a_restart_as_spent` |
+| a failed item stays owed and retries | design 4a step 4; the item is only spent on the ok path (`confirmDelete`), a refusal leaves it unspent |
+| `delete_sweep` reports the begin's id and counts | implemented: `.the_delete_sweep_status_reports_the_begin_s_sweep_id_and_count` |
+| ordinary deletes stay unguarded under `destructive` | implemented: `.an_ordinary_delete_stays_unguarded_under_destructive`, `.a_marked_delete_under_the_off_policy_behaves_as_before` |
+| a marked delete without `sweep_id` fails closed under `destructive` | implemented: `.a_marked_delete_without_a_sweep_id_is_refused_sweep_required_under_destructive` |
+| the sweep outlives the process; the quiet expiry still applies (Q7) | implemented: `.the_sealed_sweep_survives_a_daemon_restart_and_quiet_expiry_does_not_reset`, `.a_quiet_expired_sweep_is_refused_sweep_unknown`, `.the_stored_sweep_record_is_owner_only_and_sealed_before_it_is_written` |
 | the contract level was raised with the surface | `IpcContractLevelTest` (existing) |
 
 Corpus sessions (`core/app/cli/src/test/resources/ipc-contract/sessions/`), fixed keys and signatures like
