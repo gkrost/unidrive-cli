@@ -33,11 +33,11 @@ debug_agent='@COROUTINES_DEBUG_AGENT@'
 if [[ -n "${UNIDRIVE_COROUTINE_DEBUG:-}" && "${UNIDRIVE_COROUTINE_DEBUG}" != "0" && -n "$debug_agent" && -f "$debug_agent" ]]; then
     agent_args+=("-javaagent:$debug_agent")
 fi
-# Post-mortem diagnostics in one directory (UNIDRIVE_DIAG_DIR overrides): fatal-crash hs_err logs, the OOM
-# heap dump (the companion -XX:+HeapDumpOnOutOfMemoryError rides jvm-flags.txt) and the daemon's bounded
-# GC log. The JVM silently skips a dump into a missing directory, so: mkdir first.
+# Post-mortem diagnostics in one directory (UNIDRIVE_DIAG_DIR overrides): fatal-crash hs_err logs, the daemon's
+# bounded GC log and, only with UNIDRIVE_HEAP_DUMP=1, the OOM heap dump (below). The JVM silently skips a dump
+# into a missing directory, so: mkdir first, owner-only (0700).
 diag_dir="${UNIDRIVE_DIAG_DIR:-$HOME/.local/share/unidrive/diagnostics}"
-mkdir -p "$diag_dir" 2>/dev/null || true
+mkdir -p -m 700 "$diag_dir" 2>/dev/null || true
 diag_args=("-XX:ErrorFile=$diag_dir/hs_err_pid%p.log")
 # The GC log is daemon-only: CLI one-shots are ~1 s JVMs that would contend for the same file. The
 # long-runners are `daemon run`, `sync --watch`, and `autostart` (which selects one by profile mode).
@@ -111,14 +111,22 @@ if [[ "$gc_at" -ge 0 ]]; then
     # grew (649 MB RSS 39 min after a burst, 28.7 MB in use). Same value as DaemonAutospawn.G1_PERIODIC_GC_FLAG.
     diag_args+=("-XX:G1PeriodicGCInterval=300000")
 fi
-# The OOM heap dump is one FIXED file per profile (heap-<profile>.hprof, the GC log's profile): HotSpot
-# does not overwrite an existing dump, so an OOM restart loop cannot stack a fresh ~2 GB hprof — which
-# holds decrypted tokens — on every restart; the first dump stays for the operator to prune, and deleting
-# it lets the next OOM dump again. The path has NO trailing separator on purpose: the JVM then treats it
-# as a FILE name and dumps exactly there. One-shots share heap-default.hprof.
-dump_profile="default"
-[[ -n "${gc_profile:-}" ]] && dump_profile="$gc_profile"
-diag_args+=("-XX:HeapDumpPath=$diag_dir/heap-$dump_profile.hprof")
+# The OOM heap dump is OFF unless UNIDRIVE_HEAP_DUMP=1 asks for it: a dump holds the decrypted tokens, the
+# vault passphrase and the X-tra master key. Asked for, the diagnostics dir must be owner-only (mode 700,
+# owned by this user; else no dump), and the dump is one FIXED file per profile (heap-<profile>.hprof, the GC
+# log's profile): HotSpot does not overwrite an existing dump, so an OOM restart loop cannot stack a fresh
+# ~2 GB hprof on every restart. NO trailing separator: the JVM then treats the path as a FILE name. One-shots
+# share heap-default.hprof. Dumps older than 7 days are deleted at every start. DaemonAutospawn does the same.
+find "$diag_dir" -maxdepth 1 -name '*.hprof' -type f -mtime +7 -delete 2>/dev/null || true
+if [[ "${UNIDRIVE_HEAP_DUMP:-}" == "1" ]]; then
+    if [[ -O "$diag_dir" && "$(stat -c %a "$diag_dir" 2>/dev/null)" == "700" ]]; then
+        dump_profile="default"
+        [[ -n "${gc_profile:-}" ]] && dump_profile="$gc_profile"
+        diag_args+=("-XX:+HeapDumpOnOutOfMemoryError" "-XX:HeapDumpPath=$diag_dir/heap-$dump_profile.hprof")
+    else
+        echo "unidrive: UNIDRIVE_HEAP_DUMP=1 ignored: $diag_dir is not yours with mode 700" >&2
+    fi
+fi
 # A per-install startup cache beside the jar (gkrost/unidrive-cli#572): the dynamic CDS archive is
 # written when this JVM exits and mapped from the next run on; its path never changes between runs.
 # Only when the jar's folder is writable: an unwritable archive path makes the JVM exit 127 after an

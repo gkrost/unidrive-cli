@@ -1,6 +1,7 @@
 package org.krost.unidrive.cli
 
 import org.krost.unidrive.io.Os
+import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcAuthClient
 import org.krost.unidrive.sync.IpcEndpoint
@@ -185,7 +186,7 @@ object DaemonAutospawn {
             val agent = if (CoroutineDebug.enabled(env)) CoroutineDebug.agentJarBeside(jar) else null
             agent?.let { add("-javaagent:$it") }
             addAll(startupCacheFlags(jar, agentArmed = agent != null))
-            addAll(diagArgs(diagDir(env, props, windows), profileName))
+            addAll(diagArgs(diagDir(env, props, windows), profileName, HeapDumpPolicy.askedFor(env)))
             add("-jar")
             add(jar.toString())
             add("--config-dir")
@@ -242,26 +243,36 @@ object DaemonAutospawn {
         }
     }
 
-    /** The child daemon's post-mortem flags into [dir]: where fatal-crash hs_err logs, the OOM
-     *  heap dump (the dump's -XX:+HeapDumpOnOutOfMemoryError rides jvm-flags.txt) and the
-     *  bounded GC log land, one per profile ([heapDumpFileName], [gcLogFileName]). The JVM
-     *  silently skips a dump into a missing directory: the directory is created here, the paths
-     *  are FILE names (no trailing separator). A directory that cannot be created degrades to the JVM's silent
-     *  skip — the spawn itself never fails on diagnostics. */
-    private fun diagArgs(
+    /** The child daemon's post-mortem flags into [dir]: where fatal-crash hs_err logs and the bounded GC log
+     *  land, one per profile ([gcLogFileName]). The paths are FILE names (no trailing separator); a directory
+     *  that cannot be created degrades to the JVM's silent skip — the spawn itself never fails on diagnostics.
+     *
+     *  The OOM heap dump is OFF unless [heapDump] (UNIDRIVE_HEAP_DUMP=1, [HeapDumpPolicy.askedFor]): a dump holds the
+     *  decrypted tokens, the vault passphrase and the X-tra master key. Asked for, the directory must pass
+     *  [OwnerOnly.requireDirectory] (else no dump at all), and the dump goes to the profile's one fixed file
+     *  ([heapDumpFileName]), which HotSpot never overwrites. Dumps older than seven days are deleted at every
+     *  spawn ([HeapDumpPolicy.prune]). The launcher templates do the same. */
+    internal fun diagArgs(
         dir: Path,
         profileName: String,
+        heapDump: Boolean = false,
     ): List<String> {
         runCatching { Files.createDirectories(dir) }
+        HeapDumpPolicy.prune(dir, java.time.Instant.now())
         val sep = dir.fileSystem.separator
         val diag = dir.toString().removeSuffix(sep) + sep
-        return listOf(
-            "-XX:ErrorFile=${diag}hs_err_pid%p.log",
-            "-XX:HeapDumpPath=$diag${heapDumpFileName(profileName)}",
-            "-Xlog:gc*:file=$diag${gcLogFileName(profileName)}:time,uptime:filecount=5,filesize=10m",
-            G1_PERIODIC_GC_FLAG,
-        )
+        val dumpAllowed = heapDump && runCatching { OwnerOnly.requireDirectory(dir) }.isSuccess
+        return buildList {
+            add("-XX:ErrorFile=${diag}hs_err_pid%p.log")
+            if (dumpAllowed) {
+                add("-XX:+HeapDumpOnOutOfMemoryError")
+                add("-XX:HeapDumpPath=$diag${heapDumpFileName(profileName)}")
+            }
+            add("-Xlog:gc*:file=$diag${gcLogFileName(profileName)}:time,uptime:filecount=5,filesize=10m")
+            add(G1_PERIODIC_GC_FLAG)
+        }
     }
+
 
     /** The profile's own GC log file, `gc-<profile>.log`: two daemons (one per profile) sharing one file
      *  cannot rotate it (the second JVM's rename of a file the first holds open fails with "Permission

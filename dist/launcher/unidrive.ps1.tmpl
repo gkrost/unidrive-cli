@@ -58,9 +58,9 @@ if ($env:UNIDRIVE_COROUTINE_DEBUG -and $env:UNIDRIVE_COROUTINE_DEBUG -ne '0' -an
     $javaArgs += ('-javaagent:' + $debugAgent)
     $agentArmed = $true
 }
-# Post-mortem diagnostics in one directory (UNIDRIVE_DIAG_DIR overrides): fatal-crash hs_err logs, the OOM
-# heap dump (the companion -XX:+HeapDumpOnOutOfMemoryError rides jvm-flags.txt) and the daemon's bounded
-# GC log. The JVM silently skips a dump into a missing directory, so: create it first.
+# Post-mortem diagnostics in one directory (UNIDRIVE_DIAG_DIR overrides): fatal-crash hs_err logs, the daemon's
+# bounded GC log and, only with UNIDRIVE_HEAP_DUMP=1, the OOM heap dump (below). The JVM silently skips a dump
+# into a missing directory, so: create it first.
 $diagDir = $env:UNIDRIVE_DIAG_DIR
 if (-not $diagDir) {
     $localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE 'AppData\Local' }
@@ -122,13 +122,30 @@ if ($gcAt -ge 0) {
     # grew (649 MB RSS 39 min after a burst, 28.7 MB in use). Same value as DaemonAutospawn.G1_PERIODIC_GC_FLAG.
     $javaArgs += '-XX:G1PeriodicGCInterval=300000'
 }
-# The OOM heap dump is one FIXED file per profile (heap-<profile>.hprof, the GC log's profile): HotSpot
-# does not overwrite an existing dump, so an OOM restart loop cannot stack a fresh ~2 GB hprof — which
-# holds decrypted tokens — on every restart; the first dump stays for the operator to prune, and deleting
-# it lets the next OOM dump again. No trailing separator: the JVM then treats the path as a FILE name and
-# dumps exactly there. One-shots share heap-default.hprof.
-$dumpProfile = if ($gcProfile) { $gcProfile } else { 'default' }
-$javaArgs += ('-XX:HeapDumpPath=' + $diag + 'heap-' + $dumpProfile + '.hprof')
+# The OOM heap dump is OFF unless UNIDRIVE_HEAP_DUMP=1 asks for it: a dump holds the decrypted tokens, the
+# vault passphrase and the X-tra master key. Asked for, the diagnostics folder must grant nobody but this user,
+# SYSTEM and Administrators (else no dump), and the dump is one FIXED file per profile (heap-<profile>.hprof, the
+# GC log's profile): HotSpot does not overwrite an existing dump, so an OOM restart loop cannot stack a fresh
+# ~2 GB hprof on every restart. No trailing separator: the JVM then treats the path as a FILE name. One-shots
+# share heap-default.hprof. Dumps older than 7 days are deleted at every start. DaemonAutospawn does the same.
+Get-ChildItem -LiteralPath $diagDir -Filter '*.hprof' -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddDays(-7) } |
+    Remove-Item -Force -ErrorAction SilentlyContinue
+if ($env:UNIDRIVE_HEAP_DUMP -eq '1') {
+    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $allowed = @($me.Value, 'S-1-5-18', 'S-1-5-32-544')
+    $acl = Get-Acl -LiteralPath $diagDir -ErrorAction SilentlyContinue
+    $private = $acl -and @($acl.Access | Where-Object {
+        $_.AccessControlType -eq 'Allow' -and $allowed -notcontains $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
+    }).Count -eq 0
+    if ($private) {
+        $dumpProfile = if ($gcProfile) { $gcProfile } else { 'default' }
+        $javaArgs += '-XX:+HeapDumpOnOutOfMemoryError'
+        $javaArgs += ('-XX:HeapDumpPath=' + $diag + 'heap-' + $dumpProfile + '.hprof')
+    } else {
+        [Console]::Error.WriteLine("unidrive: UNIDRIVE_HEAP_DUMP=1 ignored: $diagDir grants access to others than you, SYSTEM and Administrators")
+    }
+}
 # A per-install startup cache beside the jar (gkrost/unidrive-cli#572), picked the way DaemonAutospawn
 # picks it: the AOT cache of the bundled runtime image wins when one lies beside the jar - and no
 # coroutine-debug agent is armed, because the agent disables the cache and errors; else the dynamic CDS

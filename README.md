@@ -70,10 +70,10 @@ picks the runtime itself (`UNIDRIVE_JAVA` overrides; Java 25+ required, below
 runtime image a platform package ships (a `runtime-image` folder next to the
 launcher, else next to the fat jar), falls back to
 `java` on `PATH`, and refuses Java below 25. Launchers and the
-CLI's auto-spawn write post-mortem diagnostics — fatal-crash `hs_err` logs, OOM
-heap dumps, the daemon's bounded GC log — into `%LOCALAPPDATA%\unidrive\diagnostics`
+CLI's auto-spawn write post-mortem diagnostics — fatal-crash `hs_err` logs, the
+daemon's bounded GC log and, only with `UNIDRIVE_HEAP_DUMP=1`, an OOM heap dump — into `%LOCALAPPDATA%\unidrive\diagnostics`
 (Windows) or `~/.local/share/unidrive/diagnostics` (Linux), overridable with
-`UNIDRIVE_DIAG_DIR`; pruning stays manual. The bundled runtime
+`UNIDRIVE_DIAG_DIR`; heap dumps older than seven days are deleted at the next start. The bundled runtime
 follows the JDK release train: each feature release ships as a normal app
 update, with the LTS marks as the long-haul targets.
 
