@@ -182,13 +182,35 @@ class LauncherShTemplateTest {
     // cannot stack a fresh ~2 GB hprof — which holds decrypted tokens — on every restart. The path has no
     // trailing separator, so the JVM treats it as a FILE name and dumps exactly there; the GC log's profile
     // detection names it, one-shots give the default one.
+    // GHSA-2gr6: the dump holds the decrypted secrets, so it is off unless UNIDRIVE_HEAP_DUMP=1 asks for it.
     @Test
     fun `the launcher pins the heap dump to one file per profile`() {
         val j25 = fakeJdk(dir.resolve("jvm"), "jdk-25", "25.0.4")
+        val asked = mapOf("UNIDRIVE_HEAP_DUMP" to "1")
         fun dumpFile(r: Run): String =
             Path.of(r.args.last { it.startsWith("-XX:HeapDumpPath=") }.removePrefix("-XX:HeapDumpPath=")).fileName.toString()
-        assertEquals("heap-work.hprof", dumpFile(run(j25, "-p", "work", "daemon", "run")))
-        assertEquals("heap-default.hprof", dumpFile(run(j25, "status")))
+        assertEquals("heap-work.hprof", dumpFile(run(j25, "-p", "work", "daemon", "run", env = asked)))
+        assertEquals("heap-default.hprof", dumpFile(run(j25, "status", env = asked)))
+        assertTrue(run(j25, "-p", "work", "daemon", "run", env = asked).args.contains("-XX:+HeapDumpOnOutOfMemoryError"))
+    }
+
+    @Test
+    fun `the launcher writes no heap dump unless asked for`() {
+        val j25 = fakeJdk(dir.resolve("jvm"), "jdk-25", "25.0.4")
+        for (env in listOf(emptyMap(), mapOf("UNIDRIVE_HEAP_DUMP" to "yes"))) {
+            val args = run(j25, "-p", "work", "daemon", "run", env = env).args
+            assertTrue(args.none { it == "-XX:+HeapDumpOnOutOfMemoryError" || it.startsWith("-XX:HeapDumpPath=") }, "no dump for $env: $args")
+        }
+    }
+
+    @Test
+    fun `asked for a heap dump the launcher refuses a diagnostics dir others can read`() {
+        val j25 = fakeJdk(dir.resolve("jvm"), "jdk-25", "25.0.4")
+        val open = Files.createDirectories(dir.resolve("open-diag"))
+        Files.setPosixFilePermissions(open, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"))
+        val r = run(j25, "-p", "work", "daemon", "run", env = mapOf("UNIDRIVE_HEAP_DUMP" to "1", "UNIDRIVE_DIAG_DIR" to open.toString()))
+        assertTrue(r.args.none { it == "-XX:+HeapDumpOnOutOfMemoryError" }, "no dump into a 755 dir: ${r.args}")
+        assertTrue(r.stderr.contains("UNIDRIVE_HEAP_DUMP=1 ignored"), r.stderr)
     }
 
     // gkrost/unidrive-cli#1028 item 8: an idle daemon returns the heap an upload burst grew through a periodic G1
@@ -269,11 +291,11 @@ class LauncherShTemplateTest {
             Path.of(r.args.last { it.startsWith("-Xlog:gc*:file=") }.removePrefix("-Xlog:gc*:file=").substringBefore(":time,")).fileName.toString() to
                 Path.of(r.args.last { it.startsWith("-XX:HeapDumpPath=") }.removePrefix("-XX:HeapDumpPath=")).fileName.toString()
         val work = "gc-work.log" to "heap-work.hprof"
-        assertEquals(work, logAndDump(run(j25, "-p", "work", "daemon", "run", "--upload-concurrency", "8")))
-        assertEquals(work, logAndDump(run(j25, "-p", "work", "daemon", "run", "--poll-interval", "30")))
-        assertEquals(work, logAndDump(run(j25, "-p", "work", "daemon", "run", "--upload-concurrency", "8", "--poll-interval", "30")))
-        assertEquals(work, logAndDump(run(j25, "-p", "work", "daemon", "run", "--upload-concurrency=8")))
-        assertEquals("gc-y.log" to "heap-y.hprof", logAndDump(run(j25, "daemon", "run", "--upload-concurrency", "8", "y")))
+        assertEquals(work, logAndDump(run(j25, "-p", "work", "daemon", "run", "--upload-concurrency", "8", env = mapOf("UNIDRIVE_HEAP_DUMP" to "1"))))
+        assertEquals(work, logAndDump(run(j25, "-p", "work", "daemon", "run", "--poll-interval", "30", env = mapOf("UNIDRIVE_HEAP_DUMP" to "1"))))
+        assertEquals(work, logAndDump(run(j25, "-p", "work", "daemon", "run", "--upload-concurrency", "8", "--poll-interval", "30", env = mapOf("UNIDRIVE_HEAP_DUMP" to "1"))))
+        assertEquals(work, logAndDump(run(j25, "-p", "work", "daemon", "run", "--upload-concurrency=8", env = mapOf("UNIDRIVE_HEAP_DUMP" to "1"))))
+        assertEquals("gc-y.log" to "heap-y.hprof", logAndDump(run(j25, "daemon", "run", "--upload-concurrency", "8", "y", env = mapOf("UNIDRIVE_HEAP_DUMP" to "1"))))
     }
 
     @Test

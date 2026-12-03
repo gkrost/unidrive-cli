@@ -184,12 +184,31 @@ class LauncherTemplateTest {
         assumeTrue("Windows PowerShell 5.1 only exists on Windows", System.getProperty("os.name").startsWith("Windows"))
         val args = launcherArgs("daemon", "run", "p")
         val errorFile = args.filter { it.startsWith("-XX:ErrorFile=") }
-        val dumpPath = args.filter { it.startsWith("-XX:HeapDumpPath=") }
         assertEquals(1, errorFile.size, "one -XX:ErrorFile argument, got: $args")
-        assertEquals(1, dumpPath.size, "one -XX:HeapDumpPath argument, got: $args")
         assertTrue(!errorFile[0].removePrefix("-XX:ErrorFile=").contains("-XX:"), "the ErrorFile argument swallowed another flag: ${errorFile[0]}")
-        assertTrue(dumpPath[0].endsWith("heap-p.hprof"), "the dump is the profile's own fixed file (no trailing separator, the JVM then treats it as a file name): ${dumpPath[0]}")
         assertTrue(args.any { it.startsWith("-Xlog:gc*:file=") }, "daemon run arms the GC log: $args")
+        // GHSA-2gr6: no heap dump unless UNIDRIVE_HEAP_DUMP=1 asks for it (a dump holds the decrypted secrets).
+        assertTrue(args.none { it == "-XX:+HeapDumpOnOutOfMemoryError" || it.startsWith("-XX:HeapDumpPath=") }, "no dump by default: $args")
+    }
+
+    @Test
+    fun `the powershell launcher writes a heap dump only when asked for and only into a private folder`() {
+        assumeTrue("Windows PowerShell 5.1 only exists on Windows", System.getProperty("os.name").startsWith("Windows"))
+        val diag = TestScratch.directory("launcher-diag")
+        try {
+            // A folder that grants nobody but the user, SYSTEM and Administrators: the dump flag and its fixed file come together.
+            org.krost.unidrive.io.OwnerOnly.requireDirectory(diag)
+            val asked = launcherArgs("daemon", "run", "p", env = mapOf("UNIDRIVE_DIAG_DIR" to diag.toString(), "UNIDRIVE_HEAP_DUMP" to "1"))
+            val dumpPath = asked.filter { it.startsWith("-XX:HeapDumpPath=") }
+            assertEquals(1, asked.count { it == "-XX:+HeapDumpOnOutOfMemoryError" }, "the dump flag, once: $asked")
+            assertEquals(1, dumpPath.size, "one -XX:HeapDumpPath argument, got: $asked")
+            assertTrue(dumpPath[0].endsWith("heap-p.hprof"), "the dump is the profile's own fixed file (no trailing separator): ${dumpPath[0]}")
+            // Any other value is no opt-in.
+            val other = launcherArgs("daemon", "run", "p", env = mapOf("UNIDRIVE_DIAG_DIR" to diag.toString(), "UNIDRIVE_HEAP_DUMP" to "yes"))
+            assertTrue(other.none { it == "-XX:+HeapDumpOnOutOfMemoryError" }, "only \"1\" asks: $other")
+        } finally {
+            diag.toFile().deleteRecursively()
+        }
     }
 
     // `autostart` is a one-word command and normally the LAST argument (`unidrive.ps1 autostart`,

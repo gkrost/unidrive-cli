@@ -128,10 +128,51 @@ class DaemonAutospawnTest {
         assertTrue(command.contains("-Duser.country=LU"))
         assertTrue(command.contains("-Djdk.net.unixdomain.tmpdir=/tmp/x"))
         assertTrue(command.contains("-XX:ErrorFile=${diagPath}hs_err_pid%p.log"), "fatal-crash logs are pinned into the diagnostics dir")
-        assertTrue(command.contains("-XX:HeapDumpPath=${diagPath}heap-p.hprof"), "the dump is the profile's own fixed file: HotSpot does not overwrite it, so an OOM restart loop stacks no fresh ~2 GB hprof per restart")
+        assertTrue(command.none { it == "-XX:+HeapDumpOnOutOfMemoryError" || it.startsWith("-XX:HeapDumpPath=") }, "GHSA-2gr6: no heap dump unless asked for")
         assertTrue(command.contains("-Xlog:gc*:file=${diagPath}gc-p.log:time,uptime:filecount=5,filesize=10m"), "the GC log is the profile's own")
         assertTrue(command.contains("-XX:G1PeriodicGCInterval=300000"), "the spawned daemon returns idle heap after a burst (#1028 item 8)")
-        assertTrue(Files.isDirectory(diag), "the diagnostics dir exists before the child starts (the JVM skips dumps into missing dirs)")
+        assertTrue(Files.isDirectory(diag), "the diagnostics dir exists before the child starts")
+    }
+
+    // GHSA-2gr6 (owner decision 2026-11-27): a dump holds the decrypted tokens, the vault passphrase and the X-tra master
+    // key. UNIDRIVE_HEAP_DUMP=1 asks for it; then the dir is made owner-only and the dump is the profile's one fixed file.
+    @Test
+    fun `asked for, the spawned daemon dumps into its profile's fixed file in an owner-only dir`() {
+        val diag = TestScratch.directory("autospawn-dump-diag")
+        val sep = diag.fileSystem.separator
+        val diagPath = diag.toString().removeSuffix(sep) + sep
+        fun spawn(dump: String?) =
+            DaemonAutospawn.spawnCommand(
+                javaBin = Path.of("java"),
+                jar = TestScratch.directory("autospawn-dump-jar").resolve("unidrive.jar"),
+                configRoot = TestScratch.directory("autospawn-dump-config"),
+                profileName = "p",
+                env = { name -> mapOf("UNIDRIVE_DIAG_DIR" to diag.toString(), "UNIDRIVE_HEAP_DUMP" to dump)[name] },
+                props = { null },
+            )
+        val asked = spawn("1")
+        assertTrue(asked.contains("-XX:+HeapDumpOnOutOfMemoryError"), "$asked")
+        assertTrue(asked.contains("-XX:HeapDumpPath=${diagPath}heap-p.hprof"), "the profile's own fixed file: HotSpot does not overwrite it")
+        assertTrue(spawn("yes").none { it == "-XX:+HeapDumpOnOutOfMemoryError" }, "only \"1\" asks")
+    }
+
+    @Test
+    fun `heap dumps older than seven days are deleted at the next spawn`() {
+        val diag = TestScratch.directory("autospawn-prune")
+        val now = java.time.Instant.parse("2026-12-03T12:00:00Z")
+        fun file(name: String, daysOld: Long) =
+            Files.writeString(diag.resolve(name), "x").also {
+                Files.setLastModifiedTime(it, java.nio.file.attribute.FileTime.from(now.minus(java.time.Duration.ofDays(daysOld))))
+            }
+        val old = file("heap-p.hprof", 8)
+        val legacy = file("java_pid4711.hprof", 30)
+        val recent = file("heap-q.hprof", 2)
+        val gc = file("gc-p.log", 30)
+        HeapDumpPolicy.prune(diag, now)
+        assertFalse(Files.exists(old))
+        assertFalse(Files.exists(legacy))
+        assertTrue(Files.exists(recent))
+        assertTrue(Files.exists(gc), "only .hprof files")
     }
 
     // gkrost/unidrive-cli#522: the spawned daemon gets the JFR vault redaction like the launcher's JVM, but
@@ -259,7 +300,7 @@ class DaemonAutospawnTest {
         assertFalse(command.any { it.startsWith("-Dstdout.encoding") }, "no static flags without the file")
         assertTrue(command.contains("-Xmx2g"))
         assertTrue(command.any { it.startsWith("-XX:ErrorFile=") })
-        assertTrue(command.any { it.startsWith("-XX:HeapDumpPath=") })
+        assertTrue(command.none { it.startsWith("-XX:HeapDumpPath=") }, "no heap dump unless asked for (GHSA-2gr6)")
         assertTrue(command.any { it.startsWith("-Xlog:gc*:file=") })
     }
 

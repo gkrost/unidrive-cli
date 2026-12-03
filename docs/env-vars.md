@@ -163,7 +163,7 @@ command autospawns inherits the parent's locale.
 ### `UNIDRIVE_DIAG_DIR`
 
 The folder for post-mortem diagnostics: fatal-crash `hs_err_pid<pid>.log`
-files, the OOM heap dump and each daemon's bounded GC log (`gc-<profile>.log`,
+files, the OOM heap dump (only with `UNIDRIVE_HEAP_DUMP=1`) and each daemon's bounded GC log (`gc-<profile>.log`,
 5 files of 10 MB per profile, only for `daemon run`, `sync --watch` and
 `autostart`); those daemon launches also carry `-XX:G1PeriodicGCInterval=300000`
 (an idle-time G1 collection every 5 minutes that returns the heap an upload burst grew;
@@ -174,6 +174,18 @@ daemon wrote one shared `gc.log`, which a second daemon could not rotate;
 can be deleted once no daemon of an older build runs.
 - **Default:** `%LOCALAPPDATA%` + `/unidrive/diagnostics` on Windows,
   `~/.local/share/unidrive/diagnostics` on Linux. Created on start.
+
+### `UNIDRIVE_HEAP_DUMP`
+
+`1` makes a JVM that runs out of memory write a heap dump; anything else, or
+unset, writes none (the default). A dump holds what the process had in memory,
+the account tokens and the keys included, so it is for debugging only. Asked for,
+the diagnostics folder must be private to the user (Linux: mode 700 and owned by
+the user; Windows: no access for anyone but the user, SYSTEM and Administrators),
+else no dump is written and the launcher says so; the dump is one fixed file per
+profile, `heap-<profile>.hprof`. Dumps older than seven days are deleted at every
+start. The JVM exits on an out-of-memory error in any case (`-XX:+ExitOnOutOfMemoryError`),
+and the supervisor starts the daemon again.
 
 ### `UNIDRIVE_LOG_LEVEL`
 
