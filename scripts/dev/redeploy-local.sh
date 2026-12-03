@@ -113,6 +113,32 @@ rm -f "${LIB_DIR}/unidrive.jsa" "${LIB_DIR}/unidrive.aot"
 cp "${REPO_ROOT}/dist/launcher/jvm-flags.txt" "${LIB_DIR}/jvm-flags.txt"
 log "unidrive: deployed ${LIB_DIR}/jvm-flags.txt"
 
+# The launcher names the jar by file name, and the file name carries the version: after a version bump the old
+# launcher keeps starting the previous jar. Render it from the same template and flag list as dist/install.sh.
+debug_agent=""
+for candidate in "${REPO_ROOT}"/core/app/cli/build/libs/kotlinx-coroutines-debug-*.jar; do
+  if [[ -f "${candidate}" ]]; then
+    cp "${candidate}" "${LIB_DIR}/"
+    debug_agent="${LIB_DIR}/$(basename "${candidate}")"
+  fi
+done
+static_flags=""
+while IFS= read -r flag; do
+  flag="${flag%%#*}"
+  flag="${flag//[[:space:]]/}"
+  if [[ -n "${flag}" ]]; then
+    static_flags+="\"${flag}\" "
+  fi
+done <"${REPO_ROOT}/dist/launcher/jvm-flags.txt"
+bin_dir="${HOME}/.local/bin"
+mkdir -p "${bin_dir}"
+launcher_tmp="$(mktemp "${bin_dir}/.unidrive.XXXXXX")"
+sed -e "s|@STATIC_FLAGS_SH@|${static_flags% }|" -e "s|@JAR@|${target}|" -e "s|@COROUTINES_DEBUG_AGENT@|${debug_agent}|" \
+  "${REPO_ROOT}/dist/launcher/unidrive.sh.tmpl" >"${launcher_tmp}"
+chmod +x "${launcher_tmp}"
+mv -f "${launcher_tmp}" "${bin_dir}/unidrive"
+log "unidrive: launcher ${bin_dir}/unidrive now starts $(basename "${target}")"
+
 # --- unidrive-mount-linux Rust co-daemon ---
 if [[ -e "${MOUNT_REPO}/.git" ]]; then # -e not -d: a git worktree's .git is a file, not a dir
   m_branch="$(git -C "${MOUNT_REPO}" rev-parse --abbrev-ref HEAD)"
