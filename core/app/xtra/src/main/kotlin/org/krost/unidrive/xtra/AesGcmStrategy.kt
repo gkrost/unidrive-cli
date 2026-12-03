@@ -121,6 +121,16 @@ class AesGcmStrategy private constructor(
         if (index == 0L) output.write(cipher(fileKey, nonce(iv, 0, last = true), header, Cipher.ENCRYPT_MODE).doFinal(ByteArray(0)))
     }
 
+    // GHSA-2gr6 item 2: [encrypt]'s segments one at a time, each a pure function of its plaintext, index and flag.
+    override fun segmentSealer(
+        fileKey: ByteArray,
+        iv: ByteArray,
+        header: ByteArray,
+    ): XtraSegmentSealer =
+        XtraSegmentSealer(SEGMENT_SIZE, TAG_BYTES) { index, last, plaintext ->
+            cipher(fileKey, nonce(iv, index, last), header, Cipher.ENCRYPT_MODE).doFinal(plaintext)
+        }
+
     override fun decrypt(
         input: InputStream,
         output: OutputStream,

@@ -62,6 +62,18 @@ interface XtraEncryptionStrategy {
         header: ByteArray,
     )
 
+    /**
+     * The segment sealer of one file under [fileKey], [iv] and [header] (GHSA-2gr6 item 2), for a strategy whose same segment
+     * under the same index always seals to the same bytes: the upload then derives the ciphertext again at any offset
+     * ([XtraCiphertextSource]) instead of staging it in a file. Null (the default) for a strategy that draws fresh randomness
+     * per run (age-v1, Tink): its upload encrypts once into an owner-only staging file.
+     */
+    fun segmentSealer(
+        fileKey: ByteArray,
+        iv: ByteArray,
+        header: ByteArray,
+    ): XtraSegmentSealer? = null
+
     /** The inverse of [encrypt]; [header] is the header as read ([XtraHeader.ReadResult.Valid.bytes]). */
     fun decrypt(
         input: InputStream,

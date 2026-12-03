@@ -1166,10 +1166,19 @@ private class InMemoryProvider(private val storage: MutableMap<String, ByteArray
         existingRemoteId: String?,
         ifMatchETag: String?,
         onProgress: ((Long, Long) -> Unit)?,
+    ): CloudItem = upload(org.krost.unidrive.PathUploadSource(localPath), remotePath, existingRemoteId, ifMatchETag, onProgress)
+
+    // GHSA-2gr6 item 2: X-tra hands the inner provider a source that no file holds.
+    override suspend fun upload(
+        source: org.krost.unidrive.UploadSource,
+        remotePath: String,
+        existingRemoteId: String?,
+        ifMatchETag: String?,
+        onProgress: ((Long, Long) -> Unit)?,
     ): CloudItem {
         lastUploadIfMatch = ifMatchETag
-        storage[remotePath] = Files.readAllBytes(localPath)
-        return CloudItem(existingRemoteId ?: "new-id", localPath.fileName.toString(), remotePath, Files.size(localPath), false, null, null, null, null)
+        storage[remotePath] = source.open(0).use { it.readAllBytes() }
+        return CloudItem(existingRemoteId ?: "new-id", remotePath.substringAfterLast('/'), remotePath, source.length, false, null, null, null, null)
     }
 
     override suspend fun delete(remotePath: String, ifMatchETag: String?) {

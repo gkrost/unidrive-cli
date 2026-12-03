@@ -43,8 +43,11 @@ interface UploadSource {
 - `PathUploadSource(path)` wraps a file: `length` = size at construction, `open` = `Files.newInputStream` + skip (or a
   `FileChannel` at the position), `resumeKey` = the absolute path string (today's keys keep working), `ensureUnchanged` =
   size and mtime re-check. Providers converted to read only through the source behave exactly as before for plain files.
-- `CloudProvider.upload(source: UploadSource, ...)` is the new primary entry point; `upload(localPath: Path, ...)` becomes a
-  final convenience that wraps the path. Every provider implements the source form.
+- `CloudProvider.upload(source: UploadSource, ...)` is the new entry point; `upload(localPath: Path, ...)` wraps the path by
+  default. Each provider overrides one of the two: the five shipped providers override the source form; the SPI default of
+  the source form forwards a source with a `localPath` to the Path form and refuses one without (a provider that only knows
+  files cannot be handed X-tra's ciphertext by accident). Decorators built `CloudProvider by inner` must override the source
+  form too (`ReadOnlyTrashProvider`, `XtraEncryptedProvider`).
 - Helpers that took a `Path` (`progressTrackingFileRangeBody`, `progressTrackingFileBody`, QuickXorHash, S3 digest pass,
   Internxt fingerprint and encrypt pass, Dropbox chunks) take the source.
 - Resume stores keyed on the path string use `resumeKey`; a null key skips the store entirely (no record written, none read).
@@ -61,8 +64,10 @@ the plaintext, and ciphertext segment N depends only on plaintext segment N. So 
   plaintext bytes are identical. Every `open` re-checks the plaintext's size, mtime and a head-and-tail fingerprint taken at
   construction, and every segment's plaintext is hashed as it is read and compared with the hash recorded on the first pass
   over that segment. On any difference the source throws `UploadSourceChangedException`; `XtraEncryptedProvider` then aborts
-  the upload and starts over with a NEW file key and IV (at most 3 times, then the engine's ordinary retry). Changed bytes
-  are never sealed under a nonce that sealed other bytes.
+  the upload and starts over from a freshly made plaintext source with a NEW file key and IV (3 attempts in all, then the
+  engine's ordinary retry). Changed bytes are never sealed under a nonce that sealed other bytes.
+- As built: construction reads the plaintext once (no sealing) and keeps a 64-bit SHA-256 prefix per segment (8 bytes per
+  64 KiB); every later read seals exactly the bytes it read, after they matched. The same pass gives the plaintext SHA-256.
 - `resumeKey` = null; `modifiedMillis`/`createdMillis` = the plaintext's (fixes the side finding that providers recorded the
   temp file's times).
 - The plaintext SHA-256 for `sentSha256` is computed on the first full pass (the providers' digest pass or upload pass).
@@ -72,6 +77,9 @@ the plaintext, and ciphertext segment N depends only on plaintext segment N. So 
 Encrypt once into `<owner-only per-process dir>/xtra-<random>.tmp` and hand a `PathUploadSource` with `resumeKey = null` and
 the plaintext's times. The per-process dir is made by `createOwnerOnlyTempDirectory(tempRoot, "unidrive-xtra-")`;
 `xtra-*.tmp` and stale `unidrive-xtra-*` dirs older than a day are swept at daemon start.
+
+Until phase 4 lands, downloads stage their ciphertext in the same owner-only per-process folder (`XtraStaging`), never in
+the temp root.
 
 ## Download: the decrypting sink
 

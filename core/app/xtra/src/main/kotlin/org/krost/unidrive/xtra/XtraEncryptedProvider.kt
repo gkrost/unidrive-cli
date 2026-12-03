@@ -1,19 +1,26 @@
 package org.krost.unidrive.xtra
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.ContentProof
+import org.krost.unidrive.PathUploadSource
+import org.krost.unidrive.ProviderException
 import org.krost.unidrive.DownloadReceipt
 import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.RemoteContentRefusedForVersionException
+import org.krost.unidrive.UploadSource
+import org.krost.unidrive.UploadSourceChangedException
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.createOwnerOnlyFile
 import org.krost.unidrive.io.stagingSiblingName
 import org.krost.unidrive.io.withLocalIoRetry
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.FileSystems
 import java.nio.file.Files
@@ -59,8 +66,9 @@ import javax.crypto.AEADBadTagException
  * an object downloads it (the header decides); [XtraAlgorithmMismatchMemory] then answers every later download of the
  * same object version with the same exception and transfers nothing (one metadata read tells the version).
  *
- * Both directions stage through a temp file, so a transfer peaks at twice the file's size; streaming without the
- * temp file needs the encrypted size upfront and stays out (see the design note in the module docs).
+ * GHSA-2gr6 item 2 (docs/dev/specs/xtra-streaming.md): an AES-GCM upload stages nothing; the inner provider reads a
+ * ciphertext derived again on every read ([XtraCiphertextSource]). age-v1 and Tink uploads, and downloads, stage in this
+ * process's owner-only folder ([XtraStaging]), never in the shared temp folder.
  */
 class XtraEncryptedProvider(
     private val inner: CloudProvider,
@@ -102,30 +110,38 @@ class XtraEncryptedProvider(
         existingRemoteId: String?,
         ifMatchETag: String?,
         onProgress: ((Long, Long) -> Unit)?,
+    ): CloudItem = uploadOf({ PathUploadSource(localPath) }, remotePath, existingRemoteId, ifMatchETag, onProgress)
+
+    // GHSA-2gr6 item 2: the source form seals too; `by inner` alone would hand the plaintext to the inner provider.
+    override suspend fun upload(
+        source: UploadSource,
+        remotePath: String,
+        existingRemoteId: String?,
+        ifMatchETag: String?,
+        onProgress: ((Long, Long) -> Unit)?,
+    ): CloudItem = uploadOf({ source }, remotePath, existingRemoteId, ifMatchETag, onProgress)
+
+    // A plaintext that changes under an AES-GCM upload restarts it from a fresh [plain] under a new file key and IV, so changed
+    // bytes never reuse a nonce.
+    private suspend fun uploadOf(
+        plain: () -> UploadSource,
+        remotePath: String,
+        existingRemoteId: String?,
+        ifMatchETag: String?,
+        onProgress: ((Long, Long) -> Unit)?,
     ): CloudItem {
-        val fileKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val iv = ByteArray(strategy.ivLength).also { SecureRandom().nextBytes(it) }
-        val wrappedKey = strategy.wrapFileKey(fileKey)
-        val header = XtraHeader.serialize(strategy.algorithmId, wrappedKey, iv)
         // What this upload replaces may carry a remembered mismatch refusal of this run: the new bytes answer it.
         mismatchMemory.forget(existingRemoteId, remotePath)
-
-        val tmp = Files.createTempFile("xtra-", ".tmp")
-        try {
-            // gkrost/unidrive-cli#1018 item 16: the encrypt pass is the one read of the plaintext, so it is hashed here. An inner provider
-            // that hashes what its upload reads (Internxt) hashes the ciphertext, and the engines take the answer's digest as what was
-            // sent: the plaintext's, which a later download of this version is compared with.
-            val plaintext = MessageDigest.getInstance("SHA-256")
-            FileOutputStream(tmp.toFile()).use { out ->
-                out.write(header)
-                DigestInputStream(FileInputStream(localPath.toFile()), plaintext).use { input ->
-                    strategy.encrypt(input, out, fileKey, iv, header)
-                }
+        var attempt = 1
+        while (true) {
+            try {
+                val source = withContext(Dispatchers.IO) { plain() }
+                return uploadSealed(strategy, source) { sealed -> inner.upload(sealed, remotePath, existingRemoteId, ifMatchETag, onProgress) }
+            } catch (e: IOException) {
+                if (attempt++ >= SOURCE_CHANGE_ATTEMPTS || !causedBySourceChange(e)) throw e
+            } catch (e: ProviderException) {
+                if (attempt++ >= SOURCE_CHANGE_ATTEMPTS || !causedBySourceChange(e)) throw e
             }
-            val answer = inner.upload(tmp, remotePath, existingRemoteId, ifMatchETag, onProgress).plaintextSized(strategy)
-            return answer.copy(sentSha256 = HexFormat.of().formatHex(plaintext.digest()))
-        } finally {
-            Files.deleteIfExists(tmp)
         }
     }
 
@@ -133,7 +149,7 @@ class XtraEncryptedProvider(
         remotePath: String,
         destination: Path,
     ): Long = mismatchMemory.rememberingRefusal(null, remotePath, { inner.getMetadata(remotePath) }) {
-        val tmp = Files.createTempFile("xtra-", ".tmp")
+        val tmp = withContext(Dispatchers.IO) { XtraStaging.newFile() }
         try {
             inner.download(remotePath, tmp)
             decrypt(strategy, tmp, destination)
@@ -148,7 +164,7 @@ class XtraEncryptedProvider(
         remotePath: String,
         destination: Path,
     ): Long = mismatchMemory.rememberingRefusal(remoteId, remotePath, { inner.getMetadata(remotePath) }) {
-        val tmp = Files.createTempFile("xtra-", ".tmp")
+        val tmp = withContext(Dispatchers.IO) { XtraStaging.newFile() }
         try {
             inner.downloadById(remoteId, remotePath, tmp)
             decrypt(strategy, tmp, destination)
@@ -169,7 +185,7 @@ class XtraEncryptedProvider(
         destination: Path,
         targetMtimeMillis: Long?,
     ): DownloadReceipt = mismatchMemory.rememberingRefusal(null, remotePath, { inner.getMetadata(remotePath) }) {
-        val tmp = Files.createTempFile("xtra-", ".tmp")
+        val tmp = withContext(Dispatchers.IO) { XtraStaging.newFile() }
         try {
             val receipt = inner.downloadWithHash(remotePath, tmp, targetMtimeMillis)
             decryptToDestination(strategy, tmp, destination, receipt, targetMtimeMillis)
@@ -184,7 +200,7 @@ class XtraEncryptedProvider(
         destination: Path,
         targetMtimeMillis: Long?,
     ): DownloadReceipt = mismatchMemory.rememberingRefusal(remoteId, remotePath, { inner.getMetadata(remotePath) }) {
-        val tmp = Files.createTempFile("xtra-", ".tmp")
+        val tmp = withContext(Dispatchers.IO) { XtraStaging.newFile() }
         try {
             val receipt = inner.downloadByIdWithHash(remoteId, remotePath, tmp, targetMtimeMillis)
             decryptToDestination(strategy, tmp, destination, receipt, targetMtimeMillis)
@@ -196,6 +212,50 @@ class XtraEncryptedProvider(
 
 // The helpers of [XtraEncryptedProvider], file-level so the class stays under detekt's function count. They take
 // the class's private strategy as a parameter.
+
+// An AES-GCM upload restarts at most this often on a plaintext that changes under it; then the engines' own retry decides.
+private const val SOURCE_CHANGE_ATTEMPTS = 3
+
+private fun causedBySourceChange(e: Throwable): Boolean = generateSequence(e) { it.cause }.take(16).any { it is UploadSourceChangedException }
+
+/**
+ * One attempt of an upload of [plain]: a fresh file key and IV, the header, and the ciphertext [send] hands to the inner
+ * provider: derived on every read for a strategy with a segment sealer, else encrypted once into an owner-only staging file.
+ * The answer is the inner provider's, plaintext-sized, with the plaintext's SHA-256 as what was sent (cli#1018 item 16).
+ */
+private suspend fun uploadSealed(
+    strategy: XtraEncryptionStrategy,
+    plain: UploadSource,
+    send: suspend (UploadSource) -> CloudItem,
+): CloudItem {
+    val fileKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
+    try {
+        val iv = ByteArray(strategy.ivLength).also { SecureRandom().nextBytes(it) }
+        val header = XtraHeader.serialize(strategy.algorithmId, strategy.wrapFileKey(fileKey), iv)
+        val sealer = strategy.segmentSealer(fileKey, iv, header)
+        if (sealer != null) {
+            val ciphertext = withContext(Dispatchers.IO) { XtraCiphertextSource(plain, header, sealer) }
+            return send(ciphertext).plaintextSized(strategy).copy(sentSha256 = ciphertext.plaintextSha256)
+        }
+        val staged = withContext(Dispatchers.IO) { XtraStaging.newFile() }
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            withContext(Dispatchers.IO) {
+                FileOutputStream(staged.toFile()).use { out ->
+                    out.write(header)
+                    DigestInputStream(plain.open(0), digest).use { input -> strategy.encrypt(input, out, fileKey, iv, header) }
+                }
+                plain.ensureUnchanged()
+            }
+            val source = withContext(Dispatchers.IO) { StagedCiphertextSource(PathUploadSource(staged), plain) }
+            return send(source).plaintextSized(strategy).copy(sentSha256 = HexFormat.of().formatHex(digest.digest()))
+        } finally {
+            withContext(Dispatchers.IO) { Files.deleteIfExists(staged) }
+        }
+    } finally {
+        fileKey.fill(0)
+    }
+}
 
 private suspend fun decryptToDestination(
     strategy: XtraEncryptionStrategy,
