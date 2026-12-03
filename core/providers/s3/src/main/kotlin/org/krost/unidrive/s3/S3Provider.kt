@@ -292,7 +292,7 @@ class S3Provider(
         val digests = digestsOf(source, md5 = singlePart, partSize = if (singlePart) 0L else partSizeFor(size))
         val digest = digests.sha256
         val contentMd5 = digests.md5
-        if (!unchanged(source)) throw ProviderException("'$remotePath' changed while its upload proof was prepared")
+        ensureSourceUnchanged(source, "'$remotePath' changed while its upload proof was prepared")
         val meta = mapOf("mtime" to S3Api.epochText(mtime), "unidrive-sha256-v1" to digest)
         if (ifMatchETag != null && !config.vendor.conditionalWrites) requireUnchanged(key, ifMatchETag)
         val ifMatch = ifMatchETag?.takeIf { config.vendor.conditionalWrites }
@@ -318,7 +318,8 @@ class S3Provider(
         // A single-part body is verified by S3 itself: it carries the Content-MD5 of the bytes the digest pass read and S3 stores
         // nothing for others (BadDigest), so a second read to hash it again proves nothing more (#748 finding 7). The parts of a
         // multipart upload are each checked against an MD5 taken in the digest pass; the re-hash still proves the whole file did not change.
-        if (!unchanged(source) || (!singlePart && sha256Of(source) != digest)) {
+        ensureSourceUnchanged(source, "'$remotePath' changed while it was uploaded")
+        if (!singlePart && sha256Of(source) != digest) {
             throw ProviderException("'$remotePath' changed while it was uploaded")
         }
         onProgress?.invoke(size, size)
@@ -363,13 +364,17 @@ class S3Provider(
         }
 
     // The source still holds the bytes the upload read (its size and mtime, re-read; X-tra also its fingerprint).
-    private fun unchanged(source: org.krost.unidrive.UploadSource): Boolean =
+    // Preserves the IOException (including UploadSourceChangedException) as cause so X-tra can restart under a fresh key.
+    private fun ensureSourceUnchanged(
+        source: org.krost.unidrive.UploadSource,
+        message: String,
+    ) {
         try {
             source.ensureUnchanged()
-            true
-        } catch (_: java.io.IOException) {
-            false
+        } catch (e: java.io.IOException) {
+            throw ProviderException(message, e)
         }
+    }
 
     private suspend fun sha256Of(source: org.krost.unidrive.UploadSource): String = digestsOf(source, md5 = false).sha256
 

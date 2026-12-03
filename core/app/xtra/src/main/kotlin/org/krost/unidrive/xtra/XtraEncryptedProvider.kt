@@ -1,6 +1,7 @@
 package org.krost.unidrive.xtra
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CapabilityResult
@@ -250,7 +251,7 @@ private suspend fun uploadSealed(
             val source = withContext(Dispatchers.IO) { StagedCiphertextSource(PathUploadSource(staged), plain) }
             return send(source).plaintextSized(strategy).copy(sentSha256 = HexFormat.of().formatHex(digest.digest()))
         } finally {
-            withContext(Dispatchers.IO) { Files.deleteIfExists(staged) }
+            withContext(NonCancellable + Dispatchers.IO) { Files.deleteIfExists(staged) }
         }
     } finally {
         fileKey.fill(0)

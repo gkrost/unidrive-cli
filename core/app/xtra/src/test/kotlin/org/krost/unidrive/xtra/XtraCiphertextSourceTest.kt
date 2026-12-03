@@ -205,6 +205,64 @@ class XtraCiphertextSourceTest {
         assertTrue(Files.exists(foreign))
     }
 
+    @Test
+    fun `the sweep does not follow a symlink or junction into another directory`() {
+        val root = TestScratch.directory("xtra-staging-sweep-link")
+        val target = TestScratch.directory("xtra-staging-sweep-target")
+        val victim = Files.write(target.resolve("keep.txt"), byteArrayOf(42))
+        val now = System.currentTimeMillis()
+        val old = FileTime.fromMillis(now - TimeUnit.HOURS.toMillis(25))
+        Files.setLastModifiedTime(target, old)
+        val link = root.resolve("unidrive-xtra-link")
+        val created =
+            runCatching { Files.createSymbolicLink(link, target); true }.getOrElse {
+                // On Windows without Developer Mode, NTFS directory junctions still work unprivileged.
+                val proc = ProcessBuilder("cmd", "/c", "mklink", "/J", link.toString(), target.toString()).start()
+                proc.waitFor() == 0 && Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            }
+        assumeTrue("could not create symlink or junction", created)
+        XtraStaging.sweep(root, now)
+        assertTrue(Files.exists(victim), "sweep must never delete through a symlink or junction")
+    }
+
+    @Test
+    fun `open closes the plaintext stream if the initial segment fails verification`() {
+        val bytes = Random.nextBytes(65_536)
+        var openCount = 0
+        var closeCount = 0
+        val plain =
+            object : UploadSource {
+                var current = bytes.copyOf()
+                override val length: Long = bytes.size.toLong()
+                override val modifiedMillis: Long = 1_700_000_000_000
+                override val createdMillis: Long? = null
+                override val resumeKey: String? = null
+                override val localPath: Path? = null
+
+                override fun open(offset: Long): InputStream {
+                    openCount++
+                    val delegate = ByteArrayInputStream(current, offset.toInt(), current.size - offset.toInt())
+                    return object : InputStream() {
+                        override fun read(): Int = delegate.read()
+
+                        override fun read(b: ByteArray, off: Int, len: Int): Int = delegate.read(b, off, len)
+
+                        override fun close() {
+                            closeCount++
+                            delegate.close()
+                        }
+                    }
+                }
+
+                override fun ensureUnchanged() = Unit
+            }
+        val (source, reference) = sealed(plain)
+        val headerSize = reference.size - (bytes.size + 16)
+        plain.current[0] = (plain.current[0].toInt() xor 0xFF).toByte()
+        assertFailsWith<UploadSourceChangedException> { source.open(headerSize.toLong()) }
+        assertEquals(openCount, closeCount, "plaintext stream opened in CiphertextStream.init must be closed on failure")
+    }
+
     private fun tempRootXtraFiles(): Set<String> =
         Files.list(Path.of(System.getProperty("java.io.tmpdir"))).use { entries ->
             entries.map { it.fileName.toString() }.filter { it.startsWith("xtra-") && it.endsWith(".tmp") }.toList().toSet()

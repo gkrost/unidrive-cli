@@ -5,7 +5,9 @@ import org.krost.unidrive.UploadSource
 import org.krost.unidrive.io.createOwnerOnlyTempDirectory
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.TimeUnit
 
 /**
@@ -41,19 +43,26 @@ internal object XtraStaging {
     ) {
         val entries = runCatching { Files.list(tempRoot).use { it.toList() } }.getOrDefault(emptyList())
         for (entry in entries) {
+            val attrs =
+                runCatching {
+                    Files.readAttributes(entry, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                }.getOrNull() ?: continue
+            if (attrs.isSymbolicLink || attrs.isOther) continue
             val name = entry.fileName.toString()
             val ours =
-                (name.startsWith(DIR_PREFIX) && Files.isDirectory(entry)) ||
-                    (name.startsWith("xtra-") && name.endsWith(".tmp") && Files.isRegularFile(entry))
+                (name.startsWith(DIR_PREFIX) && attrs.isDirectory) ||
+                    (name.startsWith("xtra-") && name.endsWith(".tmp") && attrs.isRegularFile)
             if (!ours || entry == dir) continue
-            val modified = runCatching { Files.getLastModifiedTime(entry).toMillis() }.getOrNull() ?: continue
-            if (nowMillis - modified < staleMillis) continue
+            if (nowMillis - attrs.lastModifiedTime().toMillis() < staleMillis) continue
             runCatching { deleteTree(entry) }
         }
     }
 
     private fun deleteTree(path: Path) {
-        if (Files.isDirectory(path)) Files.list(path).use { children -> children.toList().forEach { runCatching { deleteTree(it) } } }
+        val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        if (attrs.isDirectory && !attrs.isSymbolicLink && !attrs.isOther) {
+            Files.list(path).use { children -> children.toList().forEach { runCatching { deleteTree(it) } } }
+        }
         Files.deleteIfExists(path)
     }
 }

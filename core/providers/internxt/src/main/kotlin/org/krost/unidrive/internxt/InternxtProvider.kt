@@ -1324,8 +1324,7 @@ class InternxtProvider(
         // gkrost/unidrive-cli#393: the encrypt pass is the one read of the source; the SHA-256 of the plaintext it saw is handed to the
         // engine on the result, which would otherwise read the whole file again to record it.
         val sourceSha256 = java.util.concurrent.atomic.AtomicReference<String?>(null)
-        // Registered before the upload can run the tombstone GC, dropped when the attempt is over
-        // (failed or done): the GC of any other upload must not judge this one's sidecar.
+        // Registered before tombstone GC, dropped when the attempt ends so GC never judges this upload's sidecar.
         val pathHash = UploadTombstoneStore.pathHash(tombKey)
         inFlightUploadHashes.add(pathHash)
         try {
@@ -1357,6 +1356,7 @@ class InternxtProvider(
                 )
             }
         } finally {
+            if (source.resumeKey == null) withContext(NonCancellable + Dispatchers.IO) { runCatching { tombstoneStore.discard(pathHash) } }
             inFlightUploadHashes.remove(pathHash)
         }
     }

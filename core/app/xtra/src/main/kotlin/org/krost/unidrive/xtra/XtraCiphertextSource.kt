@@ -122,7 +122,12 @@ class XtraCiphertextSource(
             } else {
                 val index = (offset - header.size) / ciphertextSegment
                 nextIndex = index
-                buffer = if (index < segmentCount) sealNext() else ByteArray(0)
+                buffer =
+                    if (index < segmentCount) {
+                        runCatching { sealNext() }.onFailure { runCatching { plaintext?.close() } }.getOrThrow()
+                    } else {
+                        ByteArray(0)
+                    }
                 position = ((offset - header.size) - index * ciphertextSegment).toInt()
             }
         }

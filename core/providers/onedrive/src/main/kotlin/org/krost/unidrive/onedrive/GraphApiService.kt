@@ -1367,15 +1367,10 @@ class GraphApiService(
                 try {
                     putChunk(uploadUrl, source, currentOffset, endByte, fileSize)
                 } catch (e: java.io.IOException) {
-                    if (lastTry) throw e
+                    if (lastTry || !retryableChunkIo(e)) throw e
                     log.info(
                         "Chunk upload {}-{}/{} broke off ({}); probing the session and sending the chunk again (retry {} of {})",
-                        currentOffset,
-                        endByte,
-                        fileSize,
-                        e.message,
-                        attempt + 1,
-                        CHUNK_RETRY_DELAYS_MS.lastIndex,
+                        currentOffset, endByte, fileSize, e.message, attempt + 1, CHUNK_RETRY_DELAYS_MS.lastIndex,
                     )
                     null
                 }
@@ -1414,6 +1409,8 @@ class GraphApiService(
         // Unreachable — loop always throws or returns
         throw GraphApiException("Upload chunk failed at offset $currentOffset")
     }
+
+    private fun retryableChunkIo(e: java.io.IOException): Boolean = e !is org.krost.unidrive.UploadSourceChangedException
 
     // A session gone (404/410) after a try of the final chunk ended without its answer: that try may have completed the
     // upload, and Graph removes a completed session, so the caller looks the item up before it calls the session gone.
