@@ -213,7 +213,7 @@ class S3Provider(
         val etag = before.etag ?: return null
         val localBefore = localStats(local) ?: return null
         if (localBefore.second != before.size) return ContentProof(false, SHA256_PROOF)
-        val actual = sha256Of(local)
+        val actual = sha256Of(org.krost.unidrive.PathUploadSource(local))
         if (localStats(local) != localBefore) return null
         val after = api.head(key) ?: return null
         if (after.etag != etag || after.lastModified != before.lastModified) return null
@@ -272,8 +272,9 @@ class S3Provider(
 
     // ── writing ──
 
+    // GHSA-2gr6 item 2: every read of the upload goes through the source (a file's upload is the SPI's PathUploadSource default).
     override suspend fun upload(
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         remotePath: String,
         existingRemoteId: String?,
         ifMatchETag: String?,
@@ -281,17 +282,17 @@ class S3Provider(
     ): CloudItem {
         val key = keyOf(remotePath)
         if (key.isEmpty()) throw ProviderException("Refusing to upload to the bucket root")
-        val size = Files.size(localPath)
-        val mtime = Files.getLastModifiedTime(localPath).toInstant()
+        val size = source.length
+        val mtime = Instant.ofEpochMilli(source.modifiedMillis)
         val sourceStats = mtime.toEpochMilli() to size
         val singlePart = size <= config.multipartThreshold
         // One read of the file gives the SHA-256 proof and, for a single-part PUT, the MD5 that goes in Content-MD5 (#570): the
         // proof pass was there already, so the header costs the MD5 arithmetic and no further read.
         // A multipart upload takes each part's MD5 from the same pass (partSizeFor is fixed by the size), so the part reads only feed the bodies.
-        val digests = digestsOf(localPath, md5 = singlePart, partSize = if (singlePart) 0L else partSizeFor(size))
+        val digests = digestsOf(source, md5 = singlePart, partSize = if (singlePart) 0L else partSizeFor(size))
         val digest = digests.sha256
         val contentMd5 = digests.md5
-        if (localStats(localPath) != sourceStats) throw ProviderException("'$remotePath' changed while its upload proof was prepared")
+        if (!unchanged(source)) throw ProviderException("'$remotePath' changed while its upload proof was prepared")
         val meta = mapOf("mtime" to S3Api.epochText(mtime), "unidrive-sha256-v1" to digest)
         if (ifMatchETag != null && !config.vendor.conditionalWrites) requireUnchanged(key, ifMatchETag)
         val ifMatch = ifMatchETag?.takeIf { config.vendor.conditionalWrites }
@@ -301,12 +302,12 @@ class S3Provider(
         if (singlePart) {
             put =
                 if (create) {
-                    createGuarded(key) { api.put(key, localPath, meta, ifNoneMatch = it, contentMd5 = contentMd5) }
+                    createGuarded(key) { api.putFrom(key, source, meta, ifNoneMatch = it, contentMd5 = contentMd5) }
                 } else {
-                    api.put(key, localPath, meta, ifMatch, contentMd5 = contentMd5)
+                    api.putFrom(key, source, meta, ifMatch, contentMd5 = contentMd5)
                 }
         } else {
-            uploadInParts(localPath, key, sourceStats, meta, digests.partMd5s, onProgress) { uploadId, parts ->
+            uploadInParts(source, key, sourceStats, meta, digests.partMd5s, onProgress) { uploadId, parts ->
                 if (create) {
                     createGuarded(key) { api.completeMultipart(key, uploadId, parts, ifNoneMatch = it) }
                 } else {
@@ -317,7 +318,7 @@ class S3Provider(
         // A single-part body is verified by S3 itself: it carries the Content-MD5 of the bytes the digest pass read and S3 stores
         // nothing for others (BadDigest), so a second read to hash it again proves nothing more (#748 finding 7). The parts of a
         // multipart upload are each checked against an MD5 taken in the digest pass; the re-hash still proves the whole file did not change.
-        if (localStats(localPath) != sourceStats || (!singlePart && sha256Of(localPath) != digest)) {
+        if (!unchanged(source) || (!singlePart && sha256Of(source) != digest)) {
             throw ProviderException("'$remotePath' changed while it was uploaded")
         }
         onProgress?.invoke(size, size)
@@ -361,7 +362,16 @@ class S3Provider(
             null
         }
 
-    private suspend fun sha256Of(file: Path): String = digestsOf(file, md5 = false).sha256
+    // The source still holds the bytes the upload read (its size and mtime, re-read; X-tra also its fingerprint).
+    private fun unchanged(source: org.krost.unidrive.UploadSource): Boolean =
+        try {
+            source.ensureUnchanged()
+            true
+        } catch (_: java.io.IOException) {
+            false
+        }
+
+    private suspend fun sha256Of(source: org.krost.unidrive.UploadSource): String = digestsOf(source, md5 = false).sha256
 
     private class Digests(
         val sha256: String,
@@ -369,20 +379,20 @@ class S3Provider(
         val partMd5s: List<ByteArray>,
     )
 
-    /** The SHA-256 of [file] as hex and, when [md5] is set, its MD5; with a [partSize] above 0, also the MD5 of each part. One read. */
+    /** The SHA-256 of [source] as hex and, when [md5] is set, its MD5; with a [partSize] above 0, also the MD5 of each part. One read. */
     private suspend fun digestsOf(
-        file: Path,
+        source: org.krost.unidrive.UploadSource,
         md5: Boolean,
         partSize: Long = 0L,
     ): Digests =
         withContext(Dispatchers.IO) {
-            sourceReadObserver?.invoke(file)
+            source.localPath?.let { sourceReadObserver?.invoke(it) }
             val sha = MessageDigest.getInstance("SHA-256")
             val md = if (md5) MessageDigest.getInstance("MD5") else null
             val partMd5s = mutableListOf<ByteArray>()
             val partMd = if (partSize > 0) MessageDigest.getInstance("MD5") else null
             var inPart = 0L
-            Files.newInputStream(file).use { input ->
+            source.open(0).use { input ->
                 val bytes = ByteArray(64 * 1024)
                 while (true) {
                     // A cancelled upload must not keep hashing a multi-gigabyte file to the end (this pass runs twice per upload).
@@ -475,7 +485,7 @@ class S3Provider(
     }
 
     private suspend fun uploadInParts(
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         key: String,
         sourceStats: Pair<Long, Long>, // the file's (mtime in ms, size) as the upload read them
         meta: Map<String, String>,
@@ -485,7 +495,7 @@ class S3Provider(
     ) {
         val (mtimeMillis, size) = sourceStats
         val partSize = partSizeFor(size)
-        val (uploadId, held) = openUpload(localPath, key, size, mtimeMillis, partSize, meta)
+        val (uploadId, held) = openUpload(source.resumeKey, key, size, mtimeMillis, partSize, meta)
         val partCount = ((size + partSize - 1) / partSize).toInt()
         val etags = arrayOfNulls<String>(partCount)
         // Up to [partConcurrency] parts at once, each read from disk as its body (the MD5s came from the digest pass). A failed part
@@ -503,7 +513,7 @@ class S3Provider(
                         val md5 = partMd5s[index]
                         val md5Hex = HexFormat.of().formatHex(md5)
                         etags[index] = held[number]?.takeIf { it.size == length && it.etag == md5Hex }?.etag
-                            ?: api.uploadPart(key, uploadId, number, localPath, offset, length, md5)
+                            ?: api.uploadPartFrom(key, uploadId, number, source, offset, length, md5)
                         // One report at a time and always growing, whichever part lands first.
                         synchronized(progress) {
                             sent += length
@@ -530,9 +540,10 @@ class S3Provider(
         uploads.remove(key)
     }
 
-    // The upload to send parts to: the one this profile left open for the same unchanged file, or a new one.
+    // The upload to send parts to: the one this profile left open for the same unchanged file, or a new one. A source without a
+    // [resumeKey] (X-tra's ciphertext, GHSA-2gr6) never resumes one; its upload is still recorded, so a stale one is aborted.
     private suspend fun openUpload(
-        localPath: Path,
+        resumeKey: String?,
         key: String,
         size: Long,
         mtimeMillis: Long,
@@ -543,7 +554,7 @@ class S3Provider(
         abortStaleUploads(key)
         val pending = uploads.find(key)
         if (pending != null) {
-            val same = pending.localPath == localPath.toString() && pending.size == size && pending.mtimeMillis == mtimeMillis &&
+            val same = resumeKey != null && pending.localPath == resumeKey && pending.size == size && pending.mtimeMillis == mtimeMillis &&
                 pending.partSize == partSize && pending.proofSha256 == proofSha256
             val held = if (same) api.listParts(key, pending.uploadId) else null
             if (held != null) {
@@ -555,7 +566,7 @@ class S3Provider(
             uploads.remove(key)
         }
         val uploadId = api.createMultipart(key, meta)
-        uploads.save(MultipartStore.Pending(key, uploadId, localPath.toString(), size, mtimeMillis, partSize, proofSha256))
+        uploads.save(MultipartStore.Pending(key, uploadId, resumeKey ?: "", size, mtimeMillis, partSize, proofSha256))
         return uploadId to emptyMap()
     }
 

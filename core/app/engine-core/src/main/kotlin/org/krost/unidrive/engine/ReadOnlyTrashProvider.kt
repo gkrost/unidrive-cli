@@ -32,6 +32,8 @@ class ViewReadOnlyException(
  * The planner and the mount verbs refuse before they get here; this decorator is what makes "never" true for a call
  * site that was not thought of.
  */
+// GHSA-2gr6: one override per write verb of the SPI, the upload twice (a file and a source); splitting them would hide the rule.
+@Suppress("TooManyFunctions")
 class ReadOnlyTrashProvider(
     private val inner: CloudProvider,
     private val trash: TrashNamespace,
@@ -71,6 +73,18 @@ class ReadOnlyTrashProvider(
     ): CloudItem {
         refuse(remotePath, existingRemoteId)
         return inner.upload(localPath, remotePath, existingRemoteId, ifMatchETag, onProgress)
+    }
+
+    // GHSA-2gr6: the source form goes through the same refusal; `by inner` alone would forward it unchecked.
+    override suspend fun upload(
+        source: org.krost.unidrive.UploadSource,
+        remotePath: String,
+        existingRemoteId: String?,
+        ifMatchETag: String?,
+        onProgress: ((Long, Long) -> Unit)?,
+    ): CloudItem {
+        refuse(remotePath, existingRemoteId)
+        return inner.upload(source, remotePath, existingRemoteId, ifMatchETag, onProgress)
     }
 
     override suspend fun delete(

@@ -42,3 +42,25 @@ fun fileDigestHex(
 
 /** The SHA-256 of the bytes of [path] as lower-case hex; see [fileDigestHex]. */
 fun fileSha256Hex(path: Path): String = fileDigestHex(path, "SHA-256")
+
+/**
+ * The digest of the bytes of [source] under the JCA [algorithm], lower-case hex: the [org.krost.unidrive.UploadSource] form of
+ * [fileDigestHex] (GHSA-2gr6 item 2). A source with a real file is hashed through [fileDigestHex], so the test seam
+ * [fileDigestObserver] still sees it.
+ */
+fun sourceDigestHex(
+    source: org.krost.unidrive.UploadSource,
+    algorithm: String,
+): String {
+    source.localPath?.let { return fileDigestHex(it, algorithm) }
+    val digest = MessageDigest.getInstance(algorithm)
+    source.open(0).use { input ->
+        val buffer = ByteArray(DIGEST_BUFFER_BYTES)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            digest.update(buffer, 0, read)
+        }
+    }
+    return HexFormat.of().formatHex(digest.digest())
+}

@@ -391,20 +391,20 @@ class OneDriveProvider(
                 if (e.isItemGone()) null else throw e
             }
 
+    // GHSA-2gr6 item 2: every read of the upload goes through the source (a file's upload is the SPI's PathUploadSource default).
     override suspend fun upload(
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         remotePath: String,
         existingRemoteId: String?,
         ifMatchETag: String?,
         onProgress: ((Long, Long) -> Unit)?,
     ): CloudItem {
         rejectUnsupportedName(remotePath)
-        val attrs = Files.readAttributes(localPath, BasicFileAttributes::class.java)
-        val fileSize = attrs.size()
+        val fileSize = source.length
         val fsInfo =
             FileSystemInfo(
-                createdDateTime = attrs.creationTime().toInstant().toString(),
-                lastModifiedDateTime = attrs.lastModifiedTime().toInstant().toString(),
+                createdDateTime = java.time.Instant.ofEpochMilli(source.createdMillis ?: source.modifiedMillis).toString(),
+                lastModifiedDateTime = java.time.Instant.ofEpochMilli(source.modifiedMillis).toString(),
             )
 
         // One upload, two conflict policies. "replace" is only legitimate for an UPDATE of a
@@ -418,9 +418,9 @@ class OneDriveProvider(
             if (fileSize <= CHUNKED_UPLOAD_THRESHOLD) {
                 // archive#802: the body opens the file when the engine writes it, after the request waited in the pipeline,
                 // so the open — not a probe before it — is what retries a short lock (#1084: then streamed, review of #1115).
-                graphApi.uploadSimple(target, localPath, fileSize, fsInfo, conflictBehavior, etag, itemId, open = { withLocalIoRetryBlocking { Files.newInputStream(localPath) } })
+                graphApi.uploadSimpleFrom(target, source, fsInfo, conflictBehavior, etag, itemId, open = { withLocalIoRetryBlocking { source.open(0) } })
             } else {
-                graphApi.uploadLargeFile(localPath, target, onProgress, fsInfo, conflictBehavior, etag, itemId)
+                graphApi.uploadLargeFileFrom(source, target, onProgress, fsInfo, conflictBehavior, etag, itemId)
             }
 
         // The drive refused the NAME as equal to a sibling's (a similar name; see [OneDriveServerNames]). Keep-both
@@ -489,7 +489,7 @@ class OneDriveProvider(
                     // The remote already holds exactly these bytes: the change the 412 reports is this upload's own
                     // write (a chunked replace whose final answer was lost, retried under the plan-time eTag), or an
                     // edit that ended at the same content. There is nothing to keep both of.
-                    return identicalRemoteAt(remotePath, localPath, fileSize) ?: keepBothBesideConcurrentEdit()
+                    return identicalRemoteAt(remotePath, source, fileSize) ?: keepBothBesideConcurrentEdit()
                 }
                 if (e.isSimilarName()) {
                     // The name this update targets is a similar name of another sibling: the update cannot move
@@ -518,7 +518,7 @@ class OneDriveProvider(
             if (e.isSimilarName()) {
                 landUnderServerName(e)
             } else if (e.isNameAlreadyExists()) {
-                graphApi.refuseFoldedName(remotePath, e) ?: identicalRemoteAt(remotePath, localPath, fileSize)?.let { return it }
+                graphApi.refuseFoldedName(remotePath, e) ?: identicalRemoteAt(remotePath, source, fileSize)?.let { return it }
                 completeIntoEmptyItem(remotePath, fileSize) { behavior, etag -> put(behavior, etag) }?.let { return it }
                 log.warn(
                     "UD-366: create-collision on '{}' — a different remote already exists at this path; " +
@@ -544,7 +544,7 @@ class OneDriveProvider(
     // Whatever cannot be compared (a folder, no hash reported, the lookup or the local read fails) keeps both.
     private suspend fun identicalRemoteAt(
         remotePath: String,
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         fileSize: Long,
     ): CloudItem? {
         val existing =
@@ -561,7 +561,7 @@ class OneDriveProvider(
         if (existing.isFolder || remoteHash == null || existing.size != fileSize) return null
         val localHash =
             try {
-                withLocalIoRetry { QuickXorHash.of(localPath) }
+                withLocalIoRetry { source.open(0).use { QuickXorHash.of(it) } }
             } catch (_: java.io.IOException) {
                 return null
             }

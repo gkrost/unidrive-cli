@@ -42,8 +42,8 @@ import org.krost.unidrive.http.unidriveHttpClient
 import org.krost.unidrive.http.readBoundedErrorBody
 import org.krost.unidrive.http.retrying
 import org.krost.unidrive.http.truncateErrorBody
-import org.krost.unidrive.http.progressTrackingFileBody
-import org.krost.unidrive.http.progressTrackingFileRangeBody
+import org.krost.unidrive.http.progressTrackingSourceBody
+import org.krost.unidrive.http.progressTrackingSourceRangeBody
 import org.krost.unidrive.http.throttleWaitMs
 import org.krost.unidrive.http.withUploadWatchdog
 import org.krost.unidrive.http.writeStagedDownload
@@ -279,15 +279,28 @@ class S3Api(
         contentMd5: ByteArray? = null,
     ): S3PutResult {
         S3Keys.requireAddressable(key)
-        val size = file?.let { Files.size(it) } ?: 0L
+        return putFrom(key, file?.let { org.krost.unidrive.PathUploadSource(it) }, meta, ifMatch, ifNoneMatch, contentMd5)
+    }
+
+    /** [put] of the bytes of [source] (GHSA-2gr6 item 2: X-tra's ciphertext is no file); null puts an empty body. */
+    suspend fun putFrom(
+        key: String,
+        source: org.krost.unidrive.UploadSource?,
+        meta: Map<String, String> = emptyMap(),
+        ifMatch: String? = null,
+        ifNoneMatch: Boolean = false,
+        contentMd5: ByteArray? = null,
+    ): S3PutResult {
+        S3Keys.requireAddressable(key)
+        val size = source?.length ?: 0L
         // [contentMd5] is the MD5 of the bytes of [file] as they were read before this call: S3 answers 400 BadDigest, and stores
         // nothing, when what it received is not those bytes (the file changed since, or the body was damaged on the way).
         val headers =
             meta.mapKeys { "x-amz-meta-${it.key}" } + conditionHeaders(ifMatch, ifNoneMatch) +
                 listOfNotNull(contentMd5?.let { "Content-MD5" to Base64.getEncoder().encodeToString(it) })
         val response =
-            if (file != null) {
-                send(HttpMethod.Put, key, emptyList(), headers, SigV4Signer.UNSIGNED_PAYLOAD, watched = WatchedBody(size) { progressTrackingFileBody(file, size, it) })
+            if (source != null) {
+                send(HttpMethod.Put, key, emptyList(), headers, SigV4Signer.UNSIGNED_PAYLOAD, watched = WatchedBody(size) { progressTrackingSourceBody(source, it) })
             } else {
                 send(HttpMethod.Put, key, emptyList(), headers, SigV4Signer.UNSIGNED_PAYLOAD) { ByteArray(0) }
             }
@@ -323,6 +336,17 @@ class S3Api(
         offset: Long,
         length: Long,
         md5: ByteArray,
+    ): String = uploadPartFrom(key, uploadId, number, org.krost.unidrive.PathUploadSource(file), offset, length, md5)
+
+    /** [uploadPart] of [length] bytes of [source] from [offset] (GHSA-2gr6 item 2). */
+    suspend fun uploadPartFrom(
+        key: String,
+        uploadId: String,
+        number: Int,
+        source: org.krost.unidrive.UploadSource,
+        offset: Long,
+        length: Long,
+        md5: ByteArray,
     ): String {
         S3Keys.requireAddressable(key)
         val response =
@@ -332,7 +356,7 @@ class S3Api(
                 listOf("partNumber" to number.toString(), "uploadId" to uriEncode(uploadId)),
                 mapOf("Content-MD5" to Base64.getEncoder().encodeToString(md5)),
                 SigV4Signer.UNSIGNED_PAYLOAD,
-                watched = WatchedBody(length) { progressTrackingFileRangeBody(file, offset, length, it) },
+                watched = WatchedBody(length) { progressTrackingSourceRangeBody(source, offset, length, it) },
             )
         return requireOk(response).headers["ETag"]?.trim('"') ?: throw ProviderException("S3 accepted part $number without an ETag")
     }

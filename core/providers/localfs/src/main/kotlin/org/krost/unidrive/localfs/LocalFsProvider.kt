@@ -324,6 +324,35 @@ class LocalFsProvider(
             toItem(dest)
         }
 
+    // GHSA-2gr6 item 2: a source with a real file is that file's upload; one without (X-tra's re-derived ciphertext) is
+    // streamed into the same staging sibling, stamped with the source's own mtime, and placed the same way.
+    override suspend fun upload(
+        source: org.krost.unidrive.UploadSource,
+        remotePath: String,
+        existingRemoteId: String?,
+        ifMatchETag: String?,
+        onProgress: ((Long, Long) -> Unit)?,
+    ): CloudItem {
+        source.localPath?.let { return upload(it, remotePath, existingRemoteId, ifMatchETag, onProgress) }
+        return withContext(Dispatchers.IO) {
+            val dest = toLocal(remotePath)
+            refuseStagingName(dest, "upload to")
+            refuseVanishedRoot()
+            dest.parent?.let { Files.createDirectories(it) }
+            val create = existingRemoteId == null && ifMatchETag == null
+            withLocalIoRetry {
+                writeDurably(dest, create) { staging ->
+                    source.open(0).use { input -> Files.copy(input, staging, StandardCopyOption.REPLACE_EXISTING) }
+                    source.ensureUnchanged()
+                    Files.setLastModifiedTime(staging, java.nio.file.attribute.FileTime.fromMillis(source.modifiedMillis))
+                }
+            }
+            val size = Files.size(dest)
+            onProgress?.invoke(size, size)
+            toItem(dest)
+        }
+    }
+
     /**
      * Copies keeping the source mtime (the JDK stamps "now" on Linux otherwise) and flushes the copy to disk, through
      * a staging sibling that is moved over [to] only when it is complete (archive#1057): a copy that fails (the source is
@@ -332,15 +361,22 @@ class LocalFsProvider(
      * read-only attribute of the source along, and a read-only copy can be neither flushed here nor replaced by the
      * next copy.
      */
-    @Suppress("TooGenericExceptionCaught") // whatever fails, the staging file goes and the failure is rethrown unchanged
     private fun copyDurably(
         from: Path,
         to: Path,
         create: Boolean = false,
+    ) = writeDurably(to, create) { staging -> Files.copy(from, staging, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES) }
+
+    /** [copyDurably] for any writer of the staging sibling: [fill] writes the staging file, the rest is the same. */
+    @Suppress("TooGenericExceptionCaught") // whatever fails, the staging file goes and the failure is rethrown unchanged
+    private fun writeDurably(
+        to: Path,
+        create: Boolean,
+        fill: (Path) -> Unit,
     ) {
         val staging = to.resolveSibling(stagingSiblingName(to.fileName.toString(), ".${java.util.UUID.randomUUID().toString().take(8)}.unidrive-tmp"))
         try {
-            Files.copy(from, staging, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+            fill(staging)
             staging.toFile().setWritable(true)
             FileChannel.open(staging, StandardOpenOption.WRITE).use { it.force(true) }
             if (create) placeWithoutReplacing(staging, to) else Files.move(staging, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)

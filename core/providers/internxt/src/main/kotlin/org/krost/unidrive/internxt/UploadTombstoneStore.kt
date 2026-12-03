@@ -335,6 +335,20 @@ internal class UploadTombstoneStore(
             return HexFormat.of().formatHex(digest.digest())
         }
 
+        /**
+         * [contentFingerprint] of an [org.krost.unidrive.UploadSource] (GHSA-2gr6 item 2): a source with a real file is that file's fingerprint;
+         * one without reads the same two windows through [org.krost.unidrive.UploadSource.open].
+         */
+        fun contentFingerprint(source: org.krost.unidrive.UploadSource): String {
+            source.localPath?.let { return contentFingerprint(it) }
+            val digest = MessageDigest.getInstance("SHA-256")
+            val size = source.length
+            val window = FINGERPRINT_WINDOW_BYTES.toLong()
+            digest.update(source.open(0).use { it.readNBytes(minOf(size, window).toInt()) })
+            if (size > window) digest.update(source.open(size - window).use { it.readNBytes(window.toInt()) })
+            return HexFormat.of().formatHex(digest.digest())
+        }
+
         private fun readWindow(
             channel: FileChannel,
             position: Long,

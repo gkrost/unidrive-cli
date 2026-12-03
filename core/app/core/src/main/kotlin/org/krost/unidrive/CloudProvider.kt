@@ -200,7 +200,28 @@ interface CloudProvider {
         existingRemoteId: String? = null,
         ifMatchETag: String? = null,
         onProgress: ((Long, Long) -> Unit)? = null,
-    ): CloudItem
+    ): CloudItem = upload(PathUploadSource(localPath), remotePath, existingRemoteId, ifMatchETag, onProgress)
+
+    /**
+     * [upload] from an [UploadSource] instead of a file (GHSA-2gr6 item 2): X-tra's ciphertext is re-derived on demand and
+     * never written to a shared temp file. A provider overrides ONE of the two forms: one that reads only through the
+     * source overrides this (its [upload] of a [Path] is then the default, a [PathUploadSource]); one that knows only files
+     * overrides the [Path] form, and this default serves a source that has a real file by that file and refuses one that
+     * has none, so such a provider fails loudly instead of staging the bytes somewhere. A provider that overrides neither
+     * recurses between the two defaults on its first upload.
+     */
+    suspend fun upload(
+        source: UploadSource,
+        remotePath: String,
+        existingRemoteId: String? = null,
+        ifMatchETag: String? = null,
+        onProgress: ((Long, Long) -> Unit)? = null,
+    ): CloudItem {
+        val path =
+            source.localPath
+                ?: throw UnsupportedOperationException("the $id provider cannot upload from a source that is no file")
+        return upload(path, remotePath, existingRemoteId, ifMatchETag, onProgress)
+    }
 
     /**
      * WB-3 (archive#87): discard any staged upload state the provider keeps for [localPath] — Internxt's

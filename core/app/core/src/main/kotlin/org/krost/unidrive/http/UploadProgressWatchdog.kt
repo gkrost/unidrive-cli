@@ -325,6 +325,66 @@ public fun progressTrackingFileRangeBody(
         }
     }
 
+/**
+ * A request body of the whole [source] ([org.krost.unidrive.UploadSource.length] bytes) that records its progress into
+ * [progress]: the [org.krost.unidrive.UploadSource] form of [progressTrackingFileBody] (GHSA-2gr6 item 2). Every write of
+ * the body opens the source afresh, so a retry re-reads it from the start.
+ */
+public fun progressTrackingSourceBody(
+    source: org.krost.unidrive.UploadSource,
+    progress: UploadProgress,
+    contentType: ContentType = ContentType.Application.OctetStream,
+    open: () -> InputStream = { source.open(0) },
+): OutgoingContent = ProgressTrackingContent(source.length, contentType, progress, open)
+
+/**
+ * A request body of [size] bytes of [source] at [offset] that records its progress into [progress]: the
+ * [org.krost.unidrive.UploadSource] form of [progressTrackingFileRangeBody] (GHSA-2gr6 item 2). The range is bounded at the
+ * stream, because the progress content writes until EOF.
+ */
+public fun progressTrackingSourceRangeBody(
+    source: org.krost.unidrive.UploadSource,
+    offset: Long,
+    size: Long,
+    progress: UploadProgress,
+    contentType: ContentType = ContentType.Application.OctetStream,
+): OutgoingContent = ProgressTrackingContent(size, contentType, progress) { boundedStream(source.open(offset), size) }
+
+/** [input] limited to its first [size] bytes. */
+public fun boundedStream(
+    input: InputStream,
+    size: Long,
+): InputStream =
+    object : java.io.FilterInputStream(input) {
+        var remaining = size
+
+        override fun read(): Int {
+            if (remaining <= 0) return -1
+            val n = super.read()
+            if (n >= 0) remaining--
+            return n
+        }
+
+        override fun read(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ): Int {
+            if (remaining <= 0) return -1
+            val n = super.read(b, off, minOf(len.toLong(), remaining).toInt())
+            if (n > 0) remaining -= n
+            return n
+        }
+
+        override fun skip(n: Long): Long {
+            val s = super.skip(minOf(n, remaining))
+            remaining -= s
+            return s
+        }
+
+        override fun available(): Int = minOf(super.available().toLong(), remaining).toInt()
+    }
+
 // The streamingFileBody loop (UD-342: 64 KiB chunks, backpressure through writeFully), plus a progress record per
 // chunk the channel accepted. writeFully suspends while the transport's buffers are full, so a chunk counts once it
 // is in a bounded buffer on its way to the socket: the record stops moving when the network does. It moves in steps

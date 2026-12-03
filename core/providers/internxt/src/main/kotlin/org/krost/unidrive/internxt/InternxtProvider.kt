@@ -1309,18 +1309,28 @@ class InternxtProvider(
         existingRemoteId: String?,
         ifMatchETag: String?,
         onProgress: ((Long, Long) -> Unit)?,
+    ): CloudItem = upload(tombstoneStore.sourceOrDiscard(localPath), remotePath, existingRemoteId, ifMatchETag, onProgress)
+
+    // GHSA-2gr6: a source without a resume key gets a one-off tombstone key, which the GC drops once it outlives the upload.
+    override suspend fun upload(
+        source: org.krost.unidrive.UploadSource,
+        remotePath: String,
+        existingRemoteId: String?,
+        ifMatchETag: String?,
+        onProgress: ((Long, Long) -> Unit)?,
     ): CloudItem {
         refuseIncompatibleName(remotePath)
+        val tombKey = source.resumeKey ?: "unidrive-stream:" + java.util.UUID.randomUUID()
         // gkrost/unidrive-cli#393: the encrypt pass is the one read of the source; the SHA-256 of the plaintext it saw is handed to the
         // engine on the result, which would otherwise read the whole file again to record it.
         val sourceSha256 = java.util.concurrent.atomic.AtomicReference<String?>(null)
         // Registered before the upload can run the tombstone GC, dropped when the attempt is over
         // (failed or done): the GC of any other upload must not judge this one's sidecar.
-        val pathHash = UploadTombstoneStore.pathHash(localPath.toAbsolutePath().toString())
+        val pathHash = UploadTombstoneStore.pathHash(tombKey)
         inFlightUploadHashes.add(pathHash)
         try {
             return try {
-                val item = uploadUnclassified(localPath, remotePath, existingRemoteId, ifMatchETag, onProgress, sourceSha256)
+                val item = uploadUnclassified(source, tombKey, remotePath, existingRemoteId, ifMatchETag, onProgress, sourceSha256)
                 sourceSha256.get()?.let { item.copy(sentSha256 = it) } ?: item
             } catch (e: InternxtApiException) {
                 if (isParentFolderNotFound(e)) refuseOrRetryAfterParentNotFound(e, remotePath, folderCache, authService.getValidCredentials().rootFolderId, ::resolveFolderAfresh)
@@ -1370,7 +1380,8 @@ class InternxtProvider(
     }
 
     private suspend fun uploadUnclassified(
-        localPath: Path,
+        upSource: org.krost.unidrive.UploadSource,
+        tombKey: String,
         remotePath: String,
         existingRemoteId: String?,
         // archive#291: Internxt replace-in-place keys on the file UUID (existingRemoteId), not an eTag. It has no If-Match-style
@@ -1384,10 +1395,9 @@ class InternxtProvider(
     ): CloudItem {
         val segments = pathSegments(remotePath)
         if (segments.isEmpty()) throw ProviderException("Cannot upload to root")
-
         // archive#464: a stale write token is refused before the file is encrypted and sent, not after: the late check below only
         // narrows the window, but discovering a conflict after a gigabyte went to the storage backend wastes it all.
-        checkReplaceTarget(existingRemoteId, ifMatchETag.takeUnless { tombstoneStore.archivedPriorBefore(localPath, existingRemoteId) }, remotePath)
+        checkReplaceTarget(existingRemoteId, ifMatchETag.takeUnless { tombstoneStore.archivedPriorBefore(tombKey, existingRemoteId) }, remotePath)
 
         val fileName = segments.last()
         val (plainName, ext) = splitLeaf(fileName)
@@ -1397,7 +1407,7 @@ class InternxtProvider(
         // interval (#1079); the in-flight hashes keep it off the tombstones of the uploads running now.
         withContext(Dispatchers.IO) { tombstoneStore.gcIfDue(InternxtConfig.RESUME_TTL_MS, inFlightUploadHashes) }
 
-        val pathHashStr = UploadTombstoneStore.pathHash(localPath.toAbsolutePath().toString())
+        val pathHashStr = UploadTombstoneStore.pathHash(tombKey)
         val tempFile = tombstoneStore.ciphertextPath(pathHashStr)
 
         // 1. Get file size + mtime without loading into memory. NoSuchFileException
@@ -1409,9 +1419,9 @@ class InternxtProvider(
         val localMtime: java.time.Instant
         val contentFingerprint: String
         try {
-            fileSize = withContext(Dispatchers.IO) { Files.size(localPath) }
-            localMtime = withContext(Dispatchers.IO) { Files.getLastModifiedTime(localPath).toInstant() }
-            contentFingerprint = withContext(Dispatchers.IO) { withLocalIoRetry { UploadTombstoneStore.contentFingerprint(localPath) } }
+            fileSize = upSource.length
+            localMtime = java.time.Instant.ofEpochMilli(upSource.modifiedMillis)
+            contentFingerprint = withContext(Dispatchers.IO) { withLocalIoRetry { UploadTombstoneStore.contentFingerprint(upSource) } }
         } catch (e: java.nio.file.NoSuchFileException) {
             withContext(Dispatchers.IO) { tombstoneStore.discard(pathHashStr) }
             throw e
@@ -1422,8 +1432,8 @@ class InternxtProvider(
         // create and on replace alike (drive-server's ValidateFileIdWithSize), so the bridge flow below must not run for it:
         // its createFile answered 400 and every retry's second finish a 409 MissingUploadsError.
         if (fileSize == 0L) {
-            if (!tombstoneStore.archivedPriorBefore(localPath, existingRemoteId)) withContext(Dispatchers.IO) { tombstoneStore.discard(pathHashStr) } // an archive's marker (#747) is all an empty file resumes
-            val empty = uploadEmpty(segments, parentPath, existingRemoteId, ifMatchETag, remotePath, localMtime, localPath)
+            if (!tombstoneStore.archivedPriorBefore(tombKey, existingRemoteId)) withContext(Dispatchers.IO) { tombstoneStore.discard(pathHashStr) } // an archive's marker (#747) is all an empty file resumes
+            val empty = uploadEmpty(segments, parentPath, existingRemoteId, ifMatchETag, remotePath, localMtime, tombKey)
             onProgress?.invoke(0L, 0L)
             return empty
         }
@@ -1457,7 +1467,7 @@ class InternxtProvider(
         val contentDrifted = existingTomb != null && existingTomb.contentFingerprintHex != contentFingerprint
         val resumeOk =
             existingTomb != null &&
-                existingTomb.localPath == localPath.toAbsolutePath().toString() &&
+                existingTomb.localPath == tombKey &&
                 existingTomb.localMtimeMillis == localMtimeMillis &&
                 existingTomb.localSize == fileSize &&
                 existingTomb.existingRemoteId == existingRemoteId &&
@@ -1468,7 +1478,7 @@ class InternxtProvider(
         if (existingTomb != null && !resumeOk) {
             log.info(
                 "discarding stale upload tombstone for {} ({})",
-                localPath,
+                tombKey,
                 if (contentDrifted) {
                     "content-fingerprint drift"
                 } else {
@@ -1499,7 +1509,7 @@ class InternxtProvider(
                 log.info(
                     "discarding upload tombstone for {} (re-encrypt required at stage {} with unverifiable .enc — " +
                         "backend may hold prior ciphertext; rotating indexBytes)",
-                    localPath,
+                    tombKey,
                     tomb.stage,
                 )
                 withContext(Dispatchers.IO) { tombstoneStore.discard(pathHashStr) }
@@ -1512,7 +1522,7 @@ class InternxtProvider(
         // like the other unusable tombstones: discard and cold-restart with fresh indexBytes, instead of
         // failing this upload on every retry.
         if (tomb != null && runCatching { InternxtCrypto.hexToBytes(tomb.indexBytesHex) }.getOrNull()?.size != 32) {
-            log.warn("discarding upload tombstone for {} (malformed or short index bytes; rotating indexBytes)", localPath)
+            log.warn("discarding upload tombstone for {} (malformed or short index bytes; rotating indexBytes)", tombKey)
             withContext(Dispatchers.IO) { tombstoneStore.discard(pathHashStr) }
             tomb = null
         }
@@ -1545,7 +1555,7 @@ class InternxtProvider(
         // re-encrypts to the same deterministic temp path.
         var currentTomb =
             tomb ?: UploadTombstone(
-                localPath = localPath.toAbsolutePath().toString(),
+                localPath = tombKey,
                 localMtimeMillis = localMtimeMillis,
                 localSize = fileSize,
                 bucket = bucket,
@@ -1588,7 +1598,7 @@ class InternxtProvider(
             try {
                 withContext(Dispatchers.IO) {
                     Files.createDirectories(tempFile.parent)
-                    java.security.DigestInputStream(withLocalIoRetry { Files.newInputStream(localPath) }, plainDigest).use { source ->
+                    java.security.DigestInputStream(withLocalIoRetry { upSource.open(0) }, plainDigest).use { source ->
                         Files.newOutputStream(tempFile).use { out -> encryptToStaging(source, encCipher, out, digest) }
                     }
                 }
@@ -2256,7 +2266,7 @@ class InternxtProvider(
                         } else if (
                             remoteFile != null &&
                                 remoteSize == fileSize &&
-                                sameContentAsRemote(remoteFile, remotePath, localPath, fileSize, tempFile)
+                                sameContentAsRemote(remoteFile, remotePath, upSource, fileSize, tempFile)
                         ) {
                             // A fresh upload always gets a new bucket entry, so a different fileId says nothing about the
                             // content: the bytes decide. Equal: the remote is the file already, adopted as it is (no
@@ -2398,7 +2408,7 @@ class InternxtProvider(
         ifMatchETag: String?,
         remotePath: String,
         localMtime: Instant,
-        localPath: Path,
+        tombKey: String,
     ): CloudItem {
         val (plainName, ext) = splitLeaf(segments.last())
         val creds = authService.getValidCredentials()
@@ -2421,10 +2431,10 @@ class InternxtProvider(
             )
 
         if (existingRemoteId != null) {
-            val archived = tombstoneStore.archiveForEmptyReplace(localPath, bucket, parentUuid, plainName, ext, localMtime, existingRemoteId, config.keepOverwritten, { checkWriteToken(existingRemoteId, ifMatchETag, remotePath) }) { tryKeepOverwrittenRename(existingRemoteId, plainName) }
+            val archived = tombstoneStore.archiveForEmptyReplace(tombKey, bucket, parentUuid, plainName, ext, localMtime, existingRemoteId, config.keepOverwritten, { checkWriteToken(existingRemoteId, ifMatchETag, remotePath) }) { tryKeepOverwrittenRename(existingRemoteId, plainName) }
             val item =
                 if (archived) {
-                    createOrAdoptLandedEmpty({ create(plainName) }) { findFileByName(parentUuid, segments.last()) }.also { withContext(Dispatchers.IO) { tombstoneStore.discard(UploadTombstoneStore.pathHash(localPath.toAbsolutePath().toString())) } }
+                    createOrAdoptLandedEmpty({ create(plainName) }) { findFileByName(parentUuid, segments.last()) }.also { withContext(Dispatchers.IO) { tombstoneStore.discard(UploadTombstoneStore.pathHash(tombKey)) } }
                 } else {
                     api.replaceFile(uuid = existingRemoteId, size = 0L, fileId = null, modificationTime = localMtime).afterReplace(localMtime)
                 }
@@ -2539,7 +2549,7 @@ class InternxtProvider(
     private suspend fun sameContentAsRemote(
         remote: InternxtFile,
         remotePath: String,
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         size: Long,
         stagedCiphertext: Path,
     ): Boolean {
@@ -2555,7 +2565,7 @@ class InternxtProvider(
         return try {
             val receipt = downloadWithFileUuid(remote.uuid, remotePath, probe)
             val remoteSha256 = receipt.plaintextSha256 ?: return false
-            val localSha256 = withContext(Dispatchers.IO) { withLocalIoRetry { fileSha256Hex(localPath) } }
+            val localSha256 = withContext(Dispatchers.IO) { withLocalIoRetry { org.krost.unidrive.io.sourceDigestHex(source, "SHA-256") } }
             receipt.bytesWritten == size &&
                 remoteSha256.equals(localSha256, ignoreCase = true)
         } catch (e: ProviderException) {
@@ -6296,53 +6306,6 @@ private class PresignedUrlsDeadException(
     message: String,
     cause: Throwable,
 ) : ProviderException(message, cause)
-
-internal fun pickReconcileCandidate(
-    listing: org.krost.unidrive.internxt.model.FolderContentResponse,
-    plainName: String,
-    ext: String?,
-    fileSize: Long,
-    windowLowerBound: java.time.Instant,
-): ReconcileResult {
-    val nameMatches = listing.files.filter { it.plainName == plainName && it.status == "EXISTS" }
-    val candidates =
-        nameMatches.filter { f ->
-            f.type == ext &&
-                f.size?.toLongOrNull() == fileSize &&
-                f.creationInstant != null &&
-                !f.creationInstant.isBefore(windowLowerBound) &&
-                f.fileId != null
-        }
-    return when (candidates.size) {
-        0 -> if (nameMatches.isEmpty()) ReconcileResult.NotFoundNoNameMatch else ReconcileResult.NotFoundWithNameMatch
-        1 -> {
-            val match = candidates.single()
-            ReconcileResult.Found(
-                bucketEntry =
-                    org.krost.unidrive.internxt.model.BucketEntry(
-                        id = match.fileId!!,
-                        index = "",
-                        bucket = match.bucket ?: "",
-                        name = match.name ?: "",
-                    ),
-            )
-        }
-        else -> {
-            val youngest = candidates.maxBy { it.creationInstant!! }
-            val siblings = candidates.filter { it !== youngest }.mapNotNull { it.fileId }
-            ReconcileResult.FoundDisambiguated(
-                bucketEntry =
-                    org.krost.unidrive.internxt.model.BucketEntry(
-                        id = youngest.fileId!!,
-                        index = "",
-                        bucket = youngest.bucket ?: "",
-                        name = youngest.name ?: "",
-                    ),
-                siblingFileIds = siblings,
-            )
-        }
-    }
-}
 
 private fun isMissingUploadsError(e: InternxtApiException): Boolean =
     e.statusCode == 409 &&

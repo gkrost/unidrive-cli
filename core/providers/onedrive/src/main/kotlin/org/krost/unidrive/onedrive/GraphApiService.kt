@@ -35,14 +35,13 @@ import org.krost.unidrive.http.HtmlInsteadOfContentException
 import org.krost.unidrive.http.assertNotHtml
 import org.krost.unidrive.http.parseRetryAfterHeader
 import org.krost.unidrive.http.throttleWaitMs
-import org.krost.unidrive.http.progressTrackingFileRangeBody
+import org.krost.unidrive.http.progressTrackingSourceRangeBody
 import org.krost.unidrive.http.readBoundedErrorBody
 import org.krost.unidrive.http.truncateErrorBody
 import org.krost.unidrive.http.withUploadWatchdog
 import org.krost.unidrive.onedrive.model.*
 import org.slf4j.LoggerFactory
 import java.net.URLEncoder
-import java.nio.file.Files
 import java.nio.file.Path
 
 class GraphApiService(
@@ -925,8 +924,8 @@ class GraphApiService(
         return json.decodeFromString<DriveItem>(response.bodyAsText())
     }
 
-    suspend fun uploadLargeFile(
-        localPath: Path,
+    suspend fun uploadLargeFileFrom(
+        source: org.krost.unidrive.UploadSource,
         remotePath: String,
         onProgress: ((Long, Long) -> Unit)? = null,
         fileSystemInfo: FileSystemInfo? = null,
@@ -934,7 +933,7 @@ class GraphApiService(
         ifMatchETag: String? = null,
         itemId: String? = null,
     ): DriveItem {
-        val fileSize = withContext(Dispatchers.IO) { Files.size(localPath) }
+        val fileSize = source.length
         log.debug("Upload (chunked): {} ({} bytes, conflictBehavior={})", remotePath, fileSize, conflictBehavior)
 
         // Two attempts: the probe-then-PUT race window means a session reported alive at
@@ -945,7 +944,7 @@ class GraphApiService(
         var lastSessionGone: GraphApiException? = null
         repeat(2) { attempt ->
             try {
-                return uploadLargeFileOnce(localPath, UploadTarget(remotePath, itemId), fileSize, onProgress, fileSystemInfo, conflictBehavior, ifMatchETag)
+                return uploadLargeFileOnce(source, UploadTarget(remotePath, itemId), fileSize, onProgress, fileSystemInfo, conflictBehavior, ifMatchETag)
             } catch (e: UploadSessionGoneException) {
                 if (attempt == 0) {
                     log.info(
@@ -966,7 +965,7 @@ class GraphApiService(
     }
 
     private suspend fun uploadLargeFileOnce(
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         target: UploadTarget,
         fileSize: Long,
         onProgress: ((Long, Long) -> Unit)?,
@@ -977,7 +976,7 @@ class GraphApiService(
         val remotePath = target.remotePath
         val itemId = target.itemId
         val (uploadUrl, initialOffset) =
-            resolveUploadSession(localPath, target, fileSize, fileSystemInfo, conflictBehavior, ifMatchETag)
+            resolveUploadSession(source, target, fileSize, fileSystemInfo, conflictBehavior, ifMatchETag)
         val chunkSize = 10L * 1024 * 1024 // 10 MiB (multiple of 320 KiB)
         if (initialOffset > 0) log.debug("Upload resuming at offset {} / {} bytes", initialOffset, fileSize)
         var offset = initialOffset
@@ -988,7 +987,7 @@ class GraphApiService(
                 val endByte = offset + currentChunkSize - 1
                 // The chunk is streamed from the file for each try, never held on the heap: the bytes are on disk
                 // already, and a retry that resumes inside the chunk just starts its range later.
-                val chunkResult = uploadChunkWithRetry(uploadUrl, localPath, offset, endByte, fileSize)
+                val chunkResult = uploadChunkWithRetry(uploadUrl, source, offset, endByte, fileSize)
                 if (chunkResult is ChunkUploadResult.Committed) {
                     offset = chunkResult.nextOffset
                     log.debug("Upload progress: {}/{} bytes", offset, fileSize)
@@ -996,7 +995,7 @@ class GraphApiService(
                     continue
                 }
                 if (chunkResult is ChunkUploadResult.GoneAfterLostAnswer) {
-                    result = committedAfterLostAnswer(localPath, target, fileSize) ?: throw chunkResult.failure
+                    result = committedAfterLostAnswer(source, target, fileSize) ?: throw chunkResult.failure
                     onProgress?.invoke(fileSize, fileSize)
                     break
                 }
@@ -1031,7 +1030,7 @@ class GraphApiService(
         // #748 finding 2: every byte is with the session (the final chunk's answer was lost and the probe says it is in,
         // or the stored session expects nothing more) but no item came back. The item at the target is the upload's only
         // when it holds these bytes: a sibling at the path (one a `rename` avoided, the file a `fail` met) is not.
-        val uploadedItem = result ?: committedAfterLostAnswer(localPath, target, fileSize)
+        val uploadedItem = result ?: committedAfterLostAnswer(source, target, fileSize)
         if (uploadedItem == null) {
             // The session never committed (a failed commit, a conflict at the end): resuming it would end the same way on
             // every attempt. It is discarded; the session-gone retry creates a fresh one.
@@ -1056,7 +1055,7 @@ class GraphApiService(
     // from byte 0 and a replace does not meet its own write as a 412. Null when that cannot be told; the session-gone
     // failure stands then.
     private suspend fun committedAfterLostAnswer(
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         target: UploadTarget,
         fileSize: Long,
     ): DriveItem? {
@@ -1077,7 +1076,7 @@ class GraphApiService(
         if (item.isFolder || remoteHash == null || item.size != fileSize) return null
         val localHash =
             try {
-                withContext(Dispatchers.IO) { QuickXorHash.of(localPath) }
+                withContext(Dispatchers.IO) { source.open(0).use { QuickXorHash.of(it) } }
             } catch (_: java.io.IOException) {
                 return null
             }
@@ -1096,7 +1095,7 @@ class GraphApiService(
      * [mayResume]), queries its status to find the committed offset. If none, creates a fresh session and persists it.
      */
     private suspend fun resolveUploadSession(
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         target: UploadTarget,
         fileSize: Long,
         fileSystemInfo: FileSystemInfo? = null,
@@ -1104,9 +1103,10 @@ class GraphApiService(
         ifMatchETag: String? = null,
     ): Pair<String, Long> {
         val remotePath = target.remotePath
-        val localMtimeMillis = withContext(Dispatchers.IO) { Files.getLastModifiedTime(localPath).toMillis() }
+        val localMtimeMillis = source.modifiedMillis
         val resumable =
-            sessionStore.getSession(remotePath)?.let { usableStoredSession(remotePath, it, fileSize, localMtimeMillis, conflictBehavior, ifMatchETag) }
+            sessionStore.getSession(remotePath)?.takeIf { source.resumeKey != null } // GHSA-2gr6: no resume key, no resume
+                ?.let { usableStoredSession(remotePath, it, fileSize, localMtimeMillis, conflictBehavior, ifMatchETag) }
         if (resumable != null) {
             resumeStoredSession(remotePath, resumable)?.let { return it }
         }
@@ -1348,7 +1348,7 @@ class GraphApiService(
      */
     private suspend fun uploadChunkWithRetry(
         uploadUrl: String,
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         offset: Long,
         endByte: Long,
         fileSize: Long,
@@ -1365,7 +1365,7 @@ class GraphApiService(
             throttleBudget.awaitSlot()
             val response =
                 try {
-                    putChunk(uploadUrl, localPath, currentOffset, endByte, fileSize)
+                    putChunk(uploadUrl, source, currentOffset, endByte, fileSize)
                 } catch (e: java.io.IOException) {
                     if (lastTry) throw e
                     log.info(
@@ -1434,7 +1434,7 @@ class GraphApiService(
     // idle window. The engine's own timeouts become the outer net behind both.
     private suspend fun putChunk(
         uploadUrl: String,
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         from: Long,
         endByte: Long,
         fileSize: Long,
@@ -1452,7 +1452,7 @@ class GraphApiService(
                         socketTimeoutMillis = outerLimitMs
                     }
                     header("Content-Range", "bytes $from-$endByte/$fileSize")
-                    setBody(progressTrackingFileRangeBody(localPath, from, size, progress))
+                    setBody(progressTrackingSourceRangeBody(source, from, size, progress))
                 }
             }
         } catch (e: UploadWatchdogException) {
