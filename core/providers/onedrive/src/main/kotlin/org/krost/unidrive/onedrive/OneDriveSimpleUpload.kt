@@ -48,3 +48,45 @@ internal suspend fun GraphApiService.uploadSimple(
         ifMatchETag,
         itemId,
     )
+
+/** GHSA-2gr6 item 2: the simple upload of the bytes of [source]; each send attempt reads it from the start through [open]. */
+@Suppress("LongParameterList") // the upload's facts and the body's opener, as above
+internal suspend fun GraphApiService.uploadSimpleFrom(
+    remotePath: String,
+    source: org.krost.unidrive.UploadSource,
+    fileSystemInfo: FileSystemInfo? = null,
+    conflictBehavior: String = "replace",
+    ifMatchETag: String? = null,
+    itemId: String? = null,
+    open: () -> java.io.InputStream = { source.open(0) },
+): DriveItem =
+    uploadSimple(
+        remotePath,
+        source.length,
+        { setBody(org.krost.unidrive.http.progressTrackingSourceBody(source, UploadProgress(source.length), open = open)) },
+        fileSystemInfo,
+        conflictBehavior,
+        ifMatchETag,
+        itemId,
+    )
+
+/** The chunked upload of the file [localPath]: [GraphApiService.uploadLargeFileFrom] of its [org.krost.unidrive.PathUploadSource]. */
+@Suppress("LongParameterList") // the upload's facts, as on uploadLargeFileFrom
+internal suspend fun GraphApiService.uploadLargeFile(
+    localPath: Path,
+    remotePath: String,
+    onProgress: ((Long, Long) -> Unit)? = null,
+    fileSystemInfo: FileSystemInfo? = null,
+    conflictBehavior: String = "replace",
+    ifMatchETag: String? = null,
+    itemId: String? = null,
+): DriveItem =
+    uploadLargeFileFrom(
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { org.krost.unidrive.PathUploadSource(localPath) },
+        remotePath,
+        onProgress,
+        fileSystemInfo,
+        conflictBehavior,
+        ifMatchETag,
+        itemId,
+    )

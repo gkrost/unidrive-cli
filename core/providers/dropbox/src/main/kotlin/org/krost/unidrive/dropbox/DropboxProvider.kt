@@ -49,8 +49,8 @@ import org.krost.unidrive.TokenRevocation
 import org.krost.unidrive.dropbox.DropboxApi.Companion.obj
 import org.krost.unidrive.dropbox.DropboxItems.Companion.apiPath
 import org.krost.unidrive.http.UploadWatchdogLimits
-import org.krost.unidrive.http.progressTrackingFileBody
-import org.krost.unidrive.http.progressTrackingFileRangeBody
+import org.krost.unidrive.http.progressTrackingSourceRangeBody
+import org.krost.unidrive.http.progressTrackingSourceBody
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -280,8 +280,9 @@ class DropboxProvider(
         }
     }
 
+    // GHSA-2gr6 item 2: every read of the upload goes through the source (a file's upload is the SPI's PathUploadSource default).
     override suspend fun upload(
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         remotePath: String,
         existingRemoteId: String?,
         ifMatchETag: String?,
@@ -293,7 +294,7 @@ class DropboxProvider(
             throw PermanentUploadFailureException("Dropbox does not sync files named '$name'")
         }
         ready()
-        val size = Files.size(localPath)
+        val size = source.length
         // gkrost/unidrive-cli#57: a create (nothing to replace, no token) adds: a file that appeared at the path after the plan
         // is a conflict for the caller to resolve, never overwritten. A replace without a token overwrites.
         val create = existingRemoteId == null && ifMatchETag == null
@@ -309,15 +310,15 @@ class DropboxProvider(
                 "mode" to mode,
                 "autorename" to false,
                 // Dropbox keeps whole seconds; the engine's own record of the time comes back from this answer.
-                "client_modified" to Files.getLastModifiedTime(localPath).toInstant().truncatedTo(ChronoUnit.SECONDS).toString(),
+                "client_modified" to java.time.Instant.ofEpochMilli(source.modifiedMillis).truncatedTo(ChronoUnit.SECONDS).toString(),
                 "strict_conflict" to (ifMatchETag != null),
             )
         val meta =
             try {
                 if (size <= config.simpleUploadMaxBytes) {
-                    api.contentWatched("files/upload", commit, size) { progressTrackingFileBody(localPath, size, it) }
+                    api.contentWatched("files/upload", commit, size) { progressTrackingSourceBody(source, it) }
                 } else {
-                    uploadInSession(remotePath, localPath, size, commit, onProgress)
+                    uploadInSession(remotePath, source, size, commit, onProgress)
                 }
             } catch (e: DropboxApiException) {
                 throw uploadFailure(e, remotePath, guarded = ifMatchETag != null || create)
@@ -346,15 +347,17 @@ class DropboxProvider(
 
     private suspend fun uploadInSession(
         remotePath: String,
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         size: Long,
         commit: JsonObject,
         onProgress: ((Long, Long) -> Unit)?,
     ): JsonObject {
-        val mtime = withContext(Dispatchers.IO) { Files.getLastModifiedTime(localPath).toMillis() }
+        val mtime = source.modifiedMillis
+        // A source without a resume key (X-tra's ciphertext, GHSA-2gr6) never resumes: no record is read or written.
+        val resumable = source.resumeKey != null
         // archive#867: the session survives the process. A same-shaped local file resumes at the committed
         // offset; a changed file (or an older session, or none) starts a new one.
-        val stored = sessionStore.get(remotePath, size, mtime)
+        val stored = if (resumable) sessionStore.get(remotePath, size, mtime) else null
         var sessionId = stored?.sessionId
         var offset = stored?.committedOffset ?: 0L
         var offsetCorrected = false
@@ -363,44 +366,42 @@ class DropboxProvider(
         while (offset < size) {
             val length = minOf(config.uploadChunkBytes.toLong(), size - offset)
             if (sessionId != null && offset + length == size) break
-            if (withContext(Dispatchers.IO) { Files.size(localPath) } < offset + length) {
-                throw java.io.IOException("'$localPath' became shorter while it was uploaded")
-            }
+            withContext(Dispatchers.IO) { source.ensureUnchanged() }
             if (sessionId == null) {
-                sessionId = startSession(localPath, length)
-                sessionStore.put(remotePath, sessionId, length, size, mtime)
+                sessionId = startSession(source, length)
+                if (resumable) sessionStore.put(remotePath, sessionId, length, size, mtime)
                 offset = length
                 onProgress?.invoke(offset, size)
                 continue
             }
-            val corrected = appendChunkOrCorrect(remotePath, sessionId, localPath, offset, length, offsetCorrected)
+            val corrected = appendChunkOrCorrect(remotePath, sessionId, source, offset, length, offsetCorrected)
             if (corrected != null) {
                 offset = corrected
                 offsetCorrected = true
                 continue
             }
             offset += length
-            sessionStore.put(remotePath, sessionId, offset, size, mtime)
+            if (resumable) sessionStore.put(remotePath, sessionId, offset, size, mtime)
             onProgress?.invoke(offset, size)
         }
-        val meta = finishSession(remotePath, sessionId!!, localPath, offset, size - offset, commit)
+        val meta = finishSession(remotePath, sessionId!!, source, offset, size - offset, commit)
         sessionStore.delete(remotePath)
         return meta
     }
 
     private suspend fun startSession(
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         length: Long,
     ): String =
         api.contentWatched("files/upload_session/start", obj("close" to false), length) {
-            progressTrackingFileRangeBody(localPath, 0L, length, it)
+            progressTrackingSourceRangeBody(source, 0L, length, it)
         }["session_id"]?.jsonPrimitive?.contentOrNull ?: throw ProviderException("Dropbox started an upload session without an id")
 
     // The finish carries the bytes from [offset] to the end of the file (none when the session already holds them all).
     private suspend fun finishSession(
         remotePath: String,
         sessionId: String,
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         offset: Long,
         length: Long,
         commit: JsonObject,
@@ -410,14 +411,14 @@ class DropboxProvider(
                 "files/upload_session/finish",
                 obj("cursor" to obj("session_id" to sessionId, "offset" to offset), "commit" to commit),
                 length,
-            ) { progressTrackingFileRangeBody(localPath, offset, length, it) }
+            ) { progressTrackingSourceRangeBody(source, offset, length, it) }
         } catch (e: DropboxApiException) {
             if (isDeadSession(e)) sessionStore.delete(remotePath)
             throw e
         }
 
     /**
-     * One append of [length] bytes of [localPath] at [offset]; the returned offset is Dropbox's correction to resume at
+     * One append of [length] bytes of [source] at [offset]; the returned offset is Dropbox's correction to resume at
      * (`incorrect_offset` answered with the offset the session actually holds — trusted once per
      * session, a second mismatch means the session is not ours any more). A session Dropbox no longer
      * has ([isDeadSession]) is dropped; any other failure keeps it — the next attempt resumes where
@@ -426,7 +427,7 @@ class DropboxProvider(
     private suspend fun appendChunkOrCorrect(
         remotePath: String,
         sessionId: String,
-        localPath: Path,
+        source: org.krost.unidrive.UploadSource,
         offset: Long,
         length: Long,
         offsetCorrected: Boolean,
@@ -436,7 +437,7 @@ class DropboxProvider(
                 "files/upload_session/append_v2",
                 obj("cursor" to obj("session_id" to sessionId, "offset" to offset), "close" to false),
                 length,
-            ) { progressTrackingFileRangeBody(localPath, offset, length, it) }
+            ) { progressTrackingSourceRangeBody(source, offset, length, it) }
             return null
         } catch (e: DropboxApiException) {
             val correct = correctOffsetOf(e)

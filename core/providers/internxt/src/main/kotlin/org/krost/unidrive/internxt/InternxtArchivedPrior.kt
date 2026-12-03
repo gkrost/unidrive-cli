@@ -12,9 +12,15 @@ import java.nio.file.Path
 internal fun UploadTombstoneStore.archivedPriorBefore(
     localPath: Path,
     existingRemoteId: String?,
+): Boolean = archivedPriorBefore(localPath.toAbsolutePath().toString(), existingRemoteId)
+
+/** [archivedPriorBefore] by the tombstone's key: the absolute path string, or a stream source's one-off key (GHSA-2gr6). */
+internal fun UploadTombstoneStore.archivedPriorBefore(
+    localKey: String,
+    existingRemoteId: String?,
 ): Boolean =
     existingRemoteId != null &&
-        read(UploadTombstoneStore.pathHash(localPath.toAbsolutePath().toString()))?.archivedPriorId == existingRemoteId
+        read(UploadTombstoneStore.pathHash(localKey))?.archivedPriorId == existingRemoteId
 
 /** [tomb] marked as having archived [existingRemoteId], written to its sidecar. */
 internal suspend fun UploadTombstoneStore.recordArchive(
@@ -34,7 +40,7 @@ internal suspend fun UploadTombstoneStore.recordArchive(
  */
 @Suppress("LongParameterList")
 internal suspend fun UploadTombstoneStore.archiveForEmptyReplace(
-    localPath: Path,
+    localKey: String,
     bucket: String,
     folderUuid: String,
     plainName: String,
@@ -45,10 +51,10 @@ internal suspend fun UploadTombstoneStore.archiveForEmptyReplace(
     checkToken: suspend () -> Unit,
     rename: suspend () -> Boolean,
 ): Boolean {
-    if (archivedPriorBefore(localPath, existingRemoteId)) return true
+    if (archivedPriorBefore(localKey, existingRemoteId)) return true
     checkToken()
     if (!keepOverwritten || !rename()) return false
-    val absolute = localPath.toAbsolutePath().toString()
+    val absolute = localKey
     val now = System.currentTimeMillis()
     val marker =
         UploadTombstone(
@@ -84,4 +90,13 @@ internal suspend fun createOrAdoptLandedEmpty(
     } catch (e: InternxtApiException) {
         if (e.statusCode != 409) throw e
         find()?.takeIf { (it.size?.toLongOrNull() ?: -1L) == 0L } ?: throw e
+    }
+
+/** The upload source of the file [localPath]; a file that vanished between scan and upload takes its tombstone with it. */
+internal suspend fun UploadTombstoneStore.sourceOrDiscard(localPath: Path): org.krost.unidrive.UploadSource =
+    try {
+        withContext(Dispatchers.IO) { org.krost.unidrive.PathUploadSource(localPath) }
+    } catch (e: java.nio.file.NoSuchFileException) {
+        withContext(Dispatchers.IO) { discard(UploadTombstoneStore.pathHash(localPath.toAbsolutePath().toString())) }
+        throw e
     }

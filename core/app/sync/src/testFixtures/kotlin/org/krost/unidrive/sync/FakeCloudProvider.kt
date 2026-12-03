@@ -333,6 +333,25 @@ class FakeCloudProvider : CloudProvider {
         existingRemoteId: String?,
         ifMatchETag: String?,
         onProgress: ((Long, Long) -> Unit)?,
+    ): CloudItem = uploadBytes(localPath, { Files.readAllBytes(localPath) }, remotePath, existingRemoteId, ifMatchETag)
+
+    // GHSA-2gr6 item 2: a source that no file holds (X-tra's ciphertext) is read through its own open.
+    override suspend fun upload(
+        source: org.krost.unidrive.UploadSource,
+        remotePath: String,
+        existingRemoteId: String?,
+        ifMatchETag: String?,
+        onProgress: ((Long, Long) -> Unit)?,
+    ): CloudItem =
+        source.localPath?.let { upload(it, remotePath, existingRemoteId, ifMatchETag, onProgress) }
+            ?: uploadBytes(null, { source.open(0).use { it.readAllBytes() } }, remotePath, existingRemoteId, ifMatchETag)
+
+    private fun uploadBytes(
+        localPath: Path?,
+        read: () -> ByteArray,
+        remotePath: String,
+        existingRemoteId: String?,
+        ifMatchETag: String?,
     ): CloudItem {
         uploadAttempts.add(remotePath)
         uploadIfMatches.add(remotePath to ifMatchETag)
@@ -353,13 +372,13 @@ class FakeCloudProvider : CloudProvider {
             throw ProviderException("Network timeout on upload")
         }
         uploadedPaths.add(remotePath)
-        val content = Files.readAllBytes(localPath)
+        val content = read()
         uploadSourceReads.incrementAndGet()
         files[remotePath] = content
         // The hash is of the bytes just sent. duringUpload may change the local file afterwards, and that edit is a
         // later upload, not this one.
         val hash = hashOf(content)
-        duringUpload?.invoke(localPath)
+        localPath?.let { duringUpload?.invoke(it) }
         return CloudItem(
             id = "id-$remotePath",
             name = remotePath.substringAfterLast("/"),

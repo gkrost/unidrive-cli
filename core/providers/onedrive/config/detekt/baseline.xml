@@ -12,7 +12,7 @@
     <ID>SwallowedException:DeltaDiagnosticTest.kt$DeltaDiagnosticTest$e: Exception</ID>
     <ID>SwallowedException:OneDriveDeltaIntegrationTest.kt$OneDriveDeltaIntegrationTest$e: Exception</ID>
     <ID>SwallowedException:OneDriveIntegrationTest.kt$OneDriveIntegrationTest$e: Exception</ID>
-    <ID>ThrowsCount:GraphApiService.kt$GraphApiService$private suspend fun uploadLargeFileOnce( localPath: Path, target: UploadTarget, fileSize: Long, onProgress: ((Long, Long) -&gt; Unit)?, fileSystemInfo: FileSystemInfo?, conflictBehavior: String = "replace", ifMatchETag: String? = null, ): DriveItem</ID>
+    <ID>ThrowsCount:GraphApiService.kt$GraphApiService$private suspend fun uploadLargeFileOnce( source: org.krost.unidrive.UploadSource, target: UploadTarget, fileSize: Long, onProgress: ((Long, Long) -&gt; Unit)?, fileSystemInfo: FileSystemInfo?, conflictBehavior: String = "replace", ifMatchETag: String? = null, ): DriveItem</ID>
     <ID>ThrowsCount:GraphApiService.kt$GraphApiService$suspend fun downloadFileReading( itemId: String, destPath: Path, ): DownloadedFile</ID>
     <ID>ThrowsCount:GraphApiService.kt$GraphApiService$suspend fun getDelta( link: String? = null, fromLatest: Boolean = false, // A preview must not reset the delta-cursor age clock that recordDeltaSeen maintains. readOnly: Boolean = false, ): DeltaResult</ID>
     <ID>ThrowsCount:OAuthService.kt$OAuthService$suspend fun getDeviceCode(): DeviceCodeResponse</ID>
