@@ -57,10 +57,8 @@ class OneDriveProvider(
     // kept with a parentReference.path (its parent's kept item wins over that path, #835). A folder tombstone removes it.
     private val knownFolders = java.util.concurrent.ConcurrentHashMap<String, DriveItem>()
 
-    // #1247: the shared ids this provider delivered on an earlier walk, kept like [knownFolders] across pages and
-    // walks. The retired GET /me/drive/sharedWithMe (probe 2026-12-02: HTTP 200, empty value array) must not read as
-    // "nothing is shared any more": these are the rows the full-sync absence sweep is held from deleting.
-    private val deliveredSharedIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    // #1247: the retired GET /me/drive/sharedWithMe answers empty on every walk; WARN once per process, then DEBUG.
+    private val emptySharedWarned = java.util.concurrent.atomic.AtomicBoolean()
 
     private val graphApi =
         graphApi ?: GraphApiService(config, engine = engine) { forceRefresh, rejectedToken ->
@@ -916,27 +914,27 @@ class OneDriveProvider(
         // shared set: fetch it on the last page of the walk only (hasMore == false). On every page it
         // ran hundreds of listings over one initial walk on the same throttle budget and delivered the
         // shared set once per page.
-        val sharedItems = if (result.nextLink == null) readSharedWithMe() else null
+        val sharedItems = if (result.nextLink == null) readSharedWithMe() else emptyList()
 
         return CapabilityResult.Success(
             DeltaPage(
                 items = mainItems + (sharedItems ?: emptyList()),
                 cursor = result.deltaLink ?: result.nextLink ?: "",
                 hasMore = result.nextLink != null,
-                // #1247: an unreadable or post-delivery empty shared listing is unknown, not empty —
-                // the ids delivered before are held like unreachable items, so the absence sweep
-                // (detectMissingAfterFullSync) keeps their rows instead of deleting their local copies.
-                unreachableIds = if (sharedItems == null) deliveredSharedIds else emptySet(),
+                // #1247: an unreadable or empty shared listing is unknown, not empty: every shared row is
+                // held by its id prefix, so the absence sweep (detectMissingAfterFullSync) keeps it instead
+                // of deleting its local copy, also in a process that never saw the shared items delivered.
+                heldIdPrefixes = if (sharedItems == null) setOf(SharedItemId.PREFIX) else emptySet(),
             ).withSkipped(result),
         )
     }
 
     // The shared set of a walk's last page, or null when it cannot be read as authoritative. GET
-    // /me/drive/sharedWithMe is retired (Microsoft: no data after November 2026); an error, or an
-    // empty answer after this profile had shared items, is treated as unknown — never as "unshared".
-    // The append is skipped, the walk goes on, and [deliveredSharedIds] go out as the page's
-    // unreachableIds so the engine holds their rows instead of deleting the local copies. One WARN
-    // per condition and walk (the listing runs once per walk, on the last page).
+    // /me/drive/sharedWithMe is retired (Microsoft: no data after November 2026); an error or an
+    // empty answer is treated as unknown — never as "unshared". The append is skipped, the walk goes
+    // on, and the page holds every shared row by its id prefix ([DeltaPage.heldIdPrefixes]) instead
+    // of letting the sweep delete the local copies. An empty answer cannot tell "nothing is shared"
+    // from "retired"; holding nothing that is not there costs nothing.
     private suspend fun readSharedWithMe(): List<CloudItem>? {
         val shared =
             try {
@@ -946,34 +944,29 @@ class OneDriveProvider(
             } catch (e: ProviderException) {
                 log.warn(
                     "GET /me/drive/sharedWithMe failed ({}): shared items are treated as unknown, not as unshared; " +
-                        "skipping the shared append and holding the shared items delivered earlier",
+                        "skipping the shared append and holding the shared rows",
                     e.message ?: e::class.simpleName ?: "error",
                 )
                 return null
             } catch (_: java.io.IOException) {
                 log.warn(
                     "GET /me/drive/sharedWithMe failed on the transport: shared items are treated as unknown, not as unshared; " +
-                        "skipping the shared append and holding the shared items delivered earlier",
+                        "skipping the shared append and holding the shared rows",
                 )
                 return null
             } catch (_: kotlinx.serialization.SerializationException) {
                 log.warn(
                     "GET /me/drive/sharedWithMe answered an undecodable body: shared items are treated as unknown, not as unshared; " +
-                        "skipping the shared append and holding the shared items delivered earlier",
+                        "skipping the shared append and holding the shared rows",
                 )
                 return null
             }
-        if (shared.isEmpty() && deliveredSharedIds.isNotEmpty()) {
-            log.warn(
-                "GET /me/drive/sharedWithMe answered empty while {} shared item(s) were delivered earlier: the retired " +
-                    "endpoint's answer is treated as unknown, not as unshared; skipping the shared append and holding " +
-                    "the shared items delivered earlier",
-                deliveredSharedIds.size,
-            )
+        if (shared.isEmpty()) {
+            val line = "GET /me/drive/sharedWithMe answered empty: the retired endpoint's answer is treated as unknown, not as unshared; holding the shared rows"
+            if (emptySharedWarned.compareAndSet(false, true)) log.warn(line) else log.debug(line)
             return null
         }
         log.debug("Delta: {} shared items", shared.size)
-        deliveredSharedIds.addAll(shared.map { it.id })
         return shared
     }
 

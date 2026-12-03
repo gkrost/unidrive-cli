@@ -2774,7 +2774,7 @@ open class SyncEngine(
 
         if (isFullSync && allComplete) {
             val listedKeys = HashSet(changes.keys)
-            detectMissingAfterFullSync(changes, collisionLoserIds, remoteGather.listingStartedAt(gatherStartedAt, activeScan), unreachable.ids)
+            detectMissingAfterFullSync(changes, collisionLoserIds, remoteGather.listingStartedAt(gatherStartedAt, activeScan), unreachable.held)
             // The absence sweep adds tombstones for rows no listing page carried, so no page slice reconciled them.
             // Plan them here with the same resolution the pages get (a deferred DeleteLocal, an edited or hydrated
             // file kept), or a streamed pass would never apply a remote deletion that only a full listing shows.

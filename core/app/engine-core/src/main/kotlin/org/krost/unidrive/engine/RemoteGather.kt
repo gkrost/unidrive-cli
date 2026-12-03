@@ -972,7 +972,7 @@ class RemoteGather(
         val collisionLoserIds = reportCollisions(collisions, readOnly)
 
         if (isFullSync && allComplete) {
-            detectMissingAfterFullSync(changes, collisionLoserIds, listingStartedAt(gatherStartedAt, activeScan), unreachable.ids)
+            detectMissingAfterFullSync(changes, collisionLoserIds, listingStartedAt(gatherStartedAt, activeScan), unreachable.held)
         } else if (isFullSync) {
             val msg =
                 "UD-360: at least one delta page returned complete=false; " +
@@ -1250,7 +1250,7 @@ class RemoteGather(
         db.scanAliveRows { row ->
             val id = row.remoteId ?: return@scanAliveRows
             if (id in unreachableIds) addFoldersAbove(row.path, heldAbove)
-            if (id !in seenRemoteIds) unseen += row.entry()
+            if (id !in seenRemoteIds && id !in unreachableIds) unseen += row.entry()
         }
         for (entry in unseen) {
             if (entry.remoteId == null) continue

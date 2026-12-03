@@ -19,8 +19,8 @@ import kotlin.test.assertTrue
  * array) must never become local deletions of shared items. An answer that cannot be read as
  * authoritative — an error, or an empty listing after a walk that delivered shared items — is
  * "unknown", not "unshared": the walk goes on, no shared item or tombstone flows, and the ids
- * delivered before go out as the page's [DeltaPage.unreachableIds], the set the engine's absence
- * sweep (detectMissingAfterFullSync) holds from deleting.
+ * shared rows are held by their id prefix ([DeltaPage.heldIdPrefixes]), which the engine's absence
+ * sweep (detectMissingAfterFullSync) keeps instead of deleting, also in a fresh process.
  */
 class SharedWithMeGuardTest {
     private fun sharedItem(id: String): String =
@@ -69,7 +69,7 @@ class SharedWithMeGuardTest {
             assertEquals(listOf("shared:d-s1:r-s1"), first.items.map { it.id })
             assertTrue(second.items.none { it.id == "shared:d-s1:r-s1" }, "an empty listing must not flow as an unshared verdict")
             assertTrue(second.items.none { it.deleted }, "no tombstone flows: an empty listing is unknown, not a deletion")
-            assertEquals(setOf("shared:d-s1:r-s1"), second.unreachableIds, "the delivered shared id is held for the absence sweep")
+            assertEquals(setOf(SharedItemId.PREFIX), second.heldIdPrefixes, "every shared row is held by its id prefix for the absence sweep")
             assertEquals(2, sharedCalls)
             provider.close()
         }
@@ -98,8 +98,48 @@ class SharedWithMeGuardTest {
             assertEquals(listOf("shared:d-s1:r-s1"), first.items.map { it.id })
             assertTrue(second.items.none { it.deleted }, "no tombstone flows: a failed listing is unknown, not a deletion")
             assertTrue(second.items.none { it.id == "shared:d-s1:r-s1" }, "no shared item flows on the failed listing")
-            assertEquals(setOf("shared:d-s1:r-s1"), second.unreachableIds, "the delivered shared id is held for the absence sweep")
+            assertEquals(setOf(SharedItemId.PREFIX), second.heldIdPrefixes, "every shared row is held by its id prefix for the absence sweep")
             assertEquals(2, sharedCalls, "the walk must not fail on the shared listing's error")
+            provider.close()
+        }
+
+    @Test
+    fun `a fresh process whose first full walk gets an empty listing holds the shared rows`() =
+        runTest {
+            val engine =
+                MockEngine { request ->
+                    if (request.url.toString().contains("sharedWithMe")) respond("""{"value":[]}""", HttpStatusCode.OK, json) else respond(deltaPage, HttpStatusCode.OK, json)
+                }
+            val provider = providerWith(engine)
+
+            val page = assertIs<CapabilityResult.Success<DeltaPage>>(provider.deltaWithShared(null)).value
+
+            assertTrue(page.items.isEmpty())
+            assertEquals(setOf(SharedItemId.PREFIX), page.heldIdPrefixes, "nothing was delivered before, and the shared rows are still held")
+            provider.close()
+        }
+
+    @Test
+    fun `a page before the last neither reads the shared listing nor holds anything`() =
+        runTest {
+            var sharedCalls = 0
+            val engine =
+                MockEngine { request ->
+                    when {
+                        request.url.toString().contains("sharedWithMe") -> {
+                            sharedCalls++
+                            respond("""{"value":[]}""", HttpStatusCode.OK, json)
+                        }
+                        else -> respond("""{"value":[],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=N"}""", HttpStatusCode.OK, json)
+                    }
+                }
+            val provider = providerWith(engine)
+
+            val page = assertIs<CapabilityResult.Success<DeltaPage>>(provider.deltaWithShared(null)).value
+
+            assertTrue(page.hasMore)
+            assertEquals(emptySet<String>(), page.heldIdPrefixes, "only the walk's last page speaks for the shared set")
+            assertEquals(0, sharedCalls)
             provider.close()
         }
 
@@ -122,7 +162,7 @@ class SharedWithMeGuardTest {
 
             assertEquals(listOf("shared:d-s1:r-s1"), first.items.map { it.id })
             assertEquals(listOf("shared:d-s1:r-s1"), second.items.map { it.id }, "the shared set still appends as before")
-            assertEquals(emptySet<String>(), second.unreachableIds, "a readable listing holds nothing")
+            assertEquals(emptySet<String>(), second.heldIdPrefixes, "a readable listing holds nothing")
             assertEquals(2, sharedCalls)
             provider.close()
         }

@@ -13,16 +13,34 @@ class GatheredUnreachable {
     val outsideRoot = HashSet<String>()
     val outsideRootFolders = HashSet<String>()
 
+    /** [DeltaPage.heldIdPrefixes] of the pages: a row whose id starts with one is held like an unreachable one (#1247). */
+    val heldPrefixes = HashSet<String>()
+
+    /**
+     * What the absence sweep holds: [ids], and for `in` also every id under one of [heldPrefixes]. Iterating it yields [ids]
+     * only, so a count of unreachable items stays a count of the items the listing named.
+     */
+    val held: Set<String> =
+        object : AbstractSet<String>() {
+            override val size: Int get() = ids.size
+
+            override fun iterator(): Iterator<String> = ids.iterator()
+
+            override fun contains(element: String): Boolean = element in ids || heldPrefixes.any { element.startsWith(it) }
+        }
+
     fun add(page: DeltaPage) {
         ids.addAll(page.unreachableIds)
         outsideRoot.addAll(page.outsideRootIds)
         outsideRootFolders.addAll(page.outsideRootFolders)
+        heldPrefixes.addAll(page.heldIdPrefixes)
     }
 
     fun clear() {
         ids.clear()
         outsideRoot.clear()
         outsideRootFolders.clear()
+        heldPrefixes.clear()
     }
 }
 

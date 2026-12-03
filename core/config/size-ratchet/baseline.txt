@@ -21,7 +21,7 @@ file:app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt 5265
 file:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtApiService.kt 2255
 file:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt 6369
 file:providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt 2009
-file:providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OneDriveProvider.kt 1318
+file:providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OneDriveProvider.kt 1311
 fun:app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt::lifecycle#1 806
 fun:app/cli/src/main/kotlin/org/krost/unidrive/cli/GetCommand.kt::call#1 183
 fun:app/cli/src/main/kotlin/org/krost/unidrive/cli/LegacyInventory.kt::classify#1 180

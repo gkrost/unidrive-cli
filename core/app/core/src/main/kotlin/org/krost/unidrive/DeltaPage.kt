@@ -39,6 +39,11 @@ package org.krost.unidrive
  * not [complete]. A skip by policy (a system folder, a link that escapes the root) is deliberate and
  * stays out. Oldest first, capped by the provider (localfs keeps twenty); the engine persists them so
  * the status can name the blocked folder (archive#1234). Providers that name none leave the default empty list.
+ *
+ * [heldIdPrefixes] are id prefixes of items whose listing the provider could not read as authoritative (gkrost/unidrive-cli#1247:
+ * OneDrive's retired shared-with-me listing, which answers empty or fails). The absence sweep keeps every row whose id starts with
+ * one of them, as it keeps [unreachableIds], so an unknown listing never reads as "these items are gone", also in a process that
+ * has not seen them delivered. Providers that list everything authoritatively leave the default empty set.
  */
 data class DeltaPage(
     val items: List<CloudItem>,
@@ -49,4 +54,5 @@ data class DeltaPage(
     val outsideRootIds: Set<String> = emptySet(),
     val outsideRootFolders: Set<String> = emptySet(),
     val skippedPaths: List<String> = emptyList(),
+    val heldIdPrefixes: Set<String> = emptySet(),
 )
