@@ -116,6 +116,45 @@ class RemoteGatherSweepTest {
         assertEquals("aliased", tombstones.getValue("/R/aliased.txt").id)
     }
 
+    // #1247: a page that could not read a listing authoritatively holds its rows by id prefix (DeltaPage.heldIdPrefixes),
+    // so a process that never saw those items delivered still keeps them; the other rows the listing missed still go.
+    @Test
+    fun `rows under a held id prefix survive the sweep in a process that never saw them delivered`() {
+        db.upsertEntry(row("/Shared/a.txt", "shared:d1:i1"))
+        db.upsertEntry(row("/Shared/F", "shared:d1:f1", folder = true))
+        db.upsertEntry(row("/gone.txt", "gone"))
+        val unreachable = GatheredUnreachable()
+        unreachable.add(org.krost.unidrive.DeltaPage(items = emptyList(), cursor = "", hasMore = false, heldIdPrefixes = setOf("shared:")))
+        val changes = linkedMapOf<String, CloudItem>()
+
+        gather().detectMissingAfterFullSync(changes, gatherStartedAt = Instant.parse("2026-06-01T00:00:00Z"), unreachableIds = unreachable.held)
+
+        assertEquals(setOf("/gone.txt"), changes.filterValues { it.deleted }.keys, "the shared rows are held, the unseen plain row goes")
+    }
+
+    @Test
+    fun `without a held prefix the same rows are swept as missing`() {
+        db.upsertEntry(row("/Shared/a.txt", "shared:d1:i1"))
+        db.upsertEntry(row("/gone.txt", "gone"))
+        val changes = linkedMapOf<String, CloudItem>()
+
+        gather().detectMissingAfterFullSync(changes, gatherStartedAt = Instant.parse("2026-06-01T00:00:00Z"), unreachableIds = GatheredUnreachable().held)
+
+        assertEquals(setOf("/Shared/a.txt", "/gone.txt"), changes.filterValues { it.deleted }.keys)
+    }
+
+    @Test
+    fun `the held set answers a prefix for membership but counts only the named ids`() {
+        val unreachable = GatheredUnreachable()
+        unreachable.add(org.krost.unidrive.DeltaPage(items = emptyList(), cursor = "", hasMore = false, unreachableIds = setOf("u1"), heldIdPrefixes = setOf("shared:")))
+        assertTrue("shared:x:y" in unreachable.held)
+        assertTrue("u1" in unreachable.held)
+        assertTrue("plain" !in unreachable.held)
+        assertEquals(setOf("u1"), unreachable.held.toSet(), "iterating yields the named ids only, so the unreachable count is unchanged")
+        unreachable.clear()
+        assertTrue("shared:x:y" !in unreachable.held, "a new gather starts without the prefix")
+    }
+
     // A provider path with an empty, `.` or `..` segment or a control character is refused at the gather. Refused is not
     // deleted: the row of an item renamed to such a name keeps its file, and a tombstone at such a path reaps only the row
     // of its own id.
