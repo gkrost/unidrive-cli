@@ -203,7 +203,14 @@ class IpcServerSocketWatchTest {
             val foreign = java.nio.channels.ServerSocketChannel.open(StandardProtocolFamily.UNIX)
             try {
                 val socket = base.resolve("d.sock")
-                server = IpcServer(socket).also { it.socketWatchIntervalMs = 200; it.start(scope) }
+                server =
+                    IpcServer(socket).also {
+                        it.socketWatchIntervalMs = 200
+                        // Windows has no unix:dev/ino view, so no identity flags the replaced socket there: only the
+                        // probe can notice it, and the 30 s probe default would outlast the await below.
+                        it.socketProbeIntervalMs = 100
+                        it.start(scope)
+                    }
                 assertTrue(answers(socket), "the daemon answers before the swap")
 
                 // Another listener takes the name between two rounds of the watcher: the file is there, but not ours.
