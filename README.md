@@ -24,6 +24,10 @@ Multi-platform cloud-sync core. Pure JVM, zero telemetry. Modular SPI for Intern
 └── dist/                   # User-space install scripts and systemd units
 ```
 
+## Releases
+
+[Install and verify the signed CLI](https://unidrive.krost.org/install/) or read the [release history, candidate upgrade notes and benchmark results](https://unidrive.krost.org/releases/).
+
 ## Build
 
 JDK 25+ and Linux with `systemd --user` for the packaged daemon. Internxt uses the host's native credential store: Linux requires an unlocked Secret Service and `secret-tool` (`libsecret-tools`), Windows uses user-scoped DPAPI, and macOS uses the user's login Keychain (macOS is not supported or tested in CI yet). Unsupported platforms and unavailable or locked stores fail closed without writing plaintext credentials; that is the Internxt rule. OneDrive's and Dropbox's tokens (Dropbox also its pending sign-in) and the provider secrets in `config.toml` use the same stores on Windows (DPAPI) and macOS (Keychain), and on Linux the Secret Service where one answers; a token file or secret written earlier is protected the next time it is read with a store. A Linux host where no Secret Service answers (a headless daemon) keeps working: there they stay in owner-only files, not encrypted, the log says so once, and `unidrive doctor` names the protection of each credential. A credential already kept in the Secret Service is never rewritten as plain text: while the store cannot be asked (a locked keyring), its use waits or fails, and a value kept there cannot be read by a process without the user's session bus (see [`SECURITY.md`](SECURITY.md)). With `vault seal-credentials on` these files and the provider secrets in `config.toml` are also sealed under a key kept in the vault (see `vault` below). The Gradle wrapper lives in `core/`.

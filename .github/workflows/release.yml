@@ -201,9 +201,8 @@ jobs:
           body: |
             UniDrive CLI ${{ github.ref_name }}
 
-            JVM artefact for the coordinated UniDrive release. Distro packages
-            and the canonical end-user tarball are produced by the distribution repository
-            and published at https://unidrive.krost.org/install/.
+            [Release history and upgrade notes](https://unidrive.krost.org/releases/)
+            · [Installation and signature verification](https://unidrive.krost.org/install/)
 
             Verify with:
               gpg --verify unidrive-*.jar.asc unidrive-*.jar

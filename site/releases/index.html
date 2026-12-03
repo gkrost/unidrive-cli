@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="UniDrive CLI release history, upgrade notes and measured performance on Windows.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>CLI release notes · UniDrive</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top"><nav class="wrap nav" aria-label="Main navigation">
+  <a class="brand" href="../">uni<span>drive</span></a>
+  <div class="links"><a href="../install/">Install</a><a href="https://github.com/gkrost/unidrive-cli/releases">GitHub releases ↗</a></div>
+</nav></header>
+<main class="wrap prose">
+  <h1>CLI release notes</h1>
+  <p class="lead">The current download is the signed v0.0.3 Java archive. The proposed v0.0.4 adds recovery commands, reduces database work during queued uploads and changes two delete-guard defaults.</p>
+  <p><a href="../install/">Install and verify v0.0.3</a> · <a href="#history">Earlier milestones</a> · <a href="#measurements">Performance measurements</a></p>
+
+  <h2 id="candidate">v0.0.4 candidate</h2>
+  <p>This overview covers the engine through the <a href="https://github.com/gkrost/unidrive-cli/compare/v0.0.3...v0.0.4">v0.0.4 tag (all changes since v0.0.3)</a>. The candidate is available for source review. The download above remains the published release.</p>
+  <div class="notice"><strong>Before upgrading:</strong> If you rely on the engine holding a bulk disappearance for a second listing or guarding top-level changes, explicitly set <code>bulk_reap_guard = true</code> and <code>top_level_guard = true</code> in the relevant profile. Both now default to off. Explicit settings still apply. <a href="https://github.com/gkrost/unidrive-cli/pull/911">Configuration change</a></div>
+  <p><strong>Known issue:</strong> <code>include_shared</code> reads <code>sharedWithMe</code>, which Microsoft says stops returning data after November 2026 (<a href="https://github.com/gkrost/unidrive-cli/issues/1247">#1247</a>, not yet checked against an account).</p>
+  <ul>
+    <li><strong>Recovery.</strong> Restore an item from Internxt trash or use a known item ID to restore to its original location on OneDrive Personal. OneDrive Business and SharePoint restore are unsupported. The real-account check for OneDrive Personal is still tracked separately. <a href="https://github.com/gkrost/unidrive-cli/issues/664">Restore support and validation</a></li>
+    <li><strong>Downloads.</strong> Interrupted OneDrive and Internxt transfers can resume from staged bytes. Mount clients can opt into asynchronous reads and receive a completion event when the file is ready. <a href="https://github.com/gkrost/unidrive-cli/pull/977">Download resumption</a> · <a href="https://github.com/gkrost/unidrive-cli/pull/1197">Async reads</a></li>
+    <li><strong>Encryption and credentials.</strong> New X-tra keys default to symmetric AES-GCM wrapping. Existing profiles keep their selected algorithm. Vault-backed credential sealing and its migration controls are documented for interactive and headless use. <a href="https://github.com/gkrost/unidrive-cli/pull/1015">X-tra key formats</a> · <a href="https://github.com/gkrost/unidrive-cli/blob/c1ad0a74/docs/dev/specs/windows-credential-sealing-design.md">Credential protection design and trust boundary</a></li>
+    <li><strong>Diagnostics.</strong> The daemon exposes hydration cache statistics. For S3 profiles, <code>doctor</code> can check whether a bucket allows anonymous listing. <a href="https://github.com/gkrost/unidrive-cli/pull/1229">Cache statistics</a> · <a href="https://github.com/gkrost/unidrive-cli/pull/1232">Bucket check</a></li>
+  </ul>
+  <p><strong>For client authors.</strong> IPC still uses protocol 2. The advertised contract level rises from 9 to 33. Negotiate optional operations through capabilities. The daemon.status reply is now built from the typed IPC model; the wire format is unchanged (<a href="https://github.com/gkrost/unidrive-cli/pull/1246">#1246</a>). The held-delete sweep token at level 33 is provisional. The held-delete sweep verbs are provisional; do not use them in 0.0.4. <a href="https://github.com/gkrost/unidrive-cli/blob/c1ad0a74/core/app/cli/src/test/kotlin/org/krost/unidrive/cli/IpcContractLevelTest.kt">Contract changes by level</a></p>
+
+  <h2 id="history">From the first release to v0.0.3</h2>
+  <dl>
+    <dt><strong>v0.0.1 · historical baseline</strong></dt>
+    <dd>The first CLI milestone predates this repository’s public history. The early engine focused on Internxt and OneDrive, local sync state and the Linux user daemon. The <a href="https://github.com/gkrost/unidrive-cli/tree/baefebaa6fe815a4c105bcc44cdf910557e6d0d8">first public source snapshot</a> already carries the next version.</dd>
+    <dt><strong>v0.0.2 · recorded development milestone</strong></dt>
+    <dd>Dropbox and S3 joined the provider set. Profiles gained layered ignore rules, read-only views of shared or trashed items where supported, and commands for recovering pending uploads. Scripts gained stricter configuration validation and failure exit codes. <a href="https://github.com/gkrost/unidrive-cli/blob/v0.0.3/docs/releases/v0.0.2.md">Historical change notes</a></dd>
+    <dt><strong>v0.0.3 · first public GitHub release, 23 November 2026</strong></dt>
+    <dd>The engine moved to Java 25 and offered optional per-profile content encryption with AES-GCM, age-v1 or Tink AES-GCM. The release includes the CLI jar, a CycloneDX component inventory, a checksum manifest and detached signatures for the jar and manifest. These are JVM artifacts. Linux package channels and desktop installers have separate release schedules. <a href="https://github.com/gkrost/unidrive-cli/releases/tag/v0.0.3">Release assets</a> · <a href="../install/">Verification instructions</a></dd>
+  </dl>
+
+  <h2 id="measurements">Performance measurements</h2>
+  <h3>A large archive copied to a NAS</h3>
+  <p>A Windows localfs mount was observed for 3 h 10 min during a copy of about 336,000 files (28 GiB, 52,000 folders). On engine build <code>43e3fc99</code>, completed uploads fell from about 400 to 100 per minute as the queue grew. A 90-second JVM recording traced 1,163 of 1,259 busy SQLite step samples to a lookup for uploads whose parent folder had disappeared. <a href="https://github.com/gkrost/unidrive-cli/issues/1162">Workload and profile</a></p>
+  <p>The candidate indexes those refused uploads. On a copy of the database with 42,323 live rows and zero refusals, the lookup fell from 77–118 ms to 0.021 ms in warm-query measurements. A separate ignore-rule regression test reduced database reads from 2,600 to at most 51 across 1,200 uploads and 50 scans. End-to-end throughput after these changes remains unmeasured on this workload. Full localfs directory walks still cost CPU on large shares. <a href="https://github.com/gkrost/unidrive-cli/pull/1164">SQLite measurements</a> · <a href="https://github.com/gkrost/unidrive-cli/pull/1187">Ignore-rule test</a> · <a href="https://github.com/gkrost/unidrive-cli/issues/1172">Directory-walk profile</a></p>
+
+  <h3>UniDrive and Internxt Desktop on Windows</h3>
+  <p>Two runs per client used the same seeded payload of 323 files (113,368,230 bytes) on Internxt. The table shows elapsed seconds for the desktop reader-count sweep and the two UniDrive reruns, with the clients measured in different time windows on 22–23 November. UniDrive ran engine <code>0a9fb431</code>. These measurements predate the candidate.</p>
+  <table class="timings">
+    <caption>Elapsed time in seconds, minimum to maximum</caption>
+    <thead><tr><th scope="col">Operation</th><th scope="col">UniDrive</th><th scope="col">Internxt Desktop</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Upload</th><td>98.7–116.4</td><td>143.4–206.3</td></tr>
+      <tr><th scope="row">Cold read, 1 reader</th><td>169.0–177.5</td><td>243.9–296.8</td></tr>
+      <tr><th scope="row">Cold read, 4 readers</th><td>42.1–42.6</td><td>57.5–65.4</td></tr>
+      <tr><th scope="row">Cold read, 8 readers</th><td>22.0–24.3</td><td>32.9–42.2</td></tr>
+    </tbody>
+  </table>
+  <p>Delete guards were disabled for the benchmark. The faster eight-reader UniDrive run exceeded its wire-traffic allowance (1.057× against a 1.05× limit). The first desktop sweep evicted 322 of 323 files before each read. These results describe this payload and these runs. <a href="https://github.com/gkrost/unidrive-cli/tree/c1ad0a74/docs/benchmarks/arena-2026-11-22">Method and raw measurements</a></p>
+</main>
+<footer><div class="wrap footer"><span>UniDrive · Apache 2.0</span><div><a href="../">Home</a><a href="../install/">Install</a></div></div></footer>
+</body></html>

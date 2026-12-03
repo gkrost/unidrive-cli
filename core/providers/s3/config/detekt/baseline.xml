@@ -2,6 +2,7 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
+    <ID>TooGenericExceptionCaught:S3Api.kt$S3Api$e: Exception</ID>
     <ID>TooManyFunctions:S3Api.kt$S3Api : AutoCloseable</ID>
     <ID>TooManyFunctions:S3Provider.kt$S3Provider : CloudProvider</ID>
   </CurrentIssues>
