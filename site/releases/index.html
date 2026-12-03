@@ -20,7 +20,7 @@
   <p><a href="../install/">Install and verify v0.0.3</a> · <a href="#history">Earlier milestones</a> · <a href="#measurements">Performance measurements</a></p>
 
   <h2 id="candidate">v0.0.4 candidate</h2>
-  <p>This overview covers the engine through commit <a href="https://github.com/gkrost/unidrive-cli/compare/v0.0.3...0b60dc199e47e4f443dafdb9ca4696210bc897d3">0b60dc19 (all changes since v0.0.3)</a>. The candidate is available for source review. The download above remains the published release.</p>
+  <p>This overview covers the engine through the <a href="https://github.com/gkrost/unidrive-cli/compare/v0.0.3...v0.0.4">v0.0.4 tag (all changes since v0.0.3)</a>. The candidate is available for source review. The download above remains the published release.</p>
   <div class="notice"><strong>Before upgrading:</strong> If you rely on the engine holding a bulk disappearance for a second listing or guarding top-level changes, explicitly set <code>bulk_reap_guard = true</code> and <code>top_level_guard = true</code> in the relevant profile. Both now default to off. Explicit settings still apply. <a href="https://github.com/gkrost/unidrive-cli/pull/911">Configuration change</a></div>
   <p><strong>Known issue:</strong> <code>include_shared</code> reads <code>sharedWithMe</code>, which Microsoft says stops returning data after November 2026 (<a href="https://github.com/gkrost/unidrive-cli/issues/1247">#1247</a>, not yet checked against an account).</p>
   <ul>
