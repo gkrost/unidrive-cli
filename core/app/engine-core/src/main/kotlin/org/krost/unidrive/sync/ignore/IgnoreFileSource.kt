@@ -92,16 +92,25 @@ class FileSystemIgnoreSource(
     }
 
     /**
-     * True for a rule file that is not there (the common case: most directories have none), answered without the
-     * exception a failed attribute read throws (gkrost/unidrive-cli#1080). The checks follow links on purpose: the JDK
-     * answers those without an exception, and answers the no-follow variants of the same questions with one. So a dangling
-     * symbolic link reads as absent here, not as "a symbolic link" (neither is read). A file that cannot be told from
-     * absent because its directory cannot be searched is left to the attribute read, which reports it as unreadable.
+     * True for a rule file that is not there (the common case: most directories have none), answered without
+     * constructing the exceptions a failed attribute read throws (gkrost/unidrive-cli#1080, #1159). The existence
+     * and directory probes are the java.io calls: on Windows they go through `GetFileAttributesExW` and answer
+     * an absent path with `INVALID_FILE_ATTRIBUTES` instead of the `WindowsException` plus translated
+     * `NoSuchFileException` every `java.nio.file.Files` read of an absent path constructs there (`sun.nio.fs`
+     * has errno-based fast paths for these on POSIX only). The checks follow links on purpose: a dangling
+     * symbolic link reads as absent here, not as "a symbolic link" (neither is read). A file that cannot be
+     * told from absent because its directory cannot be searched is left to the attribute read, which reports
+     * it as unreadable: on POSIX [File.canExecute] is that search permission, on Windows only [Files.isExecutable]
+     * asks the ACL (the java.io answer there is an attribute guess, true for every existing path).
      */
     private fun absentWithoutThrowing(file: Path): Boolean {
-        if (Files.exists(file)) return false
         val parent = file.parent ?: root
-        return !Files.isDirectory(parent) || Files.isExecutable(parent)
+        return when {
+            file.toFile().exists() -> false
+            !parent.toFile().isDirectory -> true
+            File.separatorChar == '\\' -> Files.isExecutable(parent)
+            else -> parent.toFile().canExecute()
+        }
     }
 
     override fun read(
