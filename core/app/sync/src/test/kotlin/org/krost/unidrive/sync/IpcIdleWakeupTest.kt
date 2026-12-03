@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assume.assumeTrue
 import org.krost.unidrive.testing.TestScratch
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
@@ -177,6 +178,14 @@ class IpcIdleWakeupTest {
         val client = connect()
         assertEquals("""{"ok":true}""", roundTrip(client, """{"verb":"whoami"}"""))
         waitUntil("its reader is armed") { srv.armedChannels == 1 }
+        // Linux SHUT_RD makes the server's next write to this peer fail at once, so the write-failure teardown of
+        // writeToConnection / flushStateDumpTo is reached. On Windows AF_UNIX a small write still succeeds into the
+        // send buffer after the peer's SHUT_RD, so that teardown never runs; whether it fires once a write does fail
+        // there stays open (gkrost/unidrive-cli#1159) until a Windows machine measures it.
+        assumeTrue(
+            "Windows AF_UNIX still accepts a small write after the peer's SHUT_RD, so the write-failure teardown is not reached",
+            !System.getProperty("os.name").lowercase().contains("win"),
+        )
         client.shutdownInput()
         return id
     }
