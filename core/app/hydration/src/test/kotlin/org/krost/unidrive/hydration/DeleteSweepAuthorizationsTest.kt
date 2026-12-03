@@ -13,11 +13,11 @@ import org.krost.unidrive.auth.CredentialProtectors
 import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.auth.CredentialSealKey
 import org.krost.unidrive.auth.KeyedCredentialProtector
+import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.sync.model.EntryStatus
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermission
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -293,11 +293,10 @@ class DeleteSweepAuthorizationsTest {
             val sweepId = beginSealedOne(h, "/a.txt")
             assertTrue(Files.exists(record), "the record is written")
             assertTrue(KeyedCredentialProtector.isSealed(record), "the record is sealed under the vault key before it is written")
-            val permissions = Files.getPosixFilePermissions(record)
-            assertTrue(
-                permissions.none { it != PosixFilePermission.OWNER_READ && it != PosixFilePermission.OWNER_WRITE },
-                "the record is owner-only: $permissions",
-            )
+            // OwnerOnly.restrictFile leaves an already owner-only file alone, so Unchanged here is the product having
+            // made it owner-only: POSIX rw------- on Linux, a protected owner-only DACL on Windows (NTFS has no POSIX
+            // view, so Files.getPosixFilePermissions would throw UnsupportedOperationException there).
+            assertEquals(OwnerOnly.Outcome.Unchanged, OwnerOnly.restrictFile(record), "the record is owner-only")
             // And it does not open without the key in the process (a locked start): no sweep is resumed, fail closed.
             CredentialSeal.clear()
             val auth = DeleteSweepAuthorizations(record).authoriseDelete(DeleteSweepAuthorizations.DeleteFacts("unlink", "/a.txt", recursive = false, discardLocal = false, permanent = false), sweepId, marked = false, needsSweep = true)
