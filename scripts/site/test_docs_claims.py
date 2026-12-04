@@ -35,6 +35,16 @@ class DocsClaimsTest(unittest.TestCase):
         self.assertRegex(line, r'heap-<profile>\.hprof')
         self.assertRegex(line, r'every daemon run')
 
+    def test_site_names_xtra_as_in_development_and_keeps_the_readme_fact(self):
+        text = read('site/index.html')
+        self.assertIn('id="xtra"', text)
+        start = text.index('id="xtra"')
+        block = text[start:text.index('</section>', start)]
+        self.assertRegex(block, r'(?i)preview')
+        self.assertRegex(block, r'(?i)in development')
+        self.assertRegex(block, r'(?i)names and the folder tree stay in clear')
+        self.assertRegex(read('README.md'), r'names, sizes and the folder tree are not')
+
 
 if __name__ == '__main__':
     unittest.main()
