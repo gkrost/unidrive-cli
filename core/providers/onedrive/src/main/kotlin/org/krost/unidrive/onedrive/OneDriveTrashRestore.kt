@@ -38,7 +38,7 @@ internal suspend fun restoreOneDriveTrashItem(
 ): TrashRestoreOutcome {
     if (SharedItemId.isShared(id)) return TrashRestoreOutcome.Unsupported
     if (!api.getDrive().driveType.equals(PERSONAL_DRIVE, ignoreCase = true)) return TrashRestoreOutcome.Unsupported
-    val response = api.sendThrottled("${api.baseUrl}/me/drive/items/${id.encodeURLPathPart()}/restore", HttpMethod.Post) {
+    val response = api.sendThrottled("${api.driveBase}/items/${id.encodeURLPathPart()}/restore", HttpMethod.Post) {
         contentType(ContentType.Application.Json)
         setBody("{}")
     }

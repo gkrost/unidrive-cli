@@ -943,26 +943,26 @@ class OneDriveProvider(
                 throw e
             } catch (e: ProviderException) {
                 log.warn(
-                    "GET /me/drive/sharedWithMe failed ({}): shared items are treated as unknown, not as unshared; " +
+                    "GET ${OneDriveConfig.DRIVE_PATH}/sharedWithMe failed ({}): shared items are treated as unknown, not as unshared; " +
                         "skipping the shared append and holding the shared rows",
                     e.message ?: e::class.simpleName ?: "error",
                 )
                 return null
             } catch (_: java.io.IOException) {
                 log.warn(
-                    "GET /me/drive/sharedWithMe failed on the transport: shared items are treated as unknown, not as unshared; " +
+                    "GET ${OneDriveConfig.DRIVE_PATH}/sharedWithMe failed on the transport: shared items are treated as unknown, not as unshared; " +
                         "skipping the shared append and holding the shared rows",
                 )
                 return null
             } catch (_: kotlinx.serialization.SerializationException) {
                 log.warn(
-                    "GET /me/drive/sharedWithMe answered an undecodable body: shared items are treated as unknown, not as unshared; " +
+                    "GET ${OneDriveConfig.DRIVE_PATH}/sharedWithMe answered an undecodable body: shared items are treated as unknown, not as unshared; " +
                         "skipping the shared append and holding the shared rows",
                 )
                 return null
             }
         if (shared.isEmpty()) {
-            val line = "GET /me/drive/sharedWithMe answered empty: the retired endpoint's answer is treated as unknown, not as unshared; holding the shared rows"
+            val line = "GET ${OneDriveConfig.DRIVE_PATH}/sharedWithMe answered empty: the retired endpoint's answer is treated as unknown, not as unshared; holding the shared rows"
             if (emptySharedWarned.compareAndSet(false, true)) log.warn(line) else log.debug(line)
             return null
         }
