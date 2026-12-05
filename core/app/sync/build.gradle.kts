@@ -15,7 +15,7 @@ dependencies {
     // The state repository, path and scope rules, and the remote-operation guards
     // shared with the mount operations (archive#560 U2).
     implementation(project(":app:engine-core"))
-    // The typed IPC wire model: the event lines of the server and its fan-out (#266).
+    // The typed IPC wire model: the event lines of the server and its fan-out.
     implementation(project(":app:ipc-model"))
 
     implementation(libs.kotlinx.coroutines.core)

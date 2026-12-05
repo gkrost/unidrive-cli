@@ -37,9 +37,8 @@ data class HistoryRowEvent(
 }
 
 /**
- * The end of a `refresh.run` job. A success has no [error]; a failure's [error] is `busy`, `provider_error`, `engine_guard`
- * or `shutdown`, and carries [message] except for `shutdown`. [forceDeleteIgnored] is set where a mount's refresh had no
- * deletion to force.
+ * The end of a `refresh.run` job: [error] is absent on success, else `busy`, `provider_error`, `engine_guard` or `shutdown`
+ * (no [message] for `shutdown`). [forceDeleteIgnored] is set where a mount's refresh had no deletion to force.
  */
 @Serializable
 data class RefreshDoneEvent(

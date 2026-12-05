@@ -7,27 +7,12 @@ import org.krost.unidrive.ipc.RefreshDoneEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/**
- * `RefreshRpcHandler` previously escaped only double-quotes
- * (`e.message?.replace("\"", "\\\"")`) before embedding an exception/provider
- * message into the hand-built `refresh.done` terminal event. JSON strings also
- * require escaping backslashes, control characters (`\n`, `\r`, `\t`, `\b`,
- * `\f`) and bytes below 0x20 — so a Windows path (backslashes) or a multi-line
- * error message produced INVALID JSON that a strict client could not parse.
- *
- * The event is now the typed `RefreshDoneEvent`, written by kotlinx.serialization and
- * the NDJSON line escaper. These tests pin the escaping contract on that seam and prove
- * the line carries the message as valid, round-trippable JSON.
- *
- * Invariants are split one-per-test (orthogonal decomposition): a regression in
- * the special-char path can't hide behind the clean-message path, and vice
- * versa.
- */
+/** A `refresh.done` message with backslashes, quotes, line breaks or control chars is valid JSON and reads back unchanged. */
 class RefreshRpcHandlerJsonEscapeTest {
     private fun line(message: String?): String =
         RefreshDoneEvent(jobId = "j1", ok = false, error = "provider_error", message = message ?: "").encode()
 
-    /** Write [message] into the event as the handler does and parse the line back. */
+    // Writes message into the event as the handler does and parses the line back.
     private fun roundTrippedMessage(message: String?): String {
         val parsed = Json.parseToJsonElement(line(message)) as JsonObject
         return parsed["message"]!!.jsonPrimitive.content
