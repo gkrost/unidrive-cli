@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
 import org.krost.unidrive.io.grantProblem
@@ -367,7 +368,10 @@ class PresenceProofs(
         fun loadAnchor(file: Path): PublicKey? {
             if (!Files.exists(file)) return null
             val key = runCatching { IpcAuth.decode(Files.readString(file, Charsets.US_ASCII).trim())?.let(::rsaKey) }.getOrNull()
-            if (key == null) log.warn("presence: {} does not hold an RSA public key; no anchor is enrolled", file)
+            if (key == null) {
+                log.warn("presence: {} does not hold an RSA public key; no anchor is enrolled", LogPath.of(file))
+                log.debug("presence: the anchor without an RSA public key is {}", file)
+            }
             return key
         }
 
