@@ -54,7 +54,7 @@ class StatusExitCodeTest {
 
     @Test
     fun `status json combined with another mode is refused instead of ignored`() {
-        for (mode in listOf("--all", "--audit", "--pending", "--check-auth")) {
+        for (mode in listOf("--all", "--audit", "--check-auth")) {
             val r = run(healthy, "-p", "lo", "status", "--json", mode)
             assertEquals(2, r.exit, "$mode: stderr ${r.err}")
             assertTrue(r.err.contains("--json") && r.err.contains(mode), "$mode: ${r.err}")

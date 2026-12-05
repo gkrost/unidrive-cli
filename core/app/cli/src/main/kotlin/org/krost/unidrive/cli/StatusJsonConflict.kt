@@ -9,14 +9,13 @@ internal fun statusJsonConflict(
     all: Boolean,
     checkAuth: Boolean,
     audit: Boolean,
-    pending: Boolean,
 ): String? {
     if (!json) return null
+    // --pending --json is the pending-writes report, a JSON form of its own: --pending is no conflict.
     val mode =
         when {
             checkAuth -> "--check-auth"
             audit -> "--audit"
-            pending -> "--pending"
             all -> "--all"
             else -> return null
         }

@@ -185,7 +185,7 @@ class StatusCommand : Callable<Int> {
     )
     var pending: Boolean = false
 
-    @Option(names = ["--json"], description = ["Print the status of one profile as JSON (its row and its duplicate names)"])
+    @Option(names = ["--json"], description = ["Print the status of one profile as JSON (its row and its duplicate names); with --pending, the read-only pending-writes report"])
     var json: Boolean = false
 
     override fun call(): Int {
@@ -207,14 +207,14 @@ class StatusCommand : Callable<Int> {
                 System.exit(1)
             }
         }
-        statusJsonConflict(json, all, checkAuth, audit, pending)?.let {
+        statusJsonConflict(json, all, checkAuth, audit)?.let {
             System.err.println(it)
             return 2
         }
         return when {
             checkAuth -> if (showCredentialHealthReport()) 0 else 1
             audit -> showAuditReport().let { 0 }
-            pending -> showPendingReport().let { 0 }
+            pending -> (if (json) PendingWritesReport.printFor(parent) else showPendingReport()).let { 0 }
             all -> showMultiProviderStatus().let { 0 }
             else -> showSingleProviderStatus().let { 0 }
         }
