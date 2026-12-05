@@ -531,7 +531,7 @@ class S3Api(
             // The caller's timeout guard cancels this request; a cancellation is not an answer (review of #1232).
             throw e
         } catch (e: Exception) {
-            log.info("the anonymous-bucket probe of {} was not answered: {}", config.host, e.message)
+            log.info("the anonymous-bucket probe of {} was not answered: {}", config.host, e::class.simpleName)
             null
         }
 
@@ -554,7 +554,7 @@ class S3Api(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.info("the anonymous-object probe of {} was not answered: {}", config.host, e.message)
+            log.info("the anonymous-object probe of {} was not answered: {}", config.host, e::class.simpleName)
             null
         }
 
