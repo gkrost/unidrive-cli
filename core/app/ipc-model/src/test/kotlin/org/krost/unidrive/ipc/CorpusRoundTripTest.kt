@@ -97,4 +97,46 @@ class CorpusRoundTripTest {
             )
         assertEquals(replyLines("hydration.locate").first(), built.encode())
     }
+
+    private val warningEvent = "warning"
+
+    private fun eventSerializer(name: String): DeserializationStrategy<IpcLine> =
+        when (name) {
+            "hydrating" -> HydratingEvent.serializer()
+            "hydrated" -> HydratedEvent.serializer()
+            "dehydrated" -> DehydratedEvent.serializer()
+            "skipped" -> SkippedEvent.serializer()
+            "queued" -> QueuedEvent.serializer()
+            "uploading" -> UploadingEvent.serializer()
+            "downloading" -> DownloadingEvent.serializer()
+            "failed" -> FailedEvent.serializer()
+            "completed" -> CompletedEvent.serializer()
+            "paused" -> PausedEvent.serializer()
+            "resumed" -> ResumedEvent.serializer()
+            "scope.changed" -> ScopeChangedEvent.serializer()
+            "view.invalidated" -> ViewInvalidatedEvent.serializer()
+            "lost" -> LostEvent.serializer()
+            "history.lost" -> HistoryLostEvent.serializer()
+            "history.row" -> HistoryRowEvent.serializer()
+            "refresh.done" -> RefreshDoneEvent.serializer()
+            else -> error("no typed event for $name")
+        }
+
+    private fun eventName(line: String): String = ((IpcWire.json.parseToJsonElement(line) as JsonObject)["event"] as JsonPrimitive).content
+
+    private fun roundTripEventLine(line: String) = assertRoundTrip(line, eventSerializer(eventName(line)))
+
+    private fun eventLines(): List<String> =
+        Files.list(corpus.resolve("events")).use { files -> files.filter { it.toString().endsWith(".ndjson") }.sorted().toList() }
+            .flatMap { Files.readAllLines(it) }
+            .filter { it.isNotBlank() }
+
+    /** Every typed event line of the corpus reads and writes byte for byte; the `warning` lines are built by IpcProgressReporter and are not typed yet. */
+    @Test
+    fun every_event_line_in_the_corpus_round_trips_byte_for_byte() {
+        val (warnings, typed) = eventLines().partition { eventName(it) == warningEvent }
+        assertTrue(typed.size >= 25, "the corpus holds the event lines (${typed.size})")
+        assertTrue(warnings.isNotEmpty(), "precondition: the warning lines are the untyped rest")
+        typed.forEach { roundTripEventLine(it) }
+    }
 }

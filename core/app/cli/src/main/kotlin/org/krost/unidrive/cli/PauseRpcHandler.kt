@@ -6,9 +6,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import org.krost.unidrive.hydration.HydrationEvent
 import org.krost.unidrive.hydration.PauseGate
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.OkReply
+import org.krost.unidrive.ipc.PauseReply
+import org.krost.unidrive.ipc.PausedState
 
 /**
  * IPC verb handlers for `daemon.pause` and `daemon.resume` (docs/dev/specs/unidrive-daemon-design.md §4.7).
@@ -66,10 +69,7 @@ class PauseRpcHandler(
                 armTimer(untilMs)
                 publish(HydrationEvent.Paused(state.reason, state.sinceMs, state.auto, state.untilMs))
             }
-            return buildJsonObject {
-                put("ok", JsonPrimitive(true))
-                put("paused", state.toJson())
-            }.toString()
+            return PauseReply(paused = PausedState(state.reason, state.sinceMs, state.auto, state.untilMs)).encode()
         }
     }
 
@@ -78,7 +78,7 @@ class PauseRpcHandler(
             cancelTimer()
             if (gate.resume()) publish(HydrationEvent.Resumed())
         }
-        return """{"ok":true}"""
+        return OkReply().encode()
     }
 
     private fun cancelTimer() {
@@ -178,10 +178,12 @@ class PauseRpcHandler(
 
         private val REASON = Regex("[a-z0-9_]{1,$REASON_MAX_LENGTH}")
 
-        private const val MISSING_REASON = """{"ok":false,"error":"missing_reason"}"""
-        private const val INVALID_REASON = """{"ok":false,"error":"invalid_reason"}"""
-        private const val INVALID_AUTO = """{"ok":false,"error":"invalid_auto"}"""
-        private const val INVALID_UNTIL = """{"ok":false,"error":"invalid_until"}"""
-        private const val UNTIL_IN_PAST = """{"ok":false,"error":"until_in_past"}"""
+        private val MISSING_REASON = refusal("missing_reason")
+        private val INVALID_REASON = refusal("invalid_reason")
+        private val INVALID_AUTO = refusal("invalid_auto")
+        private val INVALID_UNTIL = refusal("invalid_until")
+        private val UNTIL_IN_PAST = refusal("until_in_past")
+
+        private fun refusal(error: String): String = ErrorReply(error = error).encode()
     }
 }

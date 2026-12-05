@@ -7,9 +7,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.engine.RemoteEnumeration
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.io.isTrue
-import org.krost.unidrive.io.ndjsonString
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.IpcErrorTokens
+import org.krost.unidrive.ipc.RefreshDoneEvent
 import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.IpcServer
 import org.krost.unidrive.sync.StateDatabase
@@ -121,17 +121,12 @@ class RefreshRpcHandler(
                                 // refresh is served by that pass; a reset is not, and "done" would leave an operator who
                                 // meant to recover from a poisoned cursor with it.
                                 log.info("refresh.run reset skipped: another enumeration is running: job_id=$jobId")
-                                """{"event":"refresh.done","job_id":"$jobId","ok":false,"error":"busy","message":$RESET_BUSY_MESSAGE}"""
+                                RefreshDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.Busy.token, message = RESET_BUSY_MESSAGE).encode()
                             } else if (result.ok) {
-                                val forceDeleteIgnored = if (forceDelete) ""","force_delete_ignored":true""" else ""
-                                """{"event":"refresh.done","job_id":"$jobId","ok":true$forceDeleteIgnored}"""
+                                RefreshDoneEvent(jobId = jobId, ok = true, forceDeleteIgnored = forceDelete).encode()
                             } else {
                                 log.warn("refresh.run enumerate failed: job_id=$jobId error=${result.error}")
-                                // Emit a fully-escaped JSON string literal (quotes,
-                                // backslashes, control chars, newlines) — not just quote-escaped —
-                                // so an exotic provider error message can't produce invalid JSON.
-                                val msg = jsonString(result.error?.let(UrlRedaction::redact))
-                                """{"event":"refresh.done","job_id":"$jobId","ok":false,"error":"provider_error","message":$msg}"""
+                                RefreshDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.ProviderError.token, message = result.error?.let(UrlRedaction::redact) ?: "").encode()
                             }
                         } else {
                             // Blocking JDBC and a sync_root scan: off the caller's dispatcher.
@@ -153,24 +148,22 @@ class RefreshRpcHandler(
                                 }
                                 engine.syncOnce(skipTransfers = true, skipRemoteGather = false)
                             }
-                            """{"event":"refresh.done","job_id":"$jobId","ok":true}"""
+                            RefreshDoneEvent(jobId = jobId, ok = true).encode()
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         log.info("refresh.run cancelled (shutdown): job_id=$jobId")
                         // Subscribers still need closure: emit the terminal event
                         // here, then rethrow so the job ends cancelled instead of
                         // silently completing.
-                        runCatching { emit("""{"event":"refresh.done","job_id":"$jobId","ok":false,"error":"shutdown"}""") }
+                        runCatching { emit(RefreshDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.Shutdown.token).encode()) }
                         throw e
                     } catch (e: Exception) {
                         log.warn("refresh.run failed: job_id=$jobId", e)
-                        // See jsonString() — full JSON-string escaping, not quote-only.
                         // The engine's scope/empty-local guards throw IllegalStateException
                         // before any provider call — a client scripting on the token must
                         // not read them as provider failures (archive#532).
-                        val token = if (e is IllegalStateException) "engine_guard" else "provider_error"
-                        val msg = jsonString(e.message?.let(UrlRedaction::redact))
-                        """{"event":"refresh.done","job_id":"$jobId","ok":false,"error":"$token","message":$msg}"""
+                        val token = if (e is IllegalStateException) IpcErrorTokens.EngineGuard.token else IpcErrorTokens.ProviderError.token
+                        RefreshDoneEvent(jobId = jobId, ok = false, error = token, message = e.message?.let(UrlRedaction::redact) ?: "").encode()
                     }
                     // Fan terminal event to all sync.subscribe subscribers via the
                     // existing broadcast channel. emit() is non-blocking trySend; the
@@ -229,16 +222,8 @@ class RefreshRpcHandler(
     }
 
     companion object {
-        /**
-         * Render [s] as a fully-escaped, quote-wrapped JSON string literal for an NDJSON line: [ndjsonString] (quote, backslash,
-         * every control character, and NEL / U+2028 / U+2029 so the line cannot be split). A null becomes the empty JSON string
-         * `""`. The result already includes the surrounding double-quotes, so call sites interpolate it WITHOUT adding their
-         * own (`"message":$msg`).
-         */
-        internal fun jsonString(s: String?): String = ndjsonString(s ?: "")
-
-        /** The `message` (a JSON string literal) of the `busy` terminal event of a reset that met a running enumeration. */
-        internal val RESET_BUSY_MESSAGE: String =
-            jsonString("another enumeration is running, so the reset was not applied; try again when it has finished")
+        /** The `message` of the `busy` terminal event of a reset that met a running enumeration. */
+        internal const val RESET_BUSY_MESSAGE: String =
+            "another enumeration is running, so the reset was not applied; try again when it has finished"
     }
 }

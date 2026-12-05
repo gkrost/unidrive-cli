@@ -573,6 +573,12 @@ class ProfileRemoveCommand : Callable<Int> {
     var forcePending: Boolean = false
 
     @Option(
+        names = ["--force-mount"],
+        description = ["With --stop, stop the daemon even though a FUSE mount it serves is live (refusal token mount_live)"],
+    )
+    var forceMount: Boolean = false
+
+    @Option(
         names = ["--json"],
         description = ["Print the result (or the refusal) as one JSON object on stdout; needs --yes, never prompts"],
     )
@@ -582,11 +588,22 @@ class ProfileRemoveCommand : Callable<Int> {
         val main = profileCmd.parent
         val configDir = main.configBaseDir()
         val configPath = configDir.resolve("config.toml")
+        val authorize = {
+            val params =
+                buildJsonObject {
+                    put("profile", name)
+                    put("keep_data", keepData)
+                    put("force_pending", forcePending)
+                    put("force_mount", forceMount)
+                }
+            CliPresence.proofFor(configDir, { name }, "profile.remove", params)
+            Unit
+        }
 
         if (json) {
             return try {
                 if (!yes) throw LifecycleError("confirmation_required", "--yes is required with --json; the command never prompts")
-                val result = ProfileRemover.remove(configDir, name, keepData, stop, forcePending) ?: error("no confirmation was asked")
+                val result = ProfileRemover.remove(configDir, name, keepData, stop, forcePending, guard = RemoveGuard(forceMount, authorize)) ?: error("no confirmation was asked")
                 emitJson(result.json)
                 0
             } catch (e: LifecycleError) {
@@ -611,7 +628,7 @@ class ProfileRemoveCommand : Callable<Int> {
 
         val result =
             try {
-                ProfileRemover.remove(configDir, name, keepData, stop, forcePending, interactive = true) {
+                ProfileRemover.remove(configDir, name, keepData, stop, forcePending, interactive = true, guard = RemoveGuard(forceMount, authorize)) {
                     if (yes) {
                         true
                     } else {
