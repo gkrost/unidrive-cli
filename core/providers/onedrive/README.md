@@ -28,7 +28,7 @@ The app registration itself must allow organizational accounts ("Accounts in any
 | `POST /me/drive/items/{id}/createLink` | `createSharingLink` | |
 | `GET /me/drive/items/{id}/permissions` | `listPermissions` | |
 | `DELETE /me/drive/items/{id}/permissions/{permId}` | `deletePermission` | |
-| `GET /me/drive/sharedWithMe` | `listSharedWithMe` | Surfaced through `CloudProvider.deltaWithShared` (the `DeltaShared` capability); shared items are addressed by their shared id. |
+| `GET /me/drive/sharedWithMe` | `listSharedWithMe` | Surfaced through `CloudProvider.deltaWithShared` (the `DeltaShared` capability); shared items are addressed by their shared id. Microsoft retired the endpoint (no data after November 2026; #1247): it is read once per walk, on the last page. An empty or failed answer is treated as unknown, never as "unshared": the shared append is skipped and the page names `DeltaPage.heldIdPrefixes = {"shared:"}`, so the absence sweep keeps every shared row, also in a process that never saw them delivered. Only a non-empty answer is authoritative. |
 | `POST /subscriptions`, `PATCH`, `DELETE` | webhook lifecycle | |
 
 ## Names the drive compares as equal
