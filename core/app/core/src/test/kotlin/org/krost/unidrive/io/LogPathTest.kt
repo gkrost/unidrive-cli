@@ -1,9 +1,10 @@
 package org.krost.unidrive.io
 
-import org.junit.Assume.assumeTrue
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -49,6 +50,21 @@ class LogPathTest {
     }
 
     @Test
+    fun `a stored key is the key that hashes, before and after a restart`() {
+        val dir = install("seeded")
+        val key = ByteArray(32) { (it * 7 + 1).toByte() }
+        Files.write(dir.resolve(LogPath.KEY_FILE), key)
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }
+        val expected = mac.doFinal("/Docs/report.pdf".toByteArray()).joinToString("") { "%02x".format(it) }.take(12)
+
+        LogPath.use(dir)
+        assertEquals(expected, LogPath.of("/Docs/report.pdf"))
+        LogPath.reset()
+        LogPath.use(dir)
+        assertEquals(expected, LogPath.of("/Docs/report.pdf"))
+    }
+
+    @Test
     fun `a path never appears in its hashed form`() {
         LogPath.use(install("clear"))
         val hashed = LogPath.of("/Private/taxes-2025.pdf")
@@ -61,8 +77,9 @@ class LogPathTest {
         val dir = install("key")
         LogPath.use(dir)
         val keyFile = dir.resolve(LogPath.KEY_FILE)
-        assumeTrue("needs a POSIX file system", Files.getFileStore(keyFile).supportsFileAttributeView("posix"))
-        assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(keyFile))
+        if (Files.getFileStore(keyFile).supportsFileAttributeView("posix")) {
+            assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(keyFile))
+        }
         val bytes = Files.readAllBytes(keyFile)
         LogPath.use(dir)
         assertContentEquals(bytes, Files.readAllBytes(keyFile))
