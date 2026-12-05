@@ -1,5 +1,7 @@
 package org.krost.unidrive.cli
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.krost.unidrive.sync.ProfileKeyEdit
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.editProfileKey
@@ -266,6 +268,7 @@ class XtraExportCommand : Callable<Int> {
             System.err.println("A file already exists at $dest; remove it or export elsewhere — an export never overwrites one.")
             return 1
         }
+        if (!guardExport(xtraCmd.parent, "xtra.export_key", Paths.get(output), algorithm.configName)) return 1
         // The export is the backup that decrypts everything; it is written owner-only and atomically, like the
         // installation's own copy. Both key files open only under their passphrase, so the export is the file as stored.
         // A create-new, so a file that lands at dest after the check above is refused too (#1066).
@@ -463,6 +466,7 @@ class XtraExportAgeCommand : Callable<Int> {
             System.err.println("A file already exists at $dest; remove it or export elsewhere — an export never overwrites one.")
             return 1
         }
+        if (!guardExport(xtraCmd.parent, "xtra.export_age", Paths.get(output), XtraAlgorithm.AGE_V1.configName)) return 1
         // The export is the identity itself — the file 'age -d -i' takes — so it is written owner-only and atomically,
         // like the installation's own copy, and as a create-new (#1066).
         if (!exportExclusively(dest, XtraAgeKeyStore(keyPath).exportIdentity(xtraCmd.parent.xtraPassphrase()).toByteArray())) return 1
@@ -610,6 +614,63 @@ private inline fun refusesLostRace(install: () -> Unit): Boolean =
     } catch (e: IllegalStateException) {
         System.err.println("Error: ${e.message}")
         false
+    }
+
+/**
+ * The guard of both exports: a [directory] inside any profile's sync root or mount root is refused (`inside_sync_root`),
+ * then the presence proof over the directory and algorithm is asked for. False after printing the refusal.
+ */
+private fun guardExport(
+    main: Main,
+    verb: String,
+    directory: java.nio.file.Path,
+    algorithm: String,
+): Boolean =
+    try {
+        val configDir = main.configBaseDir()
+        refuseInsideSyncRoot(configDir, directory)
+        val params =
+            buildJsonObject {
+                put("directory", directory.toAbsolutePath().normalize().toString())
+                put("algorithm", algorithm)
+            }
+        CliPresence.proofFor(configDir, { main.resolveCurrentProfile().name }, verb, params)
+        true
+    } catch (e: LifecycleError) {
+        System.err.println("Error: ${e.token}: ${e.message}")
+        false
+    }
+
+// Real paths on both sides, so a symlinked folder inside a root is caught; a path that does not exist (yet) compares as written.
+private fun refuseInsideSyncRoot(
+    configDir: java.nio.file.Path,
+    directory: java.nio.file.Path,
+) {
+    val configFile = configDir.resolve("config.toml")
+    if (!Files.exists(configFile)) return
+    val raw =
+        try {
+            org.krost.unidrive.sync.SyncConfig.parseRaw(Files.readString(configFile), configFile.toString())
+        } catch (_: Exception) {
+            throw LifecycleError("config_invalid", "config.toml could not be parsed; the sync roots an export must stay out of are unknown")
+        }
+    val target = realOrNormalized(directory)
+    for ((name, provider) in raw.providers) {
+        val root = realOrNormalized(localRootOf(name, raw, provider))
+        if (target.startsWith(root)) {
+            throw LifecycleError(
+                "inside_sync_root",
+                "$directory lies inside the sync root or mount root of profile '$name' ($root); the export would be uploaded next to the data it decrypts",
+            )
+        }
+    }
+}
+
+private fun realOrNormalized(path: java.nio.file.Path): java.nio.file.Path =
+    try {
+        path.toRealPath()
+    } catch (_: java.io.IOException) {
+        path.toAbsolutePath().normalize()
     }
 
 /** Writes an export to [dest] as a create-new; false after printing the refusal when something is there (#1066). */

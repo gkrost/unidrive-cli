@@ -47,15 +47,16 @@ internal object CliPresence {
      */
     fun proofFor(
         configDir: Path,
-        profile: String,
+        profile: () -> String,
         verb: String,
         params: JsonObject,
-        anchorProfile: String = profile,
+        anchorProfile: String? = null,
     ): Proof? {
         if (policyOf(configDir) == PresencePolicy.OFF) return null
+        val name = profile()
         val nonce = IpcAuth.encode(CliPresenceHooks.nonces())
-        val anchor = anchorOf(configDir, configDir.resolve(anchorProfile), profile)
-        return sign(configDir, anchor, PresenceProofs.message(profile, verb, PresenceProofs.paramsHash(params), nonce), nonce)
+        val anchor = anchorOf(configDir, configDir.resolve(anchorProfile ?: name), name)
+        return sign(configDir, anchor, PresenceProofs.message(name, verb, PresenceProofs.paramsHash(params), nonce), nonce)
     }
 
     /**
@@ -88,15 +89,16 @@ internal object CliPresence {
     }
 
     /** `[general] require_presence` of [configDir]'s config; one that cannot be read is refused, never read as off. */
+    @Suppress("TooGenericExceptionCaught")
     internal fun policyOf(configDir: Path): PresencePolicy {
         val configFile = configDir.resolve("config.toml")
         if (!Files.exists(configFile)) return PresencePolicy.OFF
         return try {
             PresencePolicy.parse(SyncConfig.parseRaw(Files.readString(configFile), configFile.toString()).general.require_presence)
         } catch (e: ConfigValueException) {
-            throw LifecycleError("config_invalid", e.message ?: "[general] require_presence is invalid")
-        } catch (_: Exception) {
-            throw LifecycleError("config_invalid", "config.toml could not be parsed; a destructive command cannot tell whether it needs a presence proof")
+            throw LifecycleError("config_invalid", e.message ?: "[general] require_presence is invalid", e)
+        } catch (e: Exception) {
+            throw LifecycleError("config_invalid", "config.toml could not be parsed; a destructive command cannot tell whether it needs a presence proof", e)
         }
     }
 
@@ -110,13 +112,13 @@ internal object CliPresence {
         anchorDir: Path,
         profile: String,
     ): Anchor {
-        val configured = generalHelper(configDir) ?: throw unavailable("no unlock helper is configured ([general] unlock_helper)")
+        val configured = generalHelper(configDir) ?: unavailable("no unlock helper is configured ([general] unlock_helper)")
         val helper = Path.of(configured)
-        if (!helper.isAbsolute) throw unavailable("[general] unlock_helper must be an absolute path")
-        UnlockHelper.checkConfigured(helper)?.let { throw unavailable("the unlock helper failed: ${it.code}") }
+        if (!helper.isAbsolute) unavailable("[general] unlock_helper must be an absolute path")
+        UnlockHelper.checkConfigured(helper)?.let { unavailable("the unlock helper failed: ${it.code}") }
         val key =
             PresenceProofs.loadAnchor(anchorDir.resolve(PresenceProofs.ANCHOR_FILE))
-                ?: throw unavailable("no presence anchor is enrolled for profile '$profile'")
+                ?: unavailable("no presence anchor is enrolled for profile '$profile'")
         return Anchor(key, helper)
     }
 
@@ -135,8 +137,8 @@ internal object CliPresence {
     ): Proof =
         when (val result = CliPresenceHooks.sign(anchor.helper, configDir.resolve(KEYRING_FILE_NAME), message)) {
             is UnlockHelper.SignResult.Refused ->
-                throw if (result.code == "declined") {
-                    LifecycleError("presence_declined", "the presence prompt was declined")
+                if (result.code == "declined") {
+                    throw LifecycleError("presence_declined", "the presence prompt was declined")
                 } else {
                     unavailable("the unlock helper answered ${result.code}")
                 }
@@ -148,5 +150,6 @@ internal object CliPresence {
             }
         }
 
-    private fun unavailable(why: String) = LifecycleError("presence_unavailable", "this command needs a presence proof ([general] require_presence), and none can be had: $why")
+    private fun unavailable(why: String): Nothing =
+        throw LifecycleError("presence_unavailable", "this command needs a presence proof ([general] require_presence), and none can be had: $why")
 }

@@ -73,7 +73,7 @@ class CliPresenceTest {
 
     @Test
     fun a_valid_signature_is_returned_as_a_proof() {
-        val proof = assertNotNull(CliPresence.proofFor(dir, "work", "profile.remove", params))
+        val proof = assertNotNull(CliPresence.proofFor(dir, { "work" }, "profile.remove", params))
         val message = PresenceProofs.message("work", "profile.remove", PresenceProofs.paramsHash(params), proof.nonce)
         assertTrue(PresenceProofs.verifySignature(anchorPair.public, message, IpcAuth.decode(proof.signature)!!))
     }
@@ -81,9 +81,9 @@ class CliPresenceTest {
     @Test
     fun a_declined_helper_refuses_with_its_code() {
         CliPresenceHooks.sign = { _, _, _ -> UnlockHelper.SignResult.Refused("declined") }
-        assertEquals("presence_declined", refusal { CliPresence.proofFor(dir, "work", "profile.remove", params) }.token)
+        assertEquals("presence_declined", refusal { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }.token)
         CliPresenceHooks.sign = { _, _, _ -> UnlockHelper.SignResult.Refused("locked_out") }
-        val locked = refusal { CliPresence.proofFor(dir, "work", "profile.remove", params) }
+        val locked = refusal { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }
         assertEquals("presence_unavailable", locked.token)
         assertTrue("locked_out" in locked.message!!)
     }
@@ -92,22 +92,22 @@ class CliPresenceTest {
     fun an_invalid_signature_is_refused() {
         val other = keyPair()
         CliPresenceHooks.sign = { _, _, message -> UnlockHelper.SignResult.Signed(sign(other, message)) }
-        assertEquals("presence_invalid", refusal { CliPresence.proofFor(dir, "work", "profile.remove", params) }.token)
+        assertEquals("presence_invalid", refusal { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }.token)
     }
 
     @Test
     fun policy_off_never_calls_the_helper() {
         writeConfig(policy = "off")
         CliPresenceHooks.sign = { _, _, _ -> error("the helper must not be called under off") }
-        assertNull(CliPresence.proofFor(dir, "work", "profile.remove", params))
+        assertNull(CliPresence.proofFor(dir, { "work" }, "profile.remove", params))
         writeConfig(policy = null)
-        assertNull(CliPresence.proofFor(dir, "work", "profile.remove", params))
+        assertNull(CliPresence.proofFor(dir, { "work" }, "profile.remove", params))
     }
 
     @Test
     fun no_helper_configured_is_the_documented_refusal() {
         writeConfig(policy = "destructive", helper = false)
-        val refused = refusal { CliPresence.proofFor(dir, "work", "profile.remove", params) }
+        val refused = refusal { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }
         assertEquals("presence_unavailable", refused.token)
         assertTrue("unlock_helper" in refused.message!!)
         assertTrue(signed.isEmpty())
@@ -116,18 +116,18 @@ class CliPresenceTest {
     @Test
     fun a_profile_without_an_anchor_is_presence_unavailable() {
         Files.delete(dir.resolve("work").resolve(PresenceProofs.ANCHOR_FILE))
-        assertEquals("presence_unavailable", refusal { CliPresence.proofFor(dir, "work", "profile.remove", params) }.token)
+        assertEquals("presence_unavailable", refusal { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }.token)
     }
 
     @Test
     fun a_policy_value_outside_the_three_is_refused_never_read_as_off() {
         writeConfig(policy = "sometimes")
-        assertEquals("config_invalid", refusal { CliPresence.proofFor(dir, "work", "profile.remove", params) }.token)
+        assertEquals("config_invalid", refusal { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }.token)
     }
 
     @Test
     fun the_message_is_the_daemon_s_format_for_the_verb_and_params() {
-        val proof = assertNotNull(CliPresence.proofFor(dir, "work", "trash.empty", buildJsonObject { put("expected_count", 3) }))
+        val proof = assertNotNull(CliPresence.proofFor(dir, { "work" }, "trash.empty", buildJsonObject { put("expected_count", 3) }))
         val hash = PresenceProofs.paramsHash(buildJsonObject { put("expected_count", 3) })
         assertEquals(
             String(PresenceProofs.message("work", "trash.empty", hash, proof.nonce)),
@@ -138,17 +138,17 @@ class CliPresenceTest {
 
     @Test
     fun a_fixed_nonce_is_never_reused_between_proofs() {
-        val first = assertNotNull(CliPresence.proofFor(dir, "work", "profile.remove", params))
-        val second = assertNotNull(CliPresence.proofFor(dir, "work", "profile.remove", params))
+        val first = assertNotNull(CliPresence.proofFor(dir, { "work" }, "profile.remove", params))
+        val second = assertNotNull(CliPresence.proofFor(dir, { "work" }, "profile.remove", params))
         assertTrue(first.nonce != second.nonce)
     }
 
     @Test
     fun a_recorded_signature_does_not_count_for_a_new_nonce() {
-        val first = assertNotNull(CliPresence.proofFor(dir, "work", "profile.remove", params))
+        val first = assertNotNull(CliPresence.proofFor(dir, { "work" }, "profile.remove", params))
         val recorded = IpcAuth.decode(first.signature)!!
         CliPresenceHooks.sign = { _, _, _ -> UnlockHelper.SignResult.Signed(recorded) }
-        assertEquals("presence_invalid", refusal { CliPresence.proofFor(dir, "work", "profile.remove", params) }.token)
+        assertEquals("presence_invalid", refusal { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }.token)
     }
 
     @Test
@@ -156,9 +156,9 @@ class CliPresenceTest {
         // One key per install: the same key is the anchor of both profiles, so only the signed profile name separates them.
         Files.createDirectories(dir.resolve("home"))
         enroll("home", anchorPair)
-        val forWork = signed.also { CliPresence.proofFor(dir, "work", "profile.remove", params) }.single()
+        val forWork = signed.also { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }.single()
         CliPresenceHooks.sign = { _, _, _ -> UnlockHelper.SignResult.Signed(sign(anchorPair, forWork)) }
-        assertEquals("presence_invalid", refusal { CliPresence.proofFor(dir, "home", "profile.remove", params) }.token)
+        assertEquals("presence_invalid", refusal { CliPresence.proofFor(dir, { "home" }, "profile.remove", params) }.token)
     }
 
     @Test

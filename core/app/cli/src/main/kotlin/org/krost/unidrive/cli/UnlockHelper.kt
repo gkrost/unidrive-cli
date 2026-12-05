@@ -51,13 +51,6 @@ internal object UnlockHelper {
         data class Refused(val code: String) : SignResult()
     }
 
-    /** The `sign` request line for [message] and the helper's keyring file. */
-    internal fun signRequestLine(
-        keyring: Path,
-        message: ByteArray,
-    ): String =
-        """{"op":"sign","keyring":${ndjsonString(keyring.toString())},"message":${ndjsonString(Base64.getEncoder().encodeToString(message))}}"""
-
     /**
      * Asks [helperPath] to sign [message] after its presence prompt. Every failure, soft codes included, is
      * [SignResult.Refused]: there is no passphrase chain to fall through to, so a guarded command is refused with the code.
@@ -75,7 +68,8 @@ internal object UnlockHelper {
             }
         return try {
             process.outputStream.use { out ->
-                out.write((signRequestLine(keyring, message) + "\n").toByteArray(Charsets.UTF_8))
+                val line = """{"op":"sign","keyring":${ndjsonString(keyring.toString())},"message":${ndjsonString(Base64.getEncoder().encodeToString(message))}}"""
+                out.write((line + "\n").toByteArray(Charsets.UTF_8))
                 out.flush()
             }
             readReplyWith(process, TIMEOUT_MS, ByteArray(MAX_REPLY_BYTES + 1), SignResult::Refused, ::parseSign)

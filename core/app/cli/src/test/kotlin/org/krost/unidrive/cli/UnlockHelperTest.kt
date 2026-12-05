@@ -152,21 +152,13 @@ class UnlockHelperTest {
         val message = "unidrive-presence-v1|4:work|profile.remove|h|n".toByteArray()
         val r = UnlockHelper.sign(fake("sign", null), keyring, message)
         assertTrue(r is UnlockHelper.SignResult.Signed)
-        assertEquals("signed:" + String(message), String(r.signature))
+        assertEquals("signed:$keyring:" + String(message), String(r.signature))
     }
 
     @Test
     fun `a live fake helper that declines a sign is refused with its code, a soft code included`() {
         assumeFalse(Os.isWindows())
         assertEquals(UnlockHelper.SignResult.Refused("declined"), UnlockHelper.sign(fake("sign-decline", null), keyring, "m".toByteArray()))
-    }
-
-    @Test
-    fun `the sign request carries the op, the keyring and the base64 message`() {
-        val request = Json.parseToJsonElement(UnlockHelper.signRequestLine(keyring, "abc".toByteArray())) as kotlinx.serialization.json.JsonObject
-        assertEquals("sign", (request.getValue("op") as JsonPrimitive).content)
-        assertEquals(keyring.toString(), (request.getValue("keyring") as JsonPrimitive).content)
-        assertEquals(Base64.getEncoder().encodeToString("abc".toByteArray()), (request.getValue("message") as JsonPrimitive).content)
     }
 
     @Test
@@ -255,7 +247,8 @@ object FakeUnlockHelper {
                 println("""{"error":"declined"}""")
             } else {
                 val message = Base64.getDecoder().decode(Regex("\"message\":\"([^\"]*)\"").find(request)!!.groupValues[1])
-                println("""{"signature":"${Base64.getEncoder().encodeToString("signed:".toByteArray() + message)}"}""")
+                val keyring = Regex("\"keyring\":\"([^\"]*)\"").find(request)!!.groupValues[1]
+                println("""{"signature":"${Base64.getEncoder().encodeToString("signed:$keyring:".toByteArray() + message)}"}""")
             }
             System.out.flush()
             return
