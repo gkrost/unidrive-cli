@@ -7,6 +7,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.krost.unidrive.engine.EnumerationEntryPoint
 import org.krost.unidrive.http.UrlRedaction
+import org.krost.unidrive.ipc.EnumerateStartedReply
+import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.sync.EnumerateResult
 import org.slf4j.LoggerFactory
 import java.util.UUID
@@ -61,7 +63,7 @@ class EnumerateRpcHandler(
         val placeholder = EnumerateJob(jobId, Job())
         if (!inFlight.compareAndSet(null, placeholder)) {
             val existing = inFlight.get()
-            return """{"ok":false,"error":"busy","message":"enumeration already running (job_id=${existing?.id})"}"""
+            return ErrorReply(error = "busy", message = "enumeration already running (job_id=${existing?.id})").encode()
         }
         // Only a top-level boolean counts, as for refresh.run: a `reset` nested in another field is no reset.
         val reset = RefreshRpcHandler.Flags.of(jsonRequest).reset
@@ -132,7 +134,7 @@ class EnumerateRpcHandler(
         // request as busy and make awaitInFlight join a completed job).
         inFlight.compareAndSet(placeholder, EnumerateJob(jobId, launched))
         launched.invokeOnCompletion { inFlight.updateAndGet { if (it?.id == jobId) null else it } }
-        return """{"ok":true,"job_id":"$jobId"}"""
+        return EnumerateStartedReply(jobId = jobId).encode()
     }
 
     /**
@@ -165,7 +167,7 @@ class EnumerateRpcHandler(
     }
 
     companion object {
-        private const val PAUSED_REPLY = """{"ok":false,"error":"paused"}"""
+        private val PAUSED_REPLY = ErrorReply(error = "paused").encode()
 
         private const val RESET_BUSY_MESSAGE = "another enumeration is running, so the reset was not applied; try again when it has finished"
     }

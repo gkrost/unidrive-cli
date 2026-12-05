@@ -13,6 +13,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import org.krost.unidrive.ipc.HistoryLostEvent
+import org.krost.unidrive.ipc.HistoryRowEvent
 import org.krost.unidrive.sync.IpcServer
 import org.krost.unidrive.telemetry.HistoryCursor
 import org.krost.unidrive.telemetry.HistoryOrderCursor
@@ -446,13 +448,8 @@ internal class HistoryRpcHandler(
 
         private fun Long?.orNull(): JsonElement = this?.let { JsonPrimitive(it) } ?: JsonNull
 
-        private fun rowLine(tail: Tail): String =
-            buildJsonObject {
-                put("event", JsonPrimitive("history.row"))
-                put("seq", JsonPrimitive(tail.seq))
-                put("row", rowJson(tail.row))
-            }.toString()
+        private fun rowLine(tail: Tail): String = HistoryRowEvent(seq = tail.seq, row = rowJson(tail.row)).encode()
 
-        private fun lostLine(count: Int): String = """{"event":"history.lost","since_last":$count}"""
+        private fun lostLine(count: Int): String = HistoryLostEvent(sinceLast = count.toLong()).encode()
     }
 }

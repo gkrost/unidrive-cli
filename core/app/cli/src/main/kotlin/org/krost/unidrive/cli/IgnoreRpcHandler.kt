@@ -5,8 +5,11 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.IgnoreBatchReply
+import org.krost.unidrive.ipc.IgnoreItemRefusal
+import org.krost.unidrive.ipc.IgnoreVerdict
+import org.krost.unidrive.ipc.TooManyPathsReply
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.ignore.IgnoreLayer
 import org.krost.unidrive.sync.ignore.UploadIgnore
@@ -44,39 +47,30 @@ class IgnoreRpcHandler(
         val body = jsonRequest.asJsonObjectOrNull()
         body?.get("paths")?.let { return explainBatch(it) }
         return when (val one = verdictOf(body)) {
-            is Verdict.Refused -> """{"ok":false,"error":"${one.error}"}"""
-            is Verdict.Answered -> JsonObject(mapOf("ok" to JsonPrimitive(true)) + one.reply).toString()
+            is Verdict.Refused -> ErrorReply(error = one.error).encode()
+            is Verdict.Answered -> one.reply.copy(ok = true).encode()
         }
     }
 
     private fun explainBatch(paths: JsonElement): String {
         val items = paths as? JsonArray ?: return INVALID_PATHS
-        if (items.size > MAX_BATCH) return """{"ok":false,"error":"too_many_paths","max":$MAX_BATCH}"""
+        if (items.size > MAX_BATCH) return TooManyPathsReply(max = MAX_BATCH).encode()
         val results =
-            JsonArray(
-                items.map { item ->
-                    // A bare string is a file path; an object carries path and is_dir as the single form does.
-                    val one = if (item is JsonPrimitive && item.isString) JsonObject(mapOf("path" to item)) else item as? JsonObject
-                    when (val v = verdictOf(one)) {
-                        is Verdict.Answered -> v.reply
-                        is Verdict.Refused ->
-                            buildJsonObject {
-                                put("path", (one?.get("path") as? JsonPrimitive)?.takeIf { it.isString }?.content)
-                                put("error", v.error)
-                            }
-                    }
-                },
-            )
-        return buildJsonObject {
-            put("ok", true)
-            put("results", results)
-        }.toString()
+            items.map { item ->
+                // A bare string is a file path; an object carries path and is_dir as the single form does.
+                val one = if (item is JsonPrimitive && item.isString) JsonObject(mapOf("path" to item)) else item as? JsonObject
+                when (val v = verdictOf(one)) {
+                    is Verdict.Answered -> v.reply
+                    is Verdict.Refused -> IgnoreItemRefusal(path = (one?.get("path") as? JsonPrimitive)?.takeIf { it.isString }?.content, error = v.error)
+                }
+            }
+        return IgnoreBatchReply(results = results).encode()
     }
 
     private sealed class Verdict {
         class Refused(val error: String) : Verdict()
 
-        class Answered(val reply: JsonObject) : Verdict()
+        class Answered(val reply: IgnoreVerdict) : Verdict()
     }
 
     private fun verdictOf(body: JsonObject?): Verdict {
@@ -92,23 +86,23 @@ class IgnoreRpcHandler(
         val pattern = excludePattern(path)
         val ruleFile = rule != null && (v.layer == IgnoreLayer.UNIDRIVE_IGNORE || v.layer == IgnoreLayer.GITIGNORE || v.layer == IgnoreLayer.UNREADABLE)
         return Verdict.Answered(
-            buildJsonObject {
-                put("path", path)
-                put("excluded", v.ignored || pattern != null)
-                put("ignored", v.ignored)
-                put("layer", v.layer?.name?.lowercase())
-                put("file", if (ruleFile) "/" + rule.source else null)
-                put("line", rule?.line?.takeIf { v.layer != IgnoreLayer.UNREADABLE })
-                put("pattern", rule?.text?.takeIf { v.layer != IgnoreLayer.UNREADABLE })
-                put("decided_at", if (rule != null) "/" + v.decidedAt else null)
-                put("reason", rule?.text?.takeIf { v.layer == IgnoreLayer.UNREADABLE })
-                put("exclude_pattern", pattern)
-            },
+            IgnoreVerdict(
+                path = path,
+                excluded = v.ignored || pattern != null,
+                ignored = v.ignored,
+                layer = v.layer?.name?.lowercase(),
+                file = if (ruleFile) "/" + rule.source else null,
+                line = rule?.line?.takeIf { v.layer != IgnoreLayer.UNREADABLE },
+                pattern = rule?.text?.takeIf { v.layer != IgnoreLayer.UNREADABLE },
+                decidedAt = if (rule != null) "/" + v.decidedAt else null,
+                reason = rule?.text?.takeIf { v.layer == IgnoreLayer.UNREADABLE },
+                excludePattern = pattern,
+            ),
         )
     }
 
     companion object {
-        private const val INVALID_PATHS = """{"ok":false,"error":"invalid_paths"}"""
+        private val INVALID_PATHS = ErrorReply(error = "invalid_paths").encode()
 
         /** The most paths one batched `ignore.explain` answers; a request of 64 KiB holds about this many short paths. */
         const val MAX_BATCH: Int = 1000
