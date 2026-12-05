@@ -9,9 +9,10 @@ import kotlinx.serialization.json.put
 import org.krost.unidrive.sync.JdbcStateDatabaseConnector
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.StateDatabaseConnector
+import org.krost.unidrive.sync.newerSchemaOf
+import org.krost.unidrive.sync.pendingSnapshot
 import java.nio.file.Files
 import java.nio.file.Path
-import java.sql.Connection
 import java.sql.SQLException
 
 /**
@@ -24,7 +25,12 @@ import java.sql.SQLException
 internal object PendingWritesReport {
     const val CONTRACT_VERSION = 1
 
-    private val newerSchema = Regex("""newer unidrive \(schema (\d+)""")
+    /** The one line of `status --pending --json` for the current profile. */
+    fun printFor(main: Main) {
+        val profile = main.resolveCurrentProfile()
+        val base = main.configBaseDir()
+        println(read(base, profile.name, profileLockHolder(base.resolve(profile.name))).toString())
+    }
 
     fun read(
         configBase: Path,
@@ -41,12 +47,15 @@ internal object PendingWritesReport {
         val db = StateDatabase(stateDbPath, readOnly = true, connector = connector)
         try {
             db.initialize()
-            val split = PendingGate.splitOf(db, configBase, profile)
-            val bytes = split.waiting.sumOf { db.getEntry(it.path)?.localSize ?: 0L }
+            val snapshot = db.pendingSnapshot()
+            val sizes = snapshot.rows.associate { it.path to (it.localSize ?: 0L) }
+            val rows = snapshot.rows.map { StateDatabase.PendingUploadRow(it.path, it.lastSynced, it.lastErrorAt) }
+            val split = PendingGate.splitOf(db, configBase, profile, rows)
+            val bytes = split.waiting.sumOf { sizes.getValue(it.path) }
             return answer(
                 profile,
                 "ok",
-                stateSchema = schemaOf(stateDbPath, connector),
+                stateSchema = snapshot.schema,
                 uploads =
                     buildJsonObject {
                         put("count", split.waiting.size)
@@ -58,9 +67,9 @@ internal object PendingWritesReport {
             )
         } catch (e: SQLException) {
             return answer(profile, if (isBusy(e)) "locked" else "unreadable")
-        } catch (e: IllegalStateException) {
-            // Newer schema, no schema stamp or a damaged file: the engine refuses each by its own check() or exception type.
-            val newer = e.message?.let { newerSchema.find(it) }?.groupValues?.get(1)?.toIntOrNull()
+        } catch (_: IllegalStateException) {
+            // Newer schema, no schema stamp or a damaged file: the stamp of the file itself tells the first from the rest.
+            val newer = runCatching { newerSchemaOf(stateDbPath, connector) }.getOrNull()
             return if (newer != null) answer(profile, "newer_schema", stateSchema = newer) else answer(profile, "unreadable")
         } finally {
             db.close()
@@ -71,22 +80,6 @@ internal object PendingWritesReport {
         val text = e.message.orEmpty()
         return "SQLITE_BUSY" in text || "SQLITE_LOCKED" in text || "database is locked" in text
     }
-
-    // The stamp of the file itself, read with the same read-only door; null when it cannot be read.
-    private fun schemaOf(
-        stateDb: Path,
-        connector: StateDatabaseConnector,
-    ): Int? =
-        try {
-            connector.openReadOnly(stateDb).use { it.schemaStamp() }
-        } catch (_: SQLException) {
-            null
-        }
-
-    private fun Connection.schemaStamp(): Int? =
-        prepareStatement("SELECT value FROM sync_state WHERE key='schema_version'").use { st ->
-            st.executeQuery().use { rs -> if (rs.next()) rs.getString(1)?.toIntOrNull() else null }
-        }
 
     private fun answer(
         profile: String,

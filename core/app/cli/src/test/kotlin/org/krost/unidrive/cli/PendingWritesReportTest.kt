@@ -235,6 +235,41 @@ class PendingWritesReportTest {
         assertNull(r["paths"], "no file name leaves the report")
     }
 
+    private fun runCli(vararg args: String): Triple<Int, String, String> {
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        System.setOut(PrintStream(out, true, Charsets.UTF_8))
+        System.setErr(PrintStream(err, true, Charsets.UTF_8))
+        val exit = CommandLine(Main()).execute(*args)
+        System.setOut(originalOut)
+        System.setErr(originalErr)
+        return Triple(exit, out.toString(Charsets.UTF_8), err.toString(Charsets.UTF_8))
+    }
+
+    @Test
+    fun `status pending json with all is refused and prints nothing on stdout`() {
+        seed(row("/a.bin", 100, null))
+
+        val (exit, out, err) = runCli("-c", dir.toString(), "-p", "lo", "status", "--pending", "--json", "--all")
+
+        assertEquals(2, exit, err)
+        assertTrue("--all" in err, err)
+        assertEquals("", out.trim())
+    }
+
+    @Test
+    fun `status pending json without -p and without a default profile reports the only profile`() {
+        seed(row("/a.bin", 100, null))
+        Files.writeString(dir.resolve("config.toml"), "[providers.lo]\ntype = \"localfs\"\nmode = \"mount\"\nroot_path = \"/x\"\n")
+
+        val (exit, out, err) = runCli("-c", dir.toString(), "status", "--pending", "--json")
+
+        assertEquals(0, exit, err)
+        val r = Json.parseToJsonElement(out.trim()).jsonObject
+        assertEquals("lo", r.str("profile"))
+        assertEquals("ok", r.str("answer"))
+    }
+
     // SQLite opens a WAL database with an empty -wal and a -shm even read-only; state.db itself must be byte- and mtime-identical.
     private fun assertNoWrite(before: Map<String, String>) {
         val after = snapshotOf(stateDb.parent)

@@ -389,4 +389,50 @@ class StateDatabaseOpenCommitTest {
         }
         assertTrue("changed_by" in columns(file), "the missing column was added")
     }
+
+    @Test
+    fun `newerSchemaOf names a stamp above this build and nothing else`() {
+        val dir = TestScratch.directory("newer-schema-of")
+        try {
+            val file = dir.resolve("state.db")
+            StateDatabase(file).also { it.initialize() }.close()
+            assertNull(newerSchemaOf(file), "the build's own stamp is not newer")
+            DriverManager.getConnection("jdbc:sqlite:$file").use { c ->
+                c.createStatement().use { it.executeUpdate("UPDATE sync_state SET value='99' WHERE key='schema_version'") }
+            }
+            assertEquals(99, newerSchemaOf(file))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `pendingSnapshot returns the rows with the file's stamp and leaves the connection usable`() {
+        val dir = TestScratch.directory("pending-snapshot")
+        try {
+            val file = dir.resolve("state.db")
+            val w = StateDatabase(file)
+            w.initialize()
+            w.upsertEntry(
+                SyncEntry(
+                    path = "/a.bin", remoteId = null, remoteHash = null, remoteSize = 0L, remoteModified = null,
+                    localMtime = 1L, localSize = 42L, isFolder = false, isPinned = false, isHydrated = true,
+                    lastSynced = Instant.now(),
+                ),
+            )
+            w.close()
+            val db = StateDatabase(file, readOnly = true)
+            try {
+                db.initialize()
+                val snap = db.pendingSnapshot()
+                assertEquals(listOf("/a.bin" to 42L), snap.rows.map { it.path to it.localSize })
+                assertEquals(StateDatabase.SCHEMA_VERSION, snap.schema)
+                assertEquals(1, db.pendingUploadRows().size, "the connection is back in autocommit and readable")
+            } finally {
+                db.close()
+            }
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
 }

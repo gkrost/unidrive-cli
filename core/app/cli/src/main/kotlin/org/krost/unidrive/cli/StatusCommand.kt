@@ -207,25 +207,17 @@ class StatusCommand : Callable<Int> {
                 System.exit(1)
             }
         }
-        statusJsonConflict(json, all, checkAuth, audit, pending)?.let {
+        statusJsonConflict(json, all, checkAuth, audit)?.let {
             System.err.println(it)
             return 2
         }
         return when {
             checkAuth -> if (showCredentialHealthReport()) 0 else 1
             audit -> showAuditReport().let { 0 }
-            pending && json -> showPendingJson().let { 0 }
-            pending -> showPendingReport().let { 0 }
+            pending -> (if (json) PendingWritesReport.printFor(parent) else showPendingReport()).let { 0 }
             all -> showMultiProviderStatus().let { 0 }
             else -> showSingleProviderStatus().let { 0 }
         }
-    }
-
-    // `--pending --json`: the daemon-free, read-only answer of PendingWritesReport as one line (gkrost/unidrive-cli#1198).
-    private fun showPendingJson() {
-        val profile = parent.resolveCurrentProfile()
-        val base = parent.configBaseDir()
-        println(PendingWritesReport.read(base, profile.name, profileLockHolder(base.resolve(profile.name))).toString())
     }
 
     /**

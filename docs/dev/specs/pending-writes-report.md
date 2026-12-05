@@ -6,7 +6,7 @@ A client that is about to unregister or relocate the sync root of a stopped moun
 unidrive -p <profile> status --pending --json
 ```
 
-The command prints exactly one line of JSON on stdout and exits 0 for every answer below (a usage error exits 2). It opens `state.db` read-only: no migration, no schema stamp, no file created, no provider built, no network. A test pins that the profile folder is byte-for-byte unchanged afterwards.
+The command prints exactly one line of JSON on stdout and exits 0 for every answer below (a usage error exits 2). It opens `state.db` read-only: no migration, no schema stamp, no provider built, no network. A test pins that `state.db` is byte- and mtime-identical afterwards and that nothing appears in the profile folder but SQLite's own empty `-wal` and `-shm` sidecars.
 
 Without `--json`, `status --pending` keeps its human report (pending downloads and uploads).
 

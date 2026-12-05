@@ -50,9 +50,10 @@ internal object PendingGate {
         db: StateDatabase,
         configDir: Path,
         name: String,
+        rows: List<StateDatabase.PendingUploadRow> = db.pendingUploadRows(),
     ): PendingUploads.Split {
         val rules = rulesOf(configDir, name, db)
-        return PendingUploads.split(db.pendingUploadRows(), rules.keepsLocal, rules.hasLocalCopy)
+        return PendingUploads.split(rows, rules.keepsLocal, rules.hasLocalCopy)
     }
 
     /**
