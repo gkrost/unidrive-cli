@@ -105,11 +105,19 @@ class BuildInfoReportTest {
             BuildInfoReport.versionLine("0.0.2", "2026-10-22T12:31:05Z", "official", "3870d00d"),
         )
         assertEquals(
-            "unidrive 0.0.2+3870d00d (unofficial build from source, 3870d00d, built 2026-10-22T12:31:05Z)",
+            "unidrive 0.0.2+3870d00d (unofficial build from source, built 2026-10-22T12:31:05Z)",
             BuildInfoReport.versionLine("0.0.2+3870d00d", "2026-10-22T12:31:05Z", "unofficial build from source", "3870d00d"),
         )
         // The first token pair stays what a reader of --version parsed before: "unidrive <semver[+metadata]>".
         assertTrue(Regex("""^unidrive [^ ]+ [(].+, built [^ ]+[)]$""").matches(BuildInfoReport.versionLine()))
+    }
+
+    @Test
+    fun `the commit appears once, and dirty is spelled once`() {
+        val dev = BuildInfoReport.versionLine("0.0.2+3870d00d.dirty", "", "unofficial build from source", "3870d00d")
+        assertEquals("unidrive 0.0.2+3870d00d.dirty (unofficial build from source)", dev)
+        assertEquals(1, Regex("3870d00d").findAll(dev).count())
+        assertEquals("unidrive 0.0.2 (official, 3870d00d)", BuildInfoReport.versionLine("0.0.2", "", "official", "3870d00d"))
     }
 
     @Test
@@ -120,7 +128,7 @@ class BuildInfoReportTest {
 
     @Test
     fun `a build that nobody marked is an unofficial build from source`() {
-        assertEquals("unofficial build from source", BuildInfoReport.UNOFFICIAL_CHANNEL)
+        assertEquals("unofficial build from source", BuildInfo.DEFAULT_CHANNEL)
         assertTrue(BuildInfo.CHANNEL.isNotBlank(), "BuildInfo.CHANNEL must not be blank")
         assertTrue(BuildInfoReport.versionLine().contains(BuildInfo.CHANNEL))
     }

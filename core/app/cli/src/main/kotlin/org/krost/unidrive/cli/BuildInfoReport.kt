@@ -14,17 +14,15 @@ import java.time.format.DateTimeParseException
  * unknown (no suffix, null), never as a made-up date.
  */
 object BuildInfoReport {
-    /** The channel of every build that the release workflow did not mark. */
-    const val UNOFFICIAL_CHANNEL = "unofficial build from source"
-
-    /** `unidrive <version>[+<commit>] (<channel>, <commit>[, built <ISO-8601 UTC>])`; no `built` part when the instant is unknown. */
+    /** `unidrive <version> (<channel>[, <commit>][, built <ISO-8601 UTC>])`; the commit only when the version has none, no `built` part when the instant is unknown. */
     fun versionLine(
         versionString: String,
         buildInstant: String,
         channel: String,
         commit: String,
     ): String =
-        "unidrive $versionString (" + channel + ", " + commit +
+        "unidrive $versionString (" + channel +
+            (if (versionString.contains(commit)) "" else ", $commit") +
             (if (buildTimeMs(buildInstant) == null) "" else ", built $buildInstant") + ")"
 
     /** Epoch milliseconds (UTC) of [buildInstant], or null when it is not an ISO-8601 instant. */
@@ -40,7 +38,7 @@ object BuildInfoReport {
             BuildInfo.versionString(),
             BuildInfo.BUILD_INSTANT,
             BuildInfo.CHANNEL,
-            BuildInfo.COMMIT + if (BuildInfo.DIRTY) "-dirty" else "",
+            BuildInfo.COMMIT,
         )
 
     /** The `build` object of `doctor --json`: the version string, the channel and the commit. */

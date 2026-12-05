@@ -197,7 +197,8 @@ val generateBuildInfo =
         val explicitBuildInstant = providers.gradleProperty("buildInstant")
         // The release workflow passes -Pchannel=official; every other build is an unofficial build from source.
         // A fork can set it too: the string is information, the release signature is the proof.
-        val buildChannel = providers.gradleProperty("channel").orElse("unofficial build from source")
+        val defaultChannel = "unofficial build from source"
+        val buildChannel = providers.gradleProperty("channel").orElse(defaultChannel)
         val sourceDateEpoch = providers.environmentVariable("SOURCE_DATE_EPOCH")
         val gitCommitEpoch =
             providers
@@ -259,7 +260,7 @@ val generateBuildInfo =
                     else -> "$version+$commit"
                 }
             val channel = buildChannel.get()
-            require(channel.none { it in "\"\\$\n" }) { "-Pchannel must be plain text: $channel" }
+            require(channel.none { it in "\"\\$" || it.isISOControl() || it == '\u2028' || it == '\u2029' }) { "-Pchannel must be plain text: $channel" }
             val dir = outputDir.get().asFile.resolve("org/krost/unidrive/cli")
             dir.mkdirs()
             dir.resolve("BuildInfo.kt").writeText(
@@ -271,6 +272,7 @@ val generateBuildInfo =
             |    const val COMMIT = "$commit"
             |    const val DIRTY = $dirty
             |    const val CHANNEL = "$channel"
+            |    const val DEFAULT_CHANNEL = "$defaultChannel"
             |    const val BUILD_INSTANT = "$buildInstant"
             |    /** #574: dev builds carry the commit id as semver build metadata (`VERSION+COMMIT[.dirty]`);
             |      * clients order on the release part (VERSION) and use the commit id to identify the build. */
