@@ -12,11 +12,12 @@ internal fun statusJsonConflict(
     pending: Boolean,
 ): String? {
     if (!json) return null
+    // --pending --json is the pending-writes report (#1198); it is the one mode that has a JSON form besides the row.
+    if (pending && !checkAuth && !audit) return null
     val mode =
         when {
             checkAuth -> "--check-auth"
             audit -> "--audit"
-            pending -> "--pending"
             all -> "--all"
             else -> return null
         }

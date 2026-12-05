@@ -185,7 +185,7 @@ class StatusCommand : Callable<Int> {
     )
     var pending: Boolean = false
 
-    @Option(names = ["--json"], description = ["Print the status of one profile as JSON (its row and its duplicate names)"])
+    @Option(names = ["--json"], description = ["Print the status of one profile as JSON (its row and its duplicate names); with --pending, the read-only pending-writes report"])
     var json: Boolean = false
 
     override fun call(): Int {
@@ -214,10 +214,18 @@ class StatusCommand : Callable<Int> {
         return when {
             checkAuth -> if (showCredentialHealthReport()) 0 else 1
             audit -> showAuditReport().let { 0 }
+            pending && json -> showPendingJson().let { 0 }
             pending -> showPendingReport().let { 0 }
             all -> showMultiProviderStatus().let { 0 }
             else -> showSingleProviderStatus().let { 0 }
         }
+    }
+
+    // `--pending --json`: the daemon-free, read-only answer of PendingWritesReport as one line (gkrost/unidrive-cli#1198).
+    private fun showPendingJson() {
+        val profile = parent.resolveCurrentProfile()
+        val base = parent.configBaseDir()
+        println(PendingWritesReport.read(base, profile.name, profileLockHolder(base.resolve(profile.name))).toString())
     }
 
     /**

@@ -33,9 +33,7 @@ internal object PendingGate {
         val db = StateDatabase(stateDb, readOnly = true)
         return try {
             db.initialize()
-            val rows = db.pendingUploadRows()
-            val rules = rulesOf(configDir, name, db)
-            PendingUploads.split(rows, rules.keepsLocal, rules.hasLocalCopy)
+            splitOf(db, configDir, name)
         } catch (_: java.sql.SQLException) {
             null
         } catch (_: IllegalStateException) {
@@ -45,6 +43,16 @@ internal object PendingGate {
         } finally {
             db.close()
         }
+    }
+
+    /** [split] on a state.db the caller has opened read-only and initialized: failures reach the caller, who tells them apart. */
+    fun splitOf(
+        db: StateDatabase,
+        configDir: Path,
+        name: String,
+    ): PendingUploads.Split {
+        val rules = rulesOf(configDir, name, db)
+        return PendingUploads.split(db.pendingUploadRows(), rules.keepsLocal, rules.hasLocalCopy)
     }
 
     /**
