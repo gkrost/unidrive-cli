@@ -26,7 +26,7 @@ Multi-platform cloud-sync core. Pure JVM, zero telemetry. Modular SPI for Intern
 
 ## Releases
 
-[Install and verify the signed CLI](https://unidrive.krost.org/install/) or read the [release history, candidate upgrade notes and benchmark results](https://unidrive.krost.org/releases/).
+[Install and verify the signed CLI](https://unidrive.krost.org/install/) or read the [release history, candidate upgrade notes and benchmark results](https://unidrive.krost.org/releases/). The release key and its fingerprint are also in [`SECURITY.md`](SECURITY.md#verifying-a-release); only builds that verify against that key are UniDrive releases, so do not sign in to cloud accounts with a build you cannot verify.
 
 ## Build
 
