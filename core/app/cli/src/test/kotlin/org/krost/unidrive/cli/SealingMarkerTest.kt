@@ -22,6 +22,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 class SealingMarkerTest {
     private val dir: Path = TestScratch.directory("sealing-marker")
@@ -102,6 +103,19 @@ class SealingMarkerTest {
         val main = lockedMain()
         val start = main.resolveDaemonVaultStart(profile(), RawGeneral())
         assertIs<DaemonVaultStart.Locked>(start)
+        assertTrue(CredentialSeal.keyRequired())
+    }
+
+    @Test
+    fun `with the marker and an attached console a start is locked and never reads the console`() {
+        sealOn(true)
+        val main =
+            Main().apply {
+                configDir = dir.toString()
+                passphraseSourcesFactory =
+                    { PassphraseSources(env = { null }, consolePresent = { true }, consoleRead = { fail("the marked start read the console") }) }
+            }
+        assertIs<DaemonVaultStart.Locked>(main.resolveDaemonVaultStart(profile(), RawGeneral()))
         assertTrue(CredentialSeal.keyRequired())
     }
 

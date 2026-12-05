@@ -47,7 +47,7 @@ internal fun Main.resolveDaemonVaultStart(
     if (!vault.exists()) {
         return DaemonVaultStart.Ready(emptyMap<String, Map<String, String>>().also { vaultDataCache = it })
     }
-    return when (val resolution = vaultPassphraseResolutionFor(general)) {
+    return when (val resolution = vaultPassphraseResolutionFor(general, vault.sealingMarked)) {
         is PassphraseResolution.Secret ->
             DaemonVaultStart.Ready(readVaultForDaemon(vault, resolution.chars))
         is PassphraseResolution.Refused ->
@@ -77,7 +77,10 @@ internal fun Main.resolveDaemonVaultStart(
  * sources are [Main.passphraseSourcesFactory]'s (the real environment, helper and console unless a test replaces them),
  * so a test can show that a headless start never reads a console (#1176).
  */
-private fun Main.vaultPassphraseResolutionFor(general: org.krost.unidrive.sync.RawGeneral): PassphraseResolution =
+private fun Main.vaultPassphraseResolutionFor(
+    general: org.krost.unidrive.sync.RawGeneral,
+    sealingMarked: Boolean,
+): PassphraseResolution =
     resolvePassphrase(
         secretKind = "vault",
         envName = VAULT_PASSPHRASE_ENV,
@@ -85,8 +88,12 @@ private fun Main.vaultPassphraseResolutionFor(general: org.krost.unidrive.sync.R
         configDir = baseConfigDir,
         helperConfig = general.unlock_helper,
         prompt = "Vault passphrase: ",
-        sources = passphraseSourcesFactory(),
+        sources = if (sealingMarked) passphraseSourcesFactory().withoutConsole() else passphraseSourcesFactory(),
     )
+
+// A marked start never waits on a prompt: it takes the locked start and waits for vault.unlock.
+private fun PassphraseSources.withoutConsole() =
+    PassphraseSources(env = env, consolePresent = { false }, consoleRead = { null }, helper = helper, vaultSecret = vaultSecret, readCredential = readCredential)
 
 /** The vault read of a daemon start: the same verdicts as [loadVaultData]'s, with the data returned instead of cached. */
 private fun Main.readVaultForDaemon(
