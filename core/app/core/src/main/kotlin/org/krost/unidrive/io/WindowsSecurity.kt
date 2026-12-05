@@ -14,11 +14,9 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /**
- * The advapi32 calls behind [OwnerOnly] on Windows: read a path's owner and DACL, replace the DACL
- * with a protected one given in SDDL, and identify the current user (token user SID, membership of
- * Administrators). `AclFileAttributeView` is not enough: it names SYSTEM and Administrators only
- * through localized account names, and it does not re-derive the entries of the files already in a
- * folder; `SetNamedSecurityInfoW` does.
+ * The advapi32 calls behind [OwnerOnly] on Windows: read a path's owner and DACL, set a protected DACL from SDDL,
+ * and identify the current user. `AclFileAttributeView` is not enough: it names SYSTEM and Administrators only by
+ * localized account names and does not re-derive the entries of files already in a folder; `SetNamedSecurityInfoW` does.
  */
 internal object WindowsSecurity {
     const val ADMINISTRATORS_SID = "S-1-5-32-544"
@@ -48,7 +46,7 @@ internal object WindowsSecurity {
     private val callState by lazy { Linker.Option.captureStateLayout() }
     private val lastErrorOffset by lazy { callState.byteOffset(MemoryLayout.PathElement.groupElement("GetLastError")) }
 
-    /** A BOOL-returning function whose first argument receives the thread's last error. */
+    // A BOOL-returning function whose first argument receives the thread's last error.
     private fun withLastError(
         lib: SymbolLookup,
         name: String,
@@ -98,16 +96,13 @@ internal object WindowsSecurity {
         plain(advapi32, "SetNamedSecurityInfoW", FunctionDescriptor.of(INT, PTR, INT, INT, PTR, PTR, PTR, PTR))
     }
 
-    /** The owner SID (`S-1-...`) and the DACL (SDDL, `D:...`) of a path. */
     data class Security(
         val ownerSid: String,
         val dacl: String,
     )
 
-    /** SID of the user this process runs as (the token user, not a file owner). */
     val currentUserSid: String by lazy { tokenUserSid() }
 
-    /** True when this process's token is a member of Administrators (elevated; CheckTokenMembership semantics). */
     val processIsAdministrator: Boolean by lazy { isAdministratorsMember() }
 
     fun isUnixSocket(path: Path): Boolean =
@@ -151,7 +146,6 @@ internal object WindowsSecurity {
             }
         }
 
-    /** The DACL of [sddl] as Windows writes it back (aliases and order applied). */
     fun canonicalDacl(sddl: String): String =
         Arena.ofConfined().use { arena ->
             val state = arena.allocate(callState)
@@ -163,10 +157,7 @@ internal object WindowsSecurity {
             }
         }
 
-    /**
-     * Replace the DACL of [path] with the one in [sddl], marked protected (no entries inherited from
-     * the parent). On a folder, Windows re-derives the inherited entries of everything already in it.
-     */
+    /** Replaces the DACL of [path] with [sddl], protected (nothing inherited); on a folder Windows re-derives the entries of what is in it. */
     fun setProtectedDacl(
         path: Path,
         sddl: String,
@@ -287,11 +278,9 @@ internal object WindowsSecurity {
 
     private fun lastError(state: MemorySegment): Int = state.get(INT, lastErrorOffset)
 
-    /** Use Win32's extended-length namespace before the classic MAX_PATH limit is reached. */
+    // Uses the extended-length namespace before MAX_PATH. Normalised first: GetNamedSecurityInfoW does not
+    // resolve ".." inside an extended-length path.
     internal fun win32Path(path: Path): String {
-        // windows#454 item 7: GetNamedSecurityInfoW does not resolve ".." inside an extended-length path, so a
-        // >247-character path carrying one failed outright; normalise first, like every other consumer of the
-        // extended-length namespace does.
         val absolute = path.toAbsolutePath().normalize().toString()
         if (absolute.length <= EXTENDED_PATH_THRESHOLD || absolute.startsWith("\\\\?\\")) return absolute
         return if (absolute.startsWith("\\\\")) {
@@ -301,10 +290,7 @@ internal object WindowsSecurity {
         }
     }
 
-    /**
-     * The exception for [call] on [path] failing with Windows error [code]: [NoSuchFileException] when
-     * the path or a folder on it does not exist (any more), so callers can tell that case apart.
-     */
+    // [NoSuchFileException] when the path or a folder on it does not exist (any more), so callers can tell that case apart.
     private fun failure(
         call: String,
         path: Path,
@@ -316,10 +302,8 @@ internal object WindowsSecurity {
             IOException("$call($path) failed with error $code")
         }
 
-    /** A NUL-terminated UTF-16 copy of [s]. */
     private fun Arena.wide(s: String): MemorySegment = allocateFrom(s, StandardCharsets.UTF_16LE)
 
-    /** The NUL-terminated UTF-16 string at [pointer] (memory owned by Windows). */
     private fun readWide(pointer: MemorySegment): String =
         pointer.reinterpret(Int.MAX_VALUE.toLong()).getString(0, StandardCharsets.UTF_16LE)
 }

@@ -6,52 +6,15 @@ import io.ktor.http.contentType
 import java.io.IOException
 
 /**
- * UD-340 (UD-333 / UD-231 / UD-293 lineage): assert the response body
- * is NOT HTML before writing it to disk.
+ * Throws [HtmlInsteadOfContentException] when a download response is `text/html`, before any byte is written.
  *
- * **Why.** CDN edge nodes occasionally return HTTP 200 with
- * `Content-Type: text/html` instead of the actual file content —
- * captive-portal pages, throttle redirects, expired-URL login pages.
- * If unidrive's download path streams those bytes straight to disk,
- * the user ends up with a small HTML file in place of their multi-GB
- * video / archive / image.
+ * CDN edges sometimes answer 200 with HTML (captive portal, throttle redirect, expired-URL login page) instead of
+ * the file. Written to disk that is a small HTML file in place of the user's data; for Internxt it is silent
+ * corruption, since AES-CTR turns the HTML into high-entropy garbage that passes the NUL-stub sweep.
  *
- * For Internxt specifically the failure is **silent file corruption**:
- * the AES-CTR cipher XORs the HTML against its keystream, producing
- * high-entropy garbage that passes the UD-226 NUL-stub sweep. The
- * user has no signal until they try to open the file.
- *
- * **History.** OneDrive added the guard under UD-231 → UD-293; HiDrive
- * + Internxt copied it under UD-333. Three identical 8-line blocks.
- * UD-340 lifts to `:app:core/http` so future providers' download
- * paths inherit the guard automatically — and a missed call shows up
- * in code review as a missing import, not a copy-paste omission.
- *
- * Use at the top of every streaming-download `execute { response -> }`
- * block, before any bytes are written:
- * ```kotlin
- * statement.execute { response ->
- *     assertNotHtml(response, contextMsg = "Download $remotePath")
- *     val channel = response.bodyAsChannel()
- *     // ... ring-buffer write loop
- * }
- * ```
- *
- * Throws [HtmlInsteadOfContentException] (an [IOException]) with a bounded snippet of the HTML body so the
- * operator can spot a captive portal vs throttle vs expired URL from
- * the log line. Bounded read (via [readBoundedErrorBody]) prevents the
- * UD-293 OOM where a CDN attached a multi-GB body to a fake
- * `text/html` response.
- *
- * @param response the active HTTP response (already inside an
- *   `execute { ... }` or `prepareGet { }.execute { ... }` block)
- * @param contextMsg optional caller context — typically the remote
- *   path or operation name — included in the exception message for
- *   easier log correlation
- * @throws HtmlInsteadOfContentException when `response.contentType()` matches
- *   `text/html`. The message contains the status code, the full
- *   content-type, the optional context, and a 200-char snippet of
- *   the HTML body.
+ * Call at the top of every streaming-download `execute { response -> }` block. The message carries status,
+ * content type, [contextMsg] and a 200-char snippet, read with a bound ([readBoundedErrorBody]) because a CDN
+ * can attach a multi-GB body to a fake `text/html` response.
  */
 public suspend fun assertNotHtml(
     response: HttpResponse,
@@ -68,7 +31,6 @@ public suspend fun assertNotHtml(
     }
 }
 
-/** The failure [assertNotHtml] raises when a response carries an HTML page in place of the file bytes. */
 public class HtmlInsteadOfContentException(
     message: String,
 ) : IOException(message)

@@ -2,17 +2,14 @@ package org.krost.unidrive
 
 import kotlinx.coroutines.CancellationException
 
-/**
- * One item of a batched delete by cloud id (gkrost/unidrive-cli#831): [remoteId] names the item, [remotePath] is carried for
- * messages and for the per-item fallback, [isFolder] is the tracked kind, advisory like [TypedDeleteProvider]'s hint.
- */
+/** One item of a batched delete by cloud id: [remotePath] is for messages and the per-item fallback, [isFolder] is advisory like [TypedDeleteProvider]'s hint. */
 data class DeleteRequest(
     val remoteId: String,
     val remotePath: String,
     val isFolder: Boolean,
 )
 
-/** One item of [CloudProvider.deleteMany]'s default loop: null when it was deleted, else its error. A cancellation propagates. */
+/** One item of [CloudProvider.deleteMany]'s default loop: null when deleted, else its error. A cancellation propagates. */
 @Suppress("TooGenericExceptionCaught") // the error is the item's answer, handed back to its caller unchanged
 suspend fun CloudProvider.deleteOneCatching(item: DeleteRequest): Throwable? =
     try {
