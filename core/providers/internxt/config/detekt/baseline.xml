@@ -5,39 +5,21 @@
     <ID>ClassNaming:InternxtProvider_DeltaPathResolutionTest.kt$InternxtProvider_DeltaPathResolutionTest</ID>
     <ID>CommentOverPrivateFunction:AuthService.kt$AuthService$private fun effectiveRefreshMarginMs(): Long</ID>
     <ID>CommentOverPrivateFunction:AuthService.kt$AuthService$private fun requireSameUserOfSignIn(login: LoginAccessResponse): String?</ID>
-    <ID>CommentOverPrivateFunction:InternxtAccountOwnerTest.kt$InternxtAccountOwnerTest$private fun profileWithStartUpId(claim: String)</ID>
     <ID>CommentOverPrivateFunction:InternxtApiService.kt$InternxtApiService$@Suppress("ThrowsCount") // One exit per broken-listing reason, each with its own message. private suspend fun &lt;T&gt; offsetFolderStream( folderUuid: String, stream: String, uuidOf: (T) -&gt; String, parse: (String) -&gt; List&lt;T&gt;, ): List&lt;T&gt;</ID>
     <ID>CommentOverPrivateFunction:InternxtApiService.kt$InternxtApiService$private suspend fun &lt;T&gt; cursorFolderStream( folderUuid: String, stream: String, uuidOf: (T) -&gt; String, parse: (String) -&gt; SyncPage&lt;T&gt;, ): List&lt;T&gt;</ID>
     <ID>CommentOverPrivateFunction:InternxtApiService.kt$InternxtApiService$private suspend inline fun &lt;T&gt; budgeted( budget: HttpRetryBudget, call: () -&gt; T, ): T</ID>
-    <ID>CommentOverPrivateFunction:InternxtApiServiceTest.kt$InternxtApiServiceTest$private fun newKeepOverwrittenProviderRooted( tokenPath: java.nio.file.Path, engine: io.ktor.client.engine.mock.MockEngine, ): InternxtProvider</ID>
-    <ID>CommentOverPrivateFunction:InternxtApiServiceTest.kt$InternxtApiServiceTest$private fun newProviderRooted( tokenPath: java.nio.file.Path, engine: io.ktor.client.engine.mock.MockEngine? = null, ): InternxtProvider</ID>
-    <ID>CommentOverPrivateFunction:InternxtApiServiceTest.kt$InternxtApiServiceTest$private fun newServiceWithMock( engine: io.ktor.client.engine.mock.MockEngine, ): InternxtApiService</ID>
-    <ID>CommentOverPrivateFunction:InternxtApiServiceTest.kt$InternxtApiServiceTest$private fun seedEnc( store: UploadTombstoneStore, pathHash: String, sizeBytes: Long, )</ID>
-    <ID>CommentOverPrivateFunction:InternxtAuthServiceTest.kt$InternxtAuthServiceTest$private fun makeJwtWithExp(expEpochSec: Long): String</ID>
     <ID>CommentOverPrivateFunction:InternxtCrypto.kt$InternxtCrypto$private fun evpBytesToKey( passphrase: ByteArray, salt: ByteArray, ): Pair&lt;ByteArray, ByteArray&gt;</ID>
-    <ID>CommentOverPrivateFunction:InternxtFileLimitsTest.kt$InternxtFileLimitsTest$private fun newProviderWithCredentials(engine: MockEngine): InternxtProvider</ID>
-    <ID>CommentOverPrivateFunction:InternxtGatherStreamTest.kt$InternxtGatherStreamTest$private suspend fun gather( provider: InternxtProvider, context: ScanContext, ): List&lt;DeltaPage&gt;</ID>
-    <ID>CommentOverPrivateFunction:InternxtItemStateTest.kt$InternxtItemStateTest$private fun fileMeta( status: String = "EXISTS", removed: Boolean = false, deleted: Boolean = false, )</ID>
-    <ID>CommentOverPrivateFunction:InternxtLocalContentProofTest.kt$InternxtLocalContentProofTest$private fun recorded( plain: ByteArray, shape: String, ): String</ID>
     <ID>CommentOverPrivateFunction:InternxtProvider.kt$InternxtProvider$private fun seedFor(mnemonic: String): ByteArray</ID>
     <ID>CommentOverPrivateFunction:InternxtProvider.kt$InternxtProvider$private suspend fun mnemonicOrNull(): String?</ID>
     <ID>CommentOverPrivateFunction:InternxtProvider.kt$InternxtProvider$private suspend fun resolveFolderAfresh(path: String): String</ID>
     <ID>CommentOverPrivateFunction:InternxtProvider.kt$InternxtProvider$private suspend fun resolveUploadParent(parentPath: String, remotePath: String): String</ID>
     <ID>CommentOverPrivateFunction:InternxtProvider.kt$InternxtProvider$private suspend fun serverNow(): Instant</ID>
     <ID>CommentOverPrivateFunction:InternxtRemoteObjectAuditor.kt$InternxtRemoteObjectAuditor$private suspend fun &lt;T&gt; lookup(call: suspend () -&gt; T): Lookup&lt;T&gt;</ID>
-    <ID>CommentOverPrivateFunction:InternxtSeedCacheTest.kt$InternxtSeedCacheTest$private fun heldSeed(provider: InternxtProvider): ByteArray</ID>
-    <ID>CommentOverPrivateFunction:InternxtSeedCacheTest.kt$InternxtSeedCacheTest$private fun seedFor( provider: InternxtProvider, mnemonic: String, ): ByteArray</ID>
-    <ID>CommentOverPrivateFunction:InternxtSmokeLiveTest.kt$InternxtSmokeLiveTest$private fun credentialsProtector(): CredentialProtector?</ID>
-    <ID>CommentOverPrivateFunction:InternxtSmokeLiveTest.kt$InternxtSmokeLiveTest$private suspend fun awaitContentListingAnswers(provider: InternxtProvider, folder: String)</ID>
-    <ID>CommentOverPrivateFunction:InternxtTrashTest.kt$InternxtTrashTest$private suspend fun standardAnswer(request: HttpRequestData): String</ID>
-    <ID>CommentOverPrivateFunction:InternxtUploadRefusalTest.kt$InternxtUploadRefusalTest$private fun newProviderParentGone(): InternxtProvider</ID>
     <ID>CommentOverPrivateFunction:NotificationsClient.kt$NotificationsClient$private fun park(socket: NotificationsSocket)</ID>
     <ID>CommentOverPrivateFunction:NotificationsClient.kt$NotificationsClient$private fun requestRefresh( socket: NotificationsSocket, socketIsDead: Boolean, )</ID>
     <ID>CommentOverPrivateFunction:NotificationsClient.kt$NotificationsClient$private fun scheduleRetryLocked(socket: NotificationsSocket)</ID>
     <ID>CommentOverPrivateFunction:NotificationsClient.kt$NotificationsClient.Companion$private fun statusOnly(e: Throwable): String</ID>
-    <ID>CommentOverPrivateProperty:InternxtCreateCollisionTest.kt$InternxtCreateCollisionTest$/** * Standard upload pre-amble responses: startUpload + PUT + finishUpload. * These three are identical across all collision tests; only the POST * /files and GET /folders/content responses differ. */ private val shardUrl = "https://shard-host.invalid/collision-put"</ID>
     <ID>CommentOverPrivateProperty:InternxtCursorListing.kt$/** The statuses by which a server says it has no such endpoint. Only on the first page of a stream. */ private val ENDPOINT_MISSING_STATUSES = setOf(404, 405, 501)</ID>
-    <ID>CommentOverPrivateProperty:SmokeVisibilityTest.kt$SmokeVisibilityTest$/** The live lag is too long to wait out a failure; the shape of the poll is the same. */ private val quick = SmokeVisibility(deadlineMs = 1_000, pollIntervalMs = 25)</ID>
     <ID>CommentOverPrivateProperty:UploadTombstoneStore.kt$UploadTombstoneStore.Companion$/** * Head/tail window size for [contentFingerprint]. Files at or below * this size are hashed in full, so any byte change trips the check; * larger files pin the first and last 64 KiB. */ private const val FINGERPRINT_WINDOW_BYTES: Int = 64 * 1024</ID>
     <ID>ComplexCondition:InternxtProvider.kt$InternxtProvider.Companion$!plainName.isNullOrBlank() || encryptedName.isNullOrEmpty() || mnemonic.isNullOrEmpty() || parentUuid.isNullOrEmpty()</ID>
     <ID>ComplexCondition:NotificationsClient.kt$NotificationsClient.Companion$status != null &amp;&amp; (status in 200..399 || status == 404 || status == 410)</ID>

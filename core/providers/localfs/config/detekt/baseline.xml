@@ -9,8 +9,6 @@
     <ID>CommentOverPrivateFunction:LocalFsProvider.kt$LocalFsProvider$private fun placeWithoutReplacing( staging: Path, to: Path, )</ID>
     <ID>CommentOverPrivateFunction:LocalFsProvider.kt$LocalFsProvider$private fun toItem( norm: Path, isDir: Boolean, attrs: BasicFileAttributes, ): CloudItem</ID>
     <ID>CommentOverPrivateFunction:LocalFsProvider.kt$LocalFsProvider$private fun walkedItem( path: Path, attrs: BasicFileAttributes, realRoot: Path, ): CloudItem?</ID>
-    <ID>CommentOverPrivateFunction:LocalFsProviderTest.kt$LocalFsProviderTest$private inline fun whileUnreadable( file: Path, body: () -&gt; Unit, )</ID>
-    <ID>CommentOverPrivateFunction:RootAccessTest.kt$RootAccessTest$private fun withDenied( deny: (Path) -&gt; (() -&gt; Unit)?, body: (Path) -&gt; Unit, )</ID>
     <ID>CommentOverPrivateProperty:LocalFsProvider.kt$LocalFsProvider$/** Windows folders that exist on every drive and are never meant to be synced. */ private val systemFolderNames = setOf("\$RECYCLE.BIN", "System Volume Information")</ID>
     <ID>TooManyFunctions:LocalFsProvider.kt$LocalFsProvider : CloudProvider</ID>
   </CurrentIssues>

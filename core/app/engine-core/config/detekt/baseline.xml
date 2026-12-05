@@ -3,9 +3,6 @@
   <ManuallySuppressedIssues/>
   <CurrentIssues>
     <ID>CommentOverPrivateFunction:CachePaths.kt$CachePaths.Pass$private fun probe(path: Path): Probe</ID>
-    <ID>CommentOverPrivateFunction:CloudRuleFilesTest.kt$CloudRuleFilesTest$private fun keptCopies(): List&lt;String&gt;</ID>
-    <ID>CommentOverPrivateFunction:GitOracle.kt$GitOracle$private fun exists(rel: String): Boolean</ID>
-    <ID>CommentOverPrivateFunction:GitOracle.kt$GitOracle.Companion$private fun sanitise(env: MutableMap&lt;String, String&gt;)</ID>
     <ID>CommentOverPrivateFunction:GlobPattern.kt$GlobPattern$private fun addClosure( state: Int, into: IntArray, size: Int, seen: IntArray, stamp: Int, ): Int</ID>
     <ID>CommentOverPrivateFunction:GlobPattern.kt$GlobPattern.Companion$private fun bracket( p: ByteArray, start: Int, ignoreCase: Boolean, ): Pair&lt;BooleanArray, Int&gt;?</ID>
     <ID>CommentOverPrivateFunction:GlobPattern.kt$GlobPattern.Companion$private fun findClassEnd( p: ByteArray, from: Int, ): Int</ID>
@@ -28,14 +25,8 @@
     <ID>CommentOverPrivateFunction:IgnoreTree.kt$IgnoreTree$private fun probesForRefresh( node: DirNode, dir: String, ): Probes?</ID>
     <ID>CommentOverPrivateFunction:IgnoreTree.kt$IgnoreTree$private fun trimIfNeeded()</ID>
     <ID>CommentOverPrivateFunction:IgnoreTree.kt$private fun wrap(v: IgnoreVerdict): IgnoreExplanation</ID>
-    <ID>CommentOverPrivateFunction:PendingUploadColumnTest.kt$PendingUploadColumnTest$private fun writeSchema4File(): String</ID>
     <ID>CommentOverPrivateFunction:RemoteEnumeration.kt$RemoteEnumeration$private fun errorCodeOf(e: Exception): String</ID>
-    <ID>CommentOverPrivateFunction:RemoteEnumerationTrashTest.kt$RemoteEnumerationTrashTest$private fun editInTheCache( path: String, text: String, )</ID>
-    <ID>CommentOverPrivateFunction:RemoteGatherCaseTwinTest.kt$RemoteGatherCaseTwinTest$private fun admitInOrder( gather: RemoteGather, vararg items: CloudItem, ): Pair&lt;String, String&gt;</ID>
-    <ID>CommentOverPrivateFunction:RemoteMergeChangedByTest.kt$RemoteMergeChangedByTest$private fun stamp(path: String): Pair&lt;String?, Long?&gt;</ID>
-    <ID>CommentOverPrivateFunction:RemoteMergeChangedByTest.kt$RemoteMergeChangedByTest$private fun writeStamp( path: String, by: String, atMs: Long, )</ID>
     <ID>CommentOverPrivateFunction:RequestMetricsRecorder.kt$RequestMetricsRecorder$private fun recordGapIfAny()</ID>
-    <ID>CommentOverPrivateFunction:ResetKeepingPendingTest.kt$ResetKeepingPendingTest$private fun pending(path: String)</ID>
     <ID>CommentOverPrivateFunction:ScanStaging.kt$ScanStaging$private fun openStagingTransaction(c: Connection)</ID>
     <ID>CommentOverPrivateFunction:StateDatabase.kt$StateDatabase$@Synchronized private fun bootstrapSchema()</ID>
     <ID>CommentOverPrivateFunction:StateDatabase.kt$StateDatabase$private fun columnExists( table: String, column: String, ): Boolean</ID>
@@ -55,41 +46,17 @@
     <ID>CommentOverPrivateFunction:StateDatabase.kt$StateDatabase$private inline fun &lt;R&gt; cached( sql: String, body: (PreparedStatement) -&gt; R, ): R</ID>
     <ID>CommentOverPrivateFunction:StateDatabase.kt$StateDatabase$private inline fun &lt;T&gt; locked( method: String, body: () -&gt; T, ): T</ID>
     <ID>CommentOverPrivateFunction:StateDatabase.kt$StateDatabase$private inline fun &lt;T&gt; read( method: String, body: (CachingConnection) -&gt; T, ): T</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseBatchErrorTest.kt$StateDatabaseBatchErrorTest$private fun committedRows(): Int</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseBatchIsolationTest.kt$StateDatabaseBatchIsolationTest$private fun committedPaths(): Set&lt;String&gt;</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseBatchIsolationTest.kt$StateDatabaseBatchIsolationTest$private fun onOtherThread(block: () -&gt; Unit)</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseChunkedRemovalTest.kt$StateDatabaseChunkedRemovalTest$private fun committedPaths(): Set&lt;String&gt;</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseEntryCountTest.kt$StateDatabaseEntryCountTest$private fun committed(): Int</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseEntryCountTest.kt$StateDatabaseEntryCountTest$private fun pending(path: String)</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseEntryCountTest.kt$StateDatabaseEntryCountTest$private fun rows(handle: StateDatabase = db)</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseEntryCountTest.kt$StateDatabaseEntryCountTest$private fun seed( root: String, count: Int, )</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseHoldTest.kt$StateDatabaseHoldTest$private fun parkFor(millis: Long)</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseOptimizeTest.kt$StateDatabaseOptimizeTest$private fun seededFile(dir: Path): Path</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseReaderPoolTest.kt$StateDatabaseReaderPoolTest$private fun &lt;T&gt; fromAnotherThread( seconds: Long = 10, read: () -&gt; T, ): T</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseReaderPoolTest.kt$StateDatabaseReaderPoolTest$private fun &lt;T&gt; whileAnotherThreadHoldsABatch( inside: () -&gt; Unit, body: () -&gt; T, ): T</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseReaderPoolTest.kt$StateDatabaseReaderPoolTest$private fun awaitBlocked(t: Thread)</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseReaderPoolTest.kt$StateDatabaseReaderPoolTest$private fun whileHeld( call: () -&gt; Unit, meanwhile: () -&gt; Unit, )</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseRenameChunkTest.kt$StateDatabaseRenameChunkTest$private fun assertMonitorFree(what: String)</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseRenameChunkTest.kt$StateDatabaseRenameChunkTest$private fun seed( root: String, count: Int, idPrefix: String, folderRow: Boolean = true, )</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseSchemaTrimTest.kt$StateDatabaseSchemaTrimTest$private fun plansOf(call: () -&gt; Unit): Map&lt;String, String&gt;</ID>
-    <ID>CommentOverPrivateFunction:StateDatabaseTest.kt$StateDatabaseTest$private fun queryPlan( database: StateDatabase, sql: String, vararg params: String, ): String</ID>
-    <ID>CommentOverPrivateFunction:StateGroupCommitTest.kt$StateGroupCommitTest$private fun awaitTrue( what: String, condition: () -&gt; Boolean, )</ID>
-    <ID>CommentOverPrivateFunction:StateGroupCommitTest.kt$StateGroupCommitTest$private fun committedPaths(): Set&lt;String&gt;</ID>
-    <ID>CommentOverPrivateFunction:SyncStateLiteralKeyGuardTest.kt$SyncStateLiteralKeyGuardTest$private fun literalCalls(): List&lt;Pair&lt;String, String&gt;&gt;</ID>
     <ID>CommentOverPrivateFunction:TelemetryStore.kt$TelemetryStore$private fun addMissingTransferColumns(c: Connection)</ID>
     <ID>CommentOverPrivateFunction:TelemetryStore.kt$TelemetryStore$private fun expiredRetryKeysFrom( rs: ResultSet, cutoffMs: Long, ): List&lt;String&gt;</ID>
     <ID>CommentOverPrivateFunction:TelemetryStore.kt$TelemetryStore$private fun mostlyFree(c: Connection): Boolean</ID>
     <ID>CommentOverPrivateFunction:TelemetryStore.kt$TelemetryStore$private fun pruneRetryOutcomes( c: Connection, cutoffMs: Long, ): Int</ID>
     <ID>CommentOverPrivateFunction:TelemetryStore.kt$TelemetryStore$private fun restrictSidecars()</ID>
-    <ID>CommentOverPrivateFunction:TransferHistoryTest.kt$TransferHistoryTest$private fun awaitDrained( history: TransferHistory, stallMs: Long = 60_000, )</ID>
     <ID>CommentOverPrivateFunction:Transfers.kt$Transfers$private fun seedStoredObject( provider: CloudProvider, item: CloudItem, )</ID>
     <ID>CommentOverPrivateFunction:UnchangedMergeRow.kt$private fun echoesOwnChange( existing: SyncEntry, merged: SyncEntry, renamedFrom: String?, ): Boolean</ID>
     <ID>CommentOverPrivateProperty:EnumerationTracker.kt$EnumerationTracker$/** How long the listing of the running attempt took, frozen at its [saving] transition. */ private var listingElapsedMs: Long? = null</ID>
     <ID>CommentOverPrivateProperty:GlobPattern.kt$GlobPattern$/** * Automaton states: one per token, two for a directory run, plus the accepting state. `stateKind`/`stateSet` * are built once in [compile]. */ private lateinit var stateKind: IntArray</ID>
-    <ID>CommentOverPrivateProperty:HeapProbe.kt$/** * archive#891: the retained-heap probe of a full enumeration. A fake provider streams N items in cursor-sized * pages through the real [RemoteGather]/[RemoteEnumeration] into a temp `state.db`, in two variants: * fresh (one full pass) and resumed (a first pass over N/2 items leaves its rows staged, then the full * pass runs over that database, as the 2026-10-14 capture resumed). During each gather, after the same * item count, a forced GC reads the retained heap; the task fails when resumed retains more than * [RESUMED_RATIO_FAIL] times the fresh one. Not part of `check`: run with `./gradlew :app:engine-core:heapProbe [sizes...]`. */ private const val RESUMED_RATIO_FAIL = 1.5</ID>
     <ID>CommentOverPrivateProperty:HistoryReader.kt$HistoryReader.Companion$/** * A later engine row of the outer row's path, the comparison of [hasLaterRow] correlated to the outer `transfers`: * seeks `idx_transfers_path` by path, so a long history does not cost a scan per row. */ private val LATER_ROW_SUBQUERY = "SELECT 1 FROM transfers later WHERE later.path = transfers.path AND later.source IS NULL AND " + "(${TelemetryStore.sortTime("later")}, later.operation_id) &gt; " + "(${TelemetryStore.sortTime("transfers")}, transfers.operation_id)"</ID>
     <ID>CommentOverPrivateProperty:HistoryWriter.kt$HistoryWriter.Companion$/** The [RecordOutcome] answer that says this call wrote the record (a stored form is never empty). */ private const val FRESH = ""</ID>
-    <ID>CommentOverPrivateProperty:ReaderLatencyProbe.kt$/** * The reader latency harness of the state database: a writer replays a merge over every row of a temp `state.db` (per * row the lookup by remote path and the upsert, [CHUNK_ROWS] rows per `batch`, as the remote enumeration merges), while * reader threads call `getSyncState`, `listDirectChildren` of a folder of 20 children and `getEntry` every * [READER_INTERVAL_MS] ms. The latency of a reader call includes any wait for the writer. Wall-clock numbers of a busy * machine: compare runs made back to back, never across sessions. Not part of `check`: run with * `./gradlew :app:engine-core:readerLatencyProbe -Prows=200000`. */ private const val CHUNK_ROWS = 1_000</ID>
     <ID>CommentOverPrivateProperty:StateDatabase.kt$StateDatabase.Companion$/** * The folder part of `path`, up to and including its last '/' (`/a/b.txt` -&gt; `/a/`, `/x` -&gt; `/`): rtrim strips * the trailing characters that occur in the path without its slashes, which is every character after the last * '/' and never the '/' itself. SQLite counts characters, not bytes, so names outside the BMP work too (archive#489). * The expression of `idx_sync_entries_dir_alive`; SQLite uses the index only for exactly this text. */ private const val PARENT_DIR_OF_PATH = "rtrim(path, replace(path, '/', ''))"</ID>
     <ID>CommentOverPrivateProperty:StateDatabase.kt$StateDatabase.Companion$/** * gkrost/unidrive-cli#202, [foldersWithoutContentIds]: the folder expression and the alive predicate are those of * `idx_sync_entries_dir_alive`, so the folders come in index order from the bound on, one seek per page. */ private const val FOLDERS_WITHOUT_CONTENT_IDS = "SELECT DISTINCT $PARENT_DIR_OF_PATH AS dir FROM sync_entries " + "WHERE status='EXISTS' AND $PARENT_DIR_OF_PATH &gt; ? AND is_folder=0 AND remote_content_id IS NULL " + "AND remote_id IS NOT NULL AND pending_upload=0 ORDER BY dir LIMIT ?"</ID>
     <ID>CommentOverPrivateProperty:StateDatabase.kt$StateDatabase.Companion$/** Extra room required beyond the source size before a snapshot is attempted. */ private const val SNAPSHOT_SPACE_FACTOR = 1.2</ID>

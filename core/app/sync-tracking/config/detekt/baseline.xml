@@ -12,9 +12,6 @@
     <ID>CommentOverPrivateFunction:TrackingEngine.kt$TrackingEngine$private suspend fun applyKeepBoth(action: ReconcileAction.ResolveKeepBoth): AppliedAction</ID>
     <ID>CommentOverPrivateFunction:TrackingEngine.kt$TrackingEngine$private suspend fun reapEmptyDirs(deletedFilePaths: List&lt;String&gt;): List&lt;String&gt;</ID>
     <ID>CommentOverPrivateFunction:TrackingEngine.kt$TrackingEngine$private suspend fun walkDelta( cursor: String?, incremental: Boolean, ): RemoteEnumResult</ID>
-    <ID>CommentOverPrivateFunction:TrackingEngineDirReapTest.kt$TrackingEngineDirReapTest$private fun seedAndDeleteLocal(remotePath: String)</ID>
-    <ID>CommentOverPrivateFunction:TrackingEngineIntegrationTest.kt$TrackingEngineIntegrationTest$private fun tempConflictLog()</ID>
-    <ID>CommentOverPrivateFunction:TrackingHashlessIncrementalDeleteTest.kt$TrackingHashlessIncrementalDeleteTest$private fun firstPass(tracking: TrackingSet)</ID>
     <ID>CommentOverPrivateFunction:TrackingReconciler.kt$TrackingReconciler$private fun collisionReason( local: LocalObservation, remote: RemoteObservation, ): String</ID>
     <ID>CommentOverPrivateFunction:TrackingReconciler.kt$TrackingReconciler$private fun remoteSideEstablished(track: TrackingRecord): Boolean</ID>
     <ID>CommentOverPrivateFunction:TrackingSet.kt$SqliteTrackingSet$private fun readSchemaVersion(): Int?</ID>

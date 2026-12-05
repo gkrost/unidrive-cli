@@ -1,4 +1,4 @@
-# Comment density in the engine (2026-12-05)
+# Comment density in the engine
 
 Measured on `main` at 27091eb9, Kotlin under `core/`, build output excluded. Comment lines are lines that are only a comment (`//`, `/* */`, KDoc); trailing comments are not counted.
 
@@ -46,28 +46,43 @@ A random sample of 14 blocks, with the full list of the long blocks, shows five 
 4. **Restating the code.** These go. Examples: `/** The writer's own first steps (…). */` above `beforeLoop()`, and `/** Purges what the options name … */` above `purgeRemote()`. A good name already says this.
 5. **Specs and protocol prose in KDoc.** Move these to `docs/dev/specs/` and leave a one-line pointer. The 253-line `HydrationIpcHandler` block is the largest case.
 
-The issue-number prefix (`gkrost/unidrive-cli#NNN:`) on kinds 1 and 2 is mostly noise in the code: `git blame` finds the commit, and the commit names the issue. Keep it only where the issue holds evidence the comment relies on, such as a probe or a measurement.
+The issue-number prefix (`gkrost/unidrive-cli#NNN:`) on kinds 1 and 2 is mostly noise in the code. Keep it only where the issue holds evidence the comment relies on, such as a probe or a measurement. After a cleanup, `git blame` on a kept line points at the cleanup commit, not at the one that named the issue; `git log -S'<phrase>'` still finds the origin, and each cleanup PR lists the issue numbers it removed, per file.
 
 ## Does an LLM need them?
 
 Mostly not. A current model reads the code, the tests and `git log` faster than prose, and long comments cost context on every read. Some agent edits in this repo even had to keep comments in step with code they had just changed. Only kinds 1 and 2 add something the code cannot carry, and those are a minority. The comment growth comes largely from agent-written code: the prompts ask for reasons and issue numbers, and the agents put both into the code instead of the commit message.
 
-## Recommendation
+## Policy
 
-1. **Write a comment policy where agents read it** (a repo `AGENTS.md` or `CLAUDE.md`; neither exists yet):
-   - comment only what the code cannot say: an external fact, a non-obvious invariant, a deliberate oddity;
-   - one or two lines;
-   - no issue numbers, dates or history in code: those go in the commit message;
-   - specs go in `docs/dev/specs/`;
-   - no KDoc on private members unless one of the above applies.
-2. **Turn on two detekt guards:** `comments: CommentOverPrivateFunction` and `CommentOverPrivateProperty` (detekt 1.23.8 names; 2.x renames them). Start with a baseline so they only stop new growth.
-3. **Clean up module by module**, with comment-only diffs:
-   - **History:** drop the changelog narration.
-   - **Restatements:** drop comments that repeat the code.
-   - **Rationale:** condense it to one or two lines.
-   - **Specs:** move them to `docs/dev/specs/` (`HydrationIpcHandler` first; check it against `ipc-write-protocol.md`).
+The repository carries no agent instruction file (those stay local, by decision); this section is the policy to copy into one.
 
-   Check each diff mechanically: the files with comments stripped must be byte-identical before and after. Then lower the size-ratchet baselines.
+Code says what it does through its names, types and tests. A comment carries only what the code cannot:
 
-   Start with `app/core` (highest ratio, small) and `app/hydration`, which has the most issue references per line. A rough expectation is a third to a half of the 34k comment lines.
-4. **Keep kind 1 and the risk-register pointers:** a comment that names the test enforcing a high-stakes invariant stays.
+- **An external fact:** how a server, an OS or a file system behaves (a quirk, a crash window, an undocumented answer).
+- **A non-obvious invariant or a deliberate oddity:** the rule and its reason, in one or two lines. A high-stakes invariant names the test that enforces it.
+- **The contract of a public API**, in a short KDoc, when the name and the types do not already say it.
+
+Not in code comments:
+
+- **Issue numbers, dates, owner decisions and history** ("was", "no longer", "since #123"). They belong in the commit message and the PR. Name an issue only where it holds evidence the comment relies on.
+- **Restating the code** in words.
+- **Specs, wire formats and design prose.** These go in `docs/dev/specs/`; the code gets a one-line pointer.
+- **KDoc on private functions and properties**, unless one of the cases above applies; then a short `//` line.
+
+## Guards
+
+- **detekt:** `comments: CommentOverPrivateFunction` and `CommentOverPrivateProperty` (detekt 1.23.8 names) report KDoc on private members in main code. They see that form only: not `//`, and none of the other "not in code" points. They run in `./gradlew detekt`, which neither `check` nor CI runs. The module baselines accept the 413 existing findings. A baseline entry pins the member's signature, and for a property its comment text and initializer too, so changing such a member needs `<module>:detektBaseline` and a look at the regenerated diff for new `CommentOverPrivate` lines.
+- **A comment-line ratchet in `check`**, per module, would cover every form and run in CI. It is the first item of #1269.
+
+## Cleanup
+
+Module by module, tracked in #1269, each a comment-only change:
+
+- **History:** drop the changelog narration.
+- **Restatements:** drop comments that repeat the code.
+- **Rationale:** condense it to one or two lines.
+- **Specs:** move them to `docs/dev/specs/` (`HydrationIpcHandler` first; check it against `ipc-write-protocol.md`).
+
+`scripts/dev/strip-kotlin-comments.py --ref origin/main <files...>` must answer `ok` for every touched file: the code with comments removed, literals verbatim and line breaks between tokens kept, is identical. Its cases are in `scripts/dev/test_strip_kotlin_comments.py`. Where a cleaned file is in `core/config/size-ratchet/baseline.txt`, `./gradlew sizeRatchetLower` lowers its entry.
+
+Keep kind 1 and the risk-register pointers: a comment that names the test enforcing a high-stakes invariant stays. The `app/core` pilot (#1262) took that module from 3,949 to 2,487 comment lines.

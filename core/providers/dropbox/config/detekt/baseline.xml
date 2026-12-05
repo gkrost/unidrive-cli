@@ -2,10 +2,8 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:DropboxFactoryProtectionTest.kt$DropboxFactoryProtectionTest$private fun completeSignIn(fake: FakeDropbox): DropboxProviderFactory</ID>
     <ID>CommentOverPrivateFunction:DropboxProvider.kt$DropboxProvider$private fun correctOffsetOf(e: DropboxApiException): Long?</ID>
     <ID>CommentOverPrivateFunction:DropboxProvider.kt$DropboxProvider$private suspend fun appendChunkOrCorrect( remotePath: String, sessionId: String, source: org.krost.unidrive.UploadSource, offset: Long, length: Long, offsetCorrected: Boolean, ): Long?</ID>
-    <ID>CommentOverPrivateProperty:DropboxFactoryProtectionTest.kt$DropboxFactoryProtectionTest$/** A token answer the fake endpoint grants; the same fake must back the factory the sign-in runs through. */ private val tokenResponse = """{"access_token":"${"a".repeat(40)}","expires_in":14400,"refresh_token":"refresh-token-secret","account_id":"dbid:a"}"""</ID>
     <ID>TooManyFunctions:DropboxProvider.kt$DropboxProvider : CloudProvider</ID>
   </CurrentIssues>
 </SmellBaseline>

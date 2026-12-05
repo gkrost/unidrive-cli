@@ -5,24 +5,15 @@
     <ID>CommentOverPrivateFunction:AccountOwner.kt$AccountOwner$private fun readStored(profileDir: Path): String?</ID>
     <ID>CommentOverPrivateFunction:CredentialStore.kt$CredentialStore$private fun candidateIds(): List&lt;String&gt;</ID>
     <ID>CommentOverPrivateFunction:CredentialStore.kt$CredentialStore$private fun canonicalId(): String</ID>
-    <ID>CommentOverPrivateFunction:EngineFailureShapesTest.kt$EngineFailureShapesTest$private fun serve(handler: (Socket) -&gt; Unit): ServerSocket</ID>
-    <ID>CommentOverPrivateFunction:JwtExtractorTest.kt$JwtExtractorTest$private fun base64UrlNoPad(s: String): String</ID>
-    <ID>CommentOverPrivateFunction:JwtExtractorTest.kt$JwtExtractorTest$private fun jwt(bodyJson: String): String</ID>
-    <ID>CommentOverPrivateFunction:KeyedCredentialProtectorPlatformTest.kt$KeyedCredentialProtectorPlatformTest$private fun platformView(platform: CredentialProtector): String</ID>
     <ID>CommentOverPrivateFunction:LinuxAtRestCredentialProtector.kt$LinuxAtRestCredentialProtector.Companion$private fun holdsStoreReference(id: String): Boolean</ID>
-    <ID>CommentOverPrivateFunction:LinuxAtRestCredentialProtectorTest.kt$LinuxAtRestCredentialProtectorTest$private fun assertNowhereOnDisk(secret: String)</ID>
-    <ID>CommentOverPrivateFunction:LinuxAtRestCredentialProtectorTest.kt$LinuxAtRestCredentialProtectorTest$private fun sealable(atRest: LinuxAtRestCredentialProtector = store.atRest())</ID>
     <ID>CommentOverPrivateFunction:LocalIoRetry.kt$private fun isRetriableLock(e: FileSystemException): Boolean</ID>
     <ID>CommentOverPrivateFunction:LocalIoRetry.kt$private fun lockRetryVerdict( e: FileSystemException, attempt: Int, ): FileSystemException?</ID>
     <ID>CommentOverPrivateFunction:LocalIoRetry.kt$private fun lockedUp(e: FileSystemException): FileSystemException</ID>
-    <ID>CommentOverPrivateFunction:OAuthCallbackServerTest.kt$OAuthCallbackServerTest$private fun connect(port: Int): java.net.Socket</ID>
     <ID>CommentOverPrivateFunction:OwnerOnlyGrants.kt$private fun daclAces(dacl: String): List&lt;String&gt;?</ID>
-    <ID>CommentOverPrivateFunction:OwnerOnlyTest.kt$OwnerOnlyTest$private fun childWithInheritedExtraGrant(name: String): Path</ID>
     <ID>CommentOverPrivateFunction:SupersededReferences.kt$SupersededReferences$private fun readPending(): List&lt;String&gt;?</ID>
     <ID>CommentOverPrivateFunction:UnidriveHttpClient.kt$private fun IOException.canBeSentAgain( method: String, cancelled: Boolean, ): Boolean</ID>
     <ID>CommentOverPrivateFunction:UnidriveHttpClient.kt$private fun IOException.looksLikeDeadConnection(): Boolean</ID>
     <ID>CommentOverPrivateFunction:UnidriveHttpClient.kt$private fun Socket.isClosedByPeer(): Boolean</ID>
-    <ID>CommentOverPrivateFunction:UnidriveHttpClientTest.kt$UnidriveHttpClientTest$private fun readRequest( s: Socket, discardBody: Boolean = true, ): List&lt;String&gt;?</ID>
     <ID>CommentOverPrivateFunction:WindowsDpapiCredentialProtector.kt$WindowsDpapiCredentialProtector$private fun zeroBlob(blob: MemorySegment)</ID>
     <ID>CommentOverPrivateFunction:WindowsSecurity.kt$WindowsSecurity$private fun Arena.wide(s: String): MemorySegment</ID>
     <ID>CommentOverPrivateFunction:WindowsSecurity.kt$WindowsSecurity$private fun failure( call: String, path: Path, code: Int, ): IOException</ID>
