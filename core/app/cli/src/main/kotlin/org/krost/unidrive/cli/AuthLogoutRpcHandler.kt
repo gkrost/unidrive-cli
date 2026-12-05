@@ -1,15 +1,12 @@
 package org.krost.unidrive.cli
 
-import org.krost.unidrive.io.ndjsonLine
-
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.auth.CredentialProtectionException
+import org.krost.unidrive.ipc.AuthLogoutReply
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.UploadsPendingReply
 import org.krost.unidrive.sync.PendingUploads
 import org.krost.unidrive.sync.StateDatabase
 import org.slf4j.LoggerFactory
@@ -58,16 +55,16 @@ internal class AuthLogoutRpcHandler(
     private val log = LoggerFactory.getLogger(AuthLogoutRpcHandler::class.java)
 
     suspend fun handle(jsonRequest: String, caller: SignOutCaller? = null): String =
-        ndjsonLine(oneAtATime.withLock {
+        oneAtATime.withLock {
             try {
                 handleLocked(jsonRequest, caller)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) { // whatever the cleanup throws is answered as internal_error
                 log.warn("auth.logout: cleanup failed ({})", e.javaClass.simpleName)
-                lifecycleErrorJson(LifecycleError("internal_error", "unexpected failure: ${e.javaClass.simpleName}")).toString()
+                refusal("internal_error", "unexpected failure: ${e.javaClass.simpleName}")
             }
-        })
+        }
 
     private suspend fun handleLocked(jsonRequest: String, caller: SignOutCaller?): String {
         val body = jsonRequest.asJsonObjectOrNull()
@@ -81,13 +78,7 @@ internal class AuthLogoutRpcHandler(
             val pending = split.waiting.size
             val failed = split.waiting.count { it.lastErrorAt != null }
             if (pending - failed > 0) {
-                return buildJsonObject {
-                    put("ok", false)
-                    put("error", "uploads_pending")
-                    put("pending", pending)
-                    put("failed", failed)
-                    put("paths", JsonArray(split.detailPaths().map { JsonPrimitive(it) }))
-                }.toString()
+                return UploadsPendingReply(pending = pending, failed = failed, paths = split.detailPaths()).encode()
             }
         }
         // Any failure of the revocation attempt (the provider unreachable, the revocation refused) means
@@ -121,13 +112,18 @@ internal class AuthLogoutRpcHandler(
             profileDir,
             SignOutFacts(VERB, profileDir.fileName.toString(), stateKept = true, credentialsRemoved = credentialsRemoved, forcePending = force, via = "daemon", caller = caller),
         )
-        return """{"ok":true,"revoked":${revocation.revokedJson()},"revocation":"${revocation.token}","credentials_removed":$credentialsRemoved}"""
+        return AuthLogoutReply(revoked = revocation.revoked, revocation = revocation.token, credentialsRemoved = credentialsRemoved).encode()
     }
 
     companion object {
         const val VERB: String = "auth.logout"
 
-        private const val INVALID_FORCE = """{"ok":false,"error":"invalid_force"}"""
-        private const val CREDENTIAL_PROTECTION = """{"ok":false,"error":"credential_protection_unavailable"}"""
+        private val INVALID_FORCE = refusal("invalid_force")
+        private val CREDENTIAL_PROTECTION = refusal("credential_protection_unavailable")
+
+        private fun refusal(
+            error: String,
+            message: String? = null,
+        ): String = ErrorReply(error = error, message = message).encode()
     }
 }
