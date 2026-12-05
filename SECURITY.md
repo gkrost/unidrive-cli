@@ -115,8 +115,9 @@ fingerprint:
 C114 9DEF CF77 CF57 EB78 B3FB 749F EDA7 6CB3 6B2F
 ```
 
-The install page shows the same fingerprint, so the repository and the site are two places to compare; confirm it through
-a channel that is independent of both. Only builds that verify against this key are UniDrive releases: do not sign in to
+The install page shows the same fingerprint. Both copies live in this repository and a test keeps them equal, so they
+guard against a typo, not against a changed repository or site; confirm the fingerprint through a channel that is
+independent of both. Only builds that verify against this key are UniDrive releases: do not sign in to
 cloud accounts with a build you cannot verify.
 
 ## Supported versions

@@ -7,8 +7,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The release key's fingerprint is printed in two places (the install page of the site and SECURITY.md) so that a reader can
- * compare them, and every entry point to a release points at the verification steps. A static text check of files in the
+ * The release key's fingerprint is printed in two places (the install page of the site and SECURITY.md), both built from this
+ * repository, and the test keeps them equal; every entry point to a release points at the verification steps. A static text check of files in the
  * repository, the way BuildAndDistAgreeTest finds them.
  */
 class ReleaseVerificationDocsTest {
