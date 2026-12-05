@@ -105,6 +105,20 @@ What the code on the default branch does, so that a report can say what it chang
   leniently. `main` requires a pull request and the `check` and `windows-security` status checks. The state of the
   repository's GitHub settings is in [`docs/dev/ops/security-posture.md`](docs/dev/ops/security-posture.md).
 
+## Verifying a release
+
+The steps to check a signed release (import the key, verify both signatures, check the checksum) are on the
+[install page](https://unidrive.krost.org/install/). The release signing key (`releases@unidrive.krost.org`) has this
+fingerprint:
+
+```
+C114 9DEF CF77 CF57 EB78 B3FB 749F EDA7 6CB3 6B2F
+```
+
+The install page shows the same fingerprint, so the repository and the site are two places to compare; confirm it through
+a channel that is independent of both. Only builds that verify against this key are UniDrive releases: do not sign in to
+cloud accounts with a build you cannot verify.
+
 ## Supported versions
 
 UniDrive has published preview releases only (0.0.x; the latest is
