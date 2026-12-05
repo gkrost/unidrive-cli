@@ -8,15 +8,16 @@ class ClientVersionTest {
     private fun <T> withProperty(
         value: String?,
         block: () -> T,
-    ): T {
-        val before = System.getProperty(ClientVersion.PROPERTY)
-        try {
-            if (value == null) System.clearProperty(ClientVersion.PROPERTY) else System.setProperty(ClientVersion.PROPERTY, value)
-            return block()
-        } finally {
-            if (before == null) System.clearProperty(ClientVersion.PROPERTY) else System.setProperty(ClientVersion.PROPERTY, before)
+    ): T =
+        synchronized(ClientVersion) {
+            val before = System.getProperty(ClientVersion.PROPERTY)
+            try {
+                if (value == null) System.clearProperty(ClientVersion.PROPERTY) else System.setProperty(ClientVersion.PROPERTY, value)
+                block()
+            } finally {
+                if (before == null) System.clearProperty(ClientVersion.PROPERTY) else System.setProperty(ClientVersion.PROPERTY, before)
+            }
         }
-    }
 
     @Test
     fun `the announced version is the current one`() =

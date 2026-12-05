@@ -10,6 +10,7 @@ import java.nio.file.Path
 data class InternxtConfig(
     val tokenPath: Path = defaultTokenPath("internxt"),
     val clientName: String = System.getenv("INTERNXT_CLIENT_NAME") ?: CLIENT_NAME,
+    // The default is read when the config is built: `main` announces the build's version before the first provider.
     val clientVersion: String = System.getenv("INTERNXT_CLIENT_VERSION") ?: ClientVersion.current() ?: CLIENT_VERSION,
     // Optional in Internxt's own SDK and sent only when set. Not sent by default: unidrive
     // has no such token and does not invent one. INTERNXT_DESKTOP_HEADER overrides for testing.
