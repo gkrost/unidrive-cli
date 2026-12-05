@@ -93,3 +93,15 @@ style:
 performance:
   ForEachOnRange:
     active: true
+
+# Comment policy (docs/audits/comment-density.md): KDoc on a private function or property in main code is reported.
+# These rules see the KDoc form only (not `//`, not issue numbers or history), and only in `./gradlew detekt`, which
+# neither `check` nor CI runs. The module baselines accept the existing findings; a baseline entry pins the member's
+# signature (and a property's comment text), so changing one needs `<module>:detektBaseline` and a look at its diff.
+comments:
+  CommentOverPrivateFunction:
+    active: true
+    excludes: ['**/test/**', '**/testFixtures/**']
+  CommentOverPrivateProperty:
+    active: true
+    excludes: ['**/test/**', '**/testFixtures/**']
