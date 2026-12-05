@@ -990,10 +990,6 @@ class HydrationIpcHandler(
     }
 }
 
-/**
- * Serialise a HydrationEvent to a JSON-line string. Called by the
- * per-subscriber writer coroutine inside HydrationIpcHandler.
- */
 // view.page's reply: the page's place in the list, its entries as hydration.list writes them, and how far to trust it.
 private fun serialiseViewPage(r: ViewPageResult.Ok): String {
     val entries = serialiseListEntries(r.entries)
