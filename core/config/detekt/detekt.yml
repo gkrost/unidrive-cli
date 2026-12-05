@@ -93,3 +93,12 @@ style:
 performance:
   ForEachOnRange:
     active: true
+
+# Comment policy (AGENTS.md, "Comments"): a private function or property says what it does through its name. The
+# module baselines accept the comments that existed on 2026-12-05; these rules stop new ones and shrink as modules
+# are cleaned up (docs/dev/audits/comment-density-2026-12-05.md).
+comments:
+  CommentOverPrivateFunction:
+    active: true
+  CommentOverPrivateProperty:
+    active: true

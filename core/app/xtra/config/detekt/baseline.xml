@@ -1,0 +1,16 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>CommentOverPrivateFunction:AesGcmSymmetricStrategyTest.kt$AesGcmSymmetricStrategyTest$private fun open( strategy: XtraEncryptionStrategy, stored: ByteArray, ): ByteArray</ID>
+    <ID>CommentOverPrivateFunction:AesGcmSymmetricStrategyTest.kt$AesGcmSymmetricStrategyTest$private fun seal( strategy: XtraEncryptionStrategy, plaintext: ByteArray, ): ByteArray</ID>
+    <ID>CommentOverPrivateFunction:XtraChangePassphraseRaceTest.kt$XtraChangePassphraseRaceTest$private fun changeWhileLockHeld( keyPath: Path, change: () -&gt; Unit, install: () -&gt; Unit, ): Throwable?</ID>
+    <ID>CommentOverPrivateFunction:XtraEncryptedProvider.kt$private suspend fun uploadSealed( strategy: XtraEncryptionStrategy, plain: UploadSource, send: suspend (UploadSource) -&gt; CloudItem, ): CloudItem</ID>
+    <ID>CommentOverPrivateFunction:XtraKeyFileRaceTest.kt$XtraKeyFileRaceTest$private fun importRace( threads: Int, import: (Int) -&gt; Unit, ): List&lt;Int&gt;</ID>
+    <ID>CommentOverPrivateFunction:XtraKeyFileRaceTest.kt$XtraKeyFileRaceTest$private fun keptKeys(path: Path): Set&lt;String&gt;</ID>
+    <ID>CommentOverPrivateFunction:XtraKeyFileRaceTest.kt$XtraKeyFileRaceTest$private fun passphraseRace( threads: Int, generate: (CharArray) -&gt; Unit, ): List&lt;String&gt;</ID>
+    <ID>CommentOverPrivateFunction:XtraKeyFileRaceTest.kt$XtraKeyFileRaceTest$private fun rsaKeyFiles(count: Int): List&lt;ByteArray&gt;</ID>
+    <ID>CommentOverPrivateProperty:XtraKeyManager.kt$XtraKeyManager$/** The key file's bytes the loaded key came from: a change re-wraps the key only over the same file (#1065). */ private var loadedFile: ByteArray? = null</ID>
+    <ID>CommentOverPrivateProperty:XtraSymmetricKeyStore.kt$XtraSymmetricKeyStore$/** The key file's bytes the master key came from: a change re-seals it only over the same file (#1065). */ private var loadedFile: ByteArray? = null</ID>
+  </CurrentIssues>
+</SmellBaseline>

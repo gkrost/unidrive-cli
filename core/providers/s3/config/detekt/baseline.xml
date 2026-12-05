@@ -2,7 +2,21 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>TooGenericExceptionCaught:S3Api.kt$S3Api$e: Exception</ID>
+    <ID>CommentOverPrivateFunction:FakeS3.kt$FakeS3$private fun MockRequestHandleScope.digestRefusal(r: Request): HttpResponseData?</ID>
+    <ID>CommentOverPrivateFunction:FakeS3ConcurrencyTest.kt$FakeS3ConcurrencyTest$private fun &lt;T&gt; concurrently( count: Int, work: suspend (Int) -&gt; T, ): List&lt;T&gt;</ID>
+    <ID>CommentOverPrivateFunction:MultipartStore.kt$MultipartStore$private fun migrate()</ID>
+    <ID>CommentOverPrivateFunction:S3Api.kt$S3Api$private fun isThrottle(status: Int): Boolean</ID>
+    <ID>CommentOverPrivateFunction:S3Api.kt$S3Api$private fun learnedClockSkew( response: HttpResponse, body: String, ): Boolean</ID>
+    <ID>CommentOverPrivateFunction:S3BatchDelete.kt$@Suppress("TooGenericExceptionCaught") // a failed batch is retried key by key private suspend fun refusalsOf( api: S3Api, keys: List&lt;String&gt;, log: Logger, onAuth: (Throwable) -&gt; Unit, ): Map&lt;String, Throwable&gt;?</ID>
+    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private fun putItem( key: String, size: Long, mtime: Instant, put: S3PutResult, ): CloudItem</ID>
+    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun &lt;T&gt; createGuarded( key: String, write: suspend (ifNoneMatch: Boolean) -&gt; T, ): T</ID>
+    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun allObjects(prefix: String): List&lt;S3Object&gt;</ID>
+    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun copyAll(copies: List&lt;Pair&lt;S3Object, String&gt;&gt;)</ID>
+    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun digestsOf( source: org.krost.unidrive.UploadSource, md5: Boolean, partSize: Long = 0L, ): Digests</ID>
+    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun holdsListableKey( prefix: String, skipped: DotSegmentSkips, ): Boolean</ID>
+    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun keysWithEtags(prefix: String): Map&lt;String, String?&gt;</ID>
+    <ID>CommentOverPrivateFunction:S3RequestPatternTest.kt$S3RequestPatternTest$private fun report( requests: List&lt;FakeS3.Request&gt;, offending: Collection&lt;String&gt; = emptyList(), ): String</ID>
+    <ID>CommentOverPrivateProperty:FakeS3.kt$FakeS3$/** Held while a conditional write checks the key and stores, so two creates with `If-None-Match: *` cannot both win. */ private val writeLock = Any()</ID>
     <ID>TooManyFunctions:S3Api.kt$S3Api : AutoCloseable</ID>
     <ID>TooManyFunctions:S3Provider.kt$S3Provider : CloudProvider</ID>
   </CurrentIssues>
