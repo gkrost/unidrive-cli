@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import org.krost.unidrive.ipc.LostEvent
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -92,7 +93,7 @@ internal class IpcSyncFanOut(
                 if (sub.wake.receiveCatching().isClosed) return
                 continue
             }
-            if (lost > 0 && !write(connectionId, """{"event":"lost","since_last":$lost}""")) return
+            if (lost > 0 && !write(connectionId, LostEvent(sinceLast = lost).encode())) return
             if (!write(connectionId, line)) return
         }
     }
