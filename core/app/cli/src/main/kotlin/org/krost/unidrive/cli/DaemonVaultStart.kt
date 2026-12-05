@@ -1,6 +1,7 @@
 package org.krost.unidrive.cli
 
 import org.krost.unidrive.ProviderRegistry
+import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.sync.ConfigSecrets
 import org.krost.unidrive.sync.ProfileInfo
 import org.krost.unidrive.sync.SyncConfig
@@ -59,12 +60,13 @@ internal fun Main.resolveDaemonVaultStart(
                 System.err.println("Error: vault.enc exists but no passphrase is available (${resolution.detail}).")
                 System.err.println("[general] require_vault is set: refusing to run locked (exit 78).")
                 kotlin.system.exitProcess(MODE_REFUSAL_EXIT)
-            } else if (!profileNeedsVaultedFields(profile)) {
+            } else if (!vault.sealingMarked && !profileNeedsVaultedFields(profile)) {
                 // Nothing of this profile comes out of the vault: it runs normally while the
                 // vault itself waits for its unlock (the fields of other profiles stay sealed).
                 DaemonVaultStart.Ready(emptyMap<String, Map<String, String>>().also { vaultDataCache = it })
             } else {
                 daemonVaultLocked = true
+                CredentialSeal.requireKey(vault.sealingMarked)
                 DaemonVaultStart.Locked(resolution.detail)
             }
     }
@@ -142,6 +144,7 @@ internal fun Main.daemonUnlockVault(passphrase: CharArray): VaultUnlockOutcome {
 internal fun Main.dropVaultData() {
     vaultDataCache = null
     installCredentialSeal(null)
+    CredentialSeal.requireKey(Vault(baseConfigDir.resolve("vault.enc")).sealingMarked)
     daemonVaultLocked = true
 }
 
