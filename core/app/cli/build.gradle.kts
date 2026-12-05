@@ -195,6 +195,9 @@ val generateBuildInfo =
         // there of -PbuildInstant=<ISO-8601 UTC>, the SOURCE_DATE_EPOCH environment variable, the commit time of HEAD (a clean
         // tree only: a dirty build is not that commit), else the fixed dirty marker, else the clock. Seconds, UTC.
         val explicitBuildInstant = providers.gradleProperty("buildInstant")
+        // The release workflow passes -Pchannel=official; every other build is an unofficial build from source.
+        // A fork can set it too: the string is information, the release signature is the proof.
+        val buildChannel = providers.gradleProperty("channel").orElse("unofficial build from source")
         val sourceDateEpoch = providers.environmentVariable("SOURCE_DATE_EPOCH")
         val gitCommitEpoch =
             providers
@@ -255,6 +258,8 @@ val generateBuildInfo =
                     dirty -> "$version+$commit.dirty"
                     else -> "$version+$commit"
                 }
+            val channel = buildChannel.get()
+            require(channel.none { it in "\"\\$\n" }) { "-Pchannel must be plain text: $channel" }
             val dir = outputDir.get().asFile.resolve("org/krost/unidrive/cli")
             dir.mkdirs()
             dir.resolve("BuildInfo.kt").writeText(
@@ -265,6 +270,7 @@ val generateBuildInfo =
             |    const val VERSION = "$version"
             |    const val COMMIT = "$commit"
             |    const val DIRTY = $dirty
+            |    const val CHANNEL = "$channel"
             |    const val BUILD_INSTANT = "$buildInstant"
             |    /** #574: dev builds carry the commit id as semver build metadata (`VERSION+COMMIT[.dirty]`);
             |      * clients order on the release part (VERSION) and use the commit id to identify the build. */

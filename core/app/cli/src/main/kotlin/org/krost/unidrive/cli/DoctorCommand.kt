@@ -869,6 +869,7 @@ class DoctorCommand : Runnable {
     ): String =
         buildString {
             appendLine("unidrive doctor — profile '$profileName'")
+            appendLine("build: ${BuildInfoReport.versionLine()}")
             appendLine()
             for (c in checks) {
                 val glyph = when (c.severity) {
@@ -891,6 +892,7 @@ class DoctorCommand : Runnable {
         val json = Json { prettyPrint = true }
         val element = buildJsonObject {
             put("version", JsonPrimitive(1))
+            put("build", BuildInfoReport.json())
             put("warn_count", JsonPrimitive(checks.count { it.severity == Severity.WARN }))
             put("err_count", JsonPrimitive(checks.count { it.severity == Severity.ERR }))
             put(
