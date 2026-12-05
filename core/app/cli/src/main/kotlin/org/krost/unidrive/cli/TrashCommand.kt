@@ -332,6 +332,8 @@ class TrashPurgeCommand : Callable<Int> {
             val items = provider.listTrash()
             if (purgeAll) {
                 requireConsent("Empty the provider's whole remote trash (${items.size} item(s)) FOR GOOD? This cannot be undone.")
+                val main = parent.parent
+                CliPresence.proofFor(main.configBaseDir(), { main.resolveCurrentProfile().name }, "trash.empty", buildJsonObject { put("expected_count", items.size) })
                 RemotePurgeResult.Emptied(items.size, provider.emptyTrash())
             } else {
                 val selected = select(items)

@@ -96,8 +96,8 @@ run reports the hard error `timeout`.
 
 ## Proposed: the `sign` op
 
-**Status: proposed, not implemented.** The CLI does not send `sign` yet, and nothing in the engine reads
-its reply. The Windows client proposal (the `unidrive-unlock` helper answering `sign`) defines this wire
+**Status: the CLI side is implemented** (`UnlockHelper.sign`, `CliPresence`); the helper's side of the wire is the
+Windows client's, and no engine test runs a real helper. The Windows client proposal (the `unidrive-unlock` helper answering `sign`) defines this wire
 from its side; this section is the engine's side of it, to be agreed before either relies on it.
 
 **Purpose.** The CLI's guarded destructive commands run without a daemon, so they cannot ask a daemon
