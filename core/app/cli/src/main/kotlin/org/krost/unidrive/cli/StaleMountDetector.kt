@@ -71,6 +71,10 @@ object StaleMountDetector {
     fun hasLiveMountForSocket(socketPath: String): Boolean =
         procCoDaemonSocketProbe.servesSocket(socketPath)
 
+    /** Every unidrive FUSE mountpoint in `/proc/self/mounts`, served or stale. */
+    fun unidriveFuseMountpoints(): List<String> =
+        if (!Files.isReadable(procMounts)) emptyList() else Files.readAllLines(procMounts).mapNotNull { parseUnidriveFuseMountpoint(it) }
+
     internal fun parseUnidriveFuseMountpoint(line: String): String? {
         val parts = line.split(Regex("\\s+"))
         if (parts.size < 3) return null

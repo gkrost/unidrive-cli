@@ -4,6 +4,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonPrimitive
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.InternxtPasswordClearReply
+import org.krost.unidrive.ipc.OkReply
 import org.krost.unidrive.sync.GuessBackoff
 
 /**
@@ -139,7 +142,7 @@ internal class VaultRpcHandler(
         return rewriteVerb(INTERNXT_PASSWORD_CLEAR, jsonRequest.asJsonObjectOrNull(), refusal = null) { profile, data ->
             removed = internxtPasswordSection(profile) in data
             withoutVaultInternxtPassword(data, profile)
-        } ?: """{"ok":true,"removed":$removed}"""
+        } ?: InternxtPasswordClearReply(removed = removed).encode()
     }
 
     // One vault rewrite of the internxt_password verbs under the transition mutex: null when it was written, else the
@@ -175,22 +178,26 @@ internal class VaultRpcHandler(
         /** The first wrong-passphrase delay (the IPC handshake's failure delay); it doubles per wrong guess in a row ([GuessBackoff]). */
         const val FAILURE_DELAY_MS: Long = 250L
 
-        private const val OK = """{"ok":true}"""
-        private const val MISSING_PASSPHRASE = """{"ok":false,"error":"missing_passphrase"}"""
-        private const val INVALID_PASSPHRASE = """{"ok":false,"error":"invalid_passphrase"}"""
-        private const val ALREADY_UNLOCKED = """{"ok":false,"error":"already_unlocked"}"""
-        private const val BAD_PASSPHRASE = """{"ok":false,"error":"vault_bad_passphrase"}"""
-        private const val UNLOCK_FAILED = """{"ok":false,"error":"vault_unlock_failed"}"""
-        private const val VAULT_ABSENT = """{"ok":false,"error":"vault_absent"}"""
+        private val OK = OkReply().encode()
+        private val MISSING_PASSPHRASE = refusal("missing_passphrase")
+        private val INVALID_PASSPHRASE = refusal("invalid_passphrase")
+        private val ALREADY_UNLOCKED = refusal("already_unlocked")
+        private val BAD_PASSPHRASE = refusal("vault_bad_passphrase")
+        private val UNLOCK_FAILED = refusal("vault_unlock_failed")
+        private val VAULT_ABSENT = refusal("vault_absent")
 
-        // gkrost/unidrive-cli#861: the vault.internxt_password verbs.
         const val INTERNXT_PASSWORD_SET: String = "vault.internxt_password.set"
         const val INTERNXT_PASSWORD_CLEAR: String = "vault.internxt_password.clear"
-        private const val VAULT_LOCKED = """{"ok":false,"error":"vault_locked","message":"the vault is locked; unlock it first"}"""
-        private const val NOT_INTERNXT = """{"ok":false,"error":"login_not_supported","message":"this daemon's profile is no Internxt profile"}"""
-        private const val MISSING_EMAIL = """{"ok":false,"error":"missing_email","message":"the request names no e-mail"}"""
-        private const val MISSING_PASSWORD = """{"ok":false,"error":"missing_password","message":"the request carries no password"}"""
-        private const val INVALID_PASSWORD = """{"ok":false,"error":"invalid_password","message":"the password must be a non-empty string"}"""
-        private const val WRITE_FAILED = """{"ok":false,"error":"vault_write_failed","message":"the vault could not be written; it was kept as it was"}"""
+        private val VAULT_LOCKED = refusal("vault_locked", "the vault is locked; unlock it first")
+        private val NOT_INTERNXT = refusal("login_not_supported", "this daemon's profile is no Internxt profile")
+        private val MISSING_EMAIL = refusal("missing_email", "the request names no e-mail")
+        private val MISSING_PASSWORD = refusal("missing_password", "the request carries no password")
+        private val INVALID_PASSWORD = refusal("invalid_password", "the password must be a non-empty string")
+        private val WRITE_FAILED = refusal("vault_write_failed", "the vault could not be written; it was kept as it was")
+
+        private fun refusal(
+            error: String,
+            message: String? = null,
+        ): String = ErrorReply(error = error, message = message).encode()
     }
 }
