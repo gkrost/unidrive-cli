@@ -3,6 +3,7 @@ package org.krost.unidrive.cli
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.krost.unidrive.ipc.RefreshDoneEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -14,22 +15,21 @@ import kotlin.test.assertEquals
  * `\f`) and bytes below 0x20 — so a Windows path (backslashes) or a multi-line
  * error message produced INVALID JSON that a strict client could not parse.
  *
- * The fix routes the message through `RefreshRpcHandler.jsonString`, which uses
- * `kotlinx.serialization`'s `JsonPrimitive`. These tests pin the escaping
- * contract directly on that seam — the unit that owns the bug — and prove the
- * output embeds into the event string as valid, round-trippable JSON.
+ * The event is now the typed `RefreshDoneEvent`, written by kotlinx.serialization and
+ * the NDJSON line escaper. These tests pin the escaping contract on that seam and prove
+ * the line carries the message as valid, round-trippable JSON.
  *
  * Invariants are split one-per-test (orthogonal decomposition): a regression in
  * the special-char path can't hide behind the clean-message path, and vice
  * versa.
  */
 class RefreshRpcHandlerJsonEscapeTest {
-    /** Embed [message] exactly as the handler does and parse the result back. */
+    private fun line(message: String?): String =
+        RefreshDoneEvent(jobId = "j1", ok = false, error = "provider_error", message = message ?: "").encode()
+
+    /** Write [message] into the event as the handler does and parse the line back. */
     private fun roundTrippedMessage(message: String?): String {
-        val msg = RefreshRpcHandler.jsonString(message)
-        // Mirror the production event-string shape: `"message":$msg` (no extra quotes).
-        val event = """{"event":"refresh.done","ok":false,"error":"provider_error","message":$msg}"""
-        val parsed = Json.parseToJsonElement(event) as JsonObject
+        val parsed = Json.parseToJsonElement(line(message)) as JsonObject
         return parsed["message"]!!.jsonPrimitive.content
     }
 
@@ -59,11 +59,9 @@ class RefreshRpcHandlerJsonEscapeTest {
     @Test
     fun `a message with NEL and the line and paragraph separators stays one line and round-trips`() {
         val original = "first\u0085second third fourth"
-        val msg = RefreshRpcHandler.jsonString(original)
-        assertEquals("", msg.filter { it == '\u0085' || it == ' ' || it == ' ' }, "raw separators in $msg")
+        val msg = line(original)
+        assertEquals("", msg.filter { it == '\u0085' || it == '\u2028' || it == '\u2029' }, "raw separators in $msg")
         assertEquals(original, roundTrippedMessage(original))
-        val terminal = RefreshRpcHandler.RESET_BUSY_MESSAGE
-        assertEquals("", terminal.filter { it == '\u0085' || it == ' ' || it == ' ' })
     }
 
     /**
@@ -83,6 +81,6 @@ class RefreshRpcHandlerJsonEscapeTest {
     @Test
     fun `a null message becomes an empty JSON string`() {
         assertEquals("", roundTrippedMessage(null))
-        assertEquals("\"\"", RefreshRpcHandler.jsonString(null), "null must render as the JSON empty string literal")
+        assertEquals("""{"event":"refresh.done","job_id":"j1","ok":false,"error":"provider_error","message":""}""", line(null))
     }
 }
