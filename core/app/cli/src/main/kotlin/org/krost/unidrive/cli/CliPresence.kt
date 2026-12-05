@@ -34,16 +34,13 @@ internal object CliPresenceHooks {
 }
 
 /**
- * The presence proof of a guarded CLI command (docs/dev/specs/presence-destructive-verbs-design.md, option B). With no
- * daemon to issue a nonce, the command makes a fresh one itself, has the unlock helper sign the daemon's message format
- * for it, and verifies the signature against the profile's stored anchor before it acts. Refusals are [LifecycleError]s:
- * `presence_declined`, `presence_unavailable`, `presence_invalid`.
+ * The presence proof of a guarded CLI command: a fresh nonce, the daemon's message format signed by the unlock helper and
+ * verified against the stored anchor. Refusals: `presence_declined`, `presence_unavailable`, `presence_invalid`.
  */
 internal object CliPresence {
     /**
-     * The proof for [verb] over [params] as [profile], or null under `require_presence = "off"` (the helper is not
-     * called). The anchor is the one enrolled in the folder of [anchorProfile], which is [profile] unless the command
-     * removes another.
+     * The proof for [verb] over [params] as [profile], or null under `require_presence = "off"`; the anchor is the one
+     * enrolled for [anchorProfile], which defaults to [profile].
      */
     fun proofFor(
         configDir: Path,
@@ -60,9 +57,8 @@ internal object CliPresence {
     }
 
     /**
-     * [request] with the `presence` member a running daemon's gate needs: the daemon issues the nonce
-     * (`presence.challenge`), the helper signs it, the signature is verified against the daemon's anchor first.
-     * Null [ask] results (the daemon went away) refuse with `presence_unavailable`.
+     * [request] with the `presence` member a running daemon's gate needs, over a nonce from its `presence.challenge`;
+     * a null [ask] result (the daemon went away) is `presence_unavailable`.
      */
     fun attachPresence(
         configDir: Path,

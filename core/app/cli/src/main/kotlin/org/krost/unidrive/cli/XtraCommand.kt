@@ -616,10 +616,12 @@ private inline fun refusesLostRace(install: () -> Unit): Boolean =
         false
     }
 
-/**
- * The guard of both exports: a [directory] inside any profile's sync root or mount root is refused (`inside_sync_root`),
- * then the presence proof over the directory and algorithm is asked for. False after printing the refusal.
- */
+/** The seam of the export guard: the live unidrive FUSE mountpoints. */
+internal object XtraExportHooks {
+    var liveMounts: () -> List<java.nio.file.Path> = { StaleMountDetector.unidriveFuseMountpoints().map(java.nio.file.Path::of) }
+}
+
+// Both exports: a directory inside a sync root, mount root or live mount is refused, then the presence proof is asked for.
 private fun guardExport(
     main: Main,
     verb: String,
@@ -641,37 +643,51 @@ private fun guardExport(
         false
     }
 
-// Real paths on both sides, so a symlinked folder inside a root is caught; a path that does not exist (yet) compares as written.
+// Real paths on both sides, so a symlink on the way into a root is caught, also where the export or the root is yet to be created.
 private fun refuseInsideSyncRoot(
     configDir: java.nio.file.Path,
     directory: java.nio.file.Path,
 ) {
+    val target = realPathOf(directory)
+    // A mountpoint from the mount table is already a real path; resolving it would reach into the FUSE file system.
+    val hit =
+        configuredRootHolding(configDir, target)
+            ?: XtraExportHooks.liveMounts().firstOrNull { target.startsWith(it) }?.let { "the unidrive mount at $it" }
+            ?: return
+    throw LifecycleError("inside_sync_root", "$directory lies inside $hit; the export would be uploaded next to the data it decrypts")
+}
+
+private fun configuredRootHolding(
+    configDir: java.nio.file.Path,
+    target: java.nio.file.Path,
+): String? {
     val configFile = configDir.resolve("config.toml")
-    if (!Files.exists(configFile)) return
+    if (!Files.exists(configFile)) return null
     val raw =
         try {
             org.krost.unidrive.sync.SyncConfig.parseRaw(Files.readString(configFile), configFile.toString())
         } catch (_: Exception) {
             throw LifecycleError("config_invalid", "config.toml could not be parsed; the sync roots an export must stay out of are unknown")
         }
-    val target = realOrNormalized(directory)
     for ((name, provider) in raw.providers) {
-        val root = realOrNormalized(localRootOf(name, raw, provider))
-        if (target.startsWith(root)) {
-            throw LifecycleError(
-                "inside_sync_root",
-                "$directory lies inside the sync root or mount root of profile '$name' ($root); the export would be uploaded next to the data it decrypts",
-            )
-        }
+        val root = realPathOf(localRootOf(name, raw, provider))
+        if (target.startsWith(root)) return "the sync root or mount root of profile '$name' ($root)"
     }
+    return null
 }
 
-private fun realOrNormalized(path: java.nio.file.Path): java.nio.file.Path =
-    try {
-        path.toRealPath()
+// The real path of the deepest existing ancestor plus the rest, which is how Files.createDirectories will follow it.
+private fun realPathOf(path: java.nio.file.Path): java.nio.file.Path {
+    val absolute = path.toAbsolutePath()
+    var existing: java.nio.file.Path? = absolute
+    while (existing != null && !Files.exists(existing)) existing = existing.parent
+    if (existing == null) return absolute.normalize()
+    return try {
+        existing.toRealPath().resolve(existing.relativize(absolute)).normalize()
     } catch (_: java.io.IOException) {
-        path.toAbsolutePath().normalize()
+        absolute.normalize()
     }
+}
 
 /** Writes an export to [dest] as a create-new; false after printing the refusal when something is there (#1066). */
 private fun exportExclusively(

@@ -126,6 +126,21 @@ class CliPresenceTest {
     }
 
     @Test
+    fun a_config_that_does_not_parse_is_config_invalid() {
+        Files.writeString(dir.resolve("config.toml"), "[general\nrequire_presence = \"destructive\"\n")
+        assertEquals("config_invalid", refusal { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }.token)
+        assertTrue(signed.isEmpty())
+    }
+
+    @Test
+    fun a_helper_timeout_is_presence_unavailable() {
+        CliPresenceHooks.sign = { _, _, _ -> UnlockHelper.SignResult.Refused("timeout") }
+        val refused = refusal { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }
+        assertEquals("presence_unavailable", refused.token)
+        assertTrue("timeout" in refused.message!!)
+    }
+
+    @Test
     fun the_message_is_the_daemon_s_format_for_the_verb_and_params() {
         val proof = assertNotNull(CliPresence.proofFor(dir, { "work" }, "trash.empty", buildJsonObject { put("expected_count", 3) }))
         val hash = PresenceProofs.paramsHash(buildJsonObject { put("expected_count", 3) })

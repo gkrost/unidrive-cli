@@ -171,7 +171,7 @@ internal object ProfileRemover {
         }
     }
 
-    /** Refuses while a FUSE mount is live for the daemon on [socket], unless [forceMount]: stopping the daemon would orphan it. */
+    // Stopping the daemon would orphan a live FUSE mount it serves.
     private fun refuseIfMountLive(
         socket: Path,
         name: String,

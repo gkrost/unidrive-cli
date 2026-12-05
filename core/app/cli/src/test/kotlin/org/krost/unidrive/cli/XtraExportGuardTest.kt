@@ -46,6 +46,7 @@ class XtraExportGuardTest {
 
     @AfterTest
     fun tearDown() {
+        XtraExportHooks.liveMounts = { StaleMountDetector.unidriveFuseMountpoints().map(Path::of) }
         System.setOut(originalOut)
         System.setErr(originalErr)
         presence.close()
@@ -55,6 +56,8 @@ class XtraExportGuardTest {
     private fun writeConfig(
         policy: String?,
         helper: Boolean = true,
+        root: Path = syncRoot,
+        mode: String = "mirror",
     ) {
         Files.writeString(
             dir.resolve("config.toml"),
@@ -64,8 +67,8 @@ class XtraExportGuardTest {
 
                 [providers.work]
                 type = "localfs"
-                mode = "mirror"
-                sync_root = "${syncRoot.toString().replace('\\', '/')}"
+                mode = "$mode"
+                sync_root = "${root.toString().replace('\\', '/')}"
                 root_path = "${dir.resolve("remote").toString().replace('\\', '/')}"
                 """.trimIndent() + "\n",
         )
@@ -171,5 +174,50 @@ class XtraExportGuardTest {
             assertTrue("inside_sync_root" in errText(), errText())
         }
         assertTrue(Files.list(syncRoot).use { it.count() } == 0L, "nothing was written through the link")
+    }
+
+    @Test
+    fun export_refuses_a_new_directory_under_a_symlink_into_a_sync_root() {
+        val link = backup.resolve("looks-harmless")
+        assumeTrue("symbolic links are not available here", runCatching { Files.createSymbolicLink(link, syncRoot) }.isSuccess)
+        presence.mustNotBeCalled()
+        for (verb in listOf("export-key", "export-age")) {
+            assertEquals(1, run("xtra", verb, "--output", link.resolve("new").resolve("deeper").toString()), verb)
+            assertTrue("inside_sync_root" in errText(), errText())
+        }
+        assertTrue(Files.list(syncRoot).use { it.count() } == 0L, "nothing was created through the link")
+    }
+
+    @Test
+    fun export_refuses_a_directory_inside_a_not_yet_existing_sync_root_under_a_symlink() {
+        val real = Files.createDirectories(dir.resolve("real"))
+        val link = dir.resolve("via-link")
+        assumeTrue("symbolic links are not available here", runCatching { Files.createSymbolicLink(link, real) }.isSuccess)
+        writeConfig("destructive", root = link.resolve("later"))
+        presence.mustNotBeCalled()
+        assertEquals(1, run("xtra", "export-key", "--output", real.resolve("later").resolve("keys").toString()))
+        assertTrue("inside_sync_root" in errText(), errText())
+        assertFalse(Files.exists(real.resolve("later")))
+    }
+
+    @Test
+    fun export_refuses_a_directory_inside_a_mount_profile_s_mount_root() {
+        writeConfig("destructive", mode = "mount")
+        presence.mustNotBeCalled()
+        assertEquals(1, run("xtra", "export-key", "--output", syncRoot.resolve("keys").toString()))
+        assertTrue("inside_sync_root" in errText(), errText())
+        assertFalse(Files.exists(syncRoot.resolve("keys")))
+    }
+
+    @Test
+    fun export_refuses_a_directory_inside_a_live_unidrive_mount() {
+        val mountpoint = Files.createDirectories(dir.resolve("mnt"))
+        XtraExportHooks.liveMounts = { listOf(mountpoint) }
+        presence.mustNotBeCalled()
+        for (verb in listOf("export-key", "export-age")) {
+            assertEquals(1, run("xtra", verb, "--output", mountpoint.resolve("keys").toString()), verb)
+            assertTrue("inside_sync_root" in errText(), errText())
+        }
+        assertFalse(Files.exists(mountpoint.resolve("keys")))
     }
 }
