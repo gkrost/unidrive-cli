@@ -34,22 +34,25 @@ class CliReplyRoundTripTest {
 
     private fun isRefusal(line: String) = (IpcWire.json.parseToJsonElement(line) as JsonObject)["ok"].toString() == "false"
 
-    /** The handler's refusal, or null for a line of the auth shell (`forbidden`, `presence_required`), which the transport answers. */
+    // The handler's refusal, or null for a line of the auth shell (`forbidden`, `presence_required`), which the transport answers.
     private fun refusal(line: String): DeserializationStrategy<IpcLine>? =
         ErrorReply.serializer().takeIf { setOf("ok", "error", "message").containsAll(keys(line)) }
 
-    /** Round-trips every line [pick] knows a type for and returns how many that were. */
+    // Round-trips every line pick knows a type for, at least one, and returns how many that were.
     private fun roundTrip(
         verb: String,
         pick: (String) -> DeserializationStrategy<IpcLine>?,
     ): Int {
         val lines = repliesOf(verb)
         assertTrue(lines.isNotEmpty(), "$verb has corpus lines")
-        return lines.count { line ->
-            val strategy = pick(line) ?: return@count false
-            assertEquals(line, IpcWire.json.decodeFromString(strategy, line).encode(), "round trip of $line")
-            true
-        }
+        val typed =
+            lines.count { line ->
+                val strategy = pick(line) ?: return@count false
+                assertEquals(line, IpcWire.json.decodeFromString(strategy, line).encode(), "round trip of $line")
+                true
+            }
+        assertTrue(typed > 0, "$verb has a typed corpus line")
+        return typed
     }
 
     @Test
@@ -106,6 +109,10 @@ class CliReplyRoundTripTest {
             }
         assertTrue(count >= 8)
         assertEquals("""{"ok":false,"error":"too_many_paths","max":1000}""", TooManyPathsReply(max = 1000).encode())
+        assertEquals(
+            """{"ok":true,"results":[{"path":null,"error":"invalid_path"}]}""",
+            IgnoreBatchReply(results = listOf(IgnoreItemRefusal(path = null, error = "invalid_path"))).encode(),
+        )
     }
 
     @Test
@@ -126,6 +133,10 @@ class CliReplyRoundTripTest {
         assertEquals(
             """{"ok":true,"revoked":true,"revocation":"revoked","credentials_removed":true}""",
             AuthLogoutReply(revoked = true, revocation = "revoked", credentialsRemoved = true).encode(),
+        )
+        assertEquals(
+            """{"ok":false,"error":"internal_error","message":"unexpected failure: X"}""",
+            ErrorReply(error = "internal_error", message = "unexpected failure: X").encode(),
         )
     }
 }
