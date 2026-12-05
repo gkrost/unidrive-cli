@@ -9,11 +9,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
-import org.krost.unidrive.s3.AnonymousProbeAnswer
-import org.krost.unidrive.s3.S3Api
-import org.krost.unidrive.s3.S3Config
 import org.krost.unidrive.engine.CursorState
 import org.krost.unidrive.engine.CursorStateView
 import org.krost.unidrive.engine.QuotaState
@@ -144,7 +139,7 @@ class DoctorCommand : Runnable {
                 mode = profile.mode,
                 tombstoneRetentionDays = runCatching { parent.loadSyncConfig().tombstoneRetentionDays(profile.name) }.getOrDefault(DEFAULT_TOMBSTONE_RETENTION_DAYS),
             ) + credentialProtectionCheck(profileDir, parent.configBaseDir().resolve("config.toml"), profile.name) +
-            listOfNotNull(bucketExposureCheck(profile))
+            listOfNotNull(bucketExposureCheck(profile), objectExposureCheck(profile, profileDir))
         if (json) {
             println(renderJson(checks))
         } else {
@@ -779,83 +774,15 @@ class DoctorCommand : Runnable {
         data object TimedOut : BucketAnswer
     }
 
-    /**
-     * **Check 8 — Bucket exposure (gkrost/unidrive-cli#1221, plan S9).** S3 profiles only, and the one doctor check
-     * that touches the network: one credential-less GET of the bucket's first listing page
-     * ([S3Api.anonymousProbe]). A 200 is the finding — the bucket lists for anyone, so the stored keys guard
-     * nothing; a 403 is the clean answer; anything else (404 gone, an error page), a redirect to another region,
-     * an unreachable endpoint and the 10 s guard's give-up are "not checked", each with its own why. Never writes.
-     * Every other provider type contributes no line, so the doctor output of a non-S3 profile stays exactly as it was.
-     */
-    internal fun checkBucketExposure(
-        answer: BucketAnswer,
-        bucket: String,
-    ): CheckResult {
-        val name = "bucket-exposure"
-        return when (answer) {
-            is BucketAnswer.Status ->
-                when (answer.code) {
-                    200 ->
-                        CheckResult(
-                            name,
-                            Severity.WARN,
-                            "the bucket '$bucket' answers a listing with no credentials at all (its policy lets anyone list it; the stored keys guard nothing)",
-                            listOf(
-                                "close the bucket's public access in the provider's console, then re-run this check:",
-                                "a refused (403) answer is the clean state (gkrost/unidrive-cli#1221)",
-                            ),
-                        )
-                    403 -> CheckResult(name, Severity.OK, "the bucket refuses a credential-less listing (403)", emptyList())
-                    301 ->
-                        CheckResult(
-                            name,
-                            Severity.OK,
-                            "not checked: the bucket answers 301 PermanentRedirect — it lies in another region than the profile says" +
-                                (answer.bucketRegion?.let { " ($it)" } ?: ""),
-                            emptyList(),
-                        )
-                    else ->
-                        CheckResult(
-                            name,
-                            Severity.OK,
-                            "not checked: the endpoint answered ${answer.code}, which is no exposure answer (a gone bucket, an error page)",
-                            emptyList(),
-                        )
-                }
-            BucketAnswer.Unreachable -> CheckResult(name, Severity.OK, "not checked: the endpoint was not reached", emptyList())
-            BucketAnswer.TimedOut -> CheckResult(name, Severity.OK, "not checked: no answer within ${BUCKET_PROBE_TIMEOUT_MS / 1000} s (the probe waited, then gave up)", emptyList())
-        }
-    }
+    /** What the state offers for the object probe: a key, nothing, or a state that could not be read. */
+    internal sealed interface KnownObject {
+        data class Key(
+            val key: String,
+        ) : KnownObject
 
-    /** The live wiring of Check 8: the resolved profile's bucket, probed once, blocked. Null for every non-S3 profile. */
-    internal fun bucketExposureCheck(profile: ProfileInfo): CheckResult? {
-        if (profile.type != "s3") return null
-        if (offline) return CheckResult("bucket-exposure", Severity.OK, "not checked: --offline", emptyList())
-        val properties = parent.rawProviderToProperties(profile.rawProvider)
-        val bucket = properties["bucket"]?.trim()?.takeIf { it.isNotEmpty() }
-        val region = properties["region"]?.trim()?.takeIf { it.isNotEmpty() } ?: S3Config.DEFAULT_REGION
-        val endpoint = properties["endpoint"]?.trim()?.takeIf { it.isNotEmpty() } ?: S3Config.awsEndpoint(region)
-        val bucketName =
-            bucket ?: return CheckResult("bucket-exposure", Severity.OK, "not checked: the profile names no bucket", emptyList())
-        // Empty keys on purpose: the probe carries no credentials — that is the thing being asked. The keys the profile
-        // stores are never read here (doctor stays read-only over the credential files).
-        val config = S3Config(bucketName, region, endpoint, accessKey = "", secretKey = "")
-        val answer =
-            runBlocking {
-                // The probe's null (unreachable) and the guard's null (gave up) are kept apart with a sentinel:
-                // both surface as null out of withTimeoutOrNull (review of #1232, minor 3).
-                val notReached = Any()
-                val probe =
-                    withTimeoutOrNull(BUCKET_PROBE_TIMEOUT_MS) {
-                        S3Api(config).use { it.anonymousProbe() ?: notReached }
-                    }
-                when (probe) {
-                    null -> BucketAnswer.TimedOut
-                    notReached -> BucketAnswer.Unreachable
-                    else -> BucketAnswer.Status((probe as AnonymousProbeAnswer).status, probe.bucketRegion)
-                }
-            }
-        return checkBucketExposure(answer, bucketName)
+        data object None : KnownObject
+
+        data object Unreadable : KnownObject
     }
 
     // ────────────────────────────────────────────────────────────────────────
@@ -943,7 +870,7 @@ class DoctorCommand : Runnable {
         internal const val ORPHAN_SAMPLE = 5_000
 
         // The bucket-exposure probe is one request; ten seconds is generous for it (gkrost/unidrive-cli#1221).
-        private const val BUCKET_PROBE_TIMEOUT_MS = 10_000L
+        internal const val BUCKET_PROBE_TIMEOUT_MS = 10_000L
 
         // Per-check sample size for detail blocks (sample worst-N paths).
         internal const val SAMPLE_DETAIL = 5

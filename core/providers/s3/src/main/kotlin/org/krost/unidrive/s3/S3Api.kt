@@ -531,7 +531,30 @@ class S3Api(
             // The caller's timeout guard cancels this request; a cancellation is not an answer (review of #1232).
             throw e
         } catch (e: Exception) {
-            log.info("the anonymous-bucket probe of {} was not answered: {}", config.host, e.message)
+            log.info("the anonymous-bucket probe of {} was not answered: {}", config.host, e::class.simpleName)
+            null
+        }
+
+    /**
+     * The second credential-less request of the doctor (gkrost/unidrive-cli#1233): a HEAD of one known [key] with no
+     * Authorization header. A bucket that refuses an anonymous listing can still serve objects (an `s3:GetObject` policy,
+     * per-object ACLs); the status says which: 200 anyone can read it, 403 or 404 the door is shut. One request, never
+     * retried, no body, never a write. Null when the endpoint was not reached.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    suspend fun anonymousObjectHead(key: String): AnonymousProbeAnswer? =
+        try {
+            val response =
+                httpClient.request {
+                    url(base.removeSuffix(basePath()) + path(key))
+                    this.method = HttpMethod.Head
+                    // No signer call, as in [anonymousProbe]: the request goes out with no credentials at all.
+                }
+            AnonymousProbeAnswer(response.status.value, response.headers["x-amz-bucket-region"])
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.info("the anonymous-object probe of {} was not answered: {}", config.host, e::class.simpleName)
             null
         }
 

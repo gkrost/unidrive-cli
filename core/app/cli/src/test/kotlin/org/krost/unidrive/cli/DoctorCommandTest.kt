@@ -1116,4 +1116,129 @@ class DoctorCommandTest {
 
         assertEquals(null, DoctorCommand().bucketExposureCheck(profile))
     }
+
+    // ──── Check 9 — Object exposure (gkrost/unidrive-cli#1233): one credential-less HEAD of a key the state knows ────
+
+    @Test
+    fun `an_anonymous_readable_object_is_reported`() {
+        val line = DoctorCommand().checkObjectExposure(DoctorCommand.BucketAnswer.Status(200), "bench", DoctorCommand.KnownObject.Key("docs/a.txt"))
+
+        assertEquals("object-exposure", line.check)
+        assertEquals(DoctorCommand.Severity.WARN, line.severity)
+        assertTrue("bench" in line.summary && "objects" in line.summary && "no credentials" in line.summary, line.summary)
+        assertTrue(line.detail.isNotEmpty(), "the finding names the remedy")
+    }
+
+    @Test
+    fun `a_refusing_object_head_is_clean`() {
+        val refused = DoctorCommand().checkObjectExposure(DoctorCommand.BucketAnswer.Status(403), "bench", DoctorCommand.KnownObject.Key("docs/a.txt"))
+        assertEquals(DoctorCommand.Severity.OK, refused.severity)
+        assertTrue("403" in refused.summary && "not checked" !in refused.summary, refused.summary)
+
+        // A 404 for a key the state knows is clean too, but odd: the wording says the object may be gone.
+        val missing = DoctorCommand().checkObjectExposure(DoctorCommand.BucketAnswer.Status(404), "bench", DoctorCommand.KnownObject.Key("docs/a.txt"))
+        assertEquals(DoctorCommand.Severity.OK, missing.severity)
+        assertTrue("404" in missing.summary && "gone" in missing.summary, missing.summary)
+        assertTrue("bucket-exposure" in missing.summary, "a 404 also means the bucket may be listable: ${missing.summary}")
+    }
+
+    @Test
+    fun `no_known_key_says_not_checked`() {
+        val line = DoctorCommand().checkObjectExposure(null, "bench", DoctorCommand.KnownObject.None)
+
+        assertEquals(DoctorCommand.Severity.OK, line.severity)
+        assertTrue("not checked" in line.summary && "no known object" in line.summary, line.summary)
+    }
+
+    @Test
+    fun `an_object_probe_that_got_no_answer_says_not_checked`() {
+        listOf(DoctorCommand.BucketAnswer.Unreachable, DoctorCommand.BucketAnswer.TimedOut, DoctorCommand.BucketAnswer.Status(500), DoctorCommand.BucketAnswer.Status(301, "fr-par")).forEach {
+            val line = DoctorCommand().checkObjectExposure(it, "bench", DoctorCommand.KnownObject.Key("docs/a.txt"))
+            assertEquals(DoctorCommand.Severity.OK, line.severity, it.toString())
+            assertTrue("not checked" in line.summary, line.summary)
+        }
+    }
+
+    @Test
+    fun `the_object_check_never_writes_and_skips_the_network_offline_and_without_a_key`() {
+        val cmd = DoctorCommand()
+        cmd.parent = Main()
+        cmd.offline = true
+        val profile =
+            org.krost.unidrive.sync.ProfileInfo(
+                name = "bench",
+                type = "s3",
+                syncRoot = syncRoot,
+                rawProvider = org.krost.unidrive.sync.RawProvider(type = "s3", bucket = "bench", endpoint = "http://localhost:9/"),
+            )
+        val dbFile = profileDir.resolve("state.db")
+        seedDb { cloudRow(it, "/docs/a.txt", "docs/a.txt") }
+        val before = java.nio.file.Files.readAllBytes(dbFile)
+
+        val offline = cmd.objectExposureCheck(profile, profileDir)
+        assertTrue("not checked: --offline" in offline!!.summary, offline.summary)
+
+        cmd.offline = false
+        // No state.db row at all (a fresh folder): nothing to ask about, and no request is made.
+        val fresh = java.nio.file.Files.createTempDirectory(profileDir.parent, "fresh")
+        val none = cmd.objectExposureCheck(profile, fresh)
+        assertTrue("no known object" in none!!.summary, none.summary)
+
+        assertTrue(before.contentEquals(java.nio.file.Files.readAllBytes(dbFile)), "state.db is byte-identical")
+    }
+
+    @Test
+    fun `the_object_check_picks_a_known_key_from_the_state`() {
+        seedDb { cloudRow(it, "/docs/a.txt", "docs/a.txt") }
+
+        assertEquals(DoctorCommand.KnownObject.Key("docs/a.txt"), knownObjectKey(profileDir))
+        assertEquals(DoctorCommand.KnownObject.None, knownObjectKey(java.nio.file.Files.createTempDirectory(profileDir.parent, "empty")))
+    }
+
+    @Test
+    fun `an_unreadable_state_is_not_reported_as_no_known_object`() {
+        val line = DoctorCommand().checkObjectExposure(null, "bench", DoctorCommand.KnownObject.Unreadable)
+
+        assertEquals(DoctorCommand.Severity.OK, line.severity)
+        assertTrue("not checked" in line.summary && "could not be read" in line.summary, line.summary)
+        assertTrue("no known object" !in line.summary, line.summary)
+    }
+
+    @Test
+    fun `a_state_that_cannot_be_read_gives_the_unreadable_answer`() {
+        java.nio.file.Files.write(profileDir.resolve("state.db"), ByteArray(64) { 0x41 })
+
+        assertEquals(DoctorCommand.KnownObject.Unreadable, knownObjectKey(profileDir))
+    }
+
+    @Test
+    fun `a_profile_without_a_bucket_is_not_checked_before_the_state_is_opened`() {
+        val cmd = DoctorCommand()
+        cmd.parent = Main()
+        cmd.offline = false
+        val profile = org.krost.unidrive.sync.ProfileInfo(name = "b", type = "s3", syncRoot = syncRoot, rawProvider = org.krost.unidrive.sync.RawProvider(type = "s3"))
+        java.nio.file.Files.write(profileDir.resolve("state.db"), ByteArray(64) { 0x41 })
+
+        val line = cmd.objectExposureCheck(profile, profileDir)
+
+        assertTrue("names no bucket" in line!!.summary, line.summary)
+    }
+
+    @Test
+    fun `a_region_the_endpoint_names_is_printed_only_when_it_looks_like_a_region`() {
+        val clean = DoctorCommand().checkObjectExposure(DoctorCommand.BucketAnswer.Status(301, "fr-par"), "bench", DoctorCommand.KnownObject.Key("k"))
+        val hostile = DoctorCommand().checkObjectExposure(DoctorCommand.BucketAnswer.Status(301, "x\u001b[31m evil"), "bench", DoctorCommand.KnownObject.Key("k"))
+        val hostileBucket = DoctorCommand().checkBucketExposure(DoctorCommand.BucketAnswer.Status(301, "x\u001b[31m evil"), "bench")
+
+        assertTrue("fr-par" in clean.summary, clean.summary)
+        assertTrue("\u001b" !in hostile.summary && "evil" !in hostile.summary, hostile.summary)
+        assertTrue("\u001b" !in hostileBucket.summary && "evil" !in hostileBucket.summary, hostileBucket.summary)
+    }
+
+    @Test
+    fun `a_non_s3_profile_contributes_no_object_line`() {
+        val profile = org.krost.unidrive.sync.ProfileInfo(name = "i", type = "internxt", syncRoot = syncRoot, rawProvider = null)
+
+        assertEquals(null, DoctorCommand().objectExposureCheck(profile, profileDir))
+    }
 }

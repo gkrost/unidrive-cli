@@ -28,6 +28,16 @@ fun StateDatabase.fileTotals(): FileTotals =
         }
     }
 
+/** The remote id of one alive file row that has reached the cloud, or null when there is none (an object key on S3). */
+fun StateDatabase.anyAliveFileRemoteId(): String? =
+    readForReport("anyAliveFileRemoteId") { c ->
+        c.createStatement().use { stmt ->
+            stmt
+                .executeQuery("SELECT remote_id FROM alive_entries WHERE is_folder=0 AND remote_id IS NOT NULL AND pending_upload=0 LIMIT 1")
+                .use { rs -> if (rs.next()) rs.getString(1) else null }
+        }
+    }
+
 /** The first [limit] hydrated alive file rows in table order (every one when [limit] is null); at most [limit] objects. */
 fun StateDatabase.hydratedFiles(limit: Int?): List<SyncEntry> =
     readForReport("hydratedFiles") { c ->
