@@ -26,42 +26,35 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /**
- * The one place that names the HTTP engine of the data plane (gkrost/unidrive-cli#566). Every Ktor client of the app (the S3,
- * OneDrive, Dropbox and Internxt providers, their sign-in clients) is built here, so that adding another engine jar to the class
- * path cannot change the engine of a client that named none (Ktor picks the first engine it finds).
+ * The one place that names the HTTP engine of the data plane: every Ktor client of the app is built here, so another
+ * engine jar on the class path cannot change the engine of a client that named none.
  *
- * **Why OkHttp, not CIO.** CIO sends every request that is not a plain GET/HEAD, and every request under `HttpTimeout`, over a
- * connection of its own and closes it afterwards (`requiresDedicatedConnection`): 651 requests on 651 connections for the 323-file
- * transfer, a TCP and TLS handshake each (CIO's own TLS implementation, no session resumption). OkHttp keeps a connection pool, and
- * it maps all three timeouts of `HttpTimeout`: connect to the connect timeout, the socket (read-idle) timeout to its read and write
- * timeouts, the request timeout stays with the Ktor plugin. The JDK client behind `ktor-client-java` has no socket idle timeout,
- * which would have disabled the stall detection of downloads. The numbers are in the pull request.
+ * OkHttp, not CIO: CIO opens a dedicated connection (and a full TLS handshake, no resumption) for every request
+ * that is not a plain GET/HEAD or that runs under `HttpTimeout`. OkHttp pools connections and maps `HttpTimeout`'s
+ * connect and socket (read-idle) timeouts; the request timeout stays with the Ktor plugin. The JDK client has no
+ * socket idle timeout, which would disable stall detection of downloads.
  *
- * What the factory fixes, because the defaults would change behaviour:
- * - HTTP/1.1 only. OkHttp would negotiate h2 over TLS; h2 is gkrost/unidrive-cli#577 and needs its own measurement.
- * - One connection pool and one dispatcher for all calls of the client. Ktor derives an OkHttp client for every distinct
- *   timeout setting (a download is sized from its declared size) and gives each its own dispatcher unless told otherwise; the
- *   default dispatcher admits 5 calls per host, the retry budgets admit up to 16.
- * - The dispatcher's threads are daemons: an idle one must not keep a one-shot CLI process alive.
- * - Idle connections are dropped after [IDLE_CONNECTION_SECONDS], see there for what the vendors document.
+ * Fixed here because the defaults would change behaviour:
+ * - HTTP/1.1 only (OkHttp would negotiate h2 over TLS).
+ * - One connection pool and one dispatcher for all calls: Ktor derives an OkHttp client per distinct timeout setting,
+ *   each with its own dispatcher, and the default admits 5 calls per host where the retry budgets admit up to 16.
+ * - Dispatcher threads are daemons, so an idle one cannot keep a one-shot CLI process alive.
+ * - Idle connections are dropped after [IDLE_CONNECTION_SECONDS].
  *
- * **A pooled connection the server closed (stale).** OkHttp has no reader on an idle connection, so it learns that the server
- * closed one only when it uses it (it probes a connection only after 10 s idle, and only for requests other than GET). The
- * request then fails with an EOF on zero bytes ("unexpected end of stream", `newline not found: limit=0`) or a reset, which CIO (a
- * fresh socket per request) never showed. OkHttp's own recovery, `retryOnConnectionFailure`, cannot stay on: it also re-sends a
- * body whose write was committed and whose answer was lost (see below). What the factory does instead retries only where the
- * request provably or harmlessly did not take effect:
- * - Before a request that cannot be sent again (any method but GET and HEAD) goes out on an HTTP/1.1 connection that has been
- *   idle for [PROBE_AFTER_IDLE_NANOS] (10 s, as long as OkHttp itself waits; at 50 ms the probe ran, and timed out, before nearly every
- *   request of a burst: 10,484 times in one, gkrost/unidrive-cli#1087) or more, a network interceptor probes it (a 1 ms read, the check OkHttp itself makes). A
- *   connection found closed is dropped, together with every other idle one (the server closes them together), and the request
- *   is sent again on a fresh connection: nothing of it was written, so this is safe for a PUT with a body too. A read is not
- *   probed: the next bullet recovers it, and the probe is not free (on Windows the 1 ms read waits for the next timer tick: 2
- *   to 16 ms measured on loopback, a blocked dispatcher thread per request). The idle time runs from the moment the connection
- *   went back to the pool, that is when the response body has been read (`connectionReleased`), not from the response headers.
- * - A GET or HEAD that fails before its answer on a connection-level error (EOF, reset; not a timeout, not a refused connect, not
- *   a cancellation) is sent once more on a fresh connection, idle connections dropped: reads have no effect to duplicate.
- * - Nothing else is retried: a body that was written and whose answer was lost surfaces to the providers' ladders as before.
+ * A pooled connection the server closed: OkHttp has no reader on an idle connection and learns of the close only on
+ * use, as an EOF on zero bytes ("unexpected end of stream", `newline not found: limit=0`) or a reset. OkHttp's own
+ * `retryOnConnectionFailure` cannot stay on because it also re-sends a body whose write was committed and whose answer
+ * was lost. Instead, retry only where the request provably or harmlessly did not take effect:
+ * - Before a non-GET/HEAD request goes out on an HTTP/1.1 connection idle for [PROBE_AFTER_IDLE_NANOS] or more, a
+ *   network interceptor probes it with a 1 ms read. A closed connection is dropped with every other idle one (the
+ *   server closes them together) and the request is sent on a fresh connection; nothing was written, so this is safe
+ *   for a PUT with a body. 10 s is as long as OkHttp itself waits; at 50 ms the probe ran, and timed out, before
+ *   nearly every request of a burst. Reads are not probed: the next bullet recovers them, and on Windows the 1 ms read
+ *   waits for the next timer tick (2 to 16 ms, a blocked dispatcher thread per request). Idle time runs from
+ *   `connectionReleased` (response body read), not from the response headers.
+ * - A GET or HEAD that fails before its answer on a connection-level error (EOF, reset; not a timeout, refused
+ *   connect or cancellation) is sent once more on a fresh connection with idle connections dropped.
+ * - Nothing else is retried: a written body whose answer was lost surfaces to the providers' ladders.
  */
 public fun unidriveHttpClient(
     tls: ClientTls? = null,
@@ -74,7 +67,7 @@ public fun unidriveHttpClient(
         configure = configure,
     )
 
-/** Seams of the tests: the name lookup, a count of the probes that read a connection, and how long a connection idles before one (see [probeFindsItClosed]). */
+/** Test seams: the name lookup, a count of probes, and the idle time before a probe (see [probeFindsItClosed]). */
 internal fun buildUnidriveHttpClient(
     tls: ClientTls? = null,
     lookup: Dns? = null,
@@ -97,14 +90,12 @@ internal fun buildUnidriveHttpClient(
         configure()
         engine {
             config {
-                // No transport-level retries: OkHttp's default silently re-sends a request whose committed write
-                // lost the answer to a closed keep-alive connection, which can duplicate a create or turn a
-                // successful conditional write into a conflict. The providers' retry ladders and the reconciliation
-                // own every retry; a lost answer surfaces to them as the failure it was.
+                // OkHttp's default silently re-sends a request whose committed write lost its answer, which can
+                // duplicate a create or turn a successful conditional write into a conflict. The providers' retry
+                // ladders own every retry.
                 retryOnConnectionFailure(false)
                 if (lookup != null) dns(lookup)
-                // The idle time of a pooled connection starts when the call that used it has let go of it: for a download that
-                // is the end of its body, not the arrival of its headers.
+                // Idle time starts when the call lets go of the connection: for a download, the end of its body.
                 eventListener(
                     object : EventListener() {
                         override fun connectionReleased(
@@ -115,7 +106,7 @@ internal fun buildUnidriveHttpClient(
                         }
                     },
                 )
-                // The stale-connection recovery described above, outermost so that it sees what the others raise.
+                // The stale-connection recovery above; outermost so it sees what the others raise.
                 addInterceptor { chain ->
                     val request = chain.request()
                     try {
@@ -126,10 +117,8 @@ internal fun buildUnidriveHttpClient(
                         chain.proceed(request)
                     }
                 }
-                // The object's stored bytes, always: OkHttp's `Accept-Encoding: gzip` default would transparently
-                // decode an answer whose content was stored encoded, so a staged download would write plaintext
-                // for object bytes and lose the length check with it. A client that wants an encoding itself still
-                // names it, and its choice stands.
+                // OkHttp's default `Accept-Encoding: gzip` would transparently decode content stored encoded,
+                // so a staged download would write the wrong bytes and lose the length check. An explicit header stands.
                 addInterceptor { chain ->
                     val request = chain.request()
                     if (request.header("Accept-Encoding") == null) {
@@ -159,21 +148,18 @@ internal fun buildUnidriveHttpClient(
     }
 }
 
-/** Raised before a byte of the request was written: the pooled connection was found closed by the server. */
+// Raised before a byte of the request was written.
 private class StaleConnectionException : IOException("the server had closed the pooled connection before the request was sent")
 
 private val READ_METHODS = setOf("GET", "HEAD")
 
-/**
- * Whether a request that failed with this may go out once more: not a cancelled call; a request nothing of which was written
- * ([StaleConnectionException]) of any method; a read that failed before its answer on a connection-level error.
- */
+// Retry only an uncancelled call that either wrote nothing ([StaleConnectionException], any method) or is a read that failed on a connection-level error.
 private fun IOException.canBeSentAgain(
     method: String,
     cancelled: Boolean,
 ): Boolean = !cancelled && (this is StaleConnectionException || (method in READ_METHODS && looksLikeDeadConnection()))
 
-/** An EOF or a reset: how a connection the server closed shows. Not a timeout, not a refused or unreachable connect. */
+// An EOF or reset is how a server-closed connection shows; a timeout or refused/unreachable connect is not.
 private fun IOException.looksLikeDeadConnection(): Boolean =
     generateSequence<Throwable>(this) { it.cause }.take(6).any { t ->
         t is EOFException ||
@@ -186,7 +172,7 @@ private fun IOException.looksLikeDeadConnection(): Boolean =
             )
     } && generateSequence<Throwable>(this) { it.cause }.take(6).none { it is SocketTimeoutException }
 
-/** The probe OkHttp makes itself on connections idle for 10 s: a 1 ms read; end of stream or an error means the peer closed. */
+// The probe OkHttp makes itself on connections idle for 10 s: a 1 ms read; end of stream or an error means the peer closed.
 private fun Socket.isClosedByPeer(): Boolean {
     val before = soTimeout
     return try {
@@ -203,12 +189,9 @@ private fun Socket.isClosedByPeer(): Boolean {
 }
 
 /**
- * Whether the probe finds this idle connection closed by the server, at [nowNanos] (the tests pass a fixed time). Only an HTTP/1.1
- * connection is probed: it has no reader while it is idle. An HTTP/2 connection has a reader thread of its own, blocked in the very read
- * the probe would make, so the probe hangs on it (reproduced against a real HTTP/2 endpoint with the protocol list flipped,
- * gkrost/unidrive-cli#577). It needs no probe either: its reader sees the server's close or GOAWAY, and OkHttp's pool stops handing the
- * connection out (`Http2Connection.isHealthy`). The pin to HTTP/1.1 in [unidriveHttpClient] keeps HTTP/2 unreachable today; this keeps
- * the probe correct on the day the pin is lifted.
+ * Whether the probe finds this idle connection closed by the server, at [nowNanos] (tests pass a fixed time). Only
+ * HTTP/1.1 is probed: an HTTP/2 connection has its own reader thread blocked in the very read the probe would make,
+ * so the probe hangs, and it needs none (its reader sees the close or GOAWAY and the pool stops handing it out).
  */
 internal fun Connection.probeFindsItClosed(
     lastUseNanos: Long?,
@@ -226,32 +209,17 @@ internal const val PROBE_AFTER_IDLE_NANOS = 10_000_000_000L
 private const val MAX_IDLE_CONNECTIONS = 16
 
 /**
- * How long a connection may sit idle in the pool: 75 s. That is longer than one poll interval (the default `daemon_poll_seconds`
- * is 60, and the poller's jitter adds up to 10%: 66 s), so the connection a poll used is still pooled when the next one starts and
- * a daemon at idle opens no TLS connection per poll (gkrost/unidrive-cli#1082: 15 s here meant a handshake per minute). It stays
- * below the 90 s after which Front Door is reported to close an idle client connection, so the server rarely closes it first.
- * A poll interval above 75 s still pays a handshake per poll; the safety poll while a push channel is up (10 min) does too, and
- * keeping a connection warm for that long would only hold a socket the server closes.
- * What the vendors say (none of the four documents a keep-alive limit for the API it serves in the 5 to 30 s
- * range this setting used to live in; none documents one above 60 s either):
- * - Internxt answers through Cloudflare, which documents 400 s for a client connection and 900 s towards the origin
- *   (developers.cloudflare.com/fundamentals/reference/connection-limits).
- * - Microsoft Graph and the Entra token endpoint: Microsoft documents none. Front Door, a front end of Azure services, is
- *   reported by Microsoft Q&A answers (not by the product documentation) to close an idle client connection after 90 s.
- * - Amazon S3 documents none either; an AWS re:Post question reports 3 to 5 s on a real bucket (a user's observation, no
- *   figure from AWS). S3-compatible services (Scaleway, MinIO) set their own limits and are not documented to share one.
- * - Dropbox documents no keep-alive limit; its forum answers speak only of a one hour limit on a download.
- * So a server may close a connection in less than 75 s (S3 reportedly does in 3 to 5) and the pool cannot know unless a provider
- * says so: S3's factory lowers the probe to 2 s (`unidriveHttpClient`'s `staleProbeAfterIdleMs`), which covers that window;
- * for every other server the case is the stale-connection recovery above, which is why the setting is not the protection, only
- * a way to make that case rare. A shorter value costs a handshake for every request that follows a pause of more than that; a
- * longer one buys nothing on S3.
+ * How long a connection may sit idle in the pool: 75 s, longer than one poll interval (default 60 s plus up to 10%
+ * jitter) so an idle daemon opens no TLS connection per poll, and below the 90 s after which Front Door is reported
+ * (Microsoft Q&A, not product docs) to close an idle client connection.
+ *
+ * Vendor keep-alive limits are mostly undocumented: Cloudflare (Internxt) documents 400 s; Microsoft Graph, S3 and
+ * Dropbox document none, and an AWS re:Post question reports S3 closing after 3 to 5 s. A server may therefore close
+ * earlier; S3's factory lowers the probe to 2 s (`staleProbeAfterIdleMs`), and elsewhere the stale-connection
+ * recovery above is the protection, this setting only makes that case rare.
  */
 internal const val IDLE_CONNECTION_SECONDS = 75L
 private const val MAX_CALLS = 64
 
-/**
- * How long an idle `unidrive-http` thread lives: twice [IDLE_CONNECTION_SECONDS]. At 60 s, the poll interval, a thread died just
- * before the next poll needed it and a new one was started for every poll (28 an hour, gkrost/unidrive-cli#1087).
- */
+// Twice [IDLE_CONNECTION_SECONDS]: at the 60 s poll interval a thread died just before the next poll needed it.
 internal const val DISPATCHER_THREAD_KEEP_ALIVE_SECONDS = 150L

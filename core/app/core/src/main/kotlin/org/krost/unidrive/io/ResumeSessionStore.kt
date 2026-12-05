@@ -13,18 +13,14 @@ import java.nio.file.Path
 
 /**
  * The resumable upload sessions of one provider, keyed by remote path, in one JSON file of the profile folder
- * (OneDrive's session URLs, Dropbox's session ids and offsets — #219). The providers keep their own entry shape and
- * expiry rules; this class is the file layer both had copied, with the defects of the copies fixed:
+ * (OneDrive session URLs, Dropbox session ids and offsets). Providers keep their own entry shape and expiry rules.
  *
- * - The file is written through a temporary file, synced, and an atomic move, so a crash mid-write can no longer tear it.
- * - A file that cannot be parsed is moved aside (the bytes stay for the post-mortem) and the store starts empty with
- *   one WARN. The copies read a torn file as empty and then silently wrote over it, which wiped every resumable
- *   session of the profile.
- * - No write at construction: the callers drop what is expired when they touch the store, so merely building it no
- *   longer rewrites the file.
+ * - Writes go through a synced temp file and an atomic move, so a crash cannot tear the file.
+ * - An unparseable file is moved aside (bytes kept for the post-mortem) and the store starts empty with one WARN;
+ *   silently overwriting it would wipe every resumable session of the profile.
+ * - Nothing is written at construction.
  *
- * The store holds a session id or URL and an offset — no token, no path outside the account. The daemon tightens the
- * profile folder to owner-only at start (StoragePermissions).
+ * The store holds a session id or URL and an offset, no token. The daemon makes the profile folder owner-only at start.
  */
 class ResumeSessionStore<T : Any>(
     private val storeDir: Path,
@@ -36,14 +32,12 @@ class ResumeSessionStore<T : Any>(
     private val storeFile: Path get() = storeDir.resolve(fileName)
     private val mapSerializer = MapSerializer(String.serializer(), serializer)
 
-    /** The stored sessions, expired or not; empty when none are stored or the file was moved aside as unreadable. */
     @Synchronized
     fun load(): Map<String, T> {
         if (!Files.exists(storeFile)) return emptyMap()
-        // The READ is not the parse: a transient lock (an antivirus, an indexer) or any other I/O failure must not
-        // quarantine the file — the sessions in it are still resumable, and moving it aside (or the next replace()
-        // over the moved-aside name) would restart every one of them from byte 0. The read is retried through a
-        // short lock window and rethrows; only a file that WAS read and cannot be parsed is torn.
+        // The read is not the parse: a transient lock (antivirus, indexer) or other I/O failure must not quarantine
+        // the file, or every session restarts from byte 0. The read is retried and rethrows; only a file that was
+        // read and cannot be parsed is torn.
         val text = try {
             withLocalIoRetryBlocking { Files.readString(storeFile) }
         } catch (cause: java.nio.charset.CharacterCodingException) {
@@ -59,7 +53,7 @@ class ResumeSessionStore<T : Any>(
             quarantine(cause)
             return emptyMap()
         }
-        // Entry-by-entry: one legacy or damaged entry is dropped, not allowed to nuke the whole store.
+        // One damaged entry is dropped, not the whole store.
         val map = root.mapNotNull { (path, element) ->
             runCatching { json.decodeFromJsonElement(serializer, element) }.getOrNull()?.let { path to it }
         }.toMap()
@@ -71,15 +65,11 @@ class ResumeSessionStore<T : Any>(
         return map
     }
 
-    /**
-     * Replaces the stored sessions with [map]. The write is [OwnerOnlyAtomicWrite]'s: a temporary file of its own name
-     * (two writers never share one), synced to disk before the atomic move (a power loss leaves the old file or the new
-     * one, never an empty one), and removed when the move fails.
-     */
+    /** Replaces the stored sessions with [map], through [OwnerOnlyAtomicWrite]. */
     @Synchronized
     fun replace(map: Map<String, T>) {
         ensureDirectory(storeDir)
-        // The profile folder is owner-only (see above); a share that cannot restrict a file still gets the sessions.
+        // The profile folder is owner-only; a share that cannot restrict a file still gets the sessions.
         OwnerOnlyAtomicWrite.replace(
             storeFile,
             json.encodeToString(mapSerializer, map).toByteArray(Charsets.UTF_8),
@@ -87,7 +77,6 @@ class ResumeSessionStore<T : Any>(
         )
     }
 
-    // The unreadable file goes next to where it was, with its bytes, instead of being overwritten silently.
     private fun quarantine(cause: Throwable) {
         val aside = storeFile.resolveSibling("$fileName.torn-${System.currentTimeMillis()}")
         val moved = runCatching { Files.move(storeFile, aside) }.isSuccess

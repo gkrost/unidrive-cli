@@ -6,14 +6,12 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
 /**
- * The name of the account a profile was signed in to, kept in the profile folder next to the credentials
- * so `profile list` can show it without a network call. Personal data: callers never log the value and
- * never write it to the audit log. A profile signed in before the name was kept has none.
+ * The name of the account a profile was signed in to, kept next to the credentials so `profile list` needs no network
+ * call. Personal data: callers never log it or write it to the audit log.
  */
 object AccountName {
     const val FILE_NAME = "account_name"
 
-    /** The stored name, or null when none was stored or the file cannot be read. */
     fun read(profileDir: Path): String? =
         try {
             Files.readString(profileDir.resolve(FILE_NAME), Charsets.UTF_8).trim().takeIf { it.isNotEmpty() }
@@ -38,7 +36,7 @@ object AccountName {
                 Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING)
             }
         } catch (_: IOException) {
-            // The name is a convenience for the client; a sign-in does not fail for it.
+            // A sign-in does not fail for this convenience.
         }
     }
 }

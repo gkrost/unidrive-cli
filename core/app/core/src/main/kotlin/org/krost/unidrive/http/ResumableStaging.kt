@@ -19,9 +19,9 @@ import java.nio.file.StandardOpenOption
 import java.util.Properties
 
 /**
- * What a kept partial download belongs to (#845): the remote object, the version of it the transfer was started for (an
- * etag, a content id, an encryption index: anything that changes when the content does), and the size the finished
- * object has. A partial is only continued for the same identity, so bytes of two versions are never spliced.
+ * What a kept partial download belongs to: the remote object, its version (an etag, content id or encryption index:
+ * anything that changes with the content) and the finished size. A partial continues only for the same identity, so
+ * bytes of two versions are never spliced.
  */
 data class ResumeIdentity(
     val remoteId: String,
@@ -31,37 +31,35 @@ data class ResumeIdentity(
 
 /** What a server's answer to a (possibly ranged) request means for the kept prefix. */
 enum class RangeAnswer {
-    /** The body is the rest of the object, from [ResumableStaging.offset] on (a 206 whose Content-Range matched), or the whole object when there was no prefix. */
+    /** The rest of the object from [ResumableStaging.offset] (a 206 with a matching Content-Range), or all of it when there was no prefix. */
     BODY_FROM_OFFSET,
 
-    /** A 200 to a Range request: the body is the whole object. The prefix was dropped; the body is written from zero. */
+    /** A 200 to a Range request: the whole object; the prefix was dropped. */
     BODY_FROM_ZERO,
 
-    /** A 206 whose Content-Range does not match, or an answer that is neither: the body is not used. Ask again without Range. */
+    /** A mismatched 206 or any other answer: ignore the body and ask again without Range. */
     REFETCH,
 }
 
 /**
- * A partial download kept across a broken transfer (#845), so the retry asks for the rest instead of the whole object.
+ * A partial download kept across a broken transfer, so the retry asks for the rest instead of the whole object.
  *
- * The partial is a file next to the destination ([partialName]) with a small sidecar ([sidecarName]) that records the
- * [ResumeIdentity] it belongs to and how many bytes of it were forced to disk. The sidecar is written only after the
- * bytes it counts were forced, so a crash leaves it at or below what is durable; [open] cuts the file back to the
- * recorded length and takes the recorded identity as the only thing the prefix may be continued for.
+ * The partial is a file next to the destination with a small sidecar recording its [ResumeIdentity] and how many
+ * bytes were forced to disk. The sidecar is written only after those bytes were forced, so a crash leaves it at or
+ * below what is durable; [open] cuts the file back to the recorded length.
  *
  * Rules that keep a bad resume from being published:
  *  - [open] continues a prefix only when the sidecar names the same identity, is not older than [MAX_AGE_MS], and the
  *    file holds at least the recorded bytes and fewer than the whole object; anything else starts from zero.
  *  - [answerFor] accepts a ranged body only for a 206 whose Content-Range starts at [offset] and ends at the identity's
  *    last byte; a 200 drops the prefix; any other 206 is refused ([RangeAnswer.REFETCH]).
- *  - The caller's size and content checks run over the whole result before [commit] / [finish], as for a plain download.
+ *  - The caller's size and content checks run over the whole result before [commit] / [finish].
  *
- * One download at a time owns a partial: [open] takes a file lock on it and answers null while another download of the
- * same destination (in this process or another) holds it, so the caller falls back to a plain staged download.
+ * One download owns a partial: [open] takes a file lock and answers null while another download of the same
+ * destination (in this process or another) holds it, so the caller falls back to a plain staged download.
  *
- * The partial is kept (not deleted) by [release] so a retry finds it; [discard] deletes it. A destination that is a
- * one-attempt staging name (a hydration `.hydrating-<uuid>`, a tracking `.unidrive-download-<uuid>`) cannot be found by a later call, so [persistent] is false for it
- * and [cleanupOnFailure] deletes it when the call that owns it fails.
+ * [release] keeps the partial for a retry; [discard] deletes it. A one-attempt staging name (`.hydrating-<uuid>`,
+ * `.unidrive-download-<uuid>`) can never be found again, so [persistent] is false and [cleanupOnFailure] deletes it.
  */
 class ResumableStaging private constructor(
     private val identity: ResumeIdentity,
@@ -72,14 +70,13 @@ class ResumableStaging private constructor(
     val persistent: Boolean,
     offset: Long,
 ) : AutoCloseable {
-    /** The bytes of the object the partial holds, from byte 0. */
     var offset: Long = offset
         private set
 
     private var checkpointed = offset
     private var closed = false
 
-    /** Replays the kept prefix, from byte 0, to [sink] (to re-hash it: the whole-file check covers prefix and rest alike). */
+    /** Replays the kept prefix from byte 0 to [sink], so the whole-file hash covers prefix and rest alike. */
     fun replayPrefix(sink: (ByteArray, Int) -> Unit) {
         val buf = ByteArray(REPLAY_BUFFER_BYTES)
         val bytes = ByteBuffer.wrap(buf)
@@ -94,10 +91,7 @@ class ResumableStaging private constructor(
         }
     }
 
-    /**
-     * Decides what the response means for the prefix: [status] and the `Content-Range` header of the answer to the request
-     * that asked for `bytes=[offset]-` (or, with no prefix, for the whole object).
-     */
+    /** What the answer ([status], `Content-Range`) to the request for `bytes=[offset]-` (or the whole object) means for the prefix. */
     fun answerFor(
         status: Int,
         contentRange: String?,
@@ -130,7 +124,6 @@ class ResumableStaging private constructor(
         return RangeAnswer.REFETCH
     }
 
-    /** Drops the prefix: the next byte written is byte 0. */
     fun reset() {
         channel.truncate(0)
         offset = 0
@@ -138,7 +131,6 @@ class ResumableStaging private constructor(
         Files.deleteIfExists(sidecarPath)
     }
 
-    /** Appends [length] bytes of [buf] to the partial; checkpoints every [CHECKPOINT_BYTES]. */
     fun write(
         buf: ByteArray,
         from: Int,
@@ -146,11 +138,11 @@ class ResumableStaging private constructor(
     ) {
         val bytes = ByteBuffer.wrap(buf, from, length)
         while (bytes.hasRemaining()) offset += channel.write(bytes, offset)
-        // A failed checkpoint (a scanner holding the record on Windows) must not abort the transfer: the next boundary or the close records it.
+        // A failed checkpoint (a scanner holding the record on Windows) must not abort the transfer; the next one or the close records it.
         if (offset - checkpointed >= CHECKPOINT_BYTES) runCatching { checkpoint() }
     }
 
-    /** The partial as a stream, for a caller that transforms the bytes (decrypts) as it writes. Closing it does nothing. */
+    /** The partial as a stream, for a caller that decrypts as it writes. Closing it does nothing. */
     fun asOutputStream(): OutputStream {
         val staging = this
         return object : OutputStream() {
@@ -164,10 +156,7 @@ class ResumableStaging private constructor(
         }
     }
 
-    /**
-     * Reads [source] to its end into the partial. A body that is cut off by a failure (the channel's `closedCause`) is
-     * rethrown as that failure after the bytes that arrived are checkpointed, so the retry continues after them.
-     */
+    /** Reads [source] to its end into the partial. A body cut off by a failure is checkpointed, then rethrown as that failure. */
     suspend fun append(
         source: ByteReadChannel,
         onChunk: ((ByteArray, Int) -> Unit)? = null,
@@ -186,7 +175,6 @@ class ResumableStaging private constructor(
         source.closedCause?.let { throw it }
     }
 
-    /** Forces the bytes to disk, then records how many there are. */
     fun checkpoint() {
         if (offset == checkpointed && Files.exists(sidecarPath)) return
         channel.force(false)
@@ -194,7 +182,6 @@ class ResumableStaging private constructor(
         checkpointed = offset
     }
 
-    /** Ends the transfer and keeps the partial and its record for a retry. */
     fun release() {
         if (closed) return
         runCatching { checkpoint() }
@@ -203,17 +190,13 @@ class ResumableStaging private constructor(
 
     override fun close() = release()
 
-    /** Deletes the partial and its record. */
     fun discard() {
         if (!closed) closeChannel()
         runCatching { Files.deleteIfExists(partialPath) }
         runCatching { Files.deleteIfExists(sidecarPath) }
     }
 
-    /**
-     * The partial is complete: forces it to disk, drops the record and the lock, and answers the file for the caller to move
-     * over its destination. A caller that fails afterwards deletes that file itself.
-     */
+    /** The partial is complete: forces it to disk, drops the record and lock, and returns the file for the caller to move into place; a caller that then fails deletes it. */
     fun finish(): Path {
         channel.force(false)
         Files.deleteIfExists(sidecarPath)
@@ -221,7 +204,7 @@ class ResumableStaging private constructor(
         return partialPath
     }
 
-    /** [finish] and move the file over [destination] in one atomic step (retried while another process holds the destination). */
+    /** [finish], then atomically move the file over [destination] (retried while another process holds it). */
     @Suppress("TooGenericExceptionCaught") // whatever fails (an Error too), the staged file goes and the failure is rethrown unchanged
     suspend fun commit(destination: Path) {
         val staged = finish()
@@ -246,7 +229,6 @@ class ResumableStaging private constructor(
         const val SIDECAR_SUFFIX = ".resume.unidrive-tmp"
         private const val SIDECAR_NEW_SUFFIX = ".resume-new.unidrive-tmp"
 
-        /** A kept partial older than this is not continued. */
         const val MAX_AGE_MS = 24L * 60 * 60 * 1000
         private const val CHECKPOINT_BYTES = 4L * 1024 * 1024
         private const val APPEND_BUFFER_BYTES = 64 * 1024
@@ -254,7 +236,6 @@ class ResumableStaging private constructor(
         private const val NAME_MAX_BYTES = 255
         private val CONTENT_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
 
-        // A name made for one attempt: a hydration staging file (`.hydrating-<uuid>`) is never asked for again.
         private val ONE_ATTEMPT_NAME = Regex("""\.(?:hydrating|unidrive-download)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$""")
 
         private fun namesFor(destination: Path): Pair<Path, Path>? {
@@ -264,13 +245,9 @@ class ResumableStaging private constructor(
             return destination.resolveSibling(name + PARTIAL_SUFFIX) to destination.resolveSibling(name + SIDECAR_SUFFIX)
         }
 
-        /** Whether a partial for [destination] can outlive the call that wrote it. */
         fun isPersistent(destination: Path): Boolean = !ONE_ATTEMPT_NAME.containsMatchIn(destination.fileName?.toString().orEmpty())
 
-        /**
-         * The length of the prefix a kept partial for [destination] holds for [identity] (the offset to ask for), or 0 when
-         * there is none or it is not for this identity. Reads the record only; takes no lock.
-         */
+        /** The offset to ask for: the prefix a kept partial of [destination] holds for [identity], or 0. Reads the record only; takes no lock. */
         fun keptOffset(
             destination: Path,
             identity: ResumeIdentity,
@@ -294,10 +271,9 @@ class ResumableStaging private constructor(
         }
 
         /**
-         * Opens the partial for [destination] and holds it, continuing the kept prefix when [identity] matches the record.
-         * [expectedOffset], when given, is the offset the request was made for: a prefix of another length (the record changed
-         * between the request and now) is dropped and the answer is [RangeAnswer.REFETCH]-worthy, so it returns null.
-         * Null: the destination's name leaves no room for the names, or another download holds the partial.
+         * Opens and locks the partial for [destination], continuing the kept prefix when [identity] matches the record.
+         * Returns null when the name leaves no room for the partial names, another download holds it, or the prefix
+         * is not [expectedOffset] (the record changed since the request; the prefix is dropped).
          */
         @Suppress("TooGenericExceptionCaught") // whatever fails (an Error too), the lock and the channel are released and the failure is rethrown
         fun open(
@@ -337,7 +313,6 @@ class ResumableStaging private constructor(
             }
         }
 
-        /** Deletes the kept partial and record of [destination], unless a download holds it. */
         fun discardFor(destination: Path) {
             val (partial, sidecar) = namesFor(destination) ?: return
             val channel =
@@ -361,9 +336,8 @@ class ResumableStaging private constructor(
         }
 
         /**
-         * Runs [block], the whole call that downloads into [destination] (its retries included). A failure that retrying cannot
-         * fix (a [PermanentDownloadFailureException]), and any failure of a destination that no later call will ask for again
-         * ([isPersistent]), deletes the partial; any other keeps it for the next call. Success leaves nothing (the commit took it).
+         * Runs [block], the whole download into [destination] with its retries. A [PermanentDownloadFailureException],
+         * or any failure of a non-[isPersistent] destination, deletes the partial; any other failure keeps it.
          */
         @Suppress("TooGenericExceptionCaught") // whatever fails (an Error too) is rethrown unchanged after the cleanup decision
         suspend fun <T> cleanupOnFailure(
@@ -380,7 +354,6 @@ class ResumableStaging private constructor(
                 throw e
             }
 
-        /** The identity a sidecar records, or null when it cannot be read as one (for the stale-partial sweep). */
         fun recordedIdentity(sidecar: Path): ResumeIdentity? = runCatching { readSidecar(sidecar)?.first }.getOrNull()
 
         private fun readSidecar(sidecar: Path): Pair<ResumeIdentity, Long>? {

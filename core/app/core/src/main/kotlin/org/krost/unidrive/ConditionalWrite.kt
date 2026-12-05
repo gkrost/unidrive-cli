@@ -1,7 +1,7 @@
 package org.krost.unidrive
 
 /**
- * How a provider treats the optimistic-concurrency token (`ifMatchETag`) of one kind of write (#268, #47 item 4).
+ * How a provider treats the optimistic-concurrency token (`ifMatchETag`) of one kind of write.
  * A behaviour descriptor, not a [Capability]: see `docs/adr/capability-contract.md` for the two tiers.
  */
 enum class WriteGuard(

@@ -7,17 +7,15 @@ import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
- * What an upload reads (GHSA-2gr6 item 2, docs/dev/specs/xtra-streaming.md): the bytes a provider sends, with what every
- * provider needs before the first byte. A [Path] gives all of it; a stream does not, so a source that is no file (X-tra's
- * re-derived ciphertext) has to promise the same:
+ * What an upload reads, with what every provider needs before the first byte (see docs/dev/specs/xtra-streaming.md).
+ * A source that is no file (X-tra's re-derived ciphertext) must promise the same as a [Path]:
  *
  * - [length] is exact and known up front (Content-Length, session and multipart creation, part counts);
- * - [open] gives a fresh stream at any absolute offset, any number of times and concurrently (chunk and part re-sends,
- *   session resume, digest passes);
+ * - [open] gives a fresh, caller-closed stream at any offset in `0..length` (EOF included), any number of times and
+ *   concurrently;
  * - [modifiedMillis] and [createdMillis] are the times the provider records as the item's own (the plaintext's, never a
  *   temp file's);
- * - [resumeKey] is the identity of the provider's resume records; null means this upload never resumes (nothing written,
- *   nothing read);
+ * - [resumeKey] identifies the provider's resume records; null means this upload never resumes;
  * - [ensureUnchanged] throws [UploadSourceChangedException] when the bytes behind the source changed since it was made.
  */
 interface UploadSource {
@@ -29,27 +27,21 @@ interface UploadSource {
 
     val resumeKey: String?
 
-    /** The real file behind the source, when there is one (logging, a provider's fast local copy); null for a derived source. */
+    /** The real file behind the source; null for a derived source. */
     val localPath: Path?
 
-    /** A fresh stream positioned at [offset] (0 ≤ offset ≤ [length]); the caller closes it. */
     fun open(offset: Long = 0): InputStream
 
-    /** Throws [UploadSourceChangedException] when the bytes behind the source are no longer the ones it was made from. */
     fun ensureUnchanged()
 }
 
-/** The bytes behind an [UploadSource] changed during the upload: the upload must start over (a retryable condition). */
+/** The bytes behind an [UploadSource] changed during the upload; retryable, from the start. */
 class UploadSourceChangedException(
     message: String,
     cause: Throwable? = null,
 ) : IOException(message, cause)
 
-/**
- * A plain file as an [UploadSource]: what every upload of a local file is. [length] and the times are read once, at
- * construction; [ensureUnchanged] compares the size and the modification time again; [resumeKey] is the absolute path
- * string, which is what the providers' resume stores were keyed on before sources existed.
- */
+/** A plain file as an [UploadSource]. [length] and the times are read once; [ensureUnchanged] compares size and mtime again; [resumeKey] is the absolute path. */
 class PathUploadSource(
     val path: Path,
 ) : UploadSource {

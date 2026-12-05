@@ -15,48 +15,19 @@ import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-// UD-348: shared OAuth loopback callback server for authorization-code
-// flows.
-//
-// Pre-UD-348 OneDrive and HiDrive `TokenManager` each shipped a 35-line
-// word-for-word duplicate `waitForCallback` (single-shot loopback
-// `ServerSocket`, blocking `accept`, hard-coded HTML success / error
-// page) plus a 25-line duplicate `parseAndValidateCallback` with the
-// same load-bearing comment about provider-error-vs-state-vs-code regex
-// ordering. Lifted here so any future authorization-code provider
-// inherits the callback handler without copy-paste.
-//
-// The two pre-lift copies differed only in:
-//   - the success-page H1 text ("Authentication complete!" vs.
-//     "HiDrive authentication complete!"), and
-//   - the provider-error prefix ("Azure returned error: …" vs.
-//     "HiDrive returned error: …").
-// Both are now driven by the `providerLabel` parameter.
-
-/** Default OAuth callback timeout (5 minutes) — matches the pre-lift OneDrive + HiDrive constant. */
+/** Default OAuth callback timeout. */
 public val DEFAULT_OAUTH_CALLBACK_TIMEOUT: Duration = 5.minutes
 
 /**
- * Listen on `127.0.0.1:[port]` for the OAuth provider's redirect, parse
- * the authorization code out of the GET request line, and write a small
- * HTML success / error page back to the user's browser.
+ * Listens on `127.0.0.1:[port]` for the OAuth provider's redirect, returns the authorization code from the GET request
+ * line, and writes a small HTML success or error page back to the browser.
  *
- * @param port               loopback port the provider's `redirect_uri` points at
- * @param expectedState      `state` parameter we generated at authorize time;
- *                           the callback's `state` MUST match (CSRF guard)
- * @param providerLabel      human-readable provider name. Drives the success-page
- *                           H1 text ("$providerLabel authentication complete!")
- *                           and the provider-error prefix
- *                           ("$providerLabel returned error: …").
- * @param timeout            how long to block on `accept` before throwing
- *                           [AuthenticationException]. Default 5 minutes.
- * @param bindFailureHint    appended to the error when the loopback port cannot be bound,
- *                           so the caller can say how to move the callback or skip the browser.
- * @return the authorization code from the callback URL.
- *
- * @throws AuthenticationException on provider error param, missing /
- *   mismatched `state` (CSRF), missing `code`, the timeout firing, or the
- *   port being unavailable.
+ * @param expectedState   the `state` generated at authorize time; the callback's `state` must match (CSRF guard)
+ * @param providerLabel   provider name shown in the success page and the provider-error message
+ * @param timeout         how long to wait for the redirect
+ * @param bindFailureHint appended to the error when the loopback port cannot be bound
+ * @throws AuthenticationException on a provider error, a missing or mismatched `state`, a missing `code`, the timeout,
+ *   or an unavailable port
  */
 public suspend fun awaitOAuthCallback(
     port: Int,
@@ -99,7 +70,7 @@ internal suspend fun awaitOAuthCallback(
             }
         val deadline = System.nanoTime() + timeout.inWholeNanoseconds
         try {
-            // archive#1054 S1: the timeout is for the whole wait, and a connection that is not the provider's redirect (a port
+            // The timeout is for the whole wait, and a connection that is not the provider's redirect (a port
             // probe, a speculative browser connect, a favicon request) gets a 404 and does not end it.
             val (client, requestLine) = CallbackListener(server, io, expectedState).use { it.next(deadline) }
 
@@ -267,15 +238,10 @@ private fun escapeHtml(text: String): String =
     }
 
 /**
- * Parse an HTTP callback request line and validate the OAuth state parameter.
+ * Parses an HTTP callback request line and returns the authorization code. The `state` is validated before either a
+ * provider error or a code is accepted.
  *
- * Validate state before accepting either a provider error or an authorization code.
- *
- * @param requestLine    raw HTTP request line, e.g. `GET /?code=…&state=… HTTP/1.1`
- * @param expectedState  the `state` value we generated at authorize time
- * @param providerLabel  human-readable provider name; used as the prefix
- *                       in the provider-error message
- * @throws AuthenticationException on provider error, missing/mismatched state, or missing code.
+ * @throws AuthenticationException on a provider error, a missing or mismatched state, or a missing code
  */
 public fun parseAndValidateCallback(
     requestLine: String,

@@ -44,10 +44,9 @@ class LinuxSecretServiceCredentialProtector(
     }
 
     /**
-     * Whether the Secret Service answers at all (#1174): a lookup of an entry that cannot exist, which reads nothing and
-     * writes nothing. "No such entry" is an answer; `secret-tool` missing, no D-Bus session, or a store that cannot be
-     * unlocked is not. Fast where there is no session bus or no `secret-tool`; on a desktop whose keyring waits for its
-     * unlock prompt it can take up to [timeoutSeconds].
+     * Whether the Secret Service answers at all, by looking up an entry that cannot exist. "No such entry" is an answer;
+     * a missing `secret-tool`, no D-Bus session or a store that cannot be unlocked is not. Can take up to
+     * [timeoutSeconds] while a keyring waits for its unlock prompt.
      */
     fun isReachable(): Boolean =
         try {
@@ -88,8 +87,7 @@ class LinuxSecretServiceCredentialProtector(
         val process =
             runCatching { org.krost.unidrive.io.childProcessBuilder(listOf(executable) + args).start() }
                 .getOrElse { processFailure(it, retryable = false) } // secret-tool is not installed or not runnable: waiting fixes nothing
-        // windows#454 item 8: the drains used to run on ForkJoinPool.commonPool(), whose few platform threads two
-        // blocking 10-second reads could park. Virtual threads: one per drain, nothing shared.
+        // Virtual threads, one per drain: on ForkJoinPool.commonPool() two blocking reads could park its few threads.
         val output = CompletableFuture.supplyAsync({
             process.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
         }, streamDrains)

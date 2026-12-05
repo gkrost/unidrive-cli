@@ -14,14 +14,14 @@ import java.util.HexFormat
  * The stable id of the user whose drive a profile's sync state describes, kept in the profile folder as [FILE_NAME]
  * (docs/dev/specs/cli-account-name.md, "Account owner").
  *
- * A sign-in compares the user it signed in with this id BEFORE it stores the credentials: another user is refused
- * ([AccountChangedException], token `account_changed`), so a profile's state.db never describes one user's drive while
- * its credentials reach another's. The id belongs to the state, not to the credentials: a sign-out keeps it (the kept
- * state is still that user's), and only deleting the state (`logout --delete-state`, `profile remove`) removes it.
+ * A sign-in compares its user with this id BEFORE storing credentials: another user is refused
+ * ([AccountChangedException], token `account_changed`), so a profile's state.db never describes one user's drive
+ * while its credentials reach another's. The id belongs to the state, not the credentials: a sign-out keeps it, and
+ * only deleting the state (`logout --delete-state`, `profile remove`) removes it.
  *
- * The id comes from the provider's identity answer at sign-in: the drive owner id (`GET /me/drive` `owner.user.id`) for OneDrive,
- * the user uuid of the login answer for Internxt, the `account_id` of the token answer for Dropbox. Providers without a user
- * (S3 and local folders) keep none and are never checked. Personal data: never logged, never in a reply.
+ * The id comes from the provider's identity answer: the drive owner id (`GET /me/drive` `owner.user.id`) for
+ * OneDrive, the user uuid of the login answer for Internxt, the `account_id` of the token answer for Dropbox.
+ * Providers without a user (S3, local folders) keep none and are never checked. Personal data: never logged.
  */
 object AccountOwner {
     private val log = org.slf4j.LoggerFactory.getLogger(AccountOwner::class.java)
@@ -76,10 +76,7 @@ object AccountOwner {
         return if (stored.equals(user, ignoreCase = true)) Verdict.SAME else Verdict.CHANGED
     }
 
-    /**
-     * Throws [AccountChangedException] or [AccountUnverifiedException] unless a sign-in as [signedIn] may store its
-     * credentials. Call before the credentials are written; [record] after.
-     */
+    /** Throws unless a sign-in as [signedIn] may store its credentials. Call before the credentials are written; [record] after. */
     fun requireSameUser(
         profileDir: Path,
         signedIn: String?,
@@ -92,9 +89,9 @@ object AccountOwner {
     }
 
     /**
-     * Keeps [signedIn] as the profile's user when none is stored yet; a stored id is never replaced here (only deleting
-     * the state removes it). A blank [signedIn] or a write that fails leaves the profile without an id: the next sign-in
-     * then adopts its user, as for a profile signed in before ids were kept. Never fails the sign-in.
+     * Keeps [signedIn] as the profile's user when none is stored; a stored id is never replaced here. A blank
+     * [signedIn] or a failed write leaves the profile without an id, so the next sign-in adopts its user. Never
+     * fails the sign-in.
      */
     fun record(
         profileDir: Path,
@@ -119,11 +116,7 @@ object AccountOwner {
         }
     }
 
-    /**
-     * The provider-based form of [recordIfMissing] for a provider that is signed in: one [CloudProvider.currentAccountId]
-     * call with the credentials it runs with. A provider that is not signed in (its credentials were rejected, or none
-     * were stored) is not asked.
-     */
+    /** [recordIfMissing] for a signed-in provider, asking [CloudProvider.currentAccountId]; a provider that is not signed in is not asked. */
     suspend fun recordIfMissing(
         profileDir: Path,
         provider: CloudProvider,
@@ -133,14 +126,13 @@ object AccountOwner {
         return recordIfMissing(profileDir, timeoutMs) { provider.currentAccountId() }
     }
 
-    /** The identity call of [recordIfMissing] is given this long. */
     const val RECORD_TIMEOUT_MS = 10_000L
 
     /**
-     * For a profile signed in before ids were kept: asks [fetch] once for the id of the user of the CURRENT credentials
-     * and records it. Never at the cost of the start: an id already stored means no call at all, a failed or slow
-     * (more than [timeoutMs]) call logs one line and records nothing, so the next start tries again. A stored id is never
-     * replaced. Returns whether an id was recorded. Logs "account id recorded" with a short hash, never the id.
+     * For a profile signed in before ids were kept: asks [fetch] once for the id of the CURRENT credentials' user
+     * and records it. Never at the cost of the start: a stored id means no call; a failed or slow (over
+     * [timeoutMs]) call logs one line and records nothing, so the next start retries. Returns whether an id was
+     * recorded. Logs a short hash, never the id.
      */
     @Suppress("TooGenericExceptionCaught")
     suspend fun recordIfMissing(
@@ -174,10 +166,7 @@ object AccountOwner {
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(id.toByteArray(Charsets.UTF_8)), 0, 4)
 }
 
-/**
- * A sign-in as another user than the one the profile's sync state belongs to ([AccountOwner]); nothing was stored and
- * the earlier credentials are as they were. The message names no user or id.
- */
+/** A sign-in as another user than the profile's [AccountOwner]; nothing was stored and the earlier credentials are intact. The message names no user or id. */
 class AccountChangedException :
     AuthenticationException(
         "this is another account than the one this profile belongs to; nothing was stored. Add it as a new account, " +

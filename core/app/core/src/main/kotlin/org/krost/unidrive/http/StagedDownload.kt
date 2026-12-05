@@ -20,7 +20,7 @@ private const val STAGING_SUFFIX = ".unidrive-tmp"
 
 /**
  * Streams a download body into a staging file next to [destination] and moves it over [destination] in one atomic step,
- * so a failure at any point leaves the previous [destination] as it was and no staging file behind (#222; the
+ * so a failure at any point leaves the previous [destination] as it was and no staging file behind (the
  * counterpart of [streamingFileBody] for downloads).
  *
  * [declaredBytes] is the length the other side promised (the response's Content-Length); null or negative: unknown, no
@@ -69,12 +69,9 @@ internal suspend fun writeStagedDownload(
 ): Long =
     withContext(Dispatchers.IO) {
         Files.createDirectories(destination.parent)
-        // archive#529: a name near the 255-byte component limit cannot take the suffix — stage short.
-        // windows#454 item 4: the staging name carries a random part, as LocalMove's does. Two overlapping downloads
-        // into one destination (a cancelled predecessor still draining, hydration racing sync) used to share ONE
-        // CREATE/TRUNCATE name: the second zero-filled the first's range, and a crash leftover sat at the same fixed
-        // name for the next download to truncate. The random part keeps the house suffix at the end, so every sweeper
-        // that matches *.unidrive-tmp still finds the leftovers.
+        // A name near the 255-byte component limit cannot take the suffix, so it is staged short. The random part keeps
+        // overlapping downloads into one destination (a cancelled one still draining, hydration racing sync) from sharing
+        // a staging file; the suffix stays last so sweepers matching *.unidrive-tmp still find leftovers.
         val staging =
             destination.parent.resolve(
                 stagingSiblingName(destination.fileName.toString(), ".${java.util.UUID.randomUUID()}$STAGING_SUFFIX"),

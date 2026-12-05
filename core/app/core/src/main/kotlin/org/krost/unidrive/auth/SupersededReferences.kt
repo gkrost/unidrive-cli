@@ -5,7 +5,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * gkrost/unidrive-cli#1182: the platform references (Secret Service / Keychain revisions) of credential versions that a
+ * The platform references (Secret Service / Keychain revisions) of credential versions that a
  * write replaced and whose removal has not succeeded yet. They are kept in a sidecar file next to the credential file, so
  * a removal that failed is retried on the next write or the next start instead of leaving the old entry in the keyring.
  * Only the opaque references are stored, never a secret: anything that does not look like a short reference is not kept.

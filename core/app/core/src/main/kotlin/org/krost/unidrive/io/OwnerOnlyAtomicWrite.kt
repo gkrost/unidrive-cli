@@ -13,20 +13,16 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
- * The one way the engine replaces a file that holds secrets or paths (config.toml, the vault, the credential files, the
- * verify report) without a window in which it is torn, or readable by others (archive#1053, #222). The new bytes go to a
- * temp file in the same folder that is owner-only ([OwnerOnly]) before the first byte is written, reach the disk
- * (`channel.force(true)`: a power loss never leaves a renamed-but-empty file), are checked by the caller, and only then
- * replace the target in one atomic move. Whatever fails before the move leaves the target as it was and the temp file
- * removed.
+ * The one way the engine replaces a file that holds secrets or paths (config.toml, the vault, credential files, the
+ * verify report) without a torn or world-readable window. The bytes go to an owner-only ([OwnerOnly]) temp file in
+ * the same folder before the first byte is written, are forced to disk (`channel.force(true)`: a power loss never
+ * leaves a renamed-but-empty file), checked by the caller, then atomically moved over the target. A failure before
+ * the move leaves the target as it was and removes the temp file.
  *
- * Permission policy: the file must end up owner-only, or the write is refused ([IOException], nothing written). A caller
- * that writes to a place the user chose, which may be a file system with neither POSIX modes nor ACLs (FAT, a share), and
- * that would rather keep the data than lose it passes [replace]'s `onUnrestricted`: the write then goes ahead and the
- * callback reports the [OwnerOnly.Outcome] that was not a restriction. Nothing else should: the engine's own files live in
- * folders it makes owner-only, so a failure there is a real problem, not a property of the destination.
- *
- * The caller creates the target's folder.
+ * The file must end up owner-only or the write is refused ([IOException], nothing written). Only a caller writing
+ * to a user-chosen place that may lack POSIX modes and ACLs (FAT, a share) passes `onUnrestricted`: the write then
+ * proceeds and the callback gets the [OwnerOnly.Outcome]. The engine's own folders are owner-only, so a failure
+ * there is a real problem. The caller creates the target's folder.
  */
 public object OwnerOnlyAtomicWrite {
     private val log = LoggerFactory.getLogger(OwnerOnlyAtomicWrite::class.java)
@@ -59,17 +55,13 @@ public object OwnerOnlyAtomicWrite {
         replace(target, { bytes }, onUnrestricted, beforeCommit, verify, Steps())
     }
 
-    /**
-     * The steps of [replace] that touch the file system, replaceable by a test: [restrict] can fail the way a FAT volume
-     * does, [lockRetry] wraps the move (a test can hold it to a few tries), [move] can fail the way a held file does.
-     */
+    // The file-system steps of [replace], replaceable by a test: [restrict] can fail like a FAT volume, [move] like a held file.
     internal class Steps(
         val restrict: (Path) -> OwnerOnly.Outcome = OwnerOnly::restrictFile,
         val lockRetry: (() -> Unit) -> Unit = { withLocalIoRetryBlocking(it) },
         val move: (Path, Path, Boolean) -> Unit = ::moveOver,
     )
 
-    /** [replace] with the steps replaced, so a test can make it fail. */
     @Suppress("TooGenericExceptionCaught") // whatever fails, the temp file goes and the failure is rethrown unchanged
     internal fun replace(
         target: Path,
@@ -92,8 +84,7 @@ public object OwnerOnlyAtomicWrite {
             }
             beforeCommit(tmp)
             verify(tmp)
-            // The target may be held open for a moment by a scanner, the indexer or a reader (Windows): retry the move
-            // instead of failing a save whose bytes are already on disk (archive#802).
+            // On Windows a scanner, the indexer or a reader may hold the target briefly: retry the move rather than fail a save already on disk.
             lockRetry {
                 try {
                     move(tmp, target, true)
@@ -103,7 +94,7 @@ public object OwnerOnlyAtomicWrite {
                 }
             }
         } catch (e: Throwable) {
-            // A temp file that cannot be deleted (the same scanner holds it) must not replace the failure that matters.
+            // A temp file that cannot be deleted (a scanner holds it) must not replace the failure that matters.
             runCatching { Files.deleteIfExists(tmp) }.exceptionOrNull()?.let(e::addSuppressed)
             throw e
         }
@@ -150,11 +141,7 @@ public object OwnerOnlyAtomicWrite {
         return tmp
     }
 
-    /**
-     * The temp name is the target's name, a dot, the JDK's random number and `.tmp`. The target's name is cut to
-     * [MAX_PREFIX_BYTES] bytes of UTF-8 (on a character boundary) so that a valid name close to the 255-byte limit of a
-     * path component, which a user may choose for a report, still gets a temp name that fits next to it.
-     */
+    // The target's name is cut to [MAX_PREFIX_BYTES] UTF-8 bytes (on a character boundary) so a name near the 255-byte component limit still gets a temp name that fits.
     internal fun tempPrefix(fileName: String): String {
         var end = fileName.length
         while (end > 0 && fileName.substring(0, end).toByteArray(Charsets.UTF_8).size > MAX_PREFIX_BYTES) {

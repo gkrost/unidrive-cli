@@ -16,36 +16,27 @@ import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
 
 /**
- * Makes a folder or a file reachable by the current user only, set explicitly instead of inherited
- * from the parent folder.
+ * Makes a folder or file reachable by the current user only, set explicitly rather than inherited.
  *
  * - POSIX: folder `rwx------`, file `rw-------` (through [setPosixPermissionsIfSupported]).
- * - Windows: a protected DACL (nothing inherited from the parent) granting full control to the
- *   current user, SYSTEM and Administrators only. On a folder the entries are object- and
- *   container-inheritable, so what is created in it later gets exactly that set, and Windows
- *   re-derives inherited entries. Existing descendants are also restricted explicitly, since a
- *   parent's DACL does not remove an explicit grant or a protected DACL on a child. A descendant
- *   that is removed while the folder is walked is skipped; the folder itself must remain.
+ * - Windows: a protected DACL granting full control to the current user, SYSTEM and Administrators only. On a
+ *   folder the entries are inheritable, and existing descendants are restricted explicitly because a parent's
+ *   DACL does not remove an explicit grant or a protected DACL on a child. A descendant removed during the walk
+ *   is skipped; the folder itself must remain.
  *
- * Both are idempotent: a path that already has these permissions is left as it is
- * ([Outcome.Unchanged]), so callers can apply them at every start to folders an earlier version
- * created with inherited permissions. A failure is returned, never swallowed; [requireDirectory]
- * and [requireFile] throw it.
+ * Idempotent ([Outcome.Unchanged] when already set), so callers can apply it at every start. A failure is
+ * returned, never swallowed; [requireDirectory] and [requireFile] throw it.
  */
 public object OwnerOnly {
     public sealed interface Outcome {
-        /** The permissions were replaced by the owner-only ones. */
         public data object Changed : Outcome
 
-        /** The permissions already were the owner-only ones. */
         public data object Unchanged : Outcome
 
-        /** The file system has neither POSIX permissions nor Windows ACLs. */
         public data class Unsupported(
             val reason: String,
         ) : Outcome
 
-        /** Restricting failed; the permissions are whatever they were. */
         public data class Failed(
             val reason: String,
         ) : Outcome
@@ -59,11 +50,7 @@ public object OwnerOnly {
 
     public fun restrictDirectory(dir: Path): Outcome = restrict(dir, directory = true)
 
-    /**
-     * [restrictDirectory] with a test seam: [beforeEntry] runs for each entry below [dir] after the
-     * walk has listed it and before its permissions are read or set (Windows only; the POSIX
-     * variant does not walk the folder).
-     */
+    // Test seam: [beforeEntry] runs for each entry below [dir] after it was listed and before its permissions are touched (Windows only).
     internal fun restrictDirectory(
         dir: Path,
         beforeEntry: (Path) -> Unit,
@@ -71,17 +58,14 @@ public object OwnerOnly {
 
     public fun restrictFile(file: Path): Outcome = restrict(file, directory = false)
 
-    /** [restrictDirectory], throwing [IOException] unless the folder ends up owner-only. */
     public fun requireDirectory(dir: Path): Outcome = restrictDirectory(dir).also { requireRestricted(dir, it) }
 
-    /** [restrictFile], throwing [IOException] unless the file ends up owner-only. */
     public fun requireFile(file: Path): Outcome = restrictFile(file).also { requireRestricted(file, it) }
 
     /**
-     * Null when the owner of [path] is one a folder for this user alone may have; otherwise why not.
-     * Windows: the current user, or Administrators while this process is a member of Administrators
-     * (an elevated process makes Administrators the owner of what it creates). POSIX: the current uid.
-     * Throws [IOException] when the owner cannot be read.
+     * Null when the owner of [path] is acceptable for a folder for this user alone; otherwise why not.
+     * Windows: the current user, or Administrators when this process is an administrator (an elevated process
+     * makes Administrators the owner of what it creates). POSIX: the current uid. Throws [IOException] if unreadable.
      */
     public fun ownerProblem(path: Path): String? {
         if (isWindows(path)) {
@@ -99,7 +83,7 @@ public object OwnerOnly {
         return if (owner == uid) null else "it is owned by uid $owner, not by uid $uid"
     }
 
-    // The downcall handle is built once, not per call (windows#454 item 8).
+    // Built once, not per call.
     private val getuid: java.lang.invoke.MethodHandle by lazy {
         val linker = Linker.nativeLinker()
         linker.downcallHandle(
@@ -108,7 +92,6 @@ public object OwnerOnly {
         )
     }
 
-    /** The real uid of this process (POSIX `getuid`). */
     public fun posixUid(): Int = getuid.invoke() as Int
 
     internal fun windowsOwnerAccepted(
@@ -119,7 +102,7 @@ public object OwnerOnly {
         ownerSid.equals(userSid, ignoreCase = true) ||
             (ownerSid.equals(WindowsSecurity.ADMINISTRATORS_SID, ignoreCase = true) && processIsAdministrator)
 
-    /** The owner-only DACL in SDDL for [userSid]; `SY` is SYSTEM, `BA` Administrators, `FA` full control. */
+    // `SY` is SYSTEM, `BA` Administrators, `FA` full control.
     internal fun ownerOnlySddl(
         userSid: String,
         directory: Boolean,
@@ -128,10 +111,7 @@ public object OwnerOnly {
         return "D:P" + listOf(userSid, "SY", "BA").joinToString("") { "(A;$inherit;FA;;;$it)" }
     }
 
-    /**
-     * True when [current] is protected and holds exactly the access entries of [desired] (both as
-     * Windows writes SDDL back). An inherited entry carries the `ID` flag and so never matches.
-     */
+    // Both as Windows writes SDDL back. An inherited entry carries the `ID` flag and so never matches.
     internal fun daclIsOwnerOnly(
         current: String,
         desired: String,
@@ -206,9 +186,8 @@ public object OwnerOnly {
             requireRestricted(entry, outcome)
             if (outcome == Outcome.Changed) changed = true
         }
-        // Another process may remove an entry between the listing and the call on it (the IPC folder is
-        // shared by the daemons of all profiles, archive#630). Such an entry is done; any other error still fails,
-        // and so does a removal of the folder itself.
+        // Another process may remove an entry between listing and use (the IPC folder is shared by all profiles'
+        // daemons). Such an entry is done; any other error still fails, as does removal of the folder itself.
         fun removedMeanwhile(entry: Path, e: IOException): Boolean =
             e is NoSuchFileException && entry != path && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
 
@@ -237,7 +216,6 @@ public object OwnerOnly {
                     return FileVisitResult.CONTINUE
                 }
 
-                // A folder that is gone by the time the walk opens or reads it.
                 override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult =
                     if (removedMeanwhile(file, exc)) FileVisitResult.CONTINUE else throw exc
 

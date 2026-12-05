@@ -7,13 +7,11 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 /**
- * Moves [source] to [target] like [Files.move]. A rename that only changes the case of a name (`report.txt` to
- * `Report.txt`, `docs` to `Docs`) names the same file on a case-insensitive file system, and the JDK then does
- * nothing: the name on disk stays as it was (archive#1086). That case goes through a name in between, in the same folder,
- * and is put back if the second step fails.
+ * Moves [source] to [target] like [Files.move], except for a case-only rename (`report.txt` to `Report.txt`): on a
+ * case-insensitive file system that names the same file, the JDK does nothing and the name on disk stays. That
+ * case goes through a parking name in the same folder and is put back if the second step fails.
  *
- * [replaceExisting] is [StandardCopyOption.REPLACE_EXISTING] for every other move; a case-only rename has no
- * second file to replace.
+ * [replaceExisting] is [StandardCopyOption.REPLACE_EXISTING] for every other move.
  */
 fun moveFile(
     source: Path,
@@ -27,8 +25,8 @@ fun moveFile(
     }
 }
 
-// Same path but for the case, and the file system agrees it is one file: case-insensitive. Two files that differ
-// only by case (a case-sensitive file system) are not one file, so the plain move applies.
+// Same path but for the case, and the file system agrees it is one file (case-insensitive); on a case-sensitive
+// one the two are different files and the plain move applies.
 private fun isCaseOnlyRename(
     source: Path,
     target: Path,
