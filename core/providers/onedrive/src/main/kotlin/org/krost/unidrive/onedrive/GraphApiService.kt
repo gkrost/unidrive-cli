@@ -63,11 +63,7 @@ class GraphApiService(
     // token manager can take a stored token that already differs from it as fresh instead of rotating again.
     private val tokenProvider: suspend (forceRefresh: Boolean, rejectedToken: String?) -> String,
 ) : AutoCloseable {
-    // The drive every request addresses, relative to [baseUrl]: the one place it is named (gkrost/unidrive-cli#30).
-    // Tests set another to prove no request keeps the default; production never changes it.
-    internal var drivePath: String = OneDriveConfig.DRIVE_PATH
-
-    internal val driveBase: String get() = "$baseUrl$drivePath"
+    internal val driveBase: String get() = "$baseUrl${config.drivePath}"
 
     // gkrost/unidrive-cli#417: the download URLs the listings carried, so a download need not ask Graph for them again.
 
@@ -291,7 +287,7 @@ class GraphApiService(
                             buildJsonObject {
                                 put("id", (i + 1).toString())
                                 put("method", "GET")
-                                put("url", "$drivePath/items/$id")
+                                put("url", "${config.drivePath}/items/$id")
                             },
                         )
                     }
@@ -1897,7 +1893,7 @@ class GraphApiService(
             {
                 "changeType": "updated",
                 "notificationUrl": "$notificationUrl",
-                "resource": "$drivePath/root",
+                "resource": "${config.drivePath}/root",
                 "expirationDateTime": "$expirationDateTime"
             }
             """.trimIndent()

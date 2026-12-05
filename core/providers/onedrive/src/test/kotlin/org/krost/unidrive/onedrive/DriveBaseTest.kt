@@ -34,7 +34,7 @@ class DriveBaseTest {
 
     private fun service(drivePath: String): GraphApiService =
         GraphApiService(
-            config = OneDriveConfig(tokenPath = TestScratch.directory("ud-drive-base")),
+            config = OneDriveConfig(tokenPath = TestScratch.directory("ud-drive-base"), drivePath = drivePath),
             httpClient =
                 HttpClient(
                     MockEngine { request ->
@@ -50,12 +50,17 @@ class DriveBaseTest {
                     },
                 ),
             tokenProvider = { _, _ -> "test-token" },
-        ).also { it.drivePath = drivePath }
+        )
 
     // Every call that addresses the drive, each in its own runCatching: only the requests it sends are looked at.
     private suspend fun exercise(api: GraphApiService) {
         suspend fun attempt(block: suspend () -> Unit) {
-            runCatching { block() }
+            try {
+                block()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
         }
         attempt { api.getDrive() }
         attempt { api.getQuota() }
@@ -92,8 +97,14 @@ class DriveBaseTest {
             assertTrue(seen.size >= 20, "the calls reached the engine: ${seen.size}")
             val stale = seen.filter { (path, body) -> "/me/drive" in path || "/me/drive" in body }
             assertEquals(emptyList(), stale, "a request that kept the literal /me/drive")
-            val outside = seen.map { it.first }.filterNot { it.startsWith("/v1.0/drives/TEST") || it.startsWith("/v1.0/subscriptions") }
+            // Graph documents these two for the default drive only; they need a rule of their own once a drive id exists.
+            val defaultDriveOnly = setOf("/v1.0/drives/TEST/sharedWithMe", "/v1.0/drives/TEST/root/subscriptions/socketIo")
+            val outside =
+                seen.map { it.first }.filterNot {
+                    it.startsWith("/v1.0/drives/TEST") || it.startsWith("/v1.0/subscriptions")
+                }
             assertEquals(emptyList(), outside, "every drive request is under the one base")
+            assertTrue(defaultDriveOnly.all { path -> seen.any { it.first == path } }, "the default-drive-only calls are still sent under the base")
         }
 
     @Test
@@ -106,7 +117,7 @@ class DriveBaseTest {
     fun `only the config names the literal drive path in code`() {
         val folder: Path = Path.of("src/main/kotlin/org/krost/unidrive/onedrive")
         val files =
-            Files.list(folder).use { all ->
+            Files.walk(folder).use { all ->
                 all.filter { it.toString().endsWith(".kt") }.toList().filter { file ->
                     Files.readAllLines(file).any { line ->
                         val code = line.trimStart()

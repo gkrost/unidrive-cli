@@ -19,6 +19,8 @@ data class OneDriveConfig(
     // archive#1261: protects token.json at rest, as InternxtConfig.credentialProtector does. Null keeps the owner-only
     // plaintext file the desktop writes today; the Android app passes its Keystore-backed protector.
     val credentialProtector: CredentialProtector? = null,
+    // The drive every request addresses, relative to the Graph base.
+    val drivePath: String = DRIVE_PATH,
 ) {
     companion object {
         const val DEFAULT_APP_ID = "aa961a73-f4ac-41d9-8150-0a18f330ff6c"
