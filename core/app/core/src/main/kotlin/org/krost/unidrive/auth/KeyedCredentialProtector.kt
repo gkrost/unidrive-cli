@@ -63,7 +63,16 @@ public class CredentialSealKey(secret: ByteArray, public val enabled: Boolean) {
 public object CredentialSeal {
     @Volatile private var key: CredentialSealKey? = null
 
+    @Volatile private var keyRequired: Boolean = false
+
     public fun current(): CredentialSealKey? = key
+
+    /** Whether sealing is known to be on while this process holds no key: credential writes are then refused. */
+    public fun keyRequired(): Boolean = keyRequired
+
+    public fun requireKey(required: Boolean) {
+        keyRequired = required
+    }
 
     public fun install(sealKey: CredentialSealKey?) {
         key = sealKey
@@ -71,6 +80,7 @@ public object CredentialSeal {
 
     public fun clear() {
         key = null
+        keyRequired = false
     }
 }
 
@@ -97,6 +107,7 @@ public class KeyedCredentialProtector(
         val key = sealKey()
         if (key == null) {
             if (isSealedOnDisk(id)) throw CredentialLockedException(lockedMessage(id))
+            if (CredentialSeal.keyRequired()) throw CredentialLockedException(sealingLockedMessage(id))
             return inner.protect(id, plaintext)
         }
         if (!key.enabled) return inner.protect(id, plaintext)
@@ -160,6 +171,9 @@ public class KeyedCredentialProtector(
     private fun isSealedOnDisk(id: String): Boolean = runCatching { isSealed(Path.of(id)) }.getOrDefault(false)
 
     private fun aad(id: String): ByteArray = (PREFIX + id).toByteArray(StandardCharsets.UTF_8)
+
+    private fun sealingLockedMessage(id: String): String =
+        "sealing is on but the vault is locked; $id is not written until the vault is unlocked (vault.unlock)"
 
     private fun lockedMessage(id: String): String = "$id is sealed under the vault key; unlock the vault first (vault.unlock)"
 
