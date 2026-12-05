@@ -6,7 +6,9 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.get
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.ClientVersion
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -31,6 +33,8 @@ class InternxtHeadersTest {
         return seen!!
     }
 
+    private fun sentHeadersBlocking(config: InternxtConfig) = runBlocking { sentHeaders(config) }
+
     @Test
     fun `desktop header is not sent by default`() =
         runTest {
@@ -52,12 +56,41 @@ class InternxtHeadersTest {
             assertEquals("test-token", headers["x-internxt-desktop-header"])
         }
 
+    // The announced version is process-wide: each test sets it itself and holds the lock, so none depends on run order.
+    private fun <T> withAnnounced(
+        version: String?,
+        block: () -> T,
+    ): T =
+        synchronized(ClientVersion) {
+            val before = System.getProperty(ClientVersion.PROPERTY)
+            try {
+                if (version == null) System.clearProperty(ClientVersion.PROPERTY) else ClientVersion.announce(version)
+                block()
+            } finally {
+                if (before == null) System.clearProperty(ClientVersion.PROPERTY) else System.setProperty(ClientVersion.PROPERTY, before)
+            }
+        }
+
     @Test
     fun `client name and version are always sent`() =
         runTest {
-            val headers = sentHeaders(InternxtConfig(credentialProtector = null, ))
+            val headers = withAnnounced(null) { sentHeadersBlocking(InternxtConfig(credentialProtector = null)) }
             assertEquals(InternxtConfig.CLIENT_NAME, headers["internxt-client"])
             assertEquals(InternxtConfig.CLIENT_VERSION, headers["internxt-version"])
             assertEquals("application/json", headers[HttpHeaders.Accept])
+        }
+
+    @Test
+    fun `the version of the running build is the version sent`() =
+        runTest {
+            val headers = withAnnounced("0.0.4+abc1234") { sentHeadersBlocking(InternxtConfig(credentialProtector = null)) }
+            assertEquals("0.0.4+abc1234", headers["internxt-version"])
+        }
+
+    @Test
+    fun `without an announced build the fixed fallback version is sent`() =
+        runTest {
+            val headers = withAnnounced(null) { sentHeadersBlocking(InternxtConfig(credentialProtector = null)) }
+            assertEquals(InternxtConfig.CLIENT_VERSION, headers["internxt-version"])
         }
 }
