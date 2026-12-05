@@ -293,12 +293,12 @@ class WindowsSealDefaultTest {
     }
 
     @Test
-    fun `a daemon start with a console attached asks there after the helper's unavailable`() {
+    fun `a marked daemon start with a console attached starts locked and never asks there`() {
         val asked = Asked()
-        assertIs<DaemonVaultStart.Ready>(sealedProfileStart(asked, console = pass.toCharArray()))
+        assertIs<DaemonVaultStart.Locked>(sealedProfileStart(asked, console = pass.toCharArray()))
         assertEquals(1, asked.helper)
-        assertEquals(1, asked.consoleRead, "a start with a console falls through to its prompt: that is not headless")
-        assertEquals(true, CredentialSeal.current()?.enabled, "the typed passphrase opened the vault and its seal key")
+        assertEquals(0, asked.consoleRead, "a start of a sealing-marked vault never prompts")
+        assertNull(CredentialSeal.current(), "locked: no seal key in the process")
     }
 }
 

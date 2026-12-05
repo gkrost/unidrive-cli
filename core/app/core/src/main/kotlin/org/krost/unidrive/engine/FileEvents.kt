@@ -8,23 +8,21 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.LongAdder
 
 /**
- * gkrost/unidrive-cli#394: the per-file event surface of the engine. One function, one line per event, in one format,
- * so that a run's log is an audit trail a script can read without any instrumentation outside the engine:
+ * The per-file event surface of the engine: one line per event in one format, so a run's log is an audit trail
+ * a script can read.
  *
  * ```
  * file_event phase=upload_done path="/Pix/a b.jpg" bytes=1048576 ms=812 retries=0 [key=value ...]
  * file_trace phase=upload_progress path="/Pix/a b.jpg" bytes=4194304 total=1048576
  * ```
  *
- * `file_event` lines are DEBUG, one or a few per file and phase, never one per chunk. `file_trace` lines are TRACE and carry
- * the byte level (progress at a coarse step). Both go to the logger [LOGGER_NAME], so one logger setting turns them on or
- * off without touching anything else. [FileEventTally] folds the same events into the per-cycle `file_summary` line, which
- * is INFO and is written once per sync pass that moved or saw something.
+ * `file_event` lines are DEBUG, a few per file and phase, never one per chunk; `file_trace` lines are TRACE and
+ * carry byte-level progress. Both go to [LOGGER_NAME]. [FileEventTally] folds the same events into the per-pass
+ * INFO `file_summary` line.
  *
- * Values: `path` is always quoted (a quote and a backslash are escaped, control characters as `\n`, `\t`, `\uXXXX`); it is the
- * path the engine uses elsewhere in its log lines (sync-relative, with the leading slash), passed through [UrlRedaction] so
- * that a name that looks like a URL loses its query. Other values are numbers, or words without blanks (quoted otherwise).
- * A secret never belongs in an event: callers hand over names, sizes, durations and counts, nothing a provider sent back.
+ * `path` is always quoted (quote and backslash escaped, control characters as `\n`, `\t`, `\uXXXX`) and passed
+ * through [UrlRedaction] so a name that looks like a URL loses its query. A secret never belongs in an event:
+ * callers hand over names, sizes, durations and counts, nothing a provider sent back.
  */
 object FileEvents {
     const val LOGGER_NAME = "org.krost.unidrive.FileEvents"
@@ -59,8 +57,7 @@ object FileEvents {
         /** The row of the uploaded file was written: the engine now holds the cloud's id and version for it. */
         UPLOAD_CONFIRMED("upload_confirmed"),
 
-        // The phases below are written by the download, hydration and cache code. They are named here so that every
-        // line of the trail shares one vocabulary.
+        // Written by the download, hydration and cache code; named here so the trail has one vocabulary.
         DOWNLOAD_START("download_start"),
         DOWNLOAD_PROGRESS("download_progress"),
         DOWNLOAD_DONE("download_done"),
@@ -74,10 +71,7 @@ object FileEvents {
         HYDRATE_SERVED("hydrate_served"),
         CACHE_EVICT("cache_evict"),
 
-        /**
-         * gkrost/unidrive-cli#630: a rename applied through the mount. `path` is the new path, `from` the old one, `kind` file or
-         * folder; `stage=cache_pending` when the cloud and state.db moved but the cache copy follows later.
-         */
+        /** A rename applied through the mount: `path` is the new path, `from` the old one, `kind` file or folder; `stage=cache_pending` when the cache copy follows later. */
         RENAME("rename"),
     }
 
@@ -172,9 +166,9 @@ object FileEvents {
 }
 
 /**
- * What one sync pass did, by phase, for the `file_summary` line, and the failed attempts of an upload so that its next
- * event can say `retries=`. A retry here is an earlier failed attempt by this process; the retries a provider makes inside one
- * call (an HTTP 429, a dropped chunk) are not visible to the engine and are not counted.
+ * What one sync pass did, by phase, for the `file_summary` line, plus the failed attempts of an upload for its
+ * `retries=`. A retry is an earlier failed attempt by this process; retries a provider makes inside one call
+ * (an HTTP 429, a dropped chunk) are not counted.
  */
 class FileEventTally {
     private class Counter {
@@ -190,7 +184,7 @@ class FileEventTally {
     // `remote_change` is one line per changed item; a first full listing would write one per file of the account.
     private val remoteChangeLines = AtomicLong()
 
-    /** Starts a new pass: the counters go to zero (the failed attempts of paths are kept, a retry spans passes). */
+    /** Starts a new pass: counters go to zero; failed attempts are kept, since a retry spans passes. */
     fun reset() {
         counters.values.forEach {
             it.count.reset()
@@ -201,7 +195,7 @@ class FileEventTally {
         remoteChangeLines.set(0)
     }
 
-    /** Counts an event for the summary without writing its line (the lines of a pass are bounded, the counts are not). */
+    /** Counts an event for the summary without writing its line. */
     fun record(
         phase: FileEvents.Phase,
         bytes: Long?,
@@ -215,7 +209,7 @@ class FileEventTally {
         if (phase == FileEvents.Phase.UPLOAD_DONE && retries != null && retries > 0) retried.addAndGet(retries.toLong())
     }
 
-    /** The failed attempts of [path] so far (for `retries=`); a success forgets them. */
+    /** The failed attempts of [path] so far; a success forgets them. */
     fun attemptsFailed(path: String): Int = failedAttempts[path] ?: 0
 
     fun noteFailure(path: String) {
@@ -227,10 +221,9 @@ class FileEventTally {
         failedAttempts.remove(path)
     }
 
-    /** Whether one more `remote_change` line may be written in this pass (a bound, [REMOTE_CHANGE_LINES_PER_PASS]). */
+    /** Whether one more `remote_change` line may be written in this pass (bound: [REMOTE_CHANGE_LINES_PER_PASS]). */
     fun mayLogRemoteChange(): Boolean = remoteChangeLines.incrementAndGet() <= REMOTE_CHANGE_LINES_PER_PASS
 
-    /** How many `remote_change` lines the bound kept out of the log in this pass. */
     fun remoteChangeLinesSuppressed(): Long = maxOf(0L, remoteChangeLines.get() - REMOTE_CHANGE_LINES_PER_PASS)
 
     fun summaryOrNull(scanId: String): String? {

@@ -12,9 +12,9 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * The credential seal key of gkrost/unidrive-cli#797 (P3): a random 256-bit secret kept in the vault, and whether
- * sealing is on. The AES-256 data key is HKDF-SHA256 over the secret (info `unidrive/credential-seal/v1`). With
- * [enabled] false the key is still there so that files sealed earlier can be read and rewritten platform-only.
+ * The credential seal key: a random 256-bit secret kept in the vault, and whether sealing is on. The AES-256
+ * data key is HKDF-SHA256 over the secret (info `unidrive/credential-seal/v1`). With [enabled] false the key
+ * is still there so files sealed earlier can be read and rewritten platform-only.
  */
 public class CredentialSealKey(secret: ByteArray, public val enabled: Boolean) {
     init {
@@ -63,7 +63,16 @@ public class CredentialSealKey(secret: ByteArray, public val enabled: Boolean) {
 public object CredentialSeal {
     @Volatile private var key: CredentialSealKey? = null
 
+    @Volatile private var keyRequired: Boolean = false
+
     public fun current(): CredentialSealKey? = key
+
+    /** Whether sealing is known to be on while this process holds no key: credential writes are then refused. */
+    public fun keyRequired(): Boolean = keyRequired
+
+    public fun requireKey(required: Boolean) {
+        keyRequired = required
+    }
 
     public fun install(sealKey: CredentialSealKey?) {
         key = sealKey
@@ -71,16 +80,17 @@ public object CredentialSeal {
 
     public fun clear() {
         key = null
+        keyRequired = false
     }
 }
 
 /**
- * gkrost/unidrive-cli#797 (P3): seals the credential under AES-256-GCM with the vault-held key INSIDE the platform
- * protector ([inner]: DPAPI, Keychain, Secret Service): the platform store holds only the sealed value, so neither a
- * DPAPI decrypt nor a Keychain / Secret Service lookup alone yields the secret (owner decision on #943). On disk:
- * `unidrive-keyed-v1:` + the platform's own reference, whose payload is base64(iv ‖ ciphertext ‖ tag). The marker
- * lets a locked process see a sealed file without asking the platform store; the GCM associated data is the marker
- * and the credential id (its file), so a sealed value does not open under another file's name.
+ * Seals the credential under AES-256-GCM with the vault-held key INSIDE the platform protector ([inner]: DPAPI,
+ * Keychain, Secret Service): the platform store holds only the sealed value, so neither a DPAPI decrypt nor a
+ * Keychain / Secret Service lookup alone yields the secret. On disk: `unidrive-keyed-v1:` + the platform's own
+ * reference, whose payload is base64(iv ‖ ciphertext ‖ tag). The marker lets a locked process see a sealed file
+ * without asking the platform store; the GCM associated data is the marker and the credential id (its file), so
+ * a sealed value does not open under another file's name.
  *
  * - Without a key ([sealKey] null) a sealed value is a [CredentialProtectionException] naming the file, never
  *   "signed out", and a write over a sealed file is refused too, so a locked process never downgrades it.
@@ -97,13 +107,14 @@ public class KeyedCredentialProtector(
         val key = sealKey()
         if (key == null) {
             if (isSealedOnDisk(id)) throw CredentialLockedException(lockedMessage(id))
+            if (CredentialSeal.keyRequired()) throw CredentialLockedException(sealingLockedMessage(id))
             return inner.protect(id, plaintext)
         }
         if (!key.enabled) return inner.protect(id, plaintext)
         return PREFIX + inner.protect(id, seal(key, id, plaintext))
     }
 
-    /** [protect] for a sign-in: the sealed file it replaces cannot be opened without the key, and fresh credentials need no downgrade guard. */
+    /** [protect] for a sign-in: fresh credentials replace a sealed file that cannot be opened without the key, so no downgrade guard applies. */
     internal fun protectReplacingSealed(
         id: String,
         plaintext: String,
@@ -160,6 +171,9 @@ public class KeyedCredentialProtector(
     private fun isSealedOnDisk(id: String): Boolean = runCatching { isSealed(Path.of(id)) }.getOrDefault(false)
 
     private fun aad(id: String): ByteArray = (PREFIX + id).toByteArray(StandardCharsets.UTF_8)
+
+    private fun sealingLockedMessage(id: String): String =
+        "sealing is on but the vault is locked; $id is not written until the vault is unlocked (vault.unlock)"
 
     private fun lockedMessage(id: String): String = "$id is sealed under the vault key; unlock the vault first (vault.unlock)"
 

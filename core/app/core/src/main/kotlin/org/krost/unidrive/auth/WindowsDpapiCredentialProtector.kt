@@ -12,7 +12,6 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Base64
 
-/** Protects credential payloads with Windows DPAPI, scoped to the current user. */
 class WindowsDpapiCredentialProtector : CredentialProtector {
     override fun protect(id: String, plaintext: String): String {
         val ciphertext = crypt(plaintext.toByteArray(StandardCharsets.UTF_8), entropy(id), protect = true)
@@ -87,8 +86,7 @@ class WindowsDpapiCredentialProtector : CredentialProtector {
             }
             copyAndFreeOutput(outputBlob)
         } finally {
-            // The arena holds copies of the plaintext and the entropy; scrub them before the arena frees
-            // the memory, so the bytes do not outlive the call in freed native memory (issue#83 E).
+            // The arena holds copies of the plaintext and the entropy; scrub them so they do not outlive the call in freed memory.
             runCatching { zeroBlob(inputBlob) }
             runCatching { zeroBlob(entropyBlob) }
         }
@@ -118,15 +116,13 @@ class WindowsDpapiCredentialProtector : CredentialProtector {
             }
         } finally {
             if (output != MemorySegment.NULL) {
-                // DPAPI's own buffer holds the plaintext (or the ciphertext about to be re-encrypted);
-                // zero it before the free (issue#83 E).
+                // DPAPI's own buffer holds the plaintext (or the ciphertext about to be re-encrypted); zero it before the free.
                 runCatching { if (size > 0) output.reinterpret(size.toLong()).fill(0) }
                 localFree.invoke(output)
             }
         }
     }
 
-    /** Zeroes one DATA_BLOB built by [blob]: its byte payload and then the struct itself. */
     private fun zeroBlob(blob: MemorySegment) {
         val size = blob.get(JAVA_INT, 0)
         if (size > 0) {

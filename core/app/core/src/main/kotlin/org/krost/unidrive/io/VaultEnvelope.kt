@@ -10,8 +10,8 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * #1043: a vault.enc or X-tra key file of a format version this build does not read (a newer unidrive wrote it). It is
- * an IllegalStateException so every caller answers it as it answers a damaged file, never as a wrong passphrase.
+ * A vault.enc or X-tra key file of a format version this build does not read (a newer unidrive wrote it). An
+ * IllegalStateException, so every caller answers it as a damaged file, never as a wrong passphrase.
  */
 class UnsupportedVaultVersionException(
     val version: Int,
@@ -19,7 +19,7 @@ class UnsupportedVaultVersionException(
 ) : IllegalStateException("$label has format version $version, which this unidrive cannot read.")
 
 /**
- * The on-disk envelope of vault.enc and of the three X-tra key files (#1043); each file kind has its own 8-byte magic
+ * The on-disk envelope of vault.enc and of the three X-tra key files; each file kind has its own 8-byte magic
  * ([VAULT], [XTRA_RSA], [XTRA_AGE], [XTRA_TINK]), bound as associated data, so one kind cannot be swapped for another.
  *
  * v1: `magic (8) || version (1) = 1 || KDF id (1) = 1, PBKDF2-HMAC-SHA256 || iterations (4, big-endian)
@@ -91,7 +91,7 @@ class VaultEnvelope private constructor(
         return Sealed(aad + gcm(Cipher.ENCRYPT_MODE, key, iv, aad).doFinal(plaintext), key)
     }
 
-    /** Splits [blob]; a file too short for its format is an IllegalStateException (#1096), as before the envelope. */
+    /** Splits [blob]; a file too short for its format is an IllegalStateException. */
     fun parse(blob: ByteArray): Parsed {
         if (blob.size < magic.size || !blob.copyOfRange(0, magic.size).contentEquals(magic)) {
             refuseOtherKind(blob)

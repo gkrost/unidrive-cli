@@ -3,21 +3,19 @@ package org.krost.unidrive
 import java.time.Instant
 
 /**
- * Where an item's bytes live in the provider's storage, as an answer of the provider said it (gkrost/unidrive-cli#414):
- * what a download of the item reads without the metadata call that used to open one. The engine keeps it with the item's
- * row in state.db, so a download after a daemon restart seeds the provider's in-memory hint from the row instead of paying
- * that call again; [CloudProvider.seedStoredObject] hands it back before a download. Null on an item whose answer named no
- * stored object (an empty file), and on every provider that names none.
+ * Where an item's bytes live in the provider's storage, as the provider answered: what a download reads without
+ * an extra metadata call. The engine keeps it with the item's row in state.db, so a download after a daemon
+ * restart seeds the provider's in-memory hint ([CloudProvider.seedStoredObject]) from the row. Null for an item
+ * whose answer named no stored object (an empty file) and for every provider that names none.
  *
- * [updatedAt] is the stamp the provider puts on every change of the item's row; it orders answers, so an older one never
- * replaces a newer hint (the #402 guard, kept across restarts by living on the row). [modifiedRaw] is the modification
- * time the answer named, as the answer wrote it: the row's write token is built from this string (Internxt:
- * `uuid|<modificationTime>|<size>`, checked against a fresh answer before a replace), so the string rides on verbatim —
- * a parsed Instant's toString() drops a zero fraction and would hand the write a token no fresh answer gives, whose first
- * edit then conflicts with no remote change (the archive#1039 failure, see InternxtStagedRows).
+ * [updatedAt] is the provider's stamp on every change of the item's row; it orders answers, so an older one never
+ * replaces a newer hint. [modifiedRaw] is the modification time as the answer wrote it: the row's write token is
+ * built from this string (Internxt: `uuid|<modificationTime>|<size>`, checked against a fresh answer before a
+ * replace), so it rides on verbatim. A parsed Instant's toString() drops a zero fraction and would hand the write
+ * a token no fresh answer gives, so the first edit would conflict with no remote change.
  *
- * It describes the item whose answer carried it — an item re-pointed at another id ([CloudItem] copy with a new `id`)
- * drops it rather than seeding one id's object under the other.
+ * It describes the item whose answer carried it: an item re-pointed at another id (a [CloudItem] copy with a new
+ * `id`) drops it rather than seed one id's object under the other.
  */
 data class StoredObject(
     /** The stored object's id (Internxt: the bridge `fileId`, what a new upload replaces). */

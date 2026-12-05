@@ -2,7 +2,7 @@ package org.krost.unidrive
 
 /** Read-only provider surface for checking stored objects without downloading them. */
 interface RemoteObjectAuditor {
-    /** Audit the file items from a complete provider listing. Implementations must not mutate remote or local sync state. */
+    /** Audits the file items of a complete provider listing; must not mutate remote or local sync state. */
     suspend fun auditRemoteObjects(files: List<CloudItem>): RemoteObjectAuditReport
 }
 

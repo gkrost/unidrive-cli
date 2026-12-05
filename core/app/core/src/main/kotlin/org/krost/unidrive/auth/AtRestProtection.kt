@@ -4,9 +4,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * What protects a stored credential, read from its on-disk form alone (no store is asked, no value is decoded): `doctor`
- * names it per credential file and config.toml secret field, and a sign-in or `profile add` that leaves [PLAINTEXT]
- * where a protection was expected says so (#1174, #1175). [SEALED] is the vault-key seal over any platform layer.
+ * What protects a stored credential, read from its on-disk form alone (no store is asked, nothing decoded):
+ * `doctor` names it per credential file and config.toml secret field, and a sign-in or `profile add` that leaves
+ * [PLAINTEXT] where a protection was expected says so. [SEALED] is the vault-key seal over any platform layer.
  */
 public enum class AtRestProtection(public val token: String) {
     SEALED("sealed"),

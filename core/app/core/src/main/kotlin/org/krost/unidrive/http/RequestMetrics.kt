@@ -13,14 +13,13 @@ import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLException
 
 /**
- * How one HTTP request attempt ended. A status class when a response arrived and its body was read to the end,
- * a transport class when it did not (a reset or timeout after the headers is still a transport class: the
- * attempt did not deliver what the status promised). [wire] is the stable text stored in `history.db` and
- * returned by `metrics.query`.
+ * How one HTTP request attempt ended: a status class when the response body was read to the end, else a
+ * transport class (a reset or timeout after the headers counts as transport). [wire] is the text stored in
+ * `history.db` and returned by `metrics.query`.
  */
 enum class AttemptOutcome(
     val wire: String,
-    /** The attempt is one a caller may repeat: it was throttled, failed on the server, did not get through, or lost its credentials. */
+    /** A caller may repeat the attempt: throttled, server failure, did not get through, or lost credentials. */
     val retryable: Boolean,
 ) {
     OK("2xx", false),
@@ -54,8 +53,8 @@ enum class AttemptOutcome(
             }
 
         /**
-         * The transport class of a failure, read from the exception and its causes (a Ktor or engine exception wraps
-         * the JDK's). Order matters: a TLS failure is also an I/O failure, a timeout can arrive as a cancellation.
+         * The transport class of a failure, read from the exception and its causes (Ktor wraps the JDK's).
+         * Order matters: a TLS failure is also an I/O failure, a timeout can arrive as a cancellation.
          */
         fun ofFailure(failure: Throwable): AttemptOutcome {
             val chain = generateSequence(failure) { it.cause?.takeIf { cause -> cause !== it } }.take(MAX_CAUSE_DEPTH).toList()
@@ -93,12 +92,12 @@ enum class AttemptOutcome(
  * One finished HTTP request attempt, as handed to a [RequestMetricsSink]. Nothing in it can identify content: the
  * endpoint is a class (see [EndpointClassifier]), never a URL.
  *
- * - [headersMs]: from handing the request to the engine until the response headers arrived; null when no response did.
- * - [totalMs]: until the response body was consumed, or the call failed or was cancelled; includes [headersMs].
- * - [bytesUp]: the request body's declared length; null when it is streamed without one or no response arrived.
- * - [bytesDown]: the response body's declared length (Content-Length); null when the body was streamed without one, or
- *   did not arrive whole. Ktor has no public byte counter, and teeing the body to count it would cost a copy.
- * - [retryNo]: how many failed attempts of the same request (same method and URL) came shortly before; 0 for a first attempt.
+ * - [headersMs]: until the response headers arrived; null when no response did.
+ * - [totalMs]: until the body was consumed, or the call failed or was cancelled; includes [headersMs].
+ * - [bytesUp]: the request body's declared length; null when streamed without one or no response arrived.
+ * - [bytesDown]: the response's Content-Length; null when streamed without one or not delivered whole. Ktor has
+ *   no public byte counter and teeing the body to count it would cost a copy.
+ * - [retryNo]: failed attempts of the same method and URL shortly before; 0 for a first attempt.
  * - [throttled]: the answer was a 429 or carried a Retry-After header.
  */
 data class RequestAttempt(
@@ -120,10 +119,7 @@ fun interface RequestMetricsSink {
     fun record(attempt: RequestAttempt)
 }
 
-/**
- * The late-bound seam between an HTTP client and whoever records its attempts: a client is built before the daemon
- * has opened its history, so the plugin reads [sink] per request. With no sink the plugin does nothing else.
- */
+/** Late-bound seam between an HTTP client and the recorder of its attempts: a client is built before the daemon opens its history, so the plugin reads [sink] per request. */
 class RequestMetricsTap {
     @Volatile
     var sink: RequestMetricsSink? = null
@@ -150,7 +146,6 @@ internal class RetryTracker(
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Entry>?): Boolean = size > capacity
         }
 
-    /** The retry number for a request that is about to be sent. */
     @Synchronized
     fun retryNo(
         key: Long,
@@ -164,7 +159,6 @@ internal class RetryTracker(
         return entry.failures
     }
 
-    /** The attempt ended: a retryable failure counts toward the next attempt of the same request, anything else resets it. */
     @Synchronized
     fun ended(
         key: Long,

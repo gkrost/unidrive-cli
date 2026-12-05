@@ -8,20 +8,15 @@ import java.util.HexFormat
 private const val DIGEST_BUFFER_BYTES = 64 * 1024
 
 /**
- * Test seam (gkrost/unidrive-cli#567): called on the calling thread as [fileDigestHex] starts, with the file it is about to
- * read, so a test can tell which thread hashed a file (the sync engine must not do it on its event loop). Public, not
- * internal, because the tests that use it drive the engine from another module. Production code never sets it.
+ * Test seam: called on the calling thread as [fileDigestHex] starts, so a test can tell which thread hashed a file
+ * (the sync engine must not do it on its event loop). Public because tests in another module use it.
  */
 @Volatile
 var fileDigestObserver: ((Path) -> Unit)? = null
 
 /**
- * The digest of the bytes of [path] under the JCA [algorithm] (`SHA-256`, `MD5`), lower-case hex, read through one
- * 64 KiB buffer, so a file of any size takes constant memory.
- *
- * Nothing is caught: a file that is missing or unreadable fails with what [Files.newInputStream] or the read raises
- * (`NoSuchFileException`, `AccessDeniedException`, any other `IOException`), and an unknown [algorithm] with
- * `NoSuchAlgorithmException`, before the file is opened.
+ * The lower-case hex digest of [path] under the JCA [algorithm], in constant memory. Nothing is caught: I/O failures
+ * propagate, and an unknown [algorithm] fails with `NoSuchAlgorithmException` before the file is opened.
  */
 fun fileDigestHex(
     path: Path,
@@ -40,14 +35,9 @@ fun fileDigestHex(
     return HexFormat.of().formatHex(digest.digest())
 }
 
-/** The SHA-256 of the bytes of [path] as lower-case hex; see [fileDigestHex]. */
 fun fileSha256Hex(path: Path): String = fileDigestHex(path, "SHA-256")
 
-/**
- * The digest of the bytes of [source] under the JCA [algorithm], lower-case hex: the [org.krost.unidrive.UploadSource] form of
- * [fileDigestHex] (GHSA-2gr6 item 2). A source with a real file is hashed through [fileDigestHex], so the test seam
- * [fileDigestObserver] still sees it.
- */
+/** The [org.krost.unidrive.UploadSource] form of [fileDigestHex]; a source with a real file goes through it, so [fileDigestObserver] still sees it. */
 fun sourceDigestHex(
     source: org.krost.unidrive.UploadSource,
     algorithm: String,

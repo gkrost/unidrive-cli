@@ -1,6 +1,7 @@
 package org.krost.unidrive.cli
 
 import org.krost.unidrive.ProviderRegistry
+import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.sync.ConfigSecrets
 import org.krost.unidrive.sync.ProfileInfo
 import org.krost.unidrive.sync.SyncConfig
@@ -46,7 +47,7 @@ internal fun Main.resolveDaemonVaultStart(
     if (!vault.exists()) {
         return DaemonVaultStart.Ready(emptyMap<String, Map<String, String>>().also { vaultDataCache = it })
     }
-    return when (val resolution = vaultPassphraseResolutionFor(general)) {
+    return when (val resolution = vaultPassphraseResolutionFor(general, vault.sealingMarked)) {
         is PassphraseResolution.Secret ->
             DaemonVaultStart.Ready(readVaultForDaemon(vault, resolution.chars))
         is PassphraseResolution.Refused ->
@@ -59,12 +60,13 @@ internal fun Main.resolveDaemonVaultStart(
                 System.err.println("Error: vault.enc exists but no passphrase is available (${resolution.detail}).")
                 System.err.println("[general] require_vault is set: refusing to run locked (exit 78).")
                 kotlin.system.exitProcess(MODE_REFUSAL_EXIT)
-            } else if (!profileNeedsVaultedFields(profile)) {
+            } else if (!vault.sealingMarked && !profileNeedsVaultedFields(profile)) {
                 // Nothing of this profile comes out of the vault: it runs normally while the
                 // vault itself waits for its unlock (the fields of other profiles stay sealed).
                 DaemonVaultStart.Ready(emptyMap<String, Map<String, String>>().also { vaultDataCache = it })
             } else {
                 daemonVaultLocked = true
+                CredentialSeal.requireKey(vault.sealingMarked)
                 DaemonVaultStart.Locked(resolution.detail)
             }
     }
@@ -75,7 +77,10 @@ internal fun Main.resolveDaemonVaultStart(
  * sources are [Main.passphraseSourcesFactory]'s (the real environment, helper and console unless a test replaces them),
  * so a test can show that a headless start never reads a console (#1176).
  */
-private fun Main.vaultPassphraseResolutionFor(general: org.krost.unidrive.sync.RawGeneral): PassphraseResolution =
+private fun Main.vaultPassphraseResolutionFor(
+    general: org.krost.unidrive.sync.RawGeneral,
+    sealingMarked: Boolean,
+): PassphraseResolution =
     resolvePassphrase(
         secretKind = "vault",
         envName = VAULT_PASSPHRASE_ENV,
@@ -83,8 +88,12 @@ private fun Main.vaultPassphraseResolutionFor(general: org.krost.unidrive.sync.R
         configDir = baseConfigDir,
         helperConfig = general.unlock_helper,
         prompt = "Vault passphrase: ",
-        sources = passphraseSourcesFactory(),
+        sources = if (sealingMarked) passphraseSourcesFactory().withoutConsole() else passphraseSourcesFactory(),
     )
+
+// A marked start never waits on a prompt: it takes the locked start and waits for vault.unlock.
+private fun PassphraseSources.withoutConsole() =
+    PassphraseSources(env = env, consolePresent = { false }, consoleRead = { null }, helper = helper, vaultSecret = vaultSecret, readCredential = readCredential)
 
 /** The vault read of a daemon start: the same verdicts as [loadVaultData]'s, with the data returned instead of cached. */
 private fun Main.readVaultForDaemon(
@@ -142,6 +151,7 @@ internal fun Main.daemonUnlockVault(passphrase: CharArray): VaultUnlockOutcome {
 internal fun Main.dropVaultData() {
     vaultDataCache = null
     installCredentialSeal(null)
+    CredentialSeal.requireKey(Vault(baseConfigDir.resolve("vault.enc")).sealingMarked)
     daemonVaultLocked = true
 }
 

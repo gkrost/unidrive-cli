@@ -7,9 +7,8 @@ interface CloudProvider {
     val displayName: String
 
     /**
-     * Hands the provider's HTTP client the place to report its request attempts to (see
-     * [org.krost.unidrive.http.RequestMetricsSink]); null detaches it. Only a daemon that records metrics calls this; a
-     * provider without an HTTP client of its own (local files) ignores it. The sink never blocks and never throws.
+     * Hands the provider's HTTP client the sink to report request attempts to ([org.krost.unidrive.http.RequestMetricsSink]);
+     * null detaches it. A provider without an HTTP client (local files) ignores it. The sink never blocks or throws.
      */
     fun attachRequestMetrics(sink: org.krost.unidrive.http.RequestMetricsSink?) {}
 
@@ -17,17 +16,9 @@ interface CloudProvider {
     val remoteObjectAuditor: RemoteObjectAuditor? get() = null
 
     /**
-     * UD-007: writable so the default [logout] implementation can flip it.
-     * Providers that own external resources (token files, network sessions,
-     * delegated auth services) override the getter to compute from their
-     * own state — see OneDrive's `tokenManager.isAuthenticated` delegation
-     * and Internxt's `authService.isAuthenticated`. The setter on those
-     * delegated implementations becomes a no-op via the override; S3 and
-     * LocalFs keep a simple
-     * `override var isAuthenticated: Boolean = false` so the default
-     * [logout] body can reset it without per-provider override.
-     * Because the setter may do nothing, a caller that has to sign an
-     * instance out in memory calls [forgetCredentials], not the setter.
+     * Writable so the default [logout] can flip it. A provider that owns external state (tokens, sessions) overrides the
+     * getter to compute it, and its setter then does nothing: a caller that must sign an instance out in memory calls
+     * [forgetCredentials], not the setter.
      */
     var isAuthenticated: Boolean
 
@@ -35,19 +26,15 @@ interface CloudProvider {
     val canAuthenticate: Boolean get() = false
 
     /**
-     * Truthful declaration of what this adapter implements. Every adapter MUST
-     * override this — there is no default. Optional methods whose capability is
-     * not in this set return [CapabilityResult.Unsupported] by contract.
-     *
-     * See ADR-0005 / UD-301.
+     * What this adapter implements; every adapter must override it. Optional methods whose capability is not in this set
+     * return [CapabilityResult.Unsupported].
      */
     fun capabilities(): Set<Capability>
 
     /**
-     * Authenticates with the credentials stored for this profile, never interactively (gkrost/unidrive-cli#267): no
-     * browser, no console, no device code. Throws [NotSignedInException] or [AuthRequiredException] (Internxt: missing or
-     * expired, the line a daemon start has always logged) when no usable sign-in is stored. A client with a human to ask
-     * then calls [signIn].
+     * Authenticates with the credentials stored for this profile, never interactively: no browser, no
+     * console, no device code. Throws [NotSignedInException] or [AuthRequiredException] (Internxt: missing or expired)
+     * when no usable sign-in is stored. A client with a human to ask then calls [signIn].
      */
     suspend fun authenticate()
 
@@ -66,7 +53,7 @@ interface CloudProvider {
     suspend fun currentAccountId(): String? = null
 
     /**
-     * archive#1240: proves the credentials this profile has stored against the provider with ONE authenticated call (the
+     * Proves the credentials this profile has stored against the provider with ONE authenticated call (the
      * cheapest the provider has: the drive root, the usage figure, one key listing), and returns what the provider says
      * about the account. It never signs in: no browser, no console, no device code, whatever is (or is not) stored. An
      * instance that holds no credentials yet reads the stored ones in place, as [reloadCredentials] does.
@@ -112,21 +99,13 @@ interface CloudProvider {
         isAuthenticated = false
     }
 
-    /**
-     * Forget any cached credentials / authenticated state.
-     *
-     * UD-007: default implementation flips the in-memory flag. Providers that
-     * own external resources (open API clients, token files, network
-     * sessions) override to release them — typically calling `super.logout()`
-     * is unnecessary because the override sets its own `isAuthenticated` via
-     * its delegated state.
-     */
+    /** Forgets cached credentials in memory. The default flips [isAuthenticated]; a provider that owns external resources overrides it to release them. */
     suspend fun logout() {
         isAuthenticated = false
     }
 
     /**
-     * archive#1052: invalidates the stored token at the provider, so a stale copy of the credential files stops working.
+     * Invalidates the stored token at the provider, so a stale copy of the credential files stops working.
      * [logout] only forgets it locally; a sign-out calls this first, then [logout]. Returns [TokenRevocation.REVOKED]
      * only after the provider confirmed the revocation. The default says the provider has no revoke call; a provider
      * that has one overrides this. Throws [AuthenticationException] when there is no valid credential to revoke, and
@@ -142,7 +121,7 @@ interface CloudProvider {
      * Downloads [remotePath] to [destination] and returns the number of bytes written. A download that ends with fewer
      * bytes than the item has (a closed connection, a chunked response with no `Content-Length`) must throw, not return
      * the short count; the mount re-checks the count against the item's size and refuses a mismatch the provider does
-     * not confirm (gkrost/unidrive-cli#80), but a provider that knows the size should fail first.
+     * not confirm, but a provider that knows the size should fail first.
      */
     suspend fun download(
         remotePath: String,
@@ -172,27 +151,16 @@ interface CloudProvider {
     ): DownloadReceipt = DownloadReceipt(downloadById(remoteId, remotePath, destination))
 
     /**
-     * Upload a local file to [remotePath].
+     * Uploads a local file to [remotePath].
      *
-     * UD-366: providers that support replace-in-place (e.g. Internxt's `PUT /files/{uuid}`)
-     * use [existingRemoteId] when non-null to overwrite an existing remote entry instead of
-     * creating a new one. The reconciler passes [SyncEntry.remoteId] for MODIFIED actions;
-     * NEW uploads pass null. Providers without explicit replace semantics (path-based PUT
-     * like OneDrive, or filesystem overwrite) ignore the parameter.
+     * A non-null [existingRemoteId] makes a provider with replace-in-place (Internxt `PUT /files/{uuid}`) overwrite that
+     * entry instead of creating one; the reconciler passes it for MODIFIED actions. Path-based providers ignore it.
      *
-     * `existingRemoteId` precedes `onProgress` in the signature so trailing-lambda call sites
-     * `provider.upload(localPath, remotePath) { transferred, total -> … }` keep binding the
-     * lambda to `onProgress` (Kotlin trailing-lambda convention — see memory
-     * `feedback_kotlin_default_param_ordering`).
+     * A non-null [ifMatchETag] is the token the engine saw at plan time. A provider with conditional writes (OneDrive
+     * `If-Match`) fails the write (412) on a concurrent remote edit instead of overwriting it; others ignore it, and null
+     * means no guard. Providers declare which they are in [conditionalWrite] (`upload`); the conformance suite holds them to it.
      *
-     * archive#291: [ifMatchETag], when non-null, is the optimistic-concurrency token the engine
-     * observed at plan time. Providers that support conditional writes (OneDrive's `If-Match`
-     * on the content PUT / upload session) use it to detect a concurrent remote edit landing
-     * between plan and apply — the write fails (Graph 412 Precondition Failed) instead of
-     * blind-overwriting the other editor's change. It likewise precedes `onProgress` so
-     * trailing-lambda call sites are unaffected. Providers without conditional-write semantics
-     * (path-based or filesystem overwrite) ignore it; null means "no guard" (e.g. a NEW upload).
-     * Which of these a provider is, it declares in [conditionalWrite] (`upload`), and the conformance suite holds it to that.
+     * Both precede [onProgress] so trailing-lambda call sites keep binding the lambda to it.
      */
     suspend fun upload(
         localPath: Path,
@@ -203,7 +171,7 @@ interface CloudProvider {
     ): CloudItem = upload(PathUploadSource(localPath), remotePath, existingRemoteId, ifMatchETag, onProgress)
 
     /**
-     * [upload] from an [UploadSource] instead of a file (GHSA-2gr6 item 2): X-tra's ciphertext is re-derived on demand and
+     * [upload] from an [UploadSource] instead of a file: X-tra's ciphertext is re-derived on demand and
      * never written to a shared temp file. A provider overrides ONE of the two forms: one that reads only through the
      * source overrides this (its [upload] of a [Path] is then the default, a [PathUploadSource]); one that knows only files
      * overrides the [Path] form, and this default serves a source that has a real file by that file and refuses one that
@@ -224,7 +192,7 @@ interface CloudProvider {
     }
 
     /**
-     * WB-3 (archive#87): discard any staged upload state the provider keeps for [localPath] — Internxt's
+     * Discards any staged upload state the provider keeps for [localPath] — Internxt's
      * encrypted resume copy and its tombstone sidecar. The delete of a never-uploaded file calls
      * this so the user's deletion removes the only other copy of the content instead of leaving it
      * in the tombstone directory until the resume TTL expires. A provider without staged uploads
@@ -235,23 +203,19 @@ interface CloudProvider {
     /**
      * Delete the remote item at [remotePath].
      *
-     * archive#291: [ifMatchETag], when non-null, makes the delete conditional on the caller's view of
-     * the item being current (OneDrive sends it as an `If-Match` header). A concurrent edit
-     * between plan and apply flips the server-side eTag and the delete fails (412) instead of
-     * destroying a version the engine never saw. Providers without conditional-delete semantics
-     * ignore it; null preserves the legacy unconditional delete. The provider declares which in [conditionalWrite] (`delete`).
+     * A non-null [ifMatchETag] makes the delete conditional on the caller's view of the item being current (OneDrive
+     * sends `If-Match`): a concurrent edit flips the server-side eTag and the delete fails (412) instead of destroying a
+     * version the engine never saw. Providers without it ignore it; null deletes unconditionally. Declared in
+     * [conditionalWrite] (`delete`).
      */
     suspend fun delete(remotePath: String, ifMatchETag: String? = null)
 
     /**
-     * archive#402: delete the item with [remoteId] instead of resolving [remotePath] by name.
-     * Path-based resolution picks the first of same-named siblings, so a delete can
-     * trash the wrong twin; callers that hold the row's real cloud id (non-`local:`)
-     * route here. [remotePath] is carried for error messages and for providers
-     * without an id-addressed delete — the default falls back to [delete], but only where a path names one item: on a
-     * provider that [allowsDuplicateNames] the path may name the twin, so the default refuses there and the provider
-     * must override this (#268).
-     * Precedent: [downloadById] / [upload]'s `existingRemoteId`.
+     * Deletes the item with [remoteId] instead of resolving [remotePath] by name, which picks the first of same-named
+     * siblings and can trash the wrong twin. Callers that hold the row's real cloud id (non-`local:`) route here.
+     * [remotePath] is for error messages and for providers without an id-addressed delete: the default falls back to
+     * [delete], but only where a path names one item. On a provider that [allowsDuplicateNames] it refuses, and the
+     * provider must override this.
      */
     suspend fun deleteById(
         remoteId: String,
@@ -262,7 +226,7 @@ interface CloudProvider {
     }
 
     /**
-     * #972 (#831, #885): delete many items by cloud id. Each item keeps the semantics of its own [deleteById] (the same trash,
+     * Deletes many items by cloud id. Each item keeps the semantics of its own [deleteById] (the same trash,
      * the same refusals, the same already-gone shapes); only the number of round trips may change. The answer has one slot per
      * item of [items], in order: null when that item was deleted, else the error its own delete would have thrown, so a
      * partial failure names every item that failed and never fails the batch silently. Only a cancellation propagates.
@@ -274,7 +238,7 @@ interface CloudProvider {
     suspend fun deleteMany(items: List<DeleteRequest>): List<Throwable?> = items.map { deleteOneCatching(it) }
 
     /**
-     * archive#1178: delete the item at [remotePath] FOR GOOD, bypassing the provider's trash where it has one (Internxt,
+     * Deletes the item at [remotePath] FOR GOOD, bypassing the provider's trash where it has one (Internxt,
      * OneDrive, Dropbox). Never the default of any code path: only `rm --permanent` reaches it, behind its own
      * confirmation. Providers that declare [Capability.PermanentDelete] override this; the default throws
      * [UnsupportedCapabilityException] so an unsupported provider is a typed refusal, not a silent trash-delete.
@@ -283,7 +247,7 @@ interface CloudProvider {
         throw UnsupportedCapabilityException(Capability.PermanentDelete, "Provider cannot delete for good")
 
     /**
-     * archive#1178: [deletePermanently] by the row's cloud id, as [deleteById] is to [delete]: a delete for good must not reach
+     * [deletePermanently] by the row's cloud id, as [deleteById] is to [delete]: a delete for good must not reach
      * the wrong one of two same-named siblings. The default falls back to the path, and refuses on a provider that
      * [allowsDuplicateNames], as [deleteById] does.
      */
@@ -296,7 +260,7 @@ interface CloudProvider {
     }
 
     /**
-     * #500: the items of the provider's OWN trash, the whole of it (the provider pages internally). Not the local
+     * The items of the provider's OWN trash, the whole of it (the provider pages internally). Not the local
      * trash emulation of `TrashManager` — the items the provider's own deletes moved there, which count toward the
      * quota where the provider says so (Internxt). Providers that declare [Capability.RemoteTrash] override this;
      * the default throws [UnsupportedCapabilityException] so an unsupported provider is a typed refusal.
@@ -305,14 +269,14 @@ interface CloudProvider {
         throw UnsupportedCapabilityException(Capability.RemoteTrash, "Provider does not expose its trash")
 
     /**
-     * #664: [items] (as [listTrash] answered them) with [TrashItem.originalPath] filled in, the path each was trashed from. A
+     * [items] (as [listTrash] answered them) with [TrashItem.originalPath] filled in, the path each was trashed from. A
      * lookup per distinct folder, so it is asked for only by the verbs that filter by path (`trash.list`), never by
      * [listTrash]. An item whose path the provider cannot name stays as it is. The default names nothing.
      */
     suspend fun resolveTrashPaths(items: List<TrashItem>): List<TrashItem> = items
 
     /**
-     * #500: empty the provider's OWN trash for good. Never the default of any code path: only the operator verbs
+     * Empties the provider's OWN trash for good. Never the default of any code path: only the operator verbs
      * (`trash purge --remote --all`) reach it, behind their own confirmation. Answers [TrashEmptyOutcome]: a
      * provider that only enqueues the deletion (Internxt's does above 10,000 items) answers [TrashEmptyOutcome.Queued],
      * and the caller reports that, not a completion. Providers that declare [Capability.RemoteTrash] override this;
@@ -322,7 +286,7 @@ interface CloudProvider {
         throw UnsupportedCapabilityException(Capability.RemoteTrash, "Provider cannot empty its trash")
 
     /**
-     * #500: purge the given items from the provider's OWN trash for good; the [TrashItem.id]s are the ones
+     * Purges the given items from the provider's OWN trash for good; the [TrashItem.id]s are the ones
      * [listTrash] answered, so a caller can only name items the provider itself holds in the trash. A provider
      * whose API cannot keep that promise server-side — no delete conditional on the trash status — refuses here
      * even when it declares [Capability.RemoteTrash] for its listing and emptying, rather than risk a restored
@@ -334,7 +298,7 @@ interface CloudProvider {
         throw UnsupportedCapabilityException(Capability.RemoteTrash, "Provider cannot purge its trash")
 
     /**
-     * #664: put [item] (one [listTrash] answered) back in the folder it was trashed from, never anywhere else: a parent that
+     * Puts [item] (one [listTrash] answered) back in the folder it was trashed from, never anywhere else: a parent that
      * is gone or trashed answers [TrashRestoreOutcome.ParentGone], a name taken there [TrashRestoreOutcome.NameTaken].
      * Callers go through [restoreTrashItem], which checks the item is still in the trash and its parent is live first.
      * Providers that declare [Capability.RemoteTrashRestore] override this; the default answers
@@ -345,20 +309,15 @@ interface CloudProvider {
     suspend fun createFolder(path: String): CloudItem
 
     /**
-     * #575: the folder item of [path] with no request, for a folder that is going to hold an item (the engine's end-of-pass
+     * The folder item of [path] with no request, for a folder that is going to hold an item (the engine's end-of-pass
      * check writes the folder itself when it does not). Providers that declare [Capability.ImplicitFolders] override this.
      */
     fun implicitFolder(path: String): CloudItem = throw UnsupportedCapabilityException(Capability.ImplicitFolders, "Folders of this provider are not implicit")
 
     /**
-     * UD-368: create multiple folders in a single round-trip when the underlying API
-     * supports it (e.g. Internxt's polymorphic `POST /folders` bulk form, capped at 5
-     * per call). Default implementation loops [createFolder] one at a time so providers
-     * without bulk semantics keep working unchanged.
-     *
-     * Returns one [CloudItem] per requested path, in the same order. Implementations
-     * that issue bulk calls are responsible for chunking against the server's per-call
-     * cap and for handling partial-success / 409-conflict semantics per their backend.
+     * Creates several folders in one round trip where the API allows (Internxt's bulk `POST /folders`, capped at 5 per
+     * call); the default loops [createFolder]. Returns one [CloudItem] per requested path, in order. A bulk
+     * implementation chunks against the server's cap and handles partial success and 409 conflicts itself.
      */
     suspend fun createFolders(paths: List<String>): List<CloudItem> = paths.map { createFolder(it) }
 
@@ -391,11 +350,9 @@ interface CloudProvider {
     ): CloudItem
 
     /**
-     * archive#402: move the item with [remoteId] instead of resolving [fromPath] by name —
-     * same rationale as [deleteById]. The default falls back to [move] so providers
-     * without an id-addressed move keep working; the engine routes through here
-     * whenever the source row carries a real cloud id. Like [deleteById], the default refuses on a provider that
-     * [allowsDuplicateNames].
+     * Moves the item with [remoteId] instead of resolving [fromPath] by name, for the reason given at [deleteById]. The
+     * default falls back to [move] and, like [deleteById], refuses on a provider that [allowsDuplicateNames]. The engine
+     * routes here whenever the source row carries a real cloud id.
      */
     suspend fun moveById(
         remoteId: String,
@@ -407,27 +364,16 @@ interface CloudProvider {
     }
 
     /**
-     * Walk the remote and return the change set since [cursor].
+     * Walks the remote and returns the change set since [cursor].
      *
-     * UD-352: [onPageProgress], when supplied, fires periodically as pages
-     * are accumulated so the engine can render a count-climbing heartbeat
-     * during long delta walks (Internxt's 63 k-item profile sat silent for
-     * minutes pre-fix). Providers paginate at very different granularities;
-     * the contract is "fire often enough that a 10 s+ scan emits at least
-     * once" — see [ScanHeartbeat] for the canonical math. Providers whose
-     * remote-listing API is one call may leave this null — the
-     * engine still emits a final-count tick once `delta()` returns. Default
-     * argument keeps existing call sites and test stubs source-compatible.
+     * [onPageProgress], when supplied, fires as pages accumulate so the engine can show a heartbeat during long walks.
+     * Fire often enough that a scan of 10 s or more emits at least once (see [ScanHeartbeat]). A provider whose listing
+     * is one call may ignore it; the engine still emits a final count.
      *
-     * [scanContext], when supplied, switches the provider into resumable
-     * mode: each successfully-fetched page is persisted via the context's
-     * [ScanContext.persistPage] callback before the next is issued, and
-     * [ScanContext.resumeMarker] (if non-null) tells the provider where
-     * the previous interrupted scan left off. Providers without a resume
-     * story may ignore it; the SPI default mirrors the existing
-     * "accumulate in memory" behaviour. The engine clears the staged
-     * inventory on a successful complete scan; partial scans leave it in
-     * place for the next launch to resume from.
+     * [scanContext], when supplied, switches the provider into resumable mode: each fetched page is persisted via
+     * [ScanContext.persistPage] before the next is requested, and [ScanContext.resumeMarker] (if non-null) says where the
+     * interrupted scan stopped. A provider without resume may ignore it. The engine clears the staged inventory after a
+     * complete scan; a partial scan leaves it for the next launch.
      */
     suspend fun delta(
         cursor: String?,
@@ -447,7 +393,7 @@ interface CloudProvider {
     /**
      * True when the drive can hold two live items with the same name in one folder (Internxt does). An item that an
      * incremental [delta] reports at a path the engine tracks for another item is then a duplicate, kept beside it under
-     * a decorated local name, not a replacement of it. The default is the safe side, twins possible (#268): an adapter that
+     * a decorated local name, not a replacement of it. The default is the safe side, twins possible: an adapter that
      * declares nothing gets the id-addressed defaults' refusal instead of a path fallback that may hit the other twin. A
      * provider whose names are unique per folder declares false.
      */
@@ -471,17 +417,10 @@ interface CloudProvider {
         CapabilityResult.Unsupported(Capability.DeltaShared, "Provider does not support delta-with-shared enumeration")
 
     /**
-     * Fast first-sync bootstrap: return a cursor representing the remote
-     * state *now* without enumerating existing items. The returned
-     * [DeltaPage] has an empty or near-empty items list and a cursor that
-     * subsequent [delta] calls can use to receive only future changes.
-     *
-     * Trade-off: items that exist on the remote before the bootstrap
-     * timestamp are invisible to unidrive until they mutate. Callers
-     * should surface that loudly.
-     *
-     * Providers that declare [Capability.FastBootstrap] must override.
-     * OneDrive / Graph implements this via `?token=latest`. See UD-223.
+     * Fast first-sync bootstrap: returns a cursor for the remote state *now* without enumerating existing items, so
+     * later [delta] calls report only future changes. Items that exist before the bootstrap stay invisible until they
+     * change; callers should surface that. Providers that declare [Capability.FastBootstrap] must override (OneDrive:
+     * `?token=latest`).
      *
      * [scanContext] carries the same scan plumbing [delta] receives; a provider must honour
      * [ScanContext.readOnly] here too — a preview's bootstrap must leave no persistent side effect
@@ -493,30 +432,21 @@ interface CloudProvider {
     suspend fun quota(): QuotaInfo
 
     /**
-     * UD-327: per-file size cap in bytes the target server enforces.
-     *
-     * Returns null when the provider has no documented or configured cap
-     * (default for most providers — files larger than 4 GiB upload fine).
-     * Returns a positive byte count when:
-     *  - the user explicitly configured one in the profile TOML, OR
-     *  - the provider has a documented hard cap.
-     *
-     * Used by `CloudRelocator.preflightOversized` to surface oversized files
-     * at planner-time, before a wasted PUT runs to its full timeout.
+     * Per-file size cap in bytes the target server enforces: a positive count when the profile configures one or the
+     * provider has a documented hard cap, else null. `CloudRelocator.preflightOversized` uses it to flag oversized files
+     * at planning time, before a PUT runs to its full timeout.
      */
     fun maxFileSizeBytes(): Long? = null
 
     /**
-     * Check if a remote item still exists by ID. Default is [Unsupported] —
-     * callers that *require* existence verification must check
-     * [capabilities] first. This replaces the previous dangerous default of
-     * always returning `true`.
+     * Checks whether a remote item still exists by ID. Default is Unsupported: callers that require verification check
+     * [capabilities] first.
      */
     suspend fun verifyItemExists(remoteId: String): CapabilityResult<Boolean> =
         CapabilityResult.Unsupported(Capability.VerifyItem, "Provider cannot verify item existence by ID")
 
     /**
-     * What the provider says about the folder [remoteId] right now, asked by its id (archive#580): [FolderState.LIVE],
+     * What the provider says about the folder [remoteId] right now, asked by its id: [FolderState.LIVE],
      * [FolderState.TRASHED], or [FolderState.NOT_FOUND] from a call that succeeded and found no such folder. The
      * engine asks after an upload whose path walk proved a tracked folder gone, and tombstones that folder's rows only
      * on [FolderState.TRASHED] or [FolderState.NOT_FOUND]. A provider that cannot tell answers [FolderState.UNKNOWN]
@@ -526,7 +456,7 @@ interface CloudProvider {
     suspend fun folderStateById(remoteId: String): FolderState = FolderState.UNKNOWN
 
     /**
-     * gkrost/unidrive-cli#632: what the provider says about the item [remoteId] (a file OR a folder) right now, asked
+     * What the provider says about the item [remoteId] (a file OR a folder) right now, asked
      * for by its id: [ItemRemoteState.Live] when the provider serves it in its live namespace (an item another client
      * moved still answers, under its new parent), [ItemRemoteState.Trashed] when it sits in the provider's trash,
      * [ItemRemoteState.NotFound] when the provider answered and has no such item (deleted for good), and
@@ -549,7 +479,7 @@ interface CloudProvider {
         CapabilityResult.Unsupported(Capability.ListShares, "Provider does not support listing share links")
 
     /**
-     * gkrost/unidrive-cli#1207: every active share link of the account, not one path's — `share --list` without a
+     * Every active share link of the account, not one path's — `share --list` without a
      * path asks for them. A provider that can only list the links of one path answers Unsupported, and the CLI then
      * refuses the path-less `share --list` with this reason instead of a bare usage error.
      */
@@ -611,8 +541,7 @@ interface CloudProvider {
     fun remoteChangeChannelStatus(): RemoteChangeChannelStatus? = null
 
     /**
-     * Whether the daemon may stretch its remote poll to a safety interval while [remoteChangeChannelStatus] is connected
-     * (gkrost/unidrive-cli#1082). Default false: a channel that is only best effort leaves the poll at its interval.
+     * Whether the daemon may stretch its remote poll to a safety interval while [remoteChangeChannelStatus] is connected. Default false: a channel that is only best effort leaves the poll at its interval.
      */
     fun remoteChangeChannelReplacesPoll(): Boolean = false
 
@@ -633,7 +562,7 @@ interface CloudProvider {
      * "this provider cannot tell" (the default, and every case the provider cannot prove: a stored shape it does not know, a
      * malformed record) and is never evidence of a difference; the caller falls back to a download and a byte compare.
      *
-     * Reads [local] and the provider's metadata, writes nothing, and never logs or returns a hash value (archive#1219).
+     * Reads [local] and the provider's metadata, writes nothing, and never logs or returns a hash value.
      * Throws what a metadata request throws (network, authentication); a caller treats that as "cannot tell" too.
      */
     suspend fun contentMatchesLocal(
@@ -652,14 +581,13 @@ interface CloudProvider {
     val reportsItemVersions: Boolean get() = false
 
     /**
-     * gkrost/unidrive-cli#202: true when the provider's listings name a file's bytes ([CloudItem.contentId]; Internxt, and OneDrive
-     * since gkrost/unidrive-cli#233). A mount then fills the content id of rows written before it kept one, from one listing of their folders, once
+     * True when the provider's listings name a file's bytes ([CloudItem.contentId]; Internxt, OneDrive). A mount then fills the content id of rows written before it kept one, from one listing of their folders, once
      * per profile. False (the default): the provider names none, and nothing is listed for it.
      */
     val reportsContentIds: Boolean get() = false
 
     /**
-     * #268 (#47 item 4): whether [upload] and [delete] check the `ifMatchETag` they are handed, and how: atomically on the
+     * Whether [upload] and [delete] check the `ifMatchETag` they are handed, and how: atomically on the
      * server, emulated by a read before the write, or not at all. The default is [ConditionalWrite.NONE], the safe side: a
      * provider that declares nothing is taken to guard nothing, so no caller counts on a token the provider may drop. A
      * provider whose writes do check the token overrides this, and the conformance suite holds the declaration to what the
@@ -677,7 +605,7 @@ interface CloudProvider {
     val resumesDownloads: Boolean get() = false
 
     /**
-     * gkrost/unidrive-cli#414: hands the provider what an earlier answer said about the stored object of the item [remoteId]
+     * Hands the provider what an earlier answer said about the stored object of the item [remoteId]
      * names, for the engine to seed a download with ([StoredObject]; the row in state.db kept it over a daemon restart).
      * A provider that keeps no download hint ignores it. The seed never replaces an answer of this run: the engine hands it
      * over just before a download, and the provider reads only what no answer of its own has described.
@@ -695,14 +623,13 @@ interface CloudProvider {
     fun statusFields(): List<StatusField> = emptyList()
 
     /**
-     * archive#578: the effective parallelism of this provider's multipart uploads, or null
-     * when the provider does not upload in parts. daemon.status reports it
-     * (additive, read-only) so a client can show the setting it configured.
+     * The effective parallelism of this provider's multipart uploads, or null when it does not upload in parts.
+     * `daemon.status` reports it so a client can show the configured setting.
      */
     fun multipartUploadConcurrency(): Int? = null
 
     /**
-     * archive#578: a runtime override of [multipartUploadConcurrency] (the daemon's
+     * A runtime override of [multipartUploadConcurrency] (the daemon's
      * --upload-concurrency flag wins over the profile key). A provider that does
      * not upload in parts ignores it. Returns true when the override was applied.
      */
@@ -711,11 +638,8 @@ interface CloudProvider {
     ): Boolean = false
 
     /**
-     * Optional warning surfaced when relocating large data INTO this
-     * provider. `planSize` is the total byte count being moved.
-     * Returning null (the default) means "no provider-specific
-     * warning". Used by `relocate` to flag known transport ceilings
-     * (a known transport ceiling).
+     * Optional warning for `relocate` when moving large data INTO this provider (`planSize` is the total bytes), e.g. a
+     * known transport ceiling. Null (the default) means none.
      */
     fun transportWarning(planSize: Long): String? = null
 }
@@ -754,7 +678,7 @@ enum class FolderState {
 }
 
 /**
- * What [CloudProvider.itemStateById] found for an item asked for by its id (gkrost/unidrive-cli#632). A folder flag
+ * What [CloudProvider.itemStateById] found for an item asked for by its id. A folder flag
  * of null means the provider's meta did not say (the caller falls back to its own rows).
  */
 sealed interface ItemRemoteState {
@@ -772,8 +696,7 @@ sealed interface ItemRemoteState {
 }
 
 /**
- * Optional provider SPI: a tracked kind guides the lookup without changing the identity or the safety checks
- * (gkrost/unidrive-cli#634). The hint is advisory: a provider whose hinted endpoint answers 404 probes the other
+ * Optional provider SPI: a tracked kind guides the lookup without changing the identity or the safety checks. The hint is advisory: a provider whose hinted endpoint answers 404 probes the other
  * kind with the same id before it reports absence, so a stale hint cannot turn a live item into a false not-found.
  * A provider without the interface keeps the two-argument deleteById; callers fall back to it when one is all they get.
  */
@@ -782,7 +705,7 @@ interface TypedDeleteProvider {
 }
 
 /**
- * #268: the id-addressed defaults fall back to the path, which is the same item only where names are unique per folder. A
+ * The id-addressed defaults fall back to the path, which is the same item only where names are unique per folder. A
  * provider that [CloudProvider.allowsDuplicateNames] and forgot an override would act on whichever twin the path
  * resolves to, without a word; it fails here instead, before any request.
  */

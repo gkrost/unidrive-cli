@@ -6,12 +6,12 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
 
 /**
- * Where a transfer reports the bytes it has actually moved, so the engine's bandwidth cap (`max_bandwidth_kbps`) is
- * charged for what went over the line rather than for what was planned. The engine installs one around a paced
- * transfer; a provider that can count the bytes it reads or writes looks it up with [currentTransferMeter] and calls
- * [moved] as it goes. It travels in the coroutine context, not in the signature of [CloudProvider.download], so a
- * provider that does not report keeps working unchanged: the engine charges it once, at completion, for the count the
- * call returns. Uploads already report `(transferred, total)` through `onProgress`; the engine feeds that to the meter.
+ * Where a transfer reports the bytes it actually moved, so the bandwidth cap (`max_bandwidth_kbps`) is charged for
+ * what went over the line, not what was planned. The engine installs one around a paced transfer; a provider that
+ * can count its bytes finds it with [currentTransferMeter] and calls [moved]. It travels in the coroutine context,
+ * not in the signature of [CloudProvider.download], so a provider that does not report is charged once, at
+ * completion, for the count the call returns. Uploads report `(transferred, total)` through `onProgress`, which the
+ * engine feeds to the meter.
  */
 class TransferMeter(
     private val sink: (Long) -> Unit,
@@ -25,10 +25,7 @@ class TransferMeter(
         sink(bytes)
     }
 
-    /**
-     * The transfer has moved [totalBytes] in all: charges only what exceeds what was reported so far. A cumulative
-     * count that falls back (a provider restarting a chunk) charges nothing twice.
-     */
+    /** The transfer has moved [totalBytes] in all: charges only what exceeds the count so far, so a cumulative count that falls back (a restarted chunk) charges nothing twice. */
     fun movedTotal(totalBytes: Long) {
         while (true) {
             val seen = total.get()

@@ -39,6 +39,8 @@ class Vault(
 
         /** The suffix of the marker file beside the vault that says the vault carries [XTRA_ENTRY]. */
         private const val XTRA_MARKER_SUFFIX = ".xtra"
+        private const val SEALING_MARKER_SUFFIX = ".sealing"
+        private const val SEAL_SECTION = "unidrive:credential-seal"
         private val processLock = Any()
 
         /** Known credential field names that should be vaulted. */
@@ -74,6 +76,23 @@ class Vault(
         }.onFailure { vaultLog.warn("X-tra marker {} not kept in step with the vault: {}", xtraMarker, it.toString()) }
     }
 
+    /** The marker beside the vault (`vault.enc.sealing`, empty): present exactly while the vault's seal section says `enabled = true`. */
+    val sealingMarker: Path get() = vaultPath.resolveSibling(vaultPath.fileName.toString() + SEALING_MARKER_SUFFIX)
+
+    /** Whether sealing is on, known without opening the vault; false when the marker cannot be checked. */
+    val sealingMarked: Boolean get() = runCatching { Files.exists(sealingMarker) }.getOrDefault(false)
+
+    // Best effort like the X-tra marker: a marker that cannot be kept never fails a read or a write.
+    private fun syncSealingMarker(data: Map<String, Map<String, String>>) {
+        runCatching {
+            if (data[SEAL_SECTION]?.get("enabled") == "true") {
+                if (!Files.exists(sealingMarker)) createOwnerOnlyFile(sealingMarker)
+            } else {
+                Files.deleteIfExists(sealingMarker)
+            }
+        }.onFailure { vaultLog.warn("Sealing marker {} not kept in step with the vault: {}", sealingMarker, it.toString()) }
+    }
+
     fun init(passphrase: CharArray) {
         requireMinLength(passphrase)
         write(passphrase, emptyMap())
@@ -93,7 +112,10 @@ class Vault(
         // Repair only the generation we decrypted. Vault replacement and deletion hold the same file lock.
         runCatching {
             withCommitLock {
-                if (Files.readAllBytes(vaultPath).contentEquals(blob)) syncXtraMarker(data)
+                if (Files.readAllBytes(vaultPath).contentEquals(blob)) {
+                    syncXtraMarker(data)
+                    syncSealingMarker(data)
+                }
             }
         }
         return data
@@ -118,6 +140,7 @@ class Vault(
                 }
             }
             syncXtraMarker(data)
+            syncSealingMarker(data)
         }
     }
 
@@ -126,6 +149,7 @@ class Vault(
         withCommitLock {
             Files.deleteIfExists(vaultPath)
             runCatching { Files.deleteIfExists(xtraMarker) }
+            runCatching { Files.deleteIfExists(sealingMarker) }
         }
     }
 

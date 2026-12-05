@@ -1,12 +1,12 @@
 package org.krost.unidrive
 
 /**
- * One item of a provider's own trash, as [CloudProvider.listTrash] answers it (#500). [id] is the provider's
+ * One item of a provider's own trash, as [CloudProvider.listTrash] answers it. [id] is the provider's
  * own word for the item and is what [CloudProvider.purgeTrash] takes back; the rest is display material for the
  * operator. [sizeBytes] and [deletedAtMs] are null when the provider does not report them (Internxt reports no
  * size for folders).
  *
- * #664: [originalParentId] is the folder the item was trashed from, and [originalParentLive] whether that folder is live
+ * [originalParentId] is the folder the item was trashed from, and [originalParentLive] whether that folder is live
  * (not itself trashed or gone): false refuses a restore with [TrashRestoreOutcome.ParentGone] before any call, null means
  * the provider's listing does not say and its own restore answers for the parent.
  *

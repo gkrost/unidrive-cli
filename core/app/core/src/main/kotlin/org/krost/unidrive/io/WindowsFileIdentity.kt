@@ -12,10 +12,10 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 
 /**
- * The Win32 file identity (volume serial number plus file index, `BY_HANDLE_FILE_INFORMATION`): the pair that
- * plays the inode number's role on Windows, where the JDK's `BasicFileAttributes.fileKey()` answers null. The
- * dehydrate's staleness refusal compares it beside (mtime, size), so a fresh copy that happens to share the
- * vetted pair is still recognized as another file. Null when the file cannot be opened or read.
+ * The Win32 file identity (volume serial number plus file index, `BY_HANDLE_FILE_INFORMATION`): Windows' stand-in
+ * for the inode number, since the JDK's `BasicFileAttributes.fileKey()` answers null there. The dehydrate
+ * staleness refusal compares it beside (mtime, size), so a fresh copy sharing the vetted pair is still recognized
+ * as another file. Null when the file cannot be opened or read.
  */
 object WindowsFileIdentity {
     private const val FILE_READ_ATTRIBUTES = 0x80

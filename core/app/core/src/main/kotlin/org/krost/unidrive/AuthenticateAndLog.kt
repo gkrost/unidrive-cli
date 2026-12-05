@@ -2,14 +2,8 @@ package org.krost.unidrive
 
 import org.slf4j.LoggerFactory
 
-/**
- * UD-752: shared post-authenticate debug log. The engine, the CLI and the MCP wrapper call it, so every
- * provider gets one post-auth line without emitting it itself.
- *
- * Production callers that previously did `provider.authenticate()` should
- * call this instead. Tests and integration tests can keep calling
- * `authenticate()` directly — the log is purely diagnostic.
- */
+// Shared post-authenticate log, so every provider gets one post-auth line without emitting it itself. Purely
+// diagnostic: tests may call `authenticate()` directly.
 private val authLog = LoggerFactory.getLogger("org.krost.unidrive.Auth")
 
 suspend fun CloudProvider.authenticateAndLog() {
@@ -17,10 +11,7 @@ suspend fun CloudProvider.authenticateAndLog() {
     logAuthOutcome("initialize")
 }
 
-/**
- * [CloudProvider.signIn] with the post-auth line of [authenticateAndLog]: the review of gkrost/unidrive-cli#1070 found that
- * a CLI sign-in wrote none, because the CLI calls [CloudProvider.signIn] only after [authenticateAndLog] has thrown.
- */
+/** [CloudProvider.signIn] with the post-auth line of [authenticateAndLog]: the CLI calls signIn only after [authenticateAndLog] has thrown, so it would write none. */
 suspend fun CloudProvider.signInAndLog(console: SignInConsole) = signInAndLog { signIn(console) }
 
 /** Runs a provider-specific sign-in flow with the same post-auth line as [CloudProvider.signIn]. */

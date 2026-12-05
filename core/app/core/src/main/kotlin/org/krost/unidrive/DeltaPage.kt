@@ -1,49 +1,36 @@
 package org.krost.unidrive
 
 /**
- * One page of remote changes. Providers return one or more pages per
- * [CloudProvider.delta] call; the engine concatenates pages until
- * [hasMore] is false.
+ * One page of remote changes. A provider returns one or more pages per [CloudProvider.delta] call; the engine
+ * concatenates them until [hasMore] is false.
  *
- * UD-360: [complete] signals whether the provider gathered the *entire*
- * scope it was asked for. `complete=false` means the provider had to
- * skip part of the inventory due to transient errors (e.g. Internxt
- * returning 503 on a subtree). When any page in a full-sync delta
- * returns `complete=false`, the engine MUST skip the absence-implies-
- * deletion sweep ([SyncEngine.detectMissingAfterFullSync]); otherwise
- * the missing rows would synthesize spurious `DeleteLocal` actions.
- * Pagination semantics ([hasMore]) are unchanged. Providers that always
- * gather the complete scope leave the default `true`.
+ * [complete] says whether the provider gathered the whole scope it was asked for; false means it skipped part of the
+ * inventory on transient errors (Internxt answering 503 on a subtree). If any page of a full-sync delta is incomplete,
+ * the engine must skip the absence-implies-deletion sweep ([SyncEngine.detectMissingAfterFullSync]), or the missing rows
+ * would become spurious `DeleteLocal` actions.
  *
- * [unreachableIds] are remote items the listing returned but could not place in
- * the tree, because a folder above them is permanently gone (the server answers
- * 404 or 410 for it). They are not deleted, they have no path this pass: the page
- * is [complete] without them, and the absence sweep treats them as present, so a
- * tracked row of theirs is neither reaped nor turned into a local delete. A folder
- * that is unavailable for a transient reason (5xx, timeout, 429, unreadable
- * answer) is not this: its items are left out and the page is not [complete].
- * The same set names the items of a tree that is not part of the drive at all (Internxt: a device folder of the
- * desktop app's backups, which has no parent): the provider leaves them out of [items] and keeps them out of
- * writes, and the engine treats their rows as it does those above. Those ids are named in [outsideRootIds] as well.
- * It also names the items a listing returned but could not read (OneDrive: an item whose JSON does not decode): they
- * are left out of [items] and their rows are held the same way.
- * Providers that always place every item leave the default empty set.
+ * [unreachableIds] are items the listing returned but could not place in the tree, because a folder above them is
+ * permanently gone (404 or 410). They are not deleted: the page is [complete] without them and the absence sweep treats
+ * them as present, so a tracked row of theirs is neither reaped nor turned into a local delete. A folder unavailable for
+ * a transient reason (5xx, timeout, 429, unreadable answer) is not this: its items are left out and the page is not
+ * [complete]. The set also names items of a tree outside the drive (Internxt: a device-backup folder, which has no
+ * parent), which the provider keeps out of [items] and out of writes, and items the listing returned but could not read
+ * (OneDrive: JSON that does not decode), which are left out of [items]. The engine holds the rows of all of them.
  *
- * [outsideRootIds] are the ids of [unreachableIds] that hang below a folder outside the drive root (a tree of its own,
- * such as a device backup): listed and in place, only not part of the drive. The engine holds their rows as it holds
- * the other unreachable ones, and counts them apart, so a client can say what they are. [outsideRootFolders] are the
- * top-level folders of those trees. Neither says anything about whether the pass is [complete].
+ * [outsideRootIds] are the ids of [unreachableIds] below a folder outside the drive root (a tree of its own, such as a
+ * device backup): listed and in place, only not part of the drive. The engine holds their rows like the other
+ * unreachable ones and counts them apart. [outsideRootFolders] are the top-level folders of those trees. Neither
+ * affects [complete].
  *
- * [skippedPaths] name, in the provider's own path spelling, the entries the listing could not *read* —
- * a directory or file whose listing or stat failed, so items under it are not in [items] and the page is
- * not [complete]. A skip by policy (a system folder, a link that escapes the root) is deliberate and
- * stays out. Oldest first, capped by the provider (localfs keeps twenty); the engine persists them so
- * the status can name the blocked folder (archive#1234). Providers that name none leave the default empty list.
+ * [skippedPaths] name, in the provider's own path spelling, the entries the listing could not read (a directory or file
+ * whose listing or stat failed), so items under them are not in [items] and the page is not [complete]. A skip by
+ * policy (a system folder, a link that escapes the root) stays out. Oldest first, capped by the provider (localfs keeps
+ * twenty); the engine persists them so the status can name the blocked folder.
  *
- * [heldIdPrefixes] are id prefixes of items whose listing the provider could not read as authoritative (gkrost/unidrive-cli#1247:
- * OneDrive's retired shared-with-me listing, which answers empty or fails). The absence sweep keeps every row whose id starts with
- * one of them, as it keeps [unreachableIds], so an unknown listing never reads as "these items are gone", also in a process that
- * has not seen them delivered. Providers that list everything authoritatively leave the default empty set.
+ * [heldIdPrefixes] are id prefixes of items whose listing the provider could not read as authoritative (OneDrive's
+ * retired shared-with-me listing, which answers empty or fails). The absence sweep keeps every row whose id starts with
+ * one of them, as it keeps [unreachableIds], so an unknown listing never reads as "these items are gone", also in a
+ * process that has not seen them delivered.
  */
 data class DeltaPage(
     val items: List<CloudItem>,
