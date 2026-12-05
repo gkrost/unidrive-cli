@@ -22,12 +22,11 @@ object CredentialProtectors {
 
     /**
      * The protector of the OneDrive and Dropbox tokens and of config.toml's secret fields: the host's native store
-     * (Windows DPAPI, the macOS login Keychain). On Linux it is the Secret Service where one answers and the owner-only
-     * file where none does ([LinuxAtRestCredentialProtector], #1174, #1175): a headless daemon without one must keep
-     * working. Internxt, which has always required the store, keeps [forCurrentPlatform]. Null means the owner-only
-     * plaintext file: on Android (the app passes its own), on unknown hosts, and on Linux with the Secret Service
-     * switched off by the system property [SECRET_SERVICE_PROPERTY] = `off` (the test runs set it, so no test reaches a
-     * real keyring).
+     * (Windows DPAPI, the macOS login Keychain); on Linux the Secret Service where one answers, else the owner-only
+     * file ([LinuxAtRestCredentialProtector]), so a headless daemon keeps working. Internxt, which requires the
+     * store, keeps [forCurrentPlatform]. Null means the owner-only plaintext file: on Android (the app passes its
+     * own), on unknown hosts, and on Linux with the Secret Service switched off by [SECRET_SERVICE_PROPERTY] = `off`
+     * (test runs set it, so no test reaches a real keyring).
      */
     fun atRestDefaultOrNull(): CredentialProtector? =
         atRestDefaultOrNull(
@@ -52,15 +51,15 @@ object CredentialProtectors {
         }
     }
 
-    /** The system property that switches the Linux at-rest default's Secret Service off (`off`); see [atRestDefaultOrNull]. */
+    /** System property that switches the Linux at-rest default's Secret Service off (`off`). */
     const val SECRET_SERVICE_PROPERTY = "unidrive.secret-service"
 
     private fun secretServiceEnabled(): Boolean = !System.getProperty(SECRET_SERVICE_PROPERTY).equals("off", ignoreCase = true)
 
     /**
-     * gkrost/unidrive-cli#797: the protector of the OAuth token files and the pending sign-ins (OneDrive, Dropbox): the
-     * vault-key seal ([KeyedCredentialProtector]) over [atRestDefaultOrNull], or over the owner-only file itself where
-     * that is null. Without a seal key in the process (or with sealing off) it writes what the platform default writes.
+     * The protector of the OAuth token files and pending sign-ins (OneDrive, Dropbox): the vault-key seal
+     * ([KeyedCredentialProtector]) over [atRestDefaultOrNull], or over the owner-only file where that is null.
+     * Without a seal key in the process (or with sealing off) it writes what the platform default writes.
      */
     fun sealableAtRestDefault(): CredentialProtector =
         sealableAtRestDefault(

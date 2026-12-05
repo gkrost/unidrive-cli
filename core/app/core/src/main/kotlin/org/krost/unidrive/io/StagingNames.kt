@@ -6,16 +6,11 @@ import java.util.HexFormat
 private val hexRandom = SecureRandom()
 
 /**
- * A staging sibling name for a download whose final name is [finalName]: [finalName] + [suffix]
- * when that stays inside a path component's 255-byte limit (NTFS counts characters, ext4 bytes —
- * the UTF-8 byte count is the conservative check for both), otherwise a short
- * `.ud-<8 hex>` + [suffix] name in the same folder. The long form is what every sweeper of
- * [suffix] matches (`*.unidrive-tmp`, `*.hydrating-*`), so the short form keeps the suffix — only
- * the prefix shrinks. A 255-character name (archive#529) cannot be staged as `name + suffix` at all
- * (13-48 extra characters put it over the limit), and failed every download, every time.
- *
- * The fallback carries 8 random hex characters so concurrent downloads of long-named files into
- * one folder do not stage onto each other.
+ * A staging sibling name for a download whose final name is [finalName]: [finalName] + [suffix] when that fits a
+ * path component's 255-byte limit (NTFS counts characters, ext4 bytes; UTF-8 bytes is the conservative check for
+ * both), otherwise a short `.ud-<8 hex>` + [suffix] in the same folder. The suffix is kept because every sweeper
+ * matches on it (`*.unidrive-tmp`, `*.hydrating-*`). A 255-character name cannot be staged as `name + suffix`
+ * at all. The random hex keeps concurrent downloads of long-named files into one folder apart.
  */
 public fun stagingSiblingName(finalName: String, suffix: String): String {
     val usedBytes = finalName.toByteArray(Charsets.UTF_8).size + suffix.toByteArray(Charsets.UTF_8).size
