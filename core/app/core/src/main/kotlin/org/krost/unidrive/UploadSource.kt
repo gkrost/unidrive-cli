@@ -11,7 +11,8 @@ import java.nio.file.attribute.BasicFileAttributes
  * A source that is no file (X-tra's re-derived ciphertext) must promise the same as a [Path]:
  *
  * - [length] is exact and known up front (Content-Length, session and multipart creation, part counts);
- * - [open] gives a fresh stream at any absolute offset, any number of times and concurrently;
+ * - [open] gives a fresh, caller-closed stream at any offset in `0..length` (EOF included), any number of times and
+ *   concurrently;
  * - [modifiedMillis] and [createdMillis] are the times the provider records as the item's own (the plaintext's, never a
  *   temp file's);
  * - [resumeKey] identifies the provider's resume records; null means this upload never resumes;
