@@ -44,6 +44,76 @@ internal object UnlockHelper {
     ): String =
         """{"op":"unlock","secret":${ndjsonString(secretKind)},"keyring":${ndjsonString(keyring.toString())}}"""
 
+    /** What a `sign` run came back with: the raw signature bytes, or the code the guarded command is refused with. */
+    internal sealed class SignResult {
+        class Signed(val signature: ByteArray) : SignResult()
+
+        data class Refused(val code: String) : SignResult()
+    }
+
+    /** The `sign` request line for [message] and the helper's keyring file. */
+    internal fun signRequestLine(
+        keyring: Path,
+        message: ByteArray,
+    ): String =
+        """{"op":"sign","keyring":${ndjsonString(keyring.toString())},"message":${ndjsonString(Base64.getEncoder().encodeToString(message))}}"""
+
+    /**
+     * Asks [helperPath] to sign [message] after its presence prompt. Every failure, soft codes included, is
+     * [SignResult.Refused]: there is no passphrase chain to fall through to, so a guarded command is refused with the code.
+     */
+    fun sign(
+        helperPath: Path,
+        keyring: Path,
+        message: ByteArray,
+    ): SignResult {
+        val process =
+            try {
+                helperProcessBuilder(helperPath).start()
+            } catch (_: Exception) {
+                return SignResult.Refused("spawn_failed")
+            }
+        return try {
+            process.outputStream.use { out ->
+                out.write((signRequestLine(keyring, message) + "\n").toByteArray(Charsets.UTF_8))
+                out.flush()
+            }
+            readReplyWith(process, TIMEOUT_MS, ByteArray(MAX_REPLY_BYTES + 1), SignResult::Refused, ::parseSign)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            SignResult.Refused("interrupted")
+        } catch (_: java.io.IOException) {
+            SignResult.Refused("invalid_reply")
+        } finally {
+            process.destroyForcibly()
+        }
+    }
+
+    /** The `sign` reply parsing, separable from the process run for tests. */
+    internal fun parseSign(replyBytes: ByteArray): SignResult {
+        val reply =
+            try {
+                if (replyBytes.size > MAX_REPLY_BYTES) return SignResult.Refused("invalid_reply")
+                kotlinx.serialization.json.Json.parseToJsonElement(replyBytes.decodeToString().trim())
+            } catch (_: Exception) {
+                return SignResult.Refused("invalid_reply")
+            } finally {
+                replyBytes.fill(0)
+            }
+        if (reply !is kotlinx.serialization.json.JsonObject) return SignResult.Refused("invalid_reply")
+        val signature = (reply["signature"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        if (signature != null) {
+            return try {
+                SignResult.Signed(Base64.getDecoder().decode(signature))
+            } catch (_: IllegalArgumentException) {
+                SignResult.Refused("invalid_reply")
+            }
+        }
+        val error = (reply["error"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: return SignResult.Refused("invalid_reply")
+        return SignResult.Refused(if (ERROR_CODE.matches(error)) error else "invalid_error_code")
+    }
+
     /**
      * Runs [helperPath] for [secretKind] and parses its reply. The caller has validated the path
      * (absolute, regular file); a failure to start, a timeout, a malformed reply or a hard error
@@ -97,7 +167,16 @@ internal object UnlockHelper {
         process: Process,
         timeoutMs: Long = TIMEOUT_MS,
         buffer: ByteArray = ByteArray(MAX_REPLY_BYTES + 1),
-    ): Result {
+    ): Result = readReplyWith(process, timeoutMs, buffer, Result::Hard, ::parse)
+
+    // [hard] makes the reply type's failure for a code, [parser] its reply from the one line.
+    private fun <R> readReplyWith(
+        process: Process,
+        timeoutMs: Long,
+        buffer: ByteArray,
+        hard: (String) -> R,
+        parser: (ByteArray) -> R,
+    ): R {
         val abandoned = java.util.concurrent.atomic.AtomicBoolean(false)
         var count = 0
         var failed = false
@@ -132,10 +211,10 @@ internal object UnlockHelper {
             reader.join(1_000)
             // A read that is still blocked writes nothing before it returns, and then wipes in its finally.
             buffer.fill(0)
-            return Result.Hard("timeout")
+            return hard("timeout")
         }
         return try {
-            if (failed || count > MAX_REPLY_BYTES) Result.Hard("invalid_reply") else parse(buffer.copyOf(count))
+            if (failed || count > MAX_REPLY_BYTES) hard("invalid_reply") else parser(buffer.copyOf(count))
         } finally {
             buffer.fill(0)
         }

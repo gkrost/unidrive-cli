@@ -262,25 +262,10 @@ class PresenceProofs(
         signature: String,
     ): String? {
         val bytes = IpcAuth.decode(signature) ?: return PRESENCE_INVALID
-        val valid =
-            try {
-                Signature.getInstance(ALGORITHM).run {
-                    initVerify(key)
-                    update(message)
-                    verify(bytes)
-                }
-            } catch (_: GeneralSecurityException) {
-                false
-            }
-        return if (valid) null else PRESENCE_INVALID
+        return if (verifySignature(key, message, bytes)) null else PRESENCE_INVALID
     }
 
-    private fun loadAnchor(): PublicKey? {
-        if (!Files.exists(anchorFile)) return null
-        val key = runCatching { IpcAuth.decode(Files.readString(anchorFile, Charsets.US_ASCII).trim())?.let(::rsaKey) }.getOrNull()
-        if (key == null) log.warn("presence: {} does not hold an RSA public key; no anchor is enrolled", anchorFile)
-        return key
-    }
+    private fun loadAnchor(): PublicKey? = loadAnchor(anchorFile)
 
     private fun writeAnchor(encoded: ByteArray) {
         OwnerOnlyAtomicWrite.replace(
@@ -361,6 +346,30 @@ class PresenceProofs(
             }
 
         private fun fingerprint(encoded: ByteArray): String = IpcAuth.encode(MessageDigest.getInstance("SHA-256").digest(encoded))
+
+        /** True when [signature] is `SHA256withRSA` over [message] under [anchor]. */
+        fun verifySignature(
+            anchor: PublicKey,
+            message: ByteArray,
+            signature: ByteArray,
+        ): Boolean =
+            try {
+                Signature.getInstance(ALGORITHM).run {
+                    initVerify(anchor)
+                    update(message)
+                    verify(signature)
+                }
+            } catch (_: GeneralSecurityException) {
+                false
+            }
+
+        /** The RSA public key stored in [file], or null when there is none or it is not an RSA key of [MIN_RSA_BITS]. */
+        fun loadAnchor(file: Path): PublicKey? {
+            if (!Files.exists(file)) return null
+            val key = runCatching { IpcAuth.decode(Files.readString(file, Charsets.US_ASCII).trim())?.let(::rsaKey) }.getOrNull()
+            if (key == null) log.warn("presence: {} does not hold an RSA public key; no anchor is enrolled", file)
+            return key
+        }
 
         private fun rsaKey(encoded: ByteArray): PublicKey? =
             runCatching { KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(encoded)) }

@@ -146,6 +146,37 @@ class UnlockHelperTest {
         assertEquals("witness_mismatch", mismatch.code)
     }
 
+    @Test
+    fun `a live fake helper signs the message it was handed`() {
+        assumeFalse(Os.isWindows())
+        val message = "unidrive-presence-v1|4:work|profile.remove|h|n".toByteArray()
+        val r = UnlockHelper.sign(fake("sign", null), keyring, message)
+        assertTrue(r is UnlockHelper.SignResult.Signed)
+        assertEquals("signed:" + String(message), String(r.signature))
+    }
+
+    @Test
+    fun `a live fake helper that declines a sign is refused with its code, a soft code included`() {
+        assumeFalse(Os.isWindows())
+        assertEquals(UnlockHelper.SignResult.Refused("declined"), UnlockHelper.sign(fake("sign-decline", null), keyring, "m".toByteArray()))
+    }
+
+    @Test
+    fun `the sign request carries the op, the keyring and the base64 message`() {
+        val request = Json.parseToJsonElement(UnlockHelper.signRequestLine(keyring, "abc".toByteArray())) as kotlinx.serialization.json.JsonObject
+        assertEquals("sign", (request.getValue("op") as JsonPrimitive).content)
+        assertEquals(keyring.toString(), (request.getValue("keyring") as JsonPrimitive).content)
+        assertEquals(Base64.getEncoder().encodeToString("abc".toByteArray()), (request.getValue("message") as JsonPrimitive).content)
+    }
+
+    @Test
+    fun `a malformed sign reply is invalid_reply and a code outside the alphabet is invalid_error_code`() {
+        for (bytes in listOf("".toByteArray(), "[1]".toByteArray(), "{}".toByteArray(), """{"signature":"not-base64!"}""".toByteArray())) {
+            assertEquals(UnlockHelper.SignResult.Refused("invalid_reply"), UnlockHelper.parseSign(bytes), String(bytes))
+        }
+        assertEquals(UnlockHelper.SignResult.Refused("invalid_error_code"), UnlockHelper.parseSign("""{"error":"Two Words"}""".toByteArray()))
+    }
+
     /**
      * A wrapper script the engine can start as one executable path: it runs the [FakeUnlockHelper]
      * JVM class from the test classpath in [mode], writing its environment verdict to [verdict]
@@ -218,6 +249,17 @@ object FakeUnlockHelper {
     @JvmStatic
     fun main(args: Array<String>) {
         val request = readlnOrNull() ?: return
+        if (args.firstOrNull()?.startsWith("sign") == true) {
+            require(request.startsWith("{\"op\":\"sign\"")) { "unexpected request: $request" }
+            if (args.first() == "sign-decline") {
+                println("""{"error":"declined"}""")
+            } else {
+                val message = Base64.getDecoder().decode(Regex("\"message\":\"([^\"]*)\"").find(request)!!.groupValues[1])
+                println("""{"signature":"${Base64.getEncoder().encodeToString("signed:".toByteArray() + message)}"}""")
+            }
+            System.out.flush()
+            return
+        }
         // The fake answers on the shape it advertises; a wrong request is a refusal either way.
         require(request.startsWith("{\"op\":\"unlock\"")) { "unexpected request: $request" }
         args.getOrNull(1)?.let { verdict ->
