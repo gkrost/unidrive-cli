@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.LostEvent
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -72,7 +73,7 @@ internal class HydrationEventStream(
         val overflowed = ArrayList<Pair<String, Subscriber>>()
         synchronized(fanOutLock) {
             val seq = ++lastSeq
-            val sequenced = Sequenced(seq, event, withSeq(serialiseHydrationEvent(event), seq))
+            val sequenced = Sequenced(seq, event, serialiseHydrationEvent(event, seq))
             onSequenced(event, sequenced.line)
             if (event.isReplayable()) {
                 replayRing.addLast(sequenced)
@@ -166,7 +167,7 @@ internal class HydrationEventStream(
                     }
                     val lost = queue.dropped.getAndSet(0)
                     if (lost > 0) {
-                        val ok = writer(connectionId, """{"event":"lost","since_last":$lost}""")
+                        val ok = writer(connectionId, LostEvent(sinceLast = lost.toLong()).encode())
                         if (!ok) break
                     }
                     val ok = writer(connectionId, event.line)
@@ -183,16 +184,6 @@ internal class HydrationEventStream(
     }
 
     private companion object {
-        // The start of every event line: the event name follows, and `seq` goes after it.
-        const val EVENT_LINE_PREFIX = "{\"event\":\""
-
-        /** [line] (one serialised event) with `"seq":[seq]` after its event name, the place `history.row` carries it. */
-        fun withSeq(line: String, seq: Long): String {
-            check(line.startsWith(EVENT_LINE_PREFIX)) { "an event line starts with its name" }
-            val nameEnd = line.indexOf('"', EVENT_LINE_PREFIX.length) + 1
-            return line.substring(0, nameEnd) + ",\"seq\":" + seq + line.substring(nameEnd)
-        }
-
         // Progress is superseded by the next progress line or the outcome: a replay of it tells a client nothing. The upload's
         // slot start is not progress: it is the once-per-slot line that starts a client's settle clock, and no later line says it.
         fun HydrationEvent.isReplayable(): Boolean =

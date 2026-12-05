@@ -72,11 +72,8 @@ internal fun Main.resolveDaemonVaultStart(
     }
 }
 
-/**
- * The chain resolution with the start's own `[general]` (the same as [vaultPassphraseResolution], parameterised). The
- * sources are [Main.passphraseSourcesFactory]'s (the real environment, helper and console unless a test replaces them),
- * so a test can show that a headless start never reads a console (#1176).
- */
+// vaultPassphraseResolution with the start's own [general]; the sources come from passphraseSourcesFactory, which a
+// test replaces to show that a headless start never reads a console.
 private fun Main.vaultPassphraseResolutionFor(
     general: org.krost.unidrive.sync.RawGeneral,
     sealingMarked: Boolean,

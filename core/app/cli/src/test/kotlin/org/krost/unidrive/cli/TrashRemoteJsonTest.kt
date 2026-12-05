@@ -81,7 +81,7 @@ class TrashRemoteJsonTest {
     private fun toml(p: Path) = p.toString().replace('\\', '/')
 
     /** A provider with a trash; each failure knob throws from the step it names. */
-    private class TrashProvider(
+    internal class TrashProvider(
         val items: List<TrashItem> = emptyList(),
         val outcome: TrashEmptyOutcome = TrashEmptyOutcome.Completed,
         val remoteTrash: Boolean = true,
