@@ -6,23 +6,9 @@ import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
 
 /**
- * UD-347 (UD-344 sub-finding): POSIX-aware chmod for token / credential
- * file storage.
- *
- * Apply owner-only permissions to [path] when the underlying filesystem
- * supports the POSIX file attribute view (Linux, macOS). On Windows /
- * FAT / NTFS this is a no-op; [OwnerOnly] sets an owner-only ACL there
- * instead.
- *
- * - `ownerRwx = true`  → `rwx------`  (used for the token directory)
- * - `ownerRwx = false` → `rw-------`  (used for the token file)
- *
- * **History.** Originally lived as three identical `internal fun
- * setPosixPermissionsIfSupported` copies — one per OAuth provider —
- * with two of the copies' KDoc literally saying
- * `See [org.krost.unidrive.onedrive.setPosixPermissionsIfSupported]`.
- * Lifted to `:app:core/io` under UD-347 so future credential-storage
- * code paths inherit the chmod without copy-paste.
+ * Gives [path] owner-only permissions where the file system has a POSIX attribute view (Linux, macOS); a no-op
+ * elsewhere, where [OwnerOnly] sets an owner-only ACL instead. `ownerRwx` true is `rwx------` (a token directory), false
+ * is `rw-------` (a token file).
  */
 public fun setPosixPermissionsIfSupported(
     path: Path,

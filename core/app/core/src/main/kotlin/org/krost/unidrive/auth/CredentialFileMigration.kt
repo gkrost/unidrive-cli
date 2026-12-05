@@ -4,7 +4,7 @@ import kotlinx.serialization.json.JsonElement
 import java.nio.file.Path
 
 /**
- * gkrost/unidrive-cli#1016: what a rewrite of one profile's credential files under the current seal policy did.
+ * What a rewrite of one profile's credential files under the current seal policy did.
  * [rewritten] counts the files that changed protection; [failed] names the files that could not be rewritten (file
  * names only, never a message that could quote a value) and [locked] those sealed under a key this process lacks.
  * The old file of a failed or locked one is intact.
