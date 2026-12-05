@@ -10,10 +10,14 @@ kotlin {
 // extensions implement and :app:cli loads (the `ts` commands are one). Kept
 // out of :app:cli so an extension does not depend on the CLI that loads it
 // (archive#560). The SPI's signatures expose CloudProvider (:app:core) and
-// SyncConfig (:app:sync), so both are api: an extension declares :app:cli-spi alone.
+// SyncConfig (:app:sync), so both are api. CloudProvider's methods are suspend and addSubcommand takes a
+// picocli-annotated object, so coroutines and picocli are api too, at the CLI's versions: an extension declares
+// :app:cli-spi alone.
 dependencies {
     api(project(":app:core"))
     api(project(":app:sync"))
+    api(libs.kotlinx.coroutines.core)
+    api(libs.picocli)
 }
 
 // An extension author declares :app:cli-spi and nothing else (gkrost/unidrive-cli#32, item 2.5). This source set is that
