@@ -62,6 +62,8 @@ class S3AnonymousProbeTest {
                             status,
                             headersOf(*(headers.map { (k, v) -> k to listOf(v) }.toTypedArray())),
                         )
+                    request.method == HttpMethod.Head && request.url.encodedPath.endsWith("/anon/docs/a%20b.txt") ->
+                        respond("", status, headersOf(*(headers.map { (k, v) -> k to listOf(v) }.toTypedArray())))
                     else -> respond("", HttpStatusCode.BadRequest)
                 }
             }
@@ -129,6 +131,50 @@ class S3AnonymousProbeTest {
                 }
             // UNDISPATCHED-like: let the request reach its suspension, then cancel inside it.
             while (fake.seen.isEmpty()) kotlinx.coroutines.delay(1)
+            deferred.cancel()
+            held.complete(Unit)
+            assertFailsWith<CancellationException> { deferred.await() }
+        }
+
+    // ──── The object probe (gkrost/unidrive-cli#1233): one unsigned HEAD of a known key ────
+
+    @Test
+    fun `the object probe is one unsigned HEAD of the key and nothing else`() =
+        runTest {
+            val fake = OneAnswerEngine(HttpStatusCode.Forbidden)
+            api(fake.engine).use { it.anonymousObjectHead("docs/a b.txt") }
+
+            val probe = fake.seen.single()
+            assertEquals(HttpMethod.Head, probe.method, "read-only: the probe is a HEAD")
+            assertEquals(false, probe.hasAuthorization, "the probe carries no credentials at all")
+            assertEquals("/anon/docs/a%20b.txt", probe.path, "the key is encoded as a signed request would")
+            assertEquals(emptyMap(), probe.query, "no listing, no query")
+        }
+
+    @Test
+    fun `a readable object answers 200 and a refusing bucket 403 or 404`() =
+        runTest {
+            assertEquals(200, api(OneAnswerEngine(HttpStatusCode.OK).engine).use { it.anonymousObjectHead("docs/a b.txt") }?.status)
+            assertEquals(403, api(OneAnswerEngine(HttpStatusCode.Forbidden).engine).use { it.anonymousObjectHead("docs/a b.txt") }?.status)
+            assertEquals(404, api(OneAnswerEngine(HttpStatusCode.NotFound).engine).use { it.anonymousObjectHead("docs/a b.txt") }?.status)
+        }
+
+    @Test
+    fun `the object probe answers null when the endpoint is not reached`() =
+        runTest {
+            val dead = OneAnswerEngine(HttpStatusCode.OK, failConnect = true)
+            assertNull(api(dead.engine).use { it.anonymousObjectHead("docs/a b.txt") })
+        }
+
+    @Test
+    fun `cancellation is not swallowed by the object probe`() =
+        runTest {
+            val held = CompletableDeferred<Unit>()
+            val fake = OneAnswerEngine(HttpStatusCode.OK, holdUntil = held)
+            val deferred = async(Dispatchers.Default) { api(fake.engine).use { it.anonymousObjectHead("docs/a b.txt") } }
+            val giveUp = System.nanoTime() + 5_000_000_000L
+            while (fake.seen.isEmpty() && System.nanoTime() < giveUp) kotlinx.coroutines.delay(1)
+            assertEquals(1, fake.seen.size, "the request reached the engine")
             deferred.cancel()
             held.complete(Unit)
             assertFailsWith<CancellationException> { deferred.await() }
