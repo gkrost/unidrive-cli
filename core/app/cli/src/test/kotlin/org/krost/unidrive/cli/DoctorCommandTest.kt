@@ -325,6 +325,17 @@ class DoctorCommandTest {
         assertEquals(2, worstRank, "high-delete profile → exit 2")
     }
 
+    @Test
+    fun `the text report opens with the build line and the json carries the channel and the commit`() {
+        val cmd = DoctorCommand()
+        val text = cmd.renderText("work", emptyList(), false)
+        assertTrue(text.lines().any { it == "build: ${BuildInfoReport.versionLine()}" }, "build line missing in: $text")
+        val build = Json.parseToJsonElement(cmd.renderJson(emptyList())).jsonObject["build"]!!.jsonObject
+        assertEquals(BuildInfo.CHANNEL, (build["channel"] as JsonPrimitive).content)
+        assertEquals(BuildInfo.COMMIT, (build["commit"] as JsonPrimitive).content)
+        assertEquals(BuildInfo.versionString(), (build["version"] as JsonPrimitive).content)
+    }
+
     // ── --json output is well-formed ──────────────────────────────────────
 
     @Test

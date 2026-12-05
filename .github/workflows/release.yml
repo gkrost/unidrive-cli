@@ -74,7 +74,7 @@ jobs:
 
       - name: Build shadowJar and SBOM
         working-directory: core
-        run: ./gradlew :app:cli:shadowJar :app:cli:cyclonedxDirectBom --no-daemon -q --dependency-verification strict
+        run: ./gradlew :app:cli:shadowJar :app:cli:cyclonedxDirectBom -Pchannel=official --no-daemon -q --dependency-verification strict
 
       - name: Verify expected JAR filename
         run: |
