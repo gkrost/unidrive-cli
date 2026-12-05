@@ -31,7 +31,7 @@ internal val DELTA_FULL_ENUMERATION_SELECT: List<String> =
         "eTag",
     )
 
-internal fun deltaFullEnumerationUrl(baseUrl: String): String = "$baseUrl/me/drive/root/delta?\$select=${DELTA_FULL_ENUMERATION_SELECT.joinToString(",")}"
+internal fun deltaFullEnumerationUrl(driveBase: String): String = "$driveBase/root/delta?\$select=${DELTA_FULL_ENUMERATION_SELECT.joinToString(",")}"
 
 /**
  * The delta cursor without the bootstrap `$select`. Graph hands the query options of the first request back in the nextLink and

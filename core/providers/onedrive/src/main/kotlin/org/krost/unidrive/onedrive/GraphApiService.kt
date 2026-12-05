@@ -63,6 +63,8 @@ class GraphApiService(
     // token manager can take a stored token that already differs from it as fresh instead of rotating again.
     private val tokenProvider: suspend (forceRefresh: Boolean, rejectedToken: String?) -> String,
 ) : AutoCloseable {
+    internal val driveBase: String get() = "$baseUrl${config.drivePath}"
+
     // gkrost/unidrive-cli#417: the download URLs the listings carried, so a download need not ask Graph for them again.
 
     private val log = LoggerFactory.getLogger(GraphApiService::class.java)
@@ -114,7 +116,7 @@ class GraphApiService(
         }
 
     suspend fun getDrive(): Drive {
-        val response = authenticatedRequest("$baseUrl/me/drive")
+        val response = authenticatedRequest("$driveBase")
         val body = response.bodyAsText()
         val parsed = json.decodeFromString<DriveResponse>(body)
 
@@ -144,9 +146,9 @@ class GraphApiService(
         val cleanPath = path.removePrefix("/").ifEmpty { "" }
         val url =
             if (cleanPath.isEmpty()) {
-                "$baseUrl/me/drive/root"
+                "$driveBase/root"
             } else {
-                "$baseUrl/me/drive/root:/${encodePath(cleanPath)}"
+                "$driveBase/root:/${encodePath(cleanPath)}"
             }
 
         val response = authenticatedRequest(url)
@@ -157,7 +159,7 @@ class GraphApiService(
     // The URL of the item [id]: in the caller's own drive, or, for a shared-with-me item (see [SharedItemId]),
     // in the drive that holds it.
     private fun itemUrl(id: String): String {
-        val shared = SharedItemId.parse(id) ?: return "$baseUrl/me/drive/items/$id"
+        val shared = SharedItemId.parse(id) ?: return "$driveBase/items/$id"
         return "$baseUrl/drives/${shared.driveId.encodeURLPathPart()}/items/${shared.itemId.encodeURLPathPart()}"
     }
 
@@ -285,7 +287,7 @@ class GraphApiService(
                             buildJsonObject {
                                 put("id", (i + 1).toString())
                                 put("method", "GET")
-                                put("url", "/me/drive/items/$id")
+                                put("url", "${config.drivePath}/items/$id")
                             },
                         )
                     }
@@ -361,9 +363,9 @@ class GraphApiService(
         val cleanPath = path.removePrefix("/").ifEmpty { "" }
         val firstUrl =
             if (cleanPath.isEmpty()) {
-                "$baseUrl/me/drive/root/children?\$top=999"
+                "$driveBase/root/children?\$top=999"
             } else {
-                "$baseUrl/me/drive/root:/${encodePath(cleanPath)}:/children?\$top=999"
+                "$driveBase/root:/${encodePath(cleanPath)}:/children?\$top=999"
             }
 
         val accumulated = mutableListOf<DriveItem>()
@@ -393,7 +395,7 @@ class GraphApiService(
         // A preview must not reset the delta-cursor age clock that recordDeltaSeen maintains.
         readOnly: Boolean = false,
     ): DeltaResult {
-        val url = link ?: if (fromLatest) "$baseUrl/me/drive/root/delta?token=latest" else deltaFullEnumerationUrl(baseUrl)
+        val url = link ?: if (fromLatest) "$driveBase/root/delta?token=latest" else deltaFullEnumerationUrl(driveBase)
         // Never a part of the link: its query string is the cursor, and the URL redaction does not know it (#1087).
         log.debug("Delta pass: {}", if (link != null) "(resume from the stored cursor)" else if (fromLatest) "(token=latest bootstrap)" else "(initial)")
         if (link != null) checkDeltaCursorAge()
@@ -762,7 +764,7 @@ class GraphApiService(
             if (itemId != null) {
                 "${itemUrl(itemId)}/content"
             } else {
-                "$baseUrl/me/drive/root:/$encoded:/content?@microsoft.graph.conflictBehavior=$conflictBehavior"
+                "$driveBase/root:/$encoded:/content?@microsoft.graph.conflictBehavior=$conflictBehavior"
             }
         val response =
             sendThrottled(contentUrl, HttpMethod.Put) {
@@ -842,10 +844,10 @@ class GraphApiService(
         log.debug("mkdir: {}/{}", parentPath ?: "/", name)
         val url =
             if (parentPath == null || parentPath == "/") {
-                "$baseUrl/me/drive/root/children"
+                "$driveBase/root/children"
             } else {
                 val clean = parentPath.removePrefix("/")
-                "$baseUrl/me/drive/root:/${encodePath(clean)}:/children"
+                "$driveBase/root:/${encodePath(clean)}:/children"
             }
 
         val requestBody =
@@ -1303,7 +1305,7 @@ class GraphApiService(
             }
         val sessionResponse =
             sendThrottled(
-                if (itemId != null) "${itemUrl(itemId)}/createUploadSession" else "$baseUrl/me/drive/root:/$encoded:/createUploadSession",
+                if (itemId != null) "${itemUrl(itemId)}/createUploadSession" else "$driveBase/root:/$encoded:/createUploadSession",
                 HttpMethod.Post,
             ) {
                 contentType(ContentType.Application.Json)
@@ -1805,7 +1807,7 @@ class GraphApiService(
         password: String? = null,
     ): String? {
         val item = getItemByPath(path)
-        val url = "$baseUrl/me/drive/items/${item.id}/createLink"
+        val url = "$driveBase/items/${item.id}/createLink"
         val body = sharingLinkBody(type, scope, expiryHours, password, java.time.Instant.now())
 
         val response = authenticatedRequest(url, HttpMethod("POST"), body)
@@ -1825,7 +1827,7 @@ class GraphApiService(
 
     suspend fun listPermissions(path: String): List<ShareInfo> {
         val item = getItemByPath(path)
-        val url = "$baseUrl/me/drive/items/${item.id}/permissions"
+        val url = "$driveBase/items/${item.id}/permissions"
         val response = authenticatedRequest(url)
         val body = response.bodyAsText()
         val collection = json.decodeFromString<PermissionCollectionResponse>(body)
@@ -1850,7 +1852,7 @@ class GraphApiService(
         permissionId: String,
     ): Boolean {
         val item = getItemByPath(path)
-        val url = "$baseUrl/me/drive/items/${item.id}/permissions/$permissionId"
+        val url = "$driveBase/items/${item.id}/permissions/$permissionId"
         val response = sendThrottled(url, HttpMethod.Delete)
         // Only a refused token is an error here; any other answer is "not removed".
         if (response.status == HttpStatusCode.Unauthorized) requireSuccess(response, "Delete permission")
@@ -1860,7 +1862,7 @@ class GraphApiService(
     suspend fun listSharedWithMe(): List<DriveItem> {
         val accumulated = mutableListOf<DriveItem>()
         val seenUrls = mutableSetOf<String>()
-        var nextUrl: String? = "$baseUrl/me/drive/sharedWithMe"
+        var nextUrl: String? = "$driveBase/sharedWithMe"
         var pageIndex = 0
         // Same walk as listChildren, through the same throttled request path. A server that repeats a
         // nextLink would otherwise loop forever. The caller takes this list as the complete shared set
@@ -1891,7 +1893,7 @@ class GraphApiService(
             {
                 "changeType": "updated",
                 "notificationUrl": "$notificationUrl",
-                "resource": "/me/drive/root",
+                "resource": "${config.drivePath}/root",
                 "expirationDateTime": "$expirationDateTime"
             }
             """.trimIndent()
@@ -1932,7 +1934,7 @@ class GraphApiService(
      * ever logged here (a failure throws with the status and Graph's error body, which does not carry it).
      */
     internal suspend fun getSocketIoEndpoint(): SocketIoEndpoint {
-        val response = authenticatedRequest("$baseUrl/me/drive/root/subscriptions/socketIo")
+        val response = authenticatedRequest("$driveBase/root/subscriptions/socketIo")
         val parsed = json.decodeFromString<SubscriptionResponse>(response.bodyAsText())
         val url = parsed.notificationUrl?.takeIf { it.isNotBlank() }
             ?: throw GraphApiException("socketIo subscription answered without a notificationUrl", response.status.value)

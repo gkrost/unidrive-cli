@@ -19,12 +19,16 @@ data class OneDriveConfig(
     // archive#1261: protects token.json at rest, as InternxtConfig.credentialProtector does. Null keeps the owner-only
     // plaintext file the desktop writes today; the Android app passes its Keystore-backed protector.
     val credentialProtector: CredentialProtector? = null,
+    // The drive every request addresses, relative to the Graph base.
+    val drivePath: String = DRIVE_PATH,
 ) {
     companion object {
         const val DEFAULT_APP_ID = "aa961a73-f4ac-41d9-8150-0a18f330ff6c"
         const val DEFAULT_USER_AGENT = "ISV|unidrive|Kotlin/1.0"
         const val DEFAULT_OAUTH_CALLBACK_PORT = 8080
         const val DEFAULT_REDIRECT_URI = "http://localhost:$DEFAULT_OAUTH_CALLBACK_PORT/callback"
+        /** The drive the provider addresses, relative to the Graph base: the personal drive of the signed-in account. */
+        const val DRIVE_PATH = "/me/drive"
         const val DEFAULT_AUTH_ENDPOINT = "https://login.microsoftonline.com/consumers/oauth2/v2.0"
 
         /** The one Graph scope the provider asks for; [OAuthService.SCOPES] adds the OIDC ones, the admin-consent URL asks for it alone. */
