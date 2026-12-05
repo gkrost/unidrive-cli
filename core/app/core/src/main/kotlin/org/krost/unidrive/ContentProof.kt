@@ -1,15 +1,15 @@
 package org.krost.unidrive
 
 /**
- * The outcome of a proof, made WITHOUT downloading the cloud copy, that a local file does or does not hold the bytes of a
- * cloud item ([CloudProvider.contentMatchesLocal], archive#1219).
+ * The outcome of a proof, made WITHOUT downloading the cloud copy, that a local file does or does not hold the
+ * bytes of a cloud item ([CloudProvider.contentMatchesLocal]).
  *
- * [same] is true only when a real comparison found the two equal (a content hash or the provider's own checksum of
- * the stored object matched), false only when one found them different (a hash that can be compared did not match, the
- * sizes differ). "No proof possible" is never a [ContentProof]: the provider answers null for it, and the caller falls
- * back to something else (a download and a byte compare).
+ * [same] is true only when a real comparison found the two equal (a content hash or the provider's own checksum
+ * matched), false only when one found them different (a comparable hash did not match, the sizes differ). "No
+ * proof possible" is never a [ContentProof]: the provider answers null and the caller falls back to a download
+ * and a byte compare.
  *
- * [method] names how the answer was reached, for the client and for tests: it carries no hash and no key material.
+ * [method] names how the answer was reached; it carries no hash and no key material.
  */
 data class ContentProof(
     val same: Boolean,

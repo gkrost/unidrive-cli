@@ -1,18 +1,14 @@
 package org.krost.unidrive.http
 
 /**
- * Turns a request into an endpoint class such as `GET /drive/folders/content/{id}/files`: the HTTP method and the
- * path with everything that is data replaced. Built so that nothing identifying can get through, not so that
- * identifiers are found and removed:
+ * Turns a request into an endpoint class such as `GET /drive/folders/content/{id}/files`: the method and the path
+ * with everything that is data replaced. An allow-list, so nothing identifying can get through:
  *
- * - **Allow-list.** A path segment stays only when it is in [literals], the vocabulary of the API (`drive`, `items`,
- *   `children`, ...); every other segment is `{id}`. A new endpoint therefore shows up as `{id}` until its words are
- *   added, never as a leaked identifier.
- * - **Path addressing.** Graph addresses items by name, `root:/Folder/file.txt:/content`. Everything between the two
- *   colons is `{path}`, whatever it holds.
- * - **No query.** The query string, fragment, user info and port are never looked at.
- * - **Foreign hosts.** A host that is not in [apiHosts] (a pre-signed upload or download URL, a tenant's own host) is
- *   `external`: its path is not even templated.
+ * - A path segment stays only when it is in [literals] (the API's vocabulary); every other segment is `{id}`. A new
+ *   endpoint shows up as `{id}` until its words are added, never as a leaked identifier.
+ * - Graph addresses items by name, `root:/Folder/file.txt:/content`: everything between the two colons is `{path}`.
+ * - The query, fragment, user info and port are never looked at.
+ * - A host not in [apiHosts] (a pre-signed URL, a tenant's own host) is `external`; its path is not templated.
  */
 class EndpointClassifier(
     apiHosts: Set<String>,
@@ -46,7 +42,7 @@ class EndpointClassifier(
         private const val MAX_SEGMENTS = 12
         private const val MAX_METHOD_CHARS = 8
 
-        /** Classifies nothing: every request is `METHOD external`. For a client whose provider has not named its endpoints. */
+        /** Classifies nothing: every request is `METHOD external`. */
         val OPAQUE = EndpointClassifier(emptySet(), emptySet())
     }
 }

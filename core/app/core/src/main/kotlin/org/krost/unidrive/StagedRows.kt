@@ -1,17 +1,15 @@
 package org.krost.unidrive
 
-/** How many staged rows [stagedRowsOf] reads back at a time: the most [CloudItem]s a pass over the staging holds at once. */
+/** How many staged rows [stagedRowsOf] reads back at a time. */
 const val STAGED_ROWS_CHUNK: Int = 1000
 
 /**
- * The staged rows of a scan as an [Iterable] read from the staging in chunks of at most [chunk] rows, in id order
- * ([load] is [ScanContext.stagedPage]: the rows whose id sorts after `afterId`, at most `limit`). Nothing is read until
- * it is iterated, a chunk is read when the one before it is used up, and each iteration reads the staging anew,
- * so it can be iterated more than once and never holds more than a chunk. Each chunk is one finished query: a
- * consumer that stops early, throws or is cancelled leaves nothing open.
+ * The staged rows of a scan as an [Iterable] read in chunks of at most [chunk] rows, in id order ([load] is
+ * [ScanContext.stagedPage]: the rows whose id sorts after `afterId`, at most `limit`). Each iteration reads the
+ * staging anew and holds at most one chunk. Each chunk is one finished query, so a consumer that stops early,
+ * throws or is cancelled leaves nothing open.
  *
- * Whether it is a snapshot is [load]'s doing: the engine's [load] reads only the rows the staging held when the pass began,
- * so a row the pass stages afterwards never joins it. A [load] that reads the live staging gives a live view.
+ * Whether it is a snapshot is [load]'s doing: the engine's [load] reads only the rows staged when the pass began.
  */
 fun stagedRowsOf(
     chunk: Int = STAGED_ROWS_CHUNK,

@@ -16,55 +16,34 @@ data class ProviderMetadata(
     val userRating: Double? = null,
     val benchmarkGrade: String? = null,
     val affiliateUrl: String? = null,
-    /**
-     * UD-263: maximum concurrent in-flight transfers SyncEngine Pass 2 will
-     * issue against this provider. Sized per-provider from the audit docs
-     * under `docs/providers/<id>-robustness.md` §5 ("Concurrency
-     * recommendations"). Default 4 — conservative bucket for un-audited
-     * providers; overridden per-factory.
-     */
+    /** Maximum concurrent in-flight transfers the sync pass issues against this provider. 4 is the conservative default for un-audited providers. */
     val maxConcurrentTransfers: Int = 4,
     /**
-     * gkrost/unidrive-cli#392: how many hydration downloads of SMALL files (below 1 MiB) the daemon runs at once, and
-     * the `transfer_budget` it tells a client in `daemon.status`. A small file is latency-bound (a few serial round
-     * trips, almost no bytes), so more of them in flight is what makes a folder of them come down fast; large files
-     * run at [maxConcurrentLargeDownloads]. Defaults to [maxConcurrentTransfers] (no change for a provider that does not
-     * set it). Uploads are not affected: they share [maxConcurrentTransfers] with the sync pass.
+     * How many hydration downloads of SMALL files (below 1 MiB) the daemon runs at once, and the
+     * `transfer_budget` it reports in `daemon.status`. Small files are latency-bound, so more in flight brings
+     * a folder of them down faster; large files run at [maxConcurrentLargeDownloads]. Uploads are not
+     * affected: they share [maxConcurrentTransfers] with the sync pass.
      */
     val maxConcurrentSmallDownloads: Int = maxConcurrentTransfers,
     /**
-     * gkrost/unidrive-cli#392: how many hydration downloads of LARGE files (1 MiB or more, or of unknown size) the daemon
-     * runs at once. Separate from [maxConcurrentTransfers] because that cap can exist for the uploads alone (Internxt's
-     * IV-pinning upload race); a download that inherits it is held back for nothing. Defaults to
-     * [maxConcurrentTransfers] (no change for a provider that does not set it). Uploads are not affected. While the
-     * provider throttles, every download falls back to [maxConcurrentTransfers] (see the engine's DownloadBudget).
+     * How many hydration downloads of LARGE files (1 MiB or more, or of unknown size) the daemon runs at once.
+     * Separate from [maxConcurrentTransfers] because that cap can exist for uploads alone (Internxt's IV-pinning
+     * upload race). While the provider throttles, every download falls back to [maxConcurrentTransfers]
+     * (see the engine's DownloadBudget).
      */
     val maxConcurrentLargeDownloads: Int = maxConcurrentTransfers,
     /**
-     * archive#655: whether the provider's `quota()` reports the ACCOUNT's storage plan
-     * (used/total of the user's subscription). `daemon.status` carries the `quota` snapshot
-     * only for such providers; a provider whose quota() answers something else (localfs
-     * probes the machine's FileStore) declares false so the field is absent rather than
-     * mislabelled. Default true — the cloud providers all report a real plan.
+     * Whether the provider's `quota()` reports the ACCOUNT's storage plan. `daemon.status` carries the `quota`
+     * snapshot only for such providers; localfs, whose quota() probes the machine's FileStore, declares false
+     * so the field is absent rather than mislabelled.
      */
     val hasQuota: Boolean = true,
     /**
-     * UD-263: minimum spacing (ms) the provider should leave between two
-     * back-to-back request starts. 0 for providers without a documented
-     * pacing requirement; > 0 for endpoints whose throttle policy is
-     * rate-bucket rather than concurrency-bucket (Graph 200 ms, ratelimited
-     * S3 prefixes, etc.). Stateless across SyncEngine invocations —
-     * acceptable simplicity tradeoff per UD-263 acceptance archive#4.
+     * Minimum spacing (ms) between two back-to-back request starts: 0 without a documented pacing requirement,
+     * > 0 for endpoints throttled by rate rather than concurrency (Graph 200 ms). Not carried across engine runs.
      */
     val minRequestSpacingMs: Long = 0L,
-    /**
-     * Preferred home-directory name for this provider's default sync root.
-     * Null (the default) means "title-case the provider id" — e.g. "sftp"
-     * resolves to ~/Sftp. Set this only when the historically-shipped
-     * directory name differs from the title-cased id: OneDrive ships ~/OneDrive,
-     * not ~/Onedrive. Lets a provider self-declare its directory name so
-     * SyncConfig doesn't carry a per-provider-name override map.
-     */
+    /** Home-directory name of the default sync root; null means the title-cased provider id ("sftp" gives ~/Sftp). Set only where that differs, as OneDrive's ~/OneDrive. */
     val syncRootDirName: String? = null,
 )
 
@@ -83,13 +62,7 @@ object ProviderRegistry {
 
     fun getMetadata(id: String): ProviderMetadata? = get(id)?.metadata
 
-    /**
-     * Normalise a user-supplied provider id to its canonical form.
-     *
-     * Applies `trim()` + lower-case so that `"ONEDRIVE"`, `" onedrive "`, and
-     * `"OneDrive"` all resolve to `"onedrive"`. Returns `null` if the input
-     * (after normalisation) is empty or not a known provider.
-     */
+    /** Trims and lower-cases a user-supplied provider id; null when empty or not a known provider. */
     fun resolveId(raw: String): String? {
         val normalised = raw.trim().lowercase()
         if (normalised.isEmpty()) return null
@@ -101,49 +74,21 @@ object ProviderRegistry {
     fun allMetadata(): List<ProviderMetadata> = loader.toList().map { it.metadata }
 
     /**
-     * Sort the supplied metadata list (default: all discovered providers'
-     * metadata) by the canonical tier ordering. Entries with unrecognised
-     * tier values are placed at the front (`indexOf` returns -1), which is
-     * fine for the current consumer (CLI provider table) — those would
-     * also be a configuration error worth surfacing.
-     *
-     * The `metadata` parameter is the seam UD-810's
-     * `ProviderMetadataTest.allByTier applies the canonical tier ordering`
-     * uses to exercise the sort against synthesized fixtures in
-     * `:app:core`'s test classpath (which doesn't load real providers).
-     * Codex review on PR archive#18 surfaced that the previous test sorted with a
-     * local recipe and never invoked this method — refactoring the
-     * signature to accept fixtures restores end-to-end coverage of the
-     * production API.
+     * Sorts [metadata] by [TIER_ORDER]. An unrecognised tier sorts first (`indexOf` is -1), which surfaces the
+     * configuration error in the CLI provider table. The parameter lets `ProviderMetadataTest` sort fixtures,
+     * since `:app:core`'s test classpath loads no real providers.
      */
     fun allByTier(metadata: List<ProviderMetadata> = allMetadata()): List<ProviderMetadata> =
         metadata.sortedBy { TIER_ORDER.indexOf(it.tier) }
 
-    /**
-     * Canonical tier ordering. Exposed for tests that exercise [allByTier]
-     * with synthesized fixtures; production callers should use [allByTier]
-     * with no arguments.
-     */
     val TIER_ORDER: List<String> = listOf("Local", "DE-hosted", "EU-hosted", "Self-hosted", "Global")
 
     fun isKnown(type: String): Boolean = type in knownTypes
 
     /**
-     * UD-012: the registry's opinion of "what should we default to when the
-     * user hasn't pinned a profile?"
-     *
-     * Returns `"localfs"` when it's discovered on the classpath — it has zero
-     * setup cost, never fails the auth step, and is always present in v0.1.0
-     * builds. Falls back to the first SPI-discovered provider (deterministic
-     * by classpath order) otherwise. Falls back to `"localfs"` (the literal
-     * string, even if no factory is discovered) when nothing is loaded — this
-     * is the test-classpath path, and downstream `resolveProfile()` will
-     * surface a readable error if the choice is unusable.
-     *
-     * Replaces the historical `"onedrive"` literal that
-     * `SyncConfig.kt` carried as a single-provider-era artefact. Production
-     * callers (`SyncConfig.load / defaults / parse / resolveDefaultProfile`)
-     * delegate here instead of hardcoding a provider id.
+     * The provider to use when no profile is pinned: `"localfs"` when discovered (no setup, never fails auth),
+     * else the first discovered provider, else the literal `"localfs"` (the test classpath; `resolveProfile()`
+     * then reports a readable error if it is unusable).
      */
     fun defaultProvider(): String {
         val discovered = loader.toList().map { it.id }

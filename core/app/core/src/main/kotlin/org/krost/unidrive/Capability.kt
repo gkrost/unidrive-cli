@@ -1,12 +1,8 @@
 package org.krost.unidrive
 
 /**
- * Sealed hierarchy of provider capabilities. Each [CloudProvider] declares which
- * capabilities it actually supports via [CloudProvider.capabilities]; callers can
- * pattern-match on [CapabilityResult.Unsupported] to distinguish "feature not
- * supported by this adapter" from a successful-but-empty result.
- *
- * See ADR-0005 / UD-301.
+ * Provider capabilities. Each [CloudProvider] declares what it supports via [CloudProvider.capabilities]; callers
+ * match [CapabilityResult.Unsupported] to tell "not supported by this adapter" from a successful-but-empty result.
  */
 sealed class Capability {
     object Delta : Capability()
@@ -29,17 +25,17 @@ sealed class Capability {
     object PermanentDelete : Capability()
 
     /**
-     * The provider exposes its own trash to the engine: [CloudProvider.listTrash] answers it, [CloudProvider.emptyTrash]
-     * empties it and [CloudProvider.purgeTrash] purges items from it for good (#500). Not the local trash emulation of
-     * `TrashManager` — that one every provider has by construction.
+     * The provider exposes its own trash: [CloudProvider.listTrash] answers it, [CloudProvider.emptyTrash]
+     * empties it and [CloudProvider.purgeTrash] purges items from it for good. Not the local trash emulation of
+     * `TrashManager`, which every provider has.
      */
     object RemoteTrash : Capability()
 
     /**
-     * #664: the provider puts an item of its own trash back where it was trashed from ([CloudProvider.restoreTrash]).
-     * Declared beside [RemoteTrash], whose listing names the items. A provider with no listing of its trash (OneDrive: Graph
-     * restores by id and lists nothing) declares this alone: [restoreTrashItem] then hands the caller's id to the provider
-     * unchecked, and the provider answers `NotInTrash` itself.
+     * The provider puts an item of its own trash back where it was trashed from ([CloudProvider.restoreTrash]).
+     * Declared beside [RemoteTrash], whose listing names the items. A provider with no trash listing (OneDrive:
+     * Graph restores by id and lists nothing) declares this alone: [restoreTrashItem] then hands the caller's id
+     * to the provider unchecked, and the provider answers `NotInTrash` itself.
      */
     object RemoteTrashRestore : Capability()
 
@@ -50,16 +46,16 @@ sealed class Capability {
     object Backups : Capability()
 
     /**
-     * #575: the provider has no folder objects of its own: a folder exists as long as an item lies below it (S3 keys). The
-     * engine then skips the `createFolder` of a folder that gets an upload in the same pass, and the provider reports it
+     * The provider has no folder objects: a folder exists as long as an item lies below it (S3 keys). The engine
+     * skips `createFolder` for a folder that gets an upload in the same pass, and the provider reports it
      * ([CloudProvider.implicitFolder]) without a request. A folder still empty at the end of the pass gets its
      * [CloudProvider.createFolder], so an empty folder is never invisible to another client.
      */
     object ImplicitFolders : Capability()
 
     /**
-     * #972: the provider deletes many items by cloud id in fewer requests than one per item: [CloudProvider.deleteMany] is its
-     * own batch, not the default loop. Without it `deleteMany` still works, item by item.
+     * The provider deletes many items by cloud id in fewer requests than one per item: [CloudProvider.deleteMany]
+     * is its own batch, not the default loop. Without it `deleteMany` still works, item by item.
      */
     object BatchDelete : Capability()
 
@@ -74,12 +70,8 @@ sealed class Capability {
 }
 
 /**
- * Result wrapper for optional [CloudProvider] operations.
- *
- * - [Success] carries the operation's value.
- * - [Unsupported] signals that the provider does not declare the given [Capability]
- *   and callers should take a different path (skip, degrade, warn). Never thrown —
- *   callers must handle both branches explicitly.
+ * Result of an optional [CloudProvider] operation. [Unsupported] means the provider does not declare the
+ * [Capability]; callers take another path (skip, degrade, warn). It is never thrown.
  */
 sealed class CapabilityResult<out T> {
     data class Success<T>(
@@ -91,13 +83,10 @@ sealed class CapabilityResult<out T> {
         val reason: String,
     ) : CapabilityResult<Nothing>()
 
-    /** True when this is [Success]. */
     val isSuccess: Boolean get() = this is Success
 
-    /** True when this is [Unsupported]. */
     val isUnsupported: Boolean get() = this is Unsupported
 
-    /** Return the [Success] value, or null if [Unsupported]. */
     fun valueOrNull(): T? = (this as? Success)?.value
 }
 
