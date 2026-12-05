@@ -7,6 +7,7 @@ import io.ktor.client.request.get
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.ClientVersion
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -59,5 +60,30 @@ class InternxtHeadersTest {
             assertEquals(InternxtConfig.CLIENT_NAME, headers["internxt-client"])
             assertEquals(InternxtConfig.CLIENT_VERSION, headers["internxt-version"])
             assertEquals("application/json", headers[HttpHeaders.Accept])
+        }
+
+    @Test
+    fun `the version of the running build is the version sent`() =
+        runTest {
+            val before = System.getProperty(ClientVersion.PROPERTY)
+            try {
+                ClientVersion.announce("0.0.4+abc1234")
+                val headers = sentHeaders(InternxtConfig(credentialProtector = null))
+                assertEquals("0.0.4+abc1234", headers["internxt-version"])
+            } finally {
+                if (before == null) System.clearProperty(ClientVersion.PROPERTY) else System.setProperty(ClientVersion.PROPERTY, before)
+            }
+        }
+
+    @Test
+    fun `without an announced build the fixed fallback version is sent`() =
+        runTest {
+            val before = System.getProperty(ClientVersion.PROPERTY)
+            try {
+                System.clearProperty(ClientVersion.PROPERTY)
+                assertEquals(InternxtConfig.CLIENT_VERSION, sentHeaders(InternxtConfig(credentialProtector = null))["internxt-version"])
+            } finally {
+                if (before != null) System.setProperty(ClientVersion.PROPERTY, before)
+            }
         }
 }

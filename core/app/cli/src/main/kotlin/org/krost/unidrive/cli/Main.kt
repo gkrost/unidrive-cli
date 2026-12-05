@@ -876,6 +876,7 @@ fun main(rawArgs: Array<String>) {
     CliEncoding.apply()
     org.slf4j.MDC.put("build", BuildInfo.COMMIT)
     stampLogProperty("build", BuildInfo.COMMIT)
+    org.krost.unidrive.ClientVersion.announce(BuildInfo.versionString())
     // UD-733: startup banner gives every captured log a version anchor at
     // line 1 — operators reading `unidrive.log` see the build SHA without
     // having to resolve the per-line MDC `[c1dfdf7]` prefix back to a git
