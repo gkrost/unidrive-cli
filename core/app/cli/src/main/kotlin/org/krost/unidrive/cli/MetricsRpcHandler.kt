@@ -1,13 +1,12 @@
 package org.krost.unidrive.cli
 
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.MetricsPercentiles
+import org.krost.unidrive.ipc.MetricsQueryReply
+import org.krost.unidrive.ipc.MetricsSeriesRow
 import org.krost.unidrive.telemetry.RequestMetricsRecorder
 import org.krost.unidrive.telemetry.RollupQuery
 import org.krost.unidrive.telemetry.RollupResult
@@ -88,41 +87,34 @@ class MetricsRpcHandler(
         incompleteSince: Long?,
         now: Long,
     ): String =
-        buildJsonObject {
-            put("ok", true)
-            put("recording", recording)
-            put("from_ms", fromMs)
-            put("to_ms", toMs)
-            put("step_ms", MINUTE_MS)
-            put("has_data", result?.rows?.isNotEmpty() ?: false)
-            put("truncated", result?.truncated ?: false)
-            put("incomplete_since_ms", incompleteSince)
-            put("oldest_minute_ms", result?.oldestMinuteMs)
-            putJsonArray("endpoint_classes") { result?.endpointClasses?.forEach { add(JsonPrimitive(it)) } }
-            put("series", JsonArray((result?.rows ?: emptyList()).map { it.toJson(now) }))
-        }.toString()
+        MetricsQueryReply(
+            recording = recording,
+            fromMs = fromMs,
+            toMs = toMs,
+            stepMs = MINUTE_MS,
+            hasData = result?.rows?.isNotEmpty() ?: false,
+            truncated = result?.truncated ?: false,
+            incompleteSinceMs = incompleteSince,
+            oldestMinuteMs = result?.oldestMinuteMs,
+            endpointClasses = result?.endpointClasses?.toList() ?: emptyList(),
+            series = (result?.rows ?: emptyList()).map { it.toWire(now) },
+        ).encode()
 
-    private fun RollupRow.toJson(now: Long): JsonObject =
-        buildJsonObject {
-            put("minute_ms", minuteMs)
-            put("partial", minuteMs + MINUTE_MS > now)
-            put("provider", provider)
-            put("endpoint_class", endpointClass)
-            put("attempts", attempts)
-            putJsonObject("outcomes") { outcomes.forEach { (k, v) -> put(k, v) } }
-            put("throttled", throttled)
-            put("retries", retries)
-            putJsonObject("headers_ms") {
-                put("p50", headersP50Ms)
-                put("p95", headersP95Ms)
-            }
-            putJsonObject("total_ms") {
-                put("p50", totalP50Ms)
-                put("p95", totalP95Ms)
-            }
-            put("bytes_up", bytesUp)
-            put("bytes_down", bytesDown)
-        }
+    private fun RollupRow.toWire(now: Long): MetricsSeriesRow =
+        MetricsSeriesRow(
+            minuteMs = minuteMs,
+            partial = minuteMs + MINUTE_MS > now,
+            provider = provider,
+            endpointClass = endpointClass,
+            attempts = attempts,
+            outcomes = outcomes,
+            throttled = throttled,
+            retries = retries,
+            headersMs = MetricsPercentiles(headersP50Ms, headersP95Ms),
+            totalMs = MetricsPercentiles(totalP50Ms, totalP95Ms),
+            bytesUp = bytesUp,
+            bytesDown = bytesDown,
+        )
 
     companion object {
         private val log = LoggerFactory.getLogger(MetricsRpcHandler::class.java)
@@ -131,9 +123,11 @@ class MetricsRpcHandler(
         private const val MAX_ENDPOINT_CHARS = 200
         private const val INVALID = -1L
 
-        private const val INVALID_RANGE = """{"ok":false,"error":"invalid_range"}"""
-        private const val INVALID_ENDPOINT_CLASS = """{"ok":false,"error":"invalid_endpoint_class"}"""
-        private const val INVALID_LIMIT = """{"ok":false,"error":"invalid_limit"}"""
-        private const val UNAVAILABLE = """{"ok":false,"error":"unavailable"}"""
+        private val INVALID_RANGE = refusal("invalid_range")
+        private val INVALID_ENDPOINT_CLASS = refusal("invalid_endpoint_class")
+        private val INVALID_LIMIT = refusal("invalid_limit")
+        private val UNAVAILABLE = refusal("unavailable")
+
+        private fun refusal(error: String): String = ErrorReply(error = error).encode()
     }
 }

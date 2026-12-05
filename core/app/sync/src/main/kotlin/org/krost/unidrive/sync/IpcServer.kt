@@ -13,6 +13,10 @@ import org.krost.unidrive.io.Os
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.ndjsonLine
 import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.ActionCountEvent
+import org.krost.unidrive.ipc.ActionProgressEvent
+import org.krost.unidrive.ipc.ScanProgressEvent
+import org.krost.unidrive.ipc.SyncStartedEvent
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.net.StandardProtocolFamily
@@ -647,35 +651,23 @@ class IpcServer(
                 .now()
                 .toString()
         val lines = mutableListOf<String>()
-        lines.add(buildStateDumpLine("sync_started", state.profile, ts))
+        lines.add(SyncStartedEvent(profile = state.profile, timestamp = ts).encode())
         if (state.phase != null) {
-            lines.add(
-                buildStateDumpLine(
-                    "scan_progress",
-                    state.profile,
-                    ts,
-                    """"phase":${jsonString(state.phase)},"count":${state.scanCount}""",
-                ),
-            )
+            lines.add(ScanProgressEvent(profile = state.profile, phase = state.phase, count = state.scanCount, timestamp = ts).encode())
         }
         if (state.actionTotal > 0) {
-            lines.add(
-                buildStateDumpLine(
-                    "action_count",
-                    state.profile,
-                    ts,
-                    """"total":${state.actionTotal}""",
-                ),
-            )
+            lines.add(ActionCountEvent(profile = state.profile, total = state.actionTotal, timestamp = ts).encode())
         }
         if (state.actionIndex > 0 && state.lastAction != null) {
             lines.add(
-                buildStateDumpLine(
-                    "action_progress",
-                    state.profile,
-                    ts,
-                    """"index":${state.actionIndex},"total":${state.actionTotal},"action":${jsonString(state.lastAction)},"path":${jsonString(state.lastPath ?: "")}""",
-                ),
+                ActionProgressEvent(
+                    profile = state.profile,
+                    index = state.actionIndex,
+                    total = state.actionTotal,
+                    action = state.lastAction,
+                    path = state.lastPath ?: "",
+                    timestamp = ts,
+                ).encode(),
             )
         }
         for (line in lines) {
@@ -692,22 +684,6 @@ class IpcServer(
                 return
             }
         }
-    }
-
-    private fun buildStateDumpLine(
-        event: String,
-        profile: String,
-        timestamp: String,
-        extra: String? = null,
-    ): String {
-        val sb = StringBuilder()
-        sb.append("""{"event":${jsonString(event)},"profile":${jsonString(profile)}""")
-        if (extra != null) {
-            sb.append(",")
-            sb.append(extra)
-        }
-        sb.append(""","timestamp":${jsonString(timestamp)}}""")
-        return sb.toString()
     }
 
     // The exception text can hold local paths and provider error excerpts; only a full-scope connection (or the bare

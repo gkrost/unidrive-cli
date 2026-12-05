@@ -28,6 +28,9 @@ internal object ProfileRemoveHooks {
     /** The IPC socket of a profile. */
     var socketPath: (String) -> Path = { IpcServer.defaultSocketPath(it) }
 
+    /** Whether a FUSE mount is live for the daemon on this socket. */
+    var liveMount: (Path) -> Boolean = { StaleMountDetector.hasLiveMountForSocket(it.toString()) }
+
     /** Asks the daemon on the endpoint to shut down over IPC; true once it accepted the request. */
     var requestShutdown: (IpcEndpoint) -> Boolean = { requestDaemonShutdown(it) }
 
@@ -49,6 +52,12 @@ internal object ProfileRemoveHooks {
         if (interactive) PassphraseSources() else PassphraseSources(consolePresent = { false })
     }
 }
+
+/** What a caller adds to a removal: `--force-mount`, and the presence proof asked for once the removal is confirmed. */
+internal class RemoveGuard(
+    val forceMount: Boolean = false,
+    val authorize: () -> Unit = {},
+)
 
 /**
  * The safe `profile remove`, shared by the console and the `--json` form.
@@ -162,6 +171,20 @@ internal object ProfileRemover {
         }
     }
 
+    // Stopping the daemon would orphan a live FUSE mount it serves.
+    private fun refuseIfMountLive(
+        socket: Path,
+        name: String,
+        forceMount: Boolean,
+    ) {
+        if (forceMount || !ProfileRemoveHooks.liveMount(socket)) return
+        throw LifecycleError(
+            "mount_live",
+            "a FUSE mount served by the daemon of profile '$name' is still live; stopping it would orphan the mount " +
+                "(reads then fail with EIO/ENOENT). Unmount it first, or run again with --force-mount",
+        )
+    }
+
     /** Asks the daemon to stop over IPC and waits a bounded time for the profile to be free; never kills it. */
     private fun stopDaemon(
         profileDir: Path,
@@ -215,6 +238,7 @@ internal object ProfileRemover {
      * have passed and before anything is stopped or deleted; false cancels and returns null.
      * Throws [LifecycleError] for every refusal.
      */
+    @Suppress("LongParameterList")
     fun remove(
         configDir: Path,
         name: String,
@@ -222,6 +246,7 @@ internal object ProfileRemover {
         stop: Boolean,
         forcePending: Boolean = false,
         interactive: Boolean = false,
+        guard: RemoveGuard = RemoveGuard(),
         confirm: () -> Boolean = { true },
     ): Result? {
         val configPath = configDir.resolve("config.toml")
@@ -232,8 +257,10 @@ internal object ProfileRemover {
 
         val holder = holderOf(profileDir, socket)
         refuseIfHeld(holder, name, stop)
+        if (stop && holder == Holder.DAEMON) refuseIfMountLive(socket, name, guard.forceMount)
         if (holder == Holder.NONE && !forcePending) refuseIfUploadsPending(profileDir, name, lockHeld = false)
         if (!confirm()) return null
+        guard.authorize()
 
         // The passphrase is resolved before any lock is taken: the console form may prompt for it.
         val vault = Vault(configDir.resolve("vault.enc"))
@@ -501,7 +528,7 @@ private fun dropVaultEntry(
  * without `sync_root` inherits `[general] sync_root`, and the path is absolute and normalised. A profile of an unknown type,
  * which [SyncConfig.resolveProfile] refuses, gets the same resolution here: its root must be protected all the same.
  */
-private fun localRootOf(
+internal fun localRootOf(
     name: String,
     raw: org.krost.unidrive.sync.RawSyncConfig,
     provider: org.krost.unidrive.sync.RawProvider,
