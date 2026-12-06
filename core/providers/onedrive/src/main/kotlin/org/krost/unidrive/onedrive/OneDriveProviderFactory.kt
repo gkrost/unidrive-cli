@@ -448,6 +448,7 @@ open class OneDriveProviderFactory(
             authEndpoint = authEndpoint,
             includeShared = properties["include_shared"]?.toBoolean() ?: false,
             webhookEnabled = properties["webhook"]?.toBoolean() ?: false,
+            oauthRedirectHost = OneDriveConfig.resolveRedirectHost(properties[OneDriveConfig.REDIRECT_HOST_KEY]),
             credentialProtector = credentialProtector,
         )
 }

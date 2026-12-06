@@ -9,7 +9,8 @@ data class OneDriveConfig(
     val tokenPath: Path = defaultTokenPath("onedrive"),
     val userAgent: String = DEFAULT_USER_AGENT,
     val oauthCallbackPort: Int = resolveOAuthCallbackPort(System.getenv(OAUTH_PORT_ENV)),
-    val redirectUri: String = "http://localhost:$oauthCallbackPort/callback",
+    val oauthRedirectHost: String = DEFAULT_REDIRECT_HOST,
+    val redirectUri: String = "http://$oauthRedirectHost:$oauthCallbackPort/callback",
     val authEndpoint: String = DEFAULT_AUTH_ENDPOINT,
     val includeShared: Boolean = false,
     val webhookEnabled: Boolean = false,
@@ -26,7 +27,19 @@ data class OneDriveConfig(
         const val DEFAULT_APP_ID = "aa961a73-f4ac-41d9-8150-0a18f330ff6c"
         const val DEFAULT_USER_AGENT = "ISV|unidrive|Kotlin/1.0"
         const val DEFAULT_OAUTH_CALLBACK_PORT = 8080
-        const val DEFAULT_REDIRECT_URI = "http://localhost:$DEFAULT_OAUTH_CALLBACK_PORT/callback"
+
+        /** Profile key that picks the host of the redirect URI: `127.0.0.1` (default, RFC 8252 section 7.3) or `localhost`. */
+        const val REDIRECT_HOST_KEY = "oauth_redirect_host"
+        const val DEFAULT_REDIRECT_HOST = "127.0.0.1"
+        const val FALLBACK_REDIRECT_HOST = "localhost"
+
+        /**
+         * The host of the redirect URI from the profile key [REDIRECT_HOST_KEY]. Only `localhost` (the fallback for an app
+         * registered before the move to the loopback IP) changes the default; anything else keeps `127.0.0.1`.
+         */
+        fun resolveRedirectHost(raw: String?): String =
+            if (raw?.trim()?.lowercase() == FALLBACK_REDIRECT_HOST) FALLBACK_REDIRECT_HOST else DEFAULT_REDIRECT_HOST
+        const val DEFAULT_REDIRECT_URI = "http://$DEFAULT_REDIRECT_HOST:$DEFAULT_OAUTH_CALLBACK_PORT/callback"
         /** The drive the provider addresses, relative to the Graph base: the personal drive of the signed-in account. */
         const val DRIVE_PATH = "/me/drive"
         const val DEFAULT_AUTH_ENDPOINT = "https://login.microsoftonline.com/consumers/oauth2/v2.0"
@@ -86,7 +99,7 @@ data class OneDriveConfig(
      * work or school tenant that leaves user consent off refuses the sign-in until its admin granted consent for the app
      * once; Microsoft documents the URL as `https://login.microsoftonline.com/{tenant}/v2.0/adminconsent` with required
      * client_id, scope and redirect_uri, and names `organizations` as the tenant to use (never `common`). The redirect is
-     * the registered localhost callback: after the approval the browser lands there and answers nothing — the consent is
+     * the registered loopback callback: after the approval the browser lands there and answers nothing — the consent is
      * already granted. Null also for anything that is not a `https://login.microsoftonline.com/{tenant}/oauth2/v2.0`
      * authority (the shape `profile set authority_url` keeps, a hand-edited config may not), so a URL is never derived
      * from an endpoint this engine does not talk to.

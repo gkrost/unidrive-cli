@@ -449,14 +449,14 @@ data class RawProvider(
     val user: String? = null,
     val remote_path: String? = null,
     val password: String? = null,
-    // WebDAV credentials
+    // WebDAV credentials (reuses `user` and `password` from above)
     val url: String? = null,
-    // WebDAV reuses `user` and `password` from above
     // HiDrive credentials
     val client_id: String? = null,
     val client_secret: String? = null,
-    // OneDrive credentials
+    // OneDrive credentials; oauth_redirect_host (OneDrive, Dropbox) is the sign-in redirect host, absent = 127.0.0.1
     val authority_url: String? = null,
+    val oauth_redirect_host: String? = null,
     // OneDrive shared folders
     val include_shared: Boolean? = null,
     // archive#111: OneDrive remote-change notifications (Graph's socket.io endpoint) wake the poll. Absent = on; false = poll only.

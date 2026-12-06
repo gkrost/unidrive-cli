@@ -12,7 +12,7 @@ class OneDriveOAuthPortTest {
     @Test
     fun `the default port stays 8080 and the default redirect URI is unchanged`() {
         assertEquals(8080, OneDriveConfig.DEFAULT_OAUTH_CALLBACK_PORT)
-        assertEquals("http://localhost:8080/callback", OneDriveConfig.DEFAULT_REDIRECT_URI)
+        assertEquals("http://127.0.0.1:8080/callback", OneDriveConfig.DEFAULT_REDIRECT_URI)
         assertEquals(OneDriveConfig.DEFAULT_REDIRECT_URI, OneDriveConfig(oauthCallbackPort = 8080).redirectUri)
     }
 
@@ -20,7 +20,21 @@ class OneDriveOAuthPortTest {
     fun `a configured port is used and the redirect URI follows it`() {
         val config = OneDriveConfig(oauthCallbackPort = 9090)
         assertEquals(9090, config.oauthCallbackPort)
-        assertEquals("http://localhost:9090/callback", config.redirectUri)
+        assertEquals("http://127.0.0.1:9090/callback", config.redirectUri)
+    }
+
+    @Test
+    fun `the localhost fallback host is selectable and the redirect URI follows it`() {
+        assertEquals("localhost", OneDriveConfig.resolveRedirectHost("localhost"))
+        assertEquals("localhost", OneDriveConfig.resolveRedirectHost(" LocalHost "))
+        assertEquals("http://localhost:9090/callback", OneDriveConfig(oauthCallbackPort = 9090, oauthRedirectHost = "localhost").redirectUri)
+    }
+
+    @Test
+    fun `an absent or unknown redirect host falls back to the loopback IP`() {
+        for (raw in listOf(null, "", "127.0.0.1", "example.com", "::1")) {
+            assertEquals("127.0.0.1", OneDriveConfig.resolveRedirectHost(raw), "raw=$raw")
+        }
     }
 
     @Test
@@ -46,5 +60,21 @@ class OneDriveOAuthPortTest {
                 "raw=$raw",
             )
         }
+    }
+
+    @Test
+    fun `the factory reads oauth_redirect_host from the profile properties`() {
+        fun redirectFor(props: Map<String, String?>): String {
+            val dir = org.krost.unidrive.testing.TestScratch.directory("od-redirect-host")
+            val provider = OneDriveProviderFactory().create(props, dir) as OneDriveProvider
+            try {
+                return provider.config.redirectUri
+            } finally {
+                provider.close()
+                dir.toFile().deleteRecursively()
+            }
+        }
+        assertEquals("http://127.0.0.1:8080/callback", redirectFor(emptyMap()))
+        assertEquals("http://localhost:8080/callback", redirectFor(mapOf("oauth_redirect_host" to "localhost")))
     }
 }

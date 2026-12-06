@@ -461,6 +461,7 @@ open class Main : Runnable {
             "client_secret" to rp.client_secret,
             "url" to rp.url,
             "authority_url" to rp.authority_url,
+            "oauth_redirect_host" to rp.oauth_redirect_host,
             "keep_overwritten" to rp.keep_overwritten?.toString(),
             "allow_unverified_shard_hash" to rp.allow_unverified_shard_hash?.toString(),
             "internxt_strict_names" to rp.internxt_strict_names?.toString(),

@@ -188,6 +188,7 @@
           "client_id": { "type": "string" },
           "client_secret": { "type": "string" },
           "authority_url": { "type": "string" },
+          "oauth_redirect_host": { "type": "string", "description": "OneDrive and Dropbox: the host of the sign-in redirect URI (http://<host>:<port>/callback). Default 127.0.0.1; set localhost for an app registered with a localhost redirect URI. Other providers ignore it." },
           "include_shared": { "type": "boolean" },
           "remote_notifications": {
             "description": "OneDrive: open Graph's change-notification socket (socket.io, outbound, no server of ours) so that a change made elsewhere wakes the poll at once instead of at the next `daemon_poll_seconds`. The endpoint expires every 30 minutes and is renewed by itself; the poll stays the safety net. Default true; false polls only. `daemon.status` reports the channel as `notifications`. Other providers ignore it.",
