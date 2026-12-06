@@ -44,8 +44,17 @@ data class OneDriveConfig(
         const val DRIVE_PATH = "/me/drive"
         const val DEFAULT_AUTH_ENDPOINT = "https://login.microsoftonline.com/consumers/oauth2/v2.0"
 
-        /** The one Graph scope the provider asks for; [OAuthService.SCOPES] adds the OIDC ones, the admin-consent URL asks for it alone. */
-        const val GRAPH_FILES_SCOPE = "https://graph.microsoft.com/Files.ReadWrite.All"
+        /**
+         * The default Graph scope the provider asks for: full access to the signed-in user's own files. It covers every
+         * operation of the default profile — sync, uploads, downloads, shares, trash, the account lookups — and the
+         * socket.io change channel on both account types (the websocket endpoint names Files.Read as least privileged
+         * and Files.ReadWrite among its higher-privileged alternatives). On personal accounts it also covers files
+         * shared with the signed-in user (OneDrive permissions reference, Remarks).
+         */
+        const val GRAPH_FILES_SCOPE = "https://graph.microsoft.com/Files.ReadWrite"
+
+        /** The read-all form: what a webhook subscription on OneDrive for Business names for a delegated token. */
+        const val GRAPH_FILES_READ_ALL_SCOPE = "https://graph.microsoft.com/Files.Read.All"
 
         /** Tenant segments of an authority that have no tenant admin to ask: personal accounts, and the one Microsoft says not to use for admin consent. */
         private val TENANTS_WITHOUT_ADMIN = setOf("consumers", "common")
@@ -74,6 +83,18 @@ data class OneDriveConfig(
     }
 
     /**
+     * The Graph scopes this profile's sign-in and its admin-consent URL ask for. The default is the own-drive read/write
+     * scope alone. A webhook subscription on OneDrive for Business needs the read-all form, asked at sign-in on every
+     * authority a personal account cannot be signed in at. `include_shared` asks nothing wider: the sharedWithMe listing
+     * it served is retired, and its rows are held until the successor lands (#1247). [OAuthService] adds the OIDC scopes.
+     */
+    fun requestedGraphScopes(): List<String> =
+        buildList {
+            add(GRAPH_FILES_SCOPE)
+            if (webhookEnabled && authorityTenant()?.lowercase() != "consumers") add(GRAPH_FILES_READ_ALL_SCOPE)
+        }
+
+    /**
      * The tenant-wide admin-consent URL of this [authEndpoint]'s tenant, or null when there is no tenant admin to ask. A
      * work or school tenant that leaves user consent off refuses the sign-in until its admin granted consent for the app
      * once; Microsoft documents the URL as `https://login.microsoftonline.com/{tenant}/v2.0/adminconsent` with required
@@ -91,13 +112,16 @@ data class OneDriveConfig(
             pathSegments = listOf(tenant, "v2.0", "adminconsent"),
         ).apply {
             parameters.append("client_id", applicationId)
-            parameters.append("scope", GRAPH_FILES_SCOPE)
+            parameters.append("scope", requestedGraphScopes().joinToString(" "))
             parameters.append("redirect_uri", redirectUri)
         }.buildString()
     }
 
-    /** The tenant segment of [authEndpoint] when a tenant admin can be asked there: the authority shape the engine talks to, not one without a tenant admin. */
-    private fun consentTenant(): String? {
+    private fun consentTenant(): String? = authorityTenant()?.takeUnless { it.lowercase() in TENANTS_WITHOUT_ADMIN }
+
+    // The tenant segment of a `https://login.microsoftonline.com/{tenant}/oauth2/v2.0` authority, as typed; null for
+    // anything else, which then reads as neither personal nor consentable.
+    private fun authorityTenant(): String? {
         val uri =
             try {
                 java.net.URI(authEndpoint)
@@ -110,7 +134,6 @@ data class OneDriveConfig(
         if (uri.userInfo != null || uri.rawQuery != null || uri.fragment != null) return null
         val segments = uri.rawPath?.trimEnd('/')?.split('/')?.filter(String::isNotEmpty) ?: return null
         if (segments.size != 3 || segments[1] != "oauth2" || segments[2] != "v2.0") return null
-        if (segments[0].lowercase() in TENANTS_WITHOUT_ADMIN) return null
         return segments[0]
     }
 }

@@ -47,8 +47,22 @@ class OneDriveAdminConsentUrlTest {
         assertEquals("/organizations/v2.0/adminconsent", uri.rawPath)
         val query = queryOf(url)
         assertEquals(OneDriveConfig.DEFAULT_APP_ID, query["client_id"])
-        assertEquals(OneDriveConfig.GRAPH_FILES_SCOPE, query["scope"])
+        assertEquals("https://graph.microsoft.com/Files.ReadWrite", query["scope"])
         assertEquals(config.redirectUri, query["redirect_uri"])
+    }
+
+    @Test
+    fun `a webhook-enabled work or school profile asks the read-all form the subscription api names`() {
+        val url =
+            OneDriveConfig(
+                webhookEnabled = true,
+                authEndpoint = "https://login.microsoftonline.com/organizations/oauth2/v2.0",
+            ).adminConsentUrl()
+
+        assertEquals(
+            "https://graph.microsoft.com/Files.ReadWrite https://graph.microsoft.com/Files.Read.All",
+            queryOf(url!!)["scope"],
+        )
     }
 
     @Test
