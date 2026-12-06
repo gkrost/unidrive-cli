@@ -131,4 +131,4 @@ data class InternxtConfig(
 }
 
 /** The protector of the mnemonic file (credentials.json): the platform one under the vault-key seal (#797). */
-fun internxtCredentialProtector(): CredentialProtector = KeyedCredentialProtector(CredentialProtectors.forCurrentPlatform())
+fun internxtCredentialProtector(): CredentialProtector = KeyedCredentialProtector(CredentialProtectors.internxtPlatform())
