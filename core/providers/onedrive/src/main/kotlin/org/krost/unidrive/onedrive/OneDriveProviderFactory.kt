@@ -6,6 +6,7 @@ import org.krost.unidrive.AccountOwner
 import org.krost.unidrive.BeginAuthResult
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.CompleteAuthResult
+import org.krost.unidrive.ConfigurationException
 import org.krost.unidrive.CredentialHealth
 import org.krost.unidrive.ProviderFactory
 import org.krost.unidrive.ProviderMetadata
@@ -97,11 +98,13 @@ open class OneDriveProviderFactory(
         tokenPath: Path,
     ): CloudProvider {
         val authEndpoint = properties["authority_url"] ?: OneDriveConfig.DEFAULT_AUTH_ENDPOINT
+        val applicationId = applicationIdOf(properties)
         val includeShared = properties["include_shared"]?.toBoolean() ?: false
         // archive#111: the socket.io change channel; absent = on, "false" keeps polling only.
         val remoteNotifications = properties["remote_notifications"]?.toBooleanStrictOrNull() ?: true
         val config =
             OneDriveConfig(
+                applicationId = applicationId,
                 tokenPath = tokenPath,
                 authEndpoint = authEndpoint,
                 includeShared = includeShared,
@@ -204,7 +207,7 @@ open class OneDriveProviderFactory(
         try {
             // A new flow replaces a pending one, even one sealed under a key this process lacks (#797).
             pendingFlowStore(profileDir).saveReplacingSealed(
-                PendingDeviceFlow(handle, state.deviceCode, state.expiresAtMillis, config.authEndpoint, state.intervalSeconds),
+                PendingDeviceFlow(handle, state.deviceCode, state.expiresAtMillis, config.authEndpoint, state.intervalSeconds, config.applicationId),
             )
         } catch (e: java.io.IOException) {
             // The flow could not be kept for a later process; do not hand out a handle that cannot be completed.
@@ -355,6 +358,9 @@ open class OneDriveProviderFactory(
             OneDriveConfig(
                 tokenPath = profileDir,
                 authEndpoint = pending.authEndpoint ?: OneDriveConfig.DEFAULT_AUTH_ENDPOINT,
+                // The registration the flow began at: the device code was issued to that client, so the poll names the
+                // same one even when the profile's application_id has changed since.
+                applicationId = pending.applicationId ?: OneDriveConfig.DEFAULT_APP_ID,
                 credentialProtector = credentialProtector,
             )
         val state =
@@ -433,17 +439,34 @@ open class OneDriveProviderFactory(
         config: OneDriveConfig,
     ): OAuthService = OAuthService(config)
 
-    /** The config the sign-in runs with: the profile's authority_url, else the personal default, over this factory's protector. */
+    /** The config the sign-in runs with: the profile's authority_url and application_id, else the personal defaults, over this factory's protector. */
     private fun beginConfig(
         profileDir: Path,
         properties: Map<String, String?>,
     ): OneDriveConfig =
         OneDriveConfig(
+            applicationId = applicationIdOf(properties),
             tokenPath = profileDir,
             authEndpoint = properties["authority_url"]?.trim()?.takeIf { it.isNotEmpty() } ?: OneDriveConfig.DEFAULT_AUTH_ENDPOINT,
             credentialProtector = credentialProtector,
         )
+
+    private fun applicationIdOf(properties: Map<String, String?>): String {
+        // The id names the registration every sign-in and token request carries, so a value that is not a client-id
+        // GUID is refused here, at the first read, with the key named — a typo would break the sign-in far from where
+        // it was typed.
+        val raw = properties["application_id"] ?: return OneDriveConfig.DEFAULT_APP_ID
+        val value = raw.trim()
+        if (value.isEmpty()) return OneDriveConfig.DEFAULT_APP_ID
+        if (!APPLICATION_ID_GUID.matches(value)) {
+            throw ConfigurationException(id, "'application_id' must be a Microsoft app registration (client) id GUID, got '$raw'")
+        }
+        return value
+    }
 }
+
+// A client id is a GUID as Entra issues them.
+private val APPLICATION_ID_GUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 // The stored token as the provider reads it, through the same store (and protector) it was written with.
 private fun storedToken(

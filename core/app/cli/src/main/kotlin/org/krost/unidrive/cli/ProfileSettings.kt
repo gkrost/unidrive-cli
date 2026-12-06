@@ -65,6 +65,7 @@ internal object ProfileSettings {
     const val FAVORITES_FOLDER_NAME = "favorites_folder_name"
     const val FAVORITES_VIEW = "favorites_view"
     const val AUTHORITY_URL = "authority_url"
+    const val APPLICATION_ID = "application_id"
     const val XTRA_ENCRYPTION = "xtra_encryption"
     const val XTRA_ALGORITHM = "xtra_algorithm"
 
@@ -227,6 +228,13 @@ internal object ProfileSettings {
                 needsDaemonRestart = true,
                 toToml = { _, raw -> authorityUrlToml(AUTHORITY_URL, raw) },
                 read = { rp -> rp.authority_url?.let(::JsonPrimitive) ?: JsonNull },
+            ),
+            Spec(
+                key = APPLICATION_ID,
+                description = "the Microsoft app registration (client) id a OneDrive profile signs in with: a GUID; unset is this build's own registration (for forks and redistributors that register their own public client)",
+                needsDaemonRestart = true,
+                toToml = { _, raw -> applicationIdToml(APPLICATION_ID, raw) },
+                read = { rp -> rp.application_id?.let(::JsonPrimitive) ?: JsonNull },
             ),
             Spec(
                 key = XTRA_ENCRYPTION,
@@ -465,6 +473,22 @@ internal object ProfileSettings {
         return "\"${escapeTomlValue(value)}\""
     }
 
+    private fun applicationIdToml(
+        key: String,
+        raw: String,
+    ): String {
+        // The id names the registration every sign-in and token request carries, so a typo would break the sign-in far away.
+        val value = raw.trim()
+        val guid = Regex("""^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$""")
+        if (!guid.matches(value)) {
+            throw ProfileCommandError(
+                "invalid_value",
+                "$key must be a Microsoft app registration (client) id GUID, got '$raw'",
+            )
+        }
+        return "\"${escapeTomlValue(value)}\""
+    }
+
     /**
      * The rules in [text], one per line (CRLF or LF); blank lines carry no rule and are dropped. Patterns are kept as
      * typed, since git's syntax has no invalid pattern; only control characters and an oversized input are refused.
@@ -538,7 +562,7 @@ internal fun writeConfigAtomically(
     name = "set",
     description = [
         "Change one documented key of a profile in config.toml (label, sync_path, hydration_cache_max_bytes, " +
-            "daemon_poll_seconds, honor_gitignore, ignore_rules, trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, xtra_encryption, xtra_algorithm, authority_url). " +
+            "daemon_poll_seconds, honor_gitignore, ignore_rules, trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, xtra_encryption, xtra_algorithm, authority_url, application_id). " +
             "ignore_rules takes its rules from standard input, " +
             "one per line (an empty input clears them), not from an argument. Credentials and fixed keys (type, mode, sync_root) are refused. " +
             "A running daemon does not reload the config: restart it.",
