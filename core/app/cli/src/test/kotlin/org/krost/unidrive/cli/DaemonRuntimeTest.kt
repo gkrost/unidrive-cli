@@ -1214,6 +1214,45 @@ class DaemonRuntimeTest {
         }
     }
 
+    @Test
+    fun `daemon_status reports the slots each budget reserves for user ops beside free_slots`() = runBlocking {
+        val runtime =
+            DaemonRuntime(
+                profileMode = ProfileMode.MOUNT,
+                profileName = "test_profile",
+                lockFile = lockFile,
+                dbPath = dbPath,
+                syncRoot = tempDir,
+                socketPath = socketPath,
+                providerFactory = {
+                    object :
+                        StubProvider(),
+                        org.krost.unidrive.RequestStatusReporting {
+                        override fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot =
+                            org.krost.unidrive.http.RequestStatusSnapshot(
+                                emptyList(),
+                                mapOf("drive" to 1, "bridge" to 4),
+                                reservedSlots = mapOf("drive" to 1, "bridge" to 0),
+                            )
+                    }
+                },
+            )
+        val daemonJob = launch { runtime.start() }
+        awaitDaemonSocket(socketPath)
+        try {
+            val reply = sendOneRequest("""{"verb":"daemon.status"}""")
+            val requests = Json.parseToJsonElement(reply).jsonObject["requests"]!!.jsonObject
+            val reserved = requests["reserved_slots"]?.jsonObject ?: error("requests must carry reserved_slots: $reply")
+            assertEquals(1, reserved["drive"]!!.jsonPrimitive.int, "the drive budget's reserved user-op slot")
+            assertEquals(0, reserved["bridge"]!!.jsonPrimitive.int, "the bridge budget reserves nothing")
+            assertEquals(1, requests["free_slots"]!!.jsonObject["drive"]!!.jsonPrimitive.int, "free_slots keeps its meaning")
+            assertEquals(setOf("in_flight", "free_slots", "reserved_slots", "total"), requests.keys, "the member is added, none is renamed or dropped")
+        } finally {
+            runtime.close()
+            daemonJob.join()
+        }
+    }
+
     // A budget name is the provider service's own string; a quote or backslash in it must not break the reply.
     @Test
     fun `daemon_status escapes a free-slots budget name that needs JSON escaping`() = runBlocking {

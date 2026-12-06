@@ -62,4 +62,6 @@ data class RequestStatusSnapshot(
     val freeSlots: Map<String, Int>,
     /** Attempts per endpoint class since the client was made ([RequestInFlight.totals]). */
     val totals: Map<String, Long> = emptyMap(),
+    /** Per budget, the slots only a user-driven caller may take now ([HttpRetryBudget.reservedSlots]). */
+    val reservedSlots: Map<String, Int> = emptyMap(),
 )
