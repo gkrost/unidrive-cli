@@ -68,7 +68,7 @@ class OneDriveFactoryProtectionTest {
             tokenType = "Bearer",
             expiresAt = System.currentTimeMillis() + 3_600_000L,
             refreshToken = "refresh-token-secret",
-            scope = OAuthService.SCOPES,
+            scope = "openid offline_access https://graph.microsoft.com/Files.ReadWrite",
         )
 
     @Test

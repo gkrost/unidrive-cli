@@ -323,7 +323,7 @@ class OneDriveInteractiveAuthContractTest {
                     name to java.net.URLDecoder.decode(value, Charsets.UTF_8)
                 }
             assertEquals(OneDriveConfig.DEFAULT_APP_ID, query["client_id"])
-            assertEquals(OneDriveConfig.GRAPH_FILES_SCOPE, query["scope"])
+            assertEquals("https://graph.microsoft.com/Files.ReadWrite", query["scope"])
             assertEquals(seenConfig!!.redirectUri, query["redirect_uri"], "the redirect is the registered localhost callback")
 
             factory.cancelInteractiveAuth(result.continuationHandle)

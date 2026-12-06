@@ -75,7 +75,7 @@ class OneDriveCredentialProtectorTest {
         tokenType = "Bearer",
         expiresAt = expiresAt,
         refreshToken = refreshToken,
-        scope = OAuthService.SCOPES,
+        scope = "openid offline_access https://graph.microsoft.com/Files.ReadWrite",
     )
 
     private fun protectedConfig() = OneDriveConfig(tokenPath = dir, credentialProtector = protector)
