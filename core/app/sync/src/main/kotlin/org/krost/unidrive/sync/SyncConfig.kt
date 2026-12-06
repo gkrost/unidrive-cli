@@ -455,12 +455,9 @@ data class RawProvider(
     // HiDrive credentials
     val client_id: String? = null,
     val client_secret: String? = null,
-    // OneDrive credentials
+    // OneDrive profile settings
     val authority_url: String? = null,
-    // OneDrive: the Microsoft app registration (client) id this profile signs in with, for a fork that registers its
-    // own public client. Absent = this build's own registration.
     val application_id: String? = null,
-    // OneDrive shared folders
     val include_shared: Boolean? = null,
     // archive#111: OneDrive remote-change notifications (Graph's socket.io endpoint) wake the poll. Absent = on; false = poll only.
     val remote_notifications: Boolean? = null,
