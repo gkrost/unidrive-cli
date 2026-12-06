@@ -336,6 +336,8 @@ makes every missing folder above the path, then the folder, and is idempotent:
 
 Without `parents`, a folder that is there already (the provider's 409, the folder at the path adopted) answers
 `{"ok":false,"error":"path_exists"}` (EEXIST), as `hydration.create` does; `existed` is only the `mkdir -p` answer.
+An engine before this change answers `{"ok":true,"existed":true}` to a plain mkdir over an existing folder; a client that must
+work with both treats `path_exists` and `existed` alike.
 
 The other refusals are those of the plain verb (`outside_scope`, `read_only`, `invalid_path`, `name_clash`). Calls for one
 path at the same time share one run, and two paths below one missing parent make it once. Without `parents` nothing
@@ -1106,7 +1108,7 @@ the cancel came keeps no handle and still ends `cancelled`.
 |---|---|---|
 | `unknown_path` | row-lookup verbs | no such row (ENOENT) |
 | `parent_not_found` | create, mkdir | parent row missing or not a folder (with `create_parents` on create, or `parents` on mkdir, only where the cloud has no folder to make it in) |
-| `path_exists` | create | row already exists (EEXIST) |
+| `path_exists` | create, mkdir without `parents`, a refused name | row already exists (EEXIST) |
 | `new_path_exists` | rename | destination exists and replace was not asked, or it was asked and the destination or the source is a folder (replace overwrites a file with a file only); also when the provider refuses the move with HTTP 409 (the name is taken in the cloud although no row stood at it), where an older engine answered the provider's free text |
 | `old_path_not_found` / `new_parent_not_found` | rename | row/parent missing |
 | `path_is_folder` / `path_is_file` | unlink/rmdir/open_write_begin | wrong kind |
