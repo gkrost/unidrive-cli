@@ -85,6 +85,23 @@ class InternxtRequestStatusTest {
     }
 
     @Test
+    fun `the status reports the drive slot reserved for user ops and none on the bridge`() {
+        val service =
+            InternxtApiService(
+                InternxtConfig(credentialProtector = null),
+                credentialsProvider = { _, _ ->
+                    InternxtCredentials(jwt = "jwt", mnemonic = "m", rootFolderId = "root", email = "e@example.invalid", bridgeUser = "bu", bridgeUserId = "bi")
+                },
+                httpClient = io.ktor.client.HttpClient(MockEngine { respond("{}", HttpStatusCode.OK) }),
+            )
+        try {
+            assertEquals(mapOf("drive" to 1, "bridge" to 0), service.requestStatus().reservedSlots)
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
     fun `the provider reports its service's status, and the daemon can feature-detect it`() {
         val provider =
             InternxtProvider(
