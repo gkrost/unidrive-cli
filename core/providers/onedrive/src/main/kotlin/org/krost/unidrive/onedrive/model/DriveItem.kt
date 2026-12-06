@@ -32,6 +32,13 @@ data class DriveItem(
     val isFolder: Boolean get() = folder != null
     val isFile: Boolean get() = file != null
 
+    /**
+     * A shortcut (or other item of a heterogeneous collection) whose facets are only on `remoteItem`: no folder, file,
+     * package or tombstone facet of its own. It is not a Personal Vault entry (#1247).
+     */
+    val isRemoteItemOnly: Boolean
+        get() = remoteItem != null && folder == null && file == null && packageFacet == null && removed == null && deleted == null
+
     val isPersonalVault: Boolean
         get() {
             // archive#287: deletion tombstones short-circuit — a hard-deleted zero-byte
@@ -43,6 +50,8 @@ data class DriveItem(
             // routes it to the package handler consistently, so the counters and the log
             // name it as a package, never as a vault (gkrost/unidrive-cli#407 review).
             if (packageFacet != null) return false
+            // A shortcut carries remoteItem; the vault stub never does (#1247).
+            if (remoteItem != null) return false
             val noFacets = folder == null && file == null
             val zeroSize = size == 0L
             val nameMatches = name != null && VAULT_NAMES.any { it.equals(name, ignoreCase = true) }

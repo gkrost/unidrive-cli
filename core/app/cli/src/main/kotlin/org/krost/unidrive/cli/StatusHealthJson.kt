@@ -263,10 +263,12 @@ internal fun providerHealthJson(
 internal fun skippedEntriesJson(
     vault: Long,
     packageEntries: Long,
+    remoteItem: Long = 0,
 ): JsonObject =
     buildJsonObject {
         put("vault", vault)
         put("package", packageEntries)
+        put("remote_item", remoteItem)
     }
 
 /**
