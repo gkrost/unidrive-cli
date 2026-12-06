@@ -334,9 +334,12 @@ makes every missing folder above the path, then the folder, and is idempotent:
 {"ok":false,"error":"path_is_file"}      a file is at the path or above it
 ```
 
+Without `parents`, a folder that is there already (the provider's 409, the folder at the path adopted) answers
+`{"ok":false,"error":"path_exists"}` (EEXIST), as `hydration.create` does; `existed` is only the `mkdir -p` answer.
+
 The other refusals are those of the plain verb (`outside_scope`, `read_only`, `invalid_path`, `name_clash`). Calls for one
 path at the same time share one run, and two paths below one missing parent make it once. Without `parents` nothing
-changes: the plain verb makes one folder, and a folder that is there is the provider's answer. An engine that does not
+changes: the plain verb makes one folder. An engine that does not
 know the field ignores it, so a client that gets `parent_not_found` (and no `existed` on success) knows it must make the
 parents itself. Pinned by `hydration.mkdir.ndjson`.
 

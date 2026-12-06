@@ -95,6 +95,13 @@ class HydrationIpcHandlerWireTest {
     // ── replies (corpus reply lines) ──
 
     @Test
+    fun `plain mkdir over an existing folder answers path_exists while mkdir -p answers existed`() = runTest {
+        val fake = ScriptedHydration().also { it.mkdir = MkdirResult.Existed }
+        assertEquals("""{"ok":false,"error":"path_exists"}""", run(fake, """{"verb":"hydration.mkdir","path":"/docs"}"""))
+        assertEquals("""{"ok":true,"existed":true}""", run(fake, """{"verb":"hydration.mkdir","path":"/docs","parents":true}"""))
+    }
+
+    @Test
     fun `replies of the verbs that answer without a result type`() = runTest {
         val fake = ScriptedHydration()
         assertEquals("""{"ok":true}""", run(fake, """{"verb":"hydration.close_handle","handle_id":"h-1"}"""))
