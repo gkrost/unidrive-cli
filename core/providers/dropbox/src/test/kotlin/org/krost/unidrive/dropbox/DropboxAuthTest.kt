@@ -39,7 +39,16 @@ class DropboxAuthTest {
         assertEquals("S256", url.parameters["code_challenge_method"])
         assertEquals("ch", url.parameters["code_challenge"])
         assertEquals("st", url.parameters["state"])
-        assertEquals("http://localhost:8123/callback", url.parameters["redirect_uri"])
+        assertEquals("http://127.0.0.1:8123/callback", url.parameters["redirect_uri"])
+    }
+
+    @Test
+    fun `the default redirect host is the loopback IP and the localhost fallback is selectable`() {
+        assertEquals("http://127.0.0.1:8123/callback", DropboxConfig(appKey = "key", tokenPath = dir, oauthCallbackPort = 8123).redirectUri)
+        assertEquals("localhost", DropboxConfig.resolveRedirectHost(" LocalHost "))
+        for (raw in listOf(null, "", "127.0.0.1", "example.com")) assertEquals("127.0.0.1", DropboxConfig.resolveRedirectHost(raw), "raw=$raw")
+        val config = DropboxConfig(appKey = "key", tokenPath = dir, oauthCallbackPort = 8123, oauthRedirectHost = "localhost")
+        assertEquals("http://localhost:8123/callback", config.redirectUri)
     }
 
     @Test
@@ -68,9 +77,9 @@ class DropboxAuthTest {
     fun `the browser sign-in names the exact redirect uri, also for a custom port`() {
         val redirectUri = DropboxConfig(appKey = "key", tokenPath = dir, oauthCallbackPort = 8123).redirectUri
 
-        assertTrue("http://localhost:8123/callback" in redirectNotice(redirectUri), redirectNotice(redirectUri))
+        assertTrue("http://127.0.0.1:8123/callback" in redirectNotice(redirectUri), redirectNotice(redirectUri))
         assertEquals(
-            "Redirect URI used for this attempt: http://localhost:8123/callback. " +
+            "Redirect URI used for this attempt: http://127.0.0.1:8123/callback. " +
                 "Set ${DropboxConfig.OAUTH_PORT_ENV} to a free port, rerun sign-in, and register the exact redirect URI " +
                 "printed on retry with the Dropbox app.",
             bindFailureHint(redirectUri),

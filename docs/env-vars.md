@@ -74,7 +74,7 @@ cap is hit, and the start line names the value in use (`max_clients=`).
 
 Loopback port the browser sign-in (`unidrive auth`) listens on for the OAuth
 redirect. The redirect URI sent to Microsoft is built from it
-(`http://localhost:<port>/callback`).
+(`http://127.0.0.1:<port>/callback`; the profile key `oauth_redirect_host = "localhost"` selects `localhost` instead, a fallback for one release).
 
 - **Default:** `8080`
 - **Accepted range:** `1..65535`

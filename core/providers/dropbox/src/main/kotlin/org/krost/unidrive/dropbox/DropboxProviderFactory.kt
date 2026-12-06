@@ -45,7 +45,14 @@ open class DropboxProviderFactory(
     override fun create(
         properties: Map<String, String?>,
         tokenPath: Path,
-    ): CloudProvider = DropboxProvider(DropboxConfig(appKey = appKey(properties), tokenPath = tokenPath, credentialProtector = credentialProtector))
+    ): CloudProvider = DropboxProvider(
+            DropboxConfig(
+                appKey = appKey(properties),
+                tokenPath = tokenPath,
+                oauthRedirectHost = DropboxConfig.resolveRedirectHost(properties[DropboxConfig.REDIRECT_HOST_KEY]),
+                credentialProtector = credentialProtector,
+            ),
+        )
 
     private fun appKey(properties: Map<String, String?>): String =
         properties["client_id"]?.trim()?.takeIf { it.isNotEmpty() }
@@ -53,8 +60,8 @@ open class DropboxProviderFactory(
             ?: throw ConfigurationException(
                 id,
                 "client_id is missing: register a Dropbox app (scoped access, PKCE) with the redirect URI " +
-                    "http://localhost:${DropboxConfig.DEFAULT_OAUTH_CALLBACK_PORT}/callback and put its app key in the profile as client_id, " +
-                    "or set ${DropboxConfig.CLIENT_ID_ENV}",
+                    "http://${DropboxConfig.DEFAULT_REDIRECT_HOST}:${DropboxConfig.DEFAULT_OAUTH_CALLBACK_PORT}/callback and put its app key in the profile as client_id, " +
+                    "(an app registered with http://localhost:... needs oauth_redirect_host = localhost), or set ${DropboxConfig.CLIENT_ID_ENV}",
             )
 
     override fun isAuthenticated(
