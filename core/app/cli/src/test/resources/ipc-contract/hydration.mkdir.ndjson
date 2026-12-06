@@ -24,3 +24,5 @@
 {"ok":false,"error":"invalid_path"}
 {"verb":"hydration.mkdir","path":"/Papierkorb/Old/newdir","parents":true}
 {"ok":false,"error":"read_only"}
+{"verb":"hydration.mkdir","path":"/docs"}
+{"ok":false,"error":"path_exists"}

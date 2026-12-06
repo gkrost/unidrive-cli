@@ -466,6 +466,44 @@ class HttpRetryBudgetPermitTest {
         }
 
     @Test
+    fun `reservedSlots counts the user slots the background lane may not take`() =
+        runTest {
+            assertEquals(0, budget(maxConcurrency = 2).reservedSlots, "a budget without a reservation reserves nothing")
+            assertEquals(1, budget(maxConcurrency = 2, reservedForUserSlots = 1).reservedSlots, "one of the two slots is for user ops")
+            assertEquals(3, budget(maxConcurrency = 4, reservedForUserSlots = 3).reservedSlots, "the reservation leaves the poll one slot")
+            assertEquals(3, budget(maxConcurrency = 4, reservedForUserSlots = 9).reservedSlots, "an oversized reservation still leaves the poll one slot")
+        }
+
+    @Test
+    fun `reservedSlots is zero at the storm floor, where the poll keeps its one permit`() =
+        runTest {
+            val budget = budget(maxConcurrency = 2, reservedForUserSlots = 1, clock = FakeClock())
+            budget.recordThrottle(10)
+            budget.recordThrottle(10)
+            assertEquals(1, budget.currentConcurrency(), "the storm halved the bound to its floor")
+            assertEquals(0, budget.reservedSlots)
+        }
+
+    @Test
+    fun `reservedSlots equals the slots a background caller cannot take`() =
+        runTest {
+            val budget = budget(maxConcurrency = 3, reservedForUserSlots = 1)
+            val hold = CompletableDeferred<Unit>()
+            val held = List(2) { async { budget.withPermit { hold.await() } } }
+            runCurrent()
+            assertEquals(1, budget.freeSlots(), "the poll's share is taken; the reserved slot is free")
+            val poll = async { budget.withPermit { "ran" } }
+            runCurrent()
+            assertTrue(!poll.isCompleted, "reservedSlots (${budget.reservedSlots}) of the free slots are not the poll's to take")
+            val user = async(Priority.Foreground) { budget.withPermit { "ran" } }
+            runCurrent()
+            assertTrue(user.isCompleted, "a user caller takes the reserved slot")
+            hold.complete(Unit)
+            held.forEach { it.await() }
+            poll.await()
+        }
+
+    @Test
     fun `a storm that halves the concurrency reads as no negative free slot`() =
         runTest {
             val clock = FakeClock()
