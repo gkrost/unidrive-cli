@@ -97,17 +97,10 @@ open class OneDriveProviderFactory(
         tokenPath: Path,
     ): CloudProvider {
         val authEndpoint = properties["authority_url"] ?: OneDriveConfig.DEFAULT_AUTH_ENDPOINT
-        val includeShared = properties["include_shared"]?.toBoolean() ?: false
         // archive#111: the socket.io change channel; absent = on, "false" keeps polling only.
         val remoteNotifications = properties["remote_notifications"]?.toBooleanStrictOrNull() ?: true
         val config =
-            OneDriveConfig(
-                tokenPath = tokenPath,
-                authEndpoint = authEndpoint,
-                includeShared = includeShared,
-                remoteNotifications = remoteNotifications,
-                credentialProtector = credentialProtector,
-            )
+            scopedConfig(tokenPath, authEndpoint, properties).copy(remoteNotifications = remoteNotifications)
         return OneDriveProvider(config)
     }
 
@@ -438,9 +431,23 @@ open class OneDriveProviderFactory(
         profileDir: Path,
         properties: Map<String, String?>,
     ): OneDriveConfig =
+        scopedConfig(
+            profileDir,
+            properties["authority_url"]?.trim()?.takeIf { it.isNotEmpty() } ?: OneDriveConfig.DEFAULT_AUTH_ENDPOINT,
+            properties,
+        )
+
+    // Both sign-in paths (the provider's and beginInteractiveAuth's) build on this, so one profile asks one scope set (#1236).
+    private fun scopedConfig(
+        tokenPath: Path,
+        authEndpoint: String,
+        properties: Map<String, String?>,
+    ): OneDriveConfig =
         OneDriveConfig(
-            tokenPath = profileDir,
-            authEndpoint = properties["authority_url"]?.trim()?.takeIf { it.isNotEmpty() } ?: OneDriveConfig.DEFAULT_AUTH_ENDPOINT,
+            tokenPath = tokenPath,
+            authEndpoint = authEndpoint,
+            includeShared = properties["include_shared"]?.toBoolean() ?: false,
+            webhookEnabled = properties["webhook"]?.toBoolean() ?: false,
             credentialProtector = credentialProtector,
         )
 }

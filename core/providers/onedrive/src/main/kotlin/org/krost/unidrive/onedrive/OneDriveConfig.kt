@@ -43,9 +43,6 @@ data class OneDriveConfig(
         /** The read-all form: what a webhook subscription on OneDrive for Business names for a delegated token. */
         const val GRAPH_FILES_READ_ALL_SCOPE = "https://graph.microsoft.com/Files.Read.All"
 
-        /** The all-files read/write form: the retired sharedWithMe listing refuses a token without one of the `*.All` permissions (#1247). */
-        const val GRAPH_FILES_READWRITE_ALL_SCOPE = "https://graph.microsoft.com/Files.ReadWrite.All"
-
         /** Tenant segments of an authority that have no tenant admin to ask: personal accounts, and the one Microsoft says not to use for admin consent. */
         private val TENANTS_WITHOUT_ADMIN = setOf("consumers", "common")
 
@@ -75,31 +72,14 @@ data class OneDriveConfig(
     /**
      * The Graph scopes this profile's sign-in and its admin-consent URL ask for. The default is the own-drive read/write
      * scope alone. A webhook subscription on OneDrive for Business needs the read-all form, asked at sign-in on every
-     * authority a personal account cannot be signed in at; `include_shared` keeps the all-files form while the retired
-     * sharedWithMe listing is still called (#1247). [OAuthService] adds the OIDC scopes around these.
+     * authority a personal account cannot be signed in at. `include_shared` asks nothing wider: the sharedWithMe listing
+     * it served is retired, and its rows are held until the successor lands (#1247). [OAuthService] adds the OIDC scopes.
      */
     fun requestedGraphScopes(): List<String> =
         buildList {
             add(GRAPH_FILES_SCOPE)
-            if (webhookEnabled && authorityTenantSegment() != "consumers") add(GRAPH_FILES_READ_ALL_SCOPE)
-            if (includeShared) add(GRAPH_FILES_READWRITE_ALL_SCOPE)
+            if (webhookEnabled && authorityTenant()?.lowercase() != "consumers") add(GRAPH_FILES_READ_ALL_SCOPE)
         }
-
-    private fun authorityTenantSegment(): String? {
-        // The tenant segment of [authEndpoint] (`consumers`, `organizations`, `common`, a tenant id or domain),
-        // lowercased; null when the endpoint is not a Microsoft authority of the shape this engine talks to — and a
-        // profile that is not readable as personal then asks the wider scopes, never the narrower one.
-        val uri =
-            try {
-                java.net.URI(authEndpoint)
-            } catch (_: Exception) {
-                return null
-            }
-        val segments = uri.rawPath?.trimEnd('/')?.split('/')?.filter(String::isNotEmpty) ?: return null
-        // The authority shape this engine talks to: /{segment}/oauth2/v2.0 (the one `profile set authority_url` keeps).
-        if (segments.size != 3 || segments[1] != "oauth2" || segments[2] != "v2.0") return null
-        return segments[0].lowercase()
-    }
 
     /**
      * The tenant-wide admin-consent URL of this [authEndpoint]'s tenant, or null when there is no tenant admin to ask. A
@@ -124,8 +104,11 @@ data class OneDriveConfig(
         }.buildString()
     }
 
-    /** The tenant segment of [authEndpoint] when a tenant admin can be asked there: the authority shape the engine talks to, not one without a tenant admin. */
-    private fun consentTenant(): String? {
+    private fun consentTenant(): String? = authorityTenant()?.takeUnless { it.lowercase() in TENANTS_WITHOUT_ADMIN }
+
+    // The tenant segment of a `https://login.microsoftonline.com/{tenant}/oauth2/v2.0` authority, as typed; null for
+    // anything else, which then reads as neither personal nor consentable.
+    private fun authorityTenant(): String? {
         val uri =
             try {
                 java.net.URI(authEndpoint)
@@ -138,7 +121,6 @@ data class OneDriveConfig(
         if (uri.userInfo != null || uri.rawQuery != null || uri.fragment != null) return null
         val segments = uri.rawPath?.trimEnd('/')?.split('/')?.filter(String::isNotEmpty) ?: return null
         if (segments.size != 3 || segments[1] != "oauth2" || segments[2] != "v2.0") return null
-        if (segments[0].lowercase() in TENANTS_WITHOUT_ADMIN) return null
         return segments[0]
     }
 }

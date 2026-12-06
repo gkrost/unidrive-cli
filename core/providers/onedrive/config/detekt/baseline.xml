@@ -9,7 +9,6 @@
     <ID>CommentOverPrivateFunction:OneDriveChangeChannel.kt$OneDriveChangeChannel$@Suppress("TooGenericExceptionCaught") // any failure of the GET is one more attempt in the back-off; the poll covers it private fun openEndpoint(expected: Long)</ID>
     <ID>CommentOverPrivateFunction:OneDriveChangeChannel.kt$OneDriveChangeChannel$private fun onFailure( what: String, cause: Any?, )</ID>
     <ID>CommentOverPrivateFunction:OneDriveChangeChannel.kt$OneDriveChangeChannel$private fun post( from: ChangeSocket, task: () -&gt; Unit, )</ID>
-    <ID>CommentOverPrivateFunction:OneDriveConfig.kt$OneDriveConfig$private fun consentTenant(): String?</ID>
     <ID>CommentOverPrivateFunction:OneDriveProvider.kt$OneDriveProvider$private suspend fun placed( items: List&lt;DriveItem&gt;, known: List&lt;DriveItem&gt;, ): List&lt;CloudItem&gt;</ID>
     <ID>CommentOverPrivateFunction:OneDriveProvider.kt$private fun usableTime(vararg candidates: String?): Instant?</ID>
     <ID>CommentOverPrivateFunction:OneDriveProviderFactory.kt$OneDriveProviderFactory$private fun beginConfig( profileDir: Path, properties: Map&lt;String, String?&gt;, ): OneDriveConfig</ID>

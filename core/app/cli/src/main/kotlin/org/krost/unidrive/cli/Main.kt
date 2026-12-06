@@ -468,6 +468,7 @@ open class Main : Runnable {
             "s3_no_head" to rp.s3_no_head?.toString(),
             "remote_notifications" to rp.remote_notifications?.toString(),
             "include_shared" to rp.include_shared?.toString(),
+            "webhook" to rp.webhook?.toString(),
             "upload_concurrency" to rp.upload_concurrency?.toString(),
             "upload_chunk_mb" to rp.upload_chunk_mb?.toString(),
             "upload_cutoff_mb" to rp.upload_cutoff_mb?.toString(),

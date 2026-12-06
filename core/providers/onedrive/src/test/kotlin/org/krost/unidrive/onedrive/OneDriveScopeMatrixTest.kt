@@ -6,14 +6,13 @@ import kotlin.test.assertEquals
 /**
  * The scope matrix (#1236): what the sign-in asks for, per profile. The default is the own-drive read/write scope,
  * which covers every default-profile operation and the socket.io change channel on both account types. The wider
- * forms are asked only where Microsoft documents them: a webhook subscription on OneDrive for Business names
- * Files.Read.All, and the retired sharedWithMe listing refuses a token without one of the `*.All` permissions.
+ * form is asked only where Microsoft documents it: a webhook subscription on OneDrive for Business names
+ * Files.Read.All. `include_shared` asks nothing wider: the sharedWithMe listing it served is retired (owner decision).
  * The documented sources are quoted in docs/dev/specs/onedrive-scopes.md.
  */
 class OneDriveScopeMatrixTest {
     private val files = "https://graph.microsoft.com/Files.ReadWrite"
     private val filesReadAll = "https://graph.microsoft.com/Files.Read.All"
-    private val filesReadWriteAll = "https://graph.microsoft.com/Files.ReadWrite.All"
 
     @Test
     fun `the default profile asks the own-drive scope alone`() {
@@ -30,8 +29,8 @@ class OneDriveScopeMatrixTest {
     }
 
     @Test
-    fun `include_shared keeps the transitional all-files form`() {
-        assertEquals(listOf(files, filesReadWriteAll), OneDriveConfig(includeShared = true).requestedGraphScopes())
+    fun `include_shared asks no wider form`() {
+        assertEquals(listOf(files), OneDriveConfig(includeShared = true).requestedGraphScopes())
     }
 
     @Test
@@ -53,26 +52,44 @@ class OneDriveScopeMatrixTest {
         val common = OneDriveConfig(webhookEnabled = true, authEndpoint = "https://login.microsoftonline.com/common/oauth2/v2.0")
         assertEquals(listOf(files, filesReadAll), common.requestedGraphScopes())
 
-        val unparsable = OneDriveConfig(webhookEnabled = true, authEndpoint = "https://example.com/tenant/oauth2/v2.0")
+        val otherHost = OneDriveConfig(webhookEnabled = true, authEndpoint = "https://example.com/tenant/oauth2/v2.0")
+        assertEquals(listOf(files, filesReadAll), otherHost.requestedGraphScopes())
+
+        val unparsable = OneDriveConfig(webhookEnabled = true, authEndpoint = "nonsense")
         assertEquals(listOf(files, filesReadAll), unparsable.requestedGraphScopes())
     }
 
     @Test
-    fun `an include_shared webhook profile on a work or school authority asks all three`() {
+    fun `a consumers path on an authority the engine does not talk to is not read as personal`() {
+        for (endpoint in listOf(
+            "http://login.microsoftonline.com/consumers/oauth2/v2.0",
+            "https://example.com/consumers/oauth2/v2.0",
+            "https://login.microsoftonline.com:8443/consumers/oauth2/v2.0",
+        )) {
+            assertEquals(
+                listOf(files, filesReadAll),
+                OneDriveConfig(webhookEnabled = true, authEndpoint = endpoint).requestedGraphScopes(),
+                endpoint,
+            )
+        }
+    }
+
+    @Test
+    fun `an include_shared webhook profile on a work or school authority asks the webhook form only`() {
         val config =
             OneDriveConfig(
                 includeShared = true,
                 webhookEnabled = true,
                 authEndpoint = "https://login.microsoftonline.com/organizations/oauth2/v2.0",
             )
-        assertEquals(listOf(files, filesReadAll, filesReadWriteAll), config.requestedGraphScopes())
+        assertEquals(listOf(files, filesReadAll), config.requestedGraphScopes())
     }
 
     @Test
     fun `the sign-in scope string is the oidc scopes around the graph ones`() {
         val oauth = OAuthService(OneDriveConfig(includeShared = true))
         try {
-            assertEquals("openid offline_access $files $filesReadWriteAll", oauth.scopes)
+            assertEquals("openid offline_access $files", oauth.scopes)
         } finally {
             oauth.close()
         }

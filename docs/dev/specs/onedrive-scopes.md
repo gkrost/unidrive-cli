@@ -10,9 +10,12 @@ anything not on this page as a quotation is either code (`file:line`) or marked 
 | Profile | Sign-in asks | Why |
 |---|---|---|
 | default (any account type) | `Files.ReadWrite` | the own-drive read/write scope covers every default-profile operation |
-| `include_shared = true` | `Files.ReadWrite` + `Files.ReadWrite.All` | transitional: the retired listing refuses narrower tokens, see below |
+| `include_shared = true` | `Files.ReadWrite` (nothing wider) | the listing it served is retired; owner decision, see below |
 | webhook on a personal authority | `Files.ReadWrite` | a personal webhook subscription needs `Files.Read` at least |
-| webhook on a work/school authority (`organizations`, a tenant, `common`, an unparsable authority) | `Files.ReadWrite` + `Files.Read.All` | what the subscription API names there |
+| webhook on a work/school authority (`organizations`, a tenant, `common`, or anything that is not a `https://login.microsoftonline.com/{tenant}/oauth2/v2.0` authority) | `Files.ReadWrite` + `Files.Read.All` | what the subscription API names there |
+
+The profile keys `include_shared` and `webhook` reach both sign-in paths, the provider's and the device-code
+one, through one builder (`OneDriveProviderFactory.scopedConfig`), so one profile asks one set.
 
 The OIDC scopes (`openid offline_access`) wrap the Graph ones in every authorize and device-code request
 (`OAuthService.scopes`); the refresh grant names no scopes and inherits the grant's.
@@ -21,11 +24,12 @@ The OIDC scopes (`openid offline_access`) wrap the Graph ones in every authorize
 
 | Operation | Default profile? | Personal (consumers) | Work or school | Source |
 |---|---|---|---|---|
-| delta, listChildren, metadata, downloads, uploads, share links, trash, rename/move/delete (all in the own drive) | yes | `Files.ReadWrite` | `Files.ReadWrite` | "Allows the app to read, create, update, and delete the signed-in user's files." — [OneDrive permissions reference](https://learn.microsoft.com/en-us/onedrive/developer/rest-api/concepts/permissions_reference) |
+| delta, listChildren, metadata, downloads, uploads, share links, trash, rename/move/delete, on items the signed-in user owns in their own drive | yes | `Files.ReadWrite` | `Files.ReadWrite` | "Allows the app to read, create, update, and delete the signed-in user's files." — [OneDrive permissions reference](https://learn.microsoft.com/en-us/onedrive/developer/rest-api/concepts/permissions_reference) |
 | account lookups at sign-in (`GET /me/drive`, owner id and name) | yes | `Files.ReadWrite` | `Files.ReadWrite` | own-drive read; the provider reads the owner from `/me/drive`, not `/me` (see `core/providers/onedrive/README.md`) |
 | socket.io change channel, `GET /me/drive/root/subscriptions/socketIo` | yes (`remote_notifications` default on) | least privileged `Files.Read`; `Files.ReadWrite` is listed among the higher-privileged alternatives | same | [Get websocket endpoint](https://learn.microsoft.com/en-us/graph/api/subscriptions-socketio?view=graph-rest-1.0), Permissions table |
 | webhook subscription, `POST /subscriptions` with resource `/me/drive/root` | no (webhook off by default) | driveItem subscriptions: delegated personal "Files.Read" | driveItem subscriptions (OneDrive for Business): delegated "Files.Read.All" | [Create subscription](https://learn.microsoft.com/en-us/graph/api/subscription-post-subscriptions?view=graph-rest-1.0), Permissions table |
 | `GET /me/drive/sharedWithMe` (the retired listing behind `include_shared`) | no | "You can't access shared items returned from this API if the request doesn't contain one of the `*.All` permissions." | same | [drive: sharedWithMe](https://learn.microsoft.com/en-us/graph/api/drive-sharedwithme?view=graph-rest-1.0) |
+| shortcuts in My files: an item of the own drive whose contents live in another drive (the successor, #1247) | not implemented | `Files.ReadWrite` (personal accounts: shared files included, Remarks below) | open decision: ask `Files.Read.All` at sign-in, or limit the feature to personal accounts | "Files.Read.All: Read files shared with the signed-in user" — [OneDrive permissions reference](https://learn.microsoft.com/en-us/onedrive/developer/rest-api/concepts/permissions_reference) |
 
 Microsoft's own remarks on the Files permissions
 ([OneDrive permissions reference](https://learn.microsoft.com/en-us/onedrive/developer/rest-api/concepts/permissions_reference), Remarks):
@@ -46,18 +50,20 @@ And on subscriptions ([Create subscription](https://learn.microsoft.com/en-us/gr
 The permission matrix does not depend on `sharedWithMe`: the endpoint is retired ("will stop returning data"
 after November 2026, per [its page](https://learn.microsoft.com/en-us/graph/api/drive-sharedwithme?view=graph-rest-1.0)),
 the successor direction is shortcuts in My files (#1247, owner decision), and the engine's guard already treats
-an unusable listing as unknown — held rows, never deletions (#1253, #1255). While the retired call is still in
-the code, an `include_shared` profile asks the wider form at sign-in so the listing has the token it demands;
-when the successor work removes the call, that column of the matrix goes with it.
+an unusable listing as unknown — held rows, never deletions (#1253, #1255). Owner decision (2026-12-06): an
+`include_shared` profile asks no wider form. The listing is past its retirement date, an empty answer and a 403
+end in the same held rows, so the all-files ask would buy the widest consent screen and no data. Its shared rows
+stay held until the successor lands; whoever builds the successor settles its row above.
 
 ## Grant lifecycle
 
 - **Requested vs granted.** What this build asks is `requestedGraphScopes()`; what the account actually granted
   is in the token response's `scope` field, kept as `Token.scope`. The two are independent: a grant can be
   wider (an earlier sign-in asked `Files.ReadWrite.All`) and stays wide until the user revokes it.
-- **Narrowing asks nothing away.** OAuth consent never revokes: a build that asks less gets tokens under the
-  still-standing grant. An upgrade from an earlier build therefore needs no action; the wider permission simply
-  remains until the user removes it in their Microsoft account's app permissions.
+- **Narrowing asks nothing away.** The consent record stays until the user revokes it. A token carries what its
+  own request asked for: the refresh of a stored refresh token keeps the wider set (the refresh grant names no
+  scopes, `OAuthService.refreshToken`), a new sign-in asks the narrower one. Not documented on the pages quoted
+  here; it follows from the code and the refresh grant's shape.
 - **Enabling a feature that needs more.** Turning the webhook on for a work or school profile after a narrow
   sign-in leaves the token without `Files.Read.All`; the subscription creation then fails (the engine logs a
   warning and falls back to polling — `SyncCommand`). The consent path is the next sign-in: it asks the wider
@@ -68,6 +74,10 @@ when the successor work removes the call, that column of the matrix goes with it
 
 ## Needs provider verification
 
+- **Run first, before this leaves draft:** the default profile on a personal account with a `Files.ReadWrite`-only
+  grant. Revoke the app on the account first, so the answer is the narrow token's and not an older wide grant's.
+  Then `GET /me/drive/root/subscriptions/socketIo` answers 200, and delta, one upload, one download and
+  `createLink` succeed. `remote_notifications` is on by default, so every new default sign-in depends on this row.
 - The subscription table's exact behavior with a `Files.ReadWrite`-only token on OneDrive for Business
   ("subscriptions don't support write access permissions when only read access permissions are needed" is a
   recommendation sentence; the table names `Files.Read.All`): the engine asks the documented form, and a
