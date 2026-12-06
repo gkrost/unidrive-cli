@@ -39,19 +39,15 @@ answers or qualifies a verb rather than naming one.
    Dropbox atomic for both; S3 upload atomic on AWS, emulated elsewhere, delete emulated; Internxt upload emulated,
    delete none (it trashes); localfs none.
 
-   *OneDrive chunked upload, observed 2026-12.* `ATOMIC` holds for a large file, through two mechanisms, one documented
-   and one observed. Graph checks `If-Match` when the upload session is created (`createUploadSession`); it does not
-   re-check at the final chunk. A write by another client while a session is open invalidates that session: the next
-   chunk answers 404 `itemNotFound`, nothing lands, and the other client's change survives. `uploadLargeFile`
-   (`GraphApiService.kt`) retries once with a fresh session under the same `ifMatchETag`; that create answers 412, so
-   the upload ends as a conflict and never as an overwrite. Observed on a file of 8,519,680 bytes in two fragments, each
-   session opened with `If-Match` and `conflictBehavior: replace`:
+   *OneDrive chunked uploads.* The guarded upload opens its Graph session with `If-Match`. In the
+   [concurrent-write experiment](https://github.com/gkrost/unidrive-cli/issues/1069), another client changed the file
+   between chunks. The final chunk received 404 `itemNotFound` because that session had been invalidated, and the other
+   client's content survived. A separate attempt to create a session with the original eTag returned 412 `notAllowed`.
+   The final chunk never reached a live session, so Graph's commit-time handling of the eTag remains unknown.
 
-   | run | in between | last chunk | item afterwards |
-   |---|---|---|---|
-   | control | nothing | 200 | the uploaded file |
-   | experiment | another client writes 26,000 bytes | 404 `itemNotFound` | the other client's 26,000 bytes |
-   | new session with the eTag from before that write | | create answers 412 `notAllowed` | unchanged |
+   The engine retries an invalidated session once with the original `If-Match` value. For the observed sequence, the
+   stale eTag makes that retry fail with a conflict, preserving the concurrent write. This is the evidence for retaining
+   the `ATOMIC` declaration for chunked uploads.
 5. **`resumesDownloads`** (#47 item 2, #9, #41) declares whether a download that breaks keeps the bytes it staged and the
    retry asks for the rest with `Range: bytes=<staged>-` (`ResumableStaging` in `:app:core`), instead of starting from
    byte 0. The offset is the length of the staged partial, so it is not a parameter of `download`. A ranged body is taken
