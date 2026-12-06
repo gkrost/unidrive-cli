@@ -121,8 +121,9 @@ class HttpRetryBudget @Suppress("LongParameterList") constructor(
 
     /**
      * The slots of [currentConcurrency] a [Priority.Background] caller may not take now: the bound minus the share
-     * [withPermit] gives that lane, so 0 at a storm's floor where the poll keeps its one permit. A property: the class is at its function limit.
+     * [withPermit] gives that lane, so 0 at a storm's floor where the poll keeps its one permit.
      */
+    // A property, not a function: the class is at its function limit.
     val reservedSlots: Int
         get() = concurrency.get().let { it - maxOf(1, it - reservedForUserSlots) }.coerceAtLeast(0)
 
