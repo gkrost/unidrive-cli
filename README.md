@@ -279,7 +279,7 @@ engine retries. See [the event format and measurement limits](docs/logging.md#su
 
 ## Project state
 
-What is open is in the [issue tracker](https://github.com/gkrost/unidrive-cli/issues): priority labels `P1`–`P3`, kind labels `bug`, `enhancement`, `security`, `documentation` and `epic`, and `ready for development` / `post-MVP` for the state. Releases are on the [releases page](https://github.com/gkrost/unidrive-cli/releases) (the latest is v0.0.3, a preview). [`CLOSED.md`](CLOSED.md) is the ledger of what is done, and [`BOOSTERS.md`](BOOSTERS.md) maps the provider APIs the engine uses and misses.
+What is open is in the [issue tracker](https://github.com/gkrost/unidrive-cli/issues): priority labels `P1`–`P3`, kind labels `bug`, `enhancement`, `security`, `documentation` and `epic`, and `ready for development` / `post-MVP` for the state. Releases are on the [releases page](https://github.com/gkrost/unidrive-cli/releases) (the latest is v0.0.3, a preview).
 
 ## Issue references
 

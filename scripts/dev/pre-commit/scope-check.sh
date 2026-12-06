@@ -102,9 +102,8 @@ case "$TYPE($SCOPE)" in
     ;;
   "docs(backlog)")
     UNEXPECTED="$(filter_unexpected "$STAGED" \
-      'BACKLOG.md' \
-      'CLOSED.md')"
-    [[ -n "$UNEXPECTED" ]] && fail "BACKLOG.md / CLOSED.md only" "$UNEXPECTED"
+      'BACKLOG.md')"
+    [[ -n "$UNEXPECTED" ]] && fail "BACKLOG.md only" "$UNEXPECTED"
     ;;
   "docs(handover)")
     UNEXPECTED="$(filter_unexpected "$STAGED" \

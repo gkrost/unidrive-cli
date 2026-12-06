@@ -103,7 +103,7 @@ Mixing stages 1–3 (old IV) with stages 4–5 (new IV) is **silent corruption**
 
 ## Robustness design record
 
-The five pieces below have landed (status per capability in `BOOSTERS.md`); the section keeps the reasoning, including what an audit of Internxt's own sources refuted.
+The five pieces below have landed; the section keeps the reasoning, including what an audit of Internxt's own sources refuted.
 
 1. **401 → refresh-and-replay** (mirror OneDrive's `GraphApiService` pattern). Add `forceRefresh: Boolean` to `AuthService.getValidCredentials`; introduce a `withAuthRetry` helper in `InternxtApiService` and wrap every authenticated method body. Replay once on 401; throw on the second. Composition order from outermost in: `retryOnTransient { withAuthRetry { budget.awaitSlot(); call(); budget.recordSuccess() } }`. Dedup fold is innermost. Lands first because items 2/4/5 wrap with `withAuthRetry`.
 2. **`HttpRetryBudget` wiring.** Two budgets — one per host — confirmed via drive-desktop source audit (not "global + Drive layered" as the BACKLOG once suggested):
