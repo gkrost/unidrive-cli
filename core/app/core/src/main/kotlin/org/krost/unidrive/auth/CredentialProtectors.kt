@@ -13,6 +13,14 @@ object CredentialProtectors {
             LinuxSecretServiceCredentialProtector.STORED_PREFIX,
         )
 
+    /** The protector of the Internxt mnemonic: [forCurrentPlatform], on Linux with the sealed-file fallback (#1295). */
+    fun internxtPlatform(osName: String = System.getProperty("os.name")): CredentialProtector =
+        if (Os.of(osName).isLinux) {
+            LinuxSealFallbackCredentialProtector()
+        } else {
+            forCurrentPlatform()
+        }
+
     fun forCurrentPlatform(): CredentialProtector =
         forPlatform(
             System.getProperty("os.name"),
