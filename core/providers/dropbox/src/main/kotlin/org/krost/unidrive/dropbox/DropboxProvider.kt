@@ -72,7 +72,7 @@ import java.time.temporal.ChronoUnit
  *   path root, so team folders are visible next to the member folder.
  */
 class DropboxProvider(
-    private val config: DropboxConfig,
+    internal val config: DropboxConfig,
     engine: HttpClientEngine? = null,
     uploadWatchdog: UploadWatchdogLimits = UploadWatchdogLimits.DEFAULT,
 ) : CloudProvider {

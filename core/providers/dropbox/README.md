@@ -14,7 +14,7 @@ client_id = "<app key>"
 unidrive does not ship a Dropbox app yet, so a profile names one:
 - **App settings:** in the Dropbox App Console, create an app with scoped access (full Dropbox).
 - **Permissions:** `files.metadata.read/write`, `files.content.read/write`, `sharing.read/write` and `account_info.read`.
-- **Redirect URI:** `http://localhost:8080/callback`.
+- **Redirect URI:** `http://127.0.0.1:8080/callback` (the loopback IP, RFC 8252 section 7.3). An app registered earlier with `http://localhost:8080/callback` keeps working for one release with the profile key `oauth_redirect_host = "localhost"`.
 - **App key:** goes in `client_id` (the OAuth client id is what Dropbox calls the app key), or in `UNIDRIVE_DROPBOX_CLIENT_ID`. The app is a public client, so there is no secret.
 - **Port:** `UNIDRIVE_DROPBOX_OAUTH_PORT` moves the callback to another port, which must be registered as well.
 

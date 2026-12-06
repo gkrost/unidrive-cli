@@ -69,7 +69,7 @@ class DropboxSignInConsoleTest {
         assertEquals(
             listOf(
                 "show:Opening browser for Dropbox sign-in...",
-                "show:Redirect URI (must be registered for this app key exactly): http://localhost:$port/callback",
+                "show:Redirect URI (must be registered for this app key exactly): http://127.0.0.1:$port/callback",
                 "show:URL: $opened",
                 "show:Waiting up to 5 minutes for the sign-in...",
                 "open:$opened",
