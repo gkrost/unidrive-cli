@@ -8,19 +8,30 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.CapabilityResult
+import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.testing.TestScratch
 import java.net.URLDecoder
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
  * A shortcut added to My files is an item of the user's own drive that carries `remoteItem`; it comes through the plain
- * delta, whatever `include_shared` says. These cases record what the engine makes of it today, so that a successor for
- * the retired shared listing starts from measured behavior; they do not say that this is what it should be.
+ * delta. A shortcut whose facets and size are only on `remoteItem` is a named skip class while `include_shared` is off,
+ * and is listed with the facets, size and hash of `remoteItem` while it is on (#1247).
  */
 class ShortcutItemTest {
+    private val tokenDir = TestScratch.directory("onedrive-shortcut")
+
+    @AfterTest
+    fun cleanUp() {
+        tokenDir.toFile().deleteRecursively()
+    }
+
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
     private val deltaLink = ""","@odata.deltaLink":"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=T"}"""
 
@@ -37,11 +48,16 @@ class ShortcutItemTest {
     private val folderFacets = ""","size":1234,"folder":{"childCount":3}"""
     private val fileFacets = ""","eTag":"e4","size":19121,"file":{"mimeType":"text/plain","hashes":{"quickXorHash":"AAAA"}}"""
 
-    private fun providerWith(engine: MockEngine): OneDriveProvider =
-        OneDriveProvider(
-            OneDriveConfig(),
-            graphApi = GraphApiService(config = OneDriveConfig(), httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" }),
+    private fun providerWith(
+        engine: MockEngine,
+        config: OneDriveConfig = OneDriveConfig(),
+    ): OneDriveProvider {
+        val scratchConfig = config.copy(tokenPath = tokenDir, credentialProtector = null)
+        return OneDriveProvider(
+            scratchConfig,
+            graphApi = GraphApiService(config = scratchConfig, httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" }),
         )
+    }
 
     private fun requestedPath(request: HttpRequestData): String = URLDecoder.decode(request.url.encodedPath, Charsets.UTF_8)
 
@@ -82,16 +98,79 @@ class ShortcutItemTest {
         }
 
     @Test
-    fun `a shortcut whose facets are only on the remote item is left out and counted as a vault entry`() =
+    fun `a remote-only folder follows the shared setting in shared delta and child listings`() =
         runTest {
-            val page = """{"value":[${shortcut("S1", "Team", "", remoteFolder)},${shortcut("S2", "Plan", "", remoteFile)}]$deltaLink"""
-            val engine = MockEngine { respond(page, HttpStatusCode.OK, json) }
+            val folder = shortcut("S1", "Team", "", remoteFolder)
+            for (includeShared in listOf(false, true)) {
+                val engine =
+                    MockEngine { request ->
+                        val body =
+                            when {
+                                requestedPath(request).endsWith("/delta") -> """{"value":[$folder]$deltaLink"""
+                                requestedPath(request).endsWith("/children") -> """{"value":[$folder]}"""
+                                requestedPath(request).endsWith("/sharedWithMe") -> """{"value":[]}"""
+                                else -> error("Unexpected request: ${line(request)}")
+                            }
+                        respond(body, HttpStatusCode.OK, json)
+                    }
+                val provider = providerWith(engine, OneDriveConfig(includeShared = includeShared))
+                try {
+                    val sharedDelta = provider.deltaWithShared(null)
+                    val children = provider.listChildren("/Shortcuts")
+                    if (includeShared) {
+                        val item = assertIs<CapabilityResult.Success<DeltaPage>>(sharedDelta).value.items.single()
+                        assertEquals(item, children.single())
+                        assertEquals("S1", item.id)
+                        assertTrue(item.isFolder)
+                        assertEquals(1234L, item.size)
+                    } else {
+                        assertIs<CapabilityResult.Unsupported>(sharedDelta)
+                        assertTrue(children.isEmpty())
+                        assertEquals(1L, provider.skippedEntries().remoteItem)
+                    }
+                    assertEquals(0L, provider.skippedEntries().vault)
+                } finally {
+                    provider.close()
+                }
+            }
+        }
+
+    private val remoteOnlyPage = """{"value":[${shortcut("S1", "Team", "", remoteFolder)},${shortcut("S2", "Plan", "", remoteFile)}]$deltaLink"""
+
+    @Test
+    fun `a shortcut whose facets are only on the remote item is skipped and counted under its own class while include_shared is off`() =
+        runTest {
+            val engine = MockEngine { respond(remoteOnlyPage, HttpStatusCode.OK, json) }
             val provider = providerWith(engine)
 
             val items = provider.delta(null, null, null).items
 
-            assertEquals(emptyList(), items, "today the vault filter takes a facet-less shortcut")
-            assertEquals(2L, provider.skippedEntries().vault)
+            assertEquals(emptyList(), items)
+            assertEquals(2L, provider.skippedEntries().remoteItem)
+            assertEquals(0L, provider.skippedEntries().vault, "a shortcut is not a Personal Vault entry")
+            provider.close()
+        }
+
+    @Test
+    fun `a shortcut whose facets are only on the remote item is listed with its facets, size and hash while include_shared is on`() =
+        runTest {
+            val engine = MockEngine { respond(remoteOnlyPage.replace(""""size":19121""", """"size":19121,"file":{"mimeType":"text/plain","hashes":{"quickXorHash":"BBBB"}}""").replace(""""file":{"mimeType":"text/plain"},""", ""), HttpStatusCode.OK, json) }
+            val provider = providerWith(engine, OneDriveConfig(includeShared = true))
+
+            val items = provider.delta(null, null, null).items.associateBy { it.id }
+
+            assertEquals(setOf("S1", "S2"), items.keys)
+            val folder = items.getValue("S1")
+            assertTrue(folder.isFolder)
+            assertEquals(1234L, folder.size)
+            assertEquals("/Shortcuts/Team", folder.path)
+            val file = items.getValue("S2")
+            assertFalse(file.isFolder)
+            assertEquals(19121L, file.size)
+            assertEquals("BBBB", file.hash)
+            assertEquals("text/plain", file.mimeType)
+            assertEquals(0L, provider.skippedEntries().remoteItem)
+            assertEquals(0L, provider.skippedEntries().vault)
             provider.close()
         }
 

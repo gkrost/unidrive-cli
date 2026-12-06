@@ -123,7 +123,7 @@ no decode failures): the stub appeared in `root/children` but never in delta. Th
 documented Microsoft guarantee — which is why the `children` filter is treated as the load-bearing one and the capture instrument
 reports a walk with decode skips or a page cap as INCOMPLETE rather than concluding absence. The stub's shape is the filter's signature: no folder/file/package facet, size 0, and a name from the vault locale list or any non-blank
 name; an ordinary folder that merely shares a vault display name has a real folder facet and is synced normally. The skips are counted per
-daemon run and surface in `daemon.status` under `provider_health.skipped` (`EntrySkipReporting`; present only while a run skipped something).
+daemon run and surface in `daemon.status` under `provider_health.skipped` (`vault`, `package`, and `remote_item`: shortcut items whose facets and size are only on `remoteItem`, skipped while `include_shared` is off and listed with the facets, size and hash of `remoteItem` while it is on; never counted as vault) (`EntrySkipReporting`; present only while a run skipped something).
 A package (a OneNote notebook, the `package` facet) is left out of the listings by the same mechanism, so the engine never tries to download it.
 The live capture instrument is `LiveVaultCaptureTest` (gated, read-only; run it against a test account or the account owner's own profile).
 

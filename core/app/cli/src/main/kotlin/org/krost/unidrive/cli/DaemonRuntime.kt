@@ -810,8 +810,8 @@ class DaemonRuntime(
                     // Personal Vault stub and its package entries. Present only while the run has skipped some.
                     val skipped =
                         (cloud as? org.krost.unidrive.EntrySkipReporting)?.skippedEntries()?.let { skipped ->
-                            if (skipped.vault == 0L && skipped.packageEntries == 0L) null
-                            else skippedEntriesJson(skipped.vault, skipped.packageEntries)
+                            if (skipped.vault == 0L && skipped.packageEntries == 0L && skipped.remoteItem == 0L) null
+                            else skippedEntriesJson(skipped.vault, skipped.packageEntries, skipped.remoteItem)
                         }
                     val providerHealth =
                         providerHealthJson(
