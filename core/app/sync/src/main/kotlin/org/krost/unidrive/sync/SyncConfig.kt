@@ -456,8 +456,8 @@ data class RawProvider(
     val client_secret: String? = null,
     // OneDrive credentials; oauth_redirect_host (OneDrive, Dropbox) is the sign-in redirect host, absent = 127.0.0.1
     val authority_url: String? = null,
+    val application_id: String? = null,
     val oauth_redirect_host: String? = null,
-    // OneDrive shared folders
     val include_shared: Boolean? = null,
     // archive#111: OneDrive remote-change notifications (Graph's socket.io endpoint) wake the poll. Absent = on; false = poll only.
     val remote_notifications: Boolean? = null,

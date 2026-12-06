@@ -75,6 +75,10 @@ internal data class PendingDeviceFlow(
     // The poll interval the flow is at, so a later process keeps a slow_down the server asked for. Null in a file kept
     // before this field: the RFC's default applies.
     val intervalSeconds: Long? = null,
+    // The app registration the flow began at. The device code was issued to that client, so a later process must poll
+    // with the same id even when the profile's registration has changed since. Null in a file kept before this field:
+    // those flows were the default registration.
+    val applicationId: String? = null,
 )
 
 internal const val PENDING_DEVICE_FLOW_FILE = "device-flow.json"
