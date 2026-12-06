@@ -128,15 +128,15 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
     }
 
     /**
-     * The service's own account of its requests, for daemon.status's `requests` object (gkrost/unidrive-cli#74): the
-     * calls in flight per endpoint class with the age of the oldest, and the free slots of the two budgets, named as
-     * the constructor KDoc names them (drive, bridge). Reads state only; nothing here waits or identifies a call.
+     * The service's own account of its requests, for daemon.status's `requests` object (gkrost/unidrive-cli#74): calls in flight
+     * per endpoint class with the oldest's age, and the free and reserved slots of the budgets (drive, bridge). Reads state only.
      */
     fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot =
         org.krost.unidrive.http.RequestStatusSnapshot(
             requestInFlight.snapshot(),
             mapOf("drive" to driveBudget.freeSlots(), "bridge" to bridgeBudget.freeSlots()),
             requestInFlight.totals(),
+            mapOf("drive" to driveBudget.reservedSlots, "bridge" to bridgeBudget.reservedSlots),
         )
 
     /**

@@ -120,6 +120,14 @@ class HttpRetryBudget @Suppress("LongParameterList") constructor(
     fun freeSlots(): Int = (concurrency.get() - permitsHeld.get()).coerceAtLeast(0)
 
     /**
+     * The slots of [currentConcurrency] a [Priority.Background] caller may not take now: the bound minus the share
+     * [withPermit] gives that lane, so 0 at a storm's floor where the poll keeps its one permit.
+     */
+    // A property, not a function: the class is at its function limit.
+    val reservedSlots: Int
+        get() = concurrency.get().let { it - maxOf(1, it - reservedForUserSlots) }.coerceAtLeast(0)
+
+    /**
      * Runs [block] holding one of the [currentConcurrency] permits and gives it back however [block] ends.
      * A caller that finds every permit taken parks in a FIFO queue per lane and is resumed by the next release
      * or concurrency restore. While a [Priority.Foreground] caller is parked, no [Priority.Background] caller

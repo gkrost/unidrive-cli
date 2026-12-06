@@ -2409,6 +2409,7 @@ class IpcContractCorpusTest {
                 readOnly(path) -> MkdirResult.Failed(HydrationError.ReadOnly)
                 path.startsWith("/missing/") -> MkdirResult.ParentNotFound
                 path.startsWith("/outside") -> MkdirResult.Failed(HydrationError.OutOfScope)
+                path == "/docs" -> MkdirResult.Existed
                 else -> MkdirResult.Ok
             }
 

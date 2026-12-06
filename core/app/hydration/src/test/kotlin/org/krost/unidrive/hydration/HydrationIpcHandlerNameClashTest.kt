@@ -164,6 +164,28 @@ class HydrationIpcHandlerNameClashTest {
         assertTrue(handler.handle("conn1", """{"verb":"hydration.create","path":"/$nfc"}""").contains("\"ok\":true"))
     }
 
+    @Test
+    fun `a plain mkdir refused path_exists leaves its spelling free`() = runTest {
+        val fake = ScriptedHydration()
+        fake.mkdir = MkdirResult.Existed
+        val handler = HydrationIpcHandler(fake)
+
+        assertEquals("""{"ok":false,"error":"path_exists"}""", handler.handle("conn1", """{"verb":"hydration.mkdir","path":"/$nfd"}""").trim())
+
+        assertEquals("""{"ok":false,"error":"path_exists"}""", handler.handle("conn2", """{"verb":"hydration.mkdir","path":"/$nfc"}""").trim())
+    }
+
+    @Test
+    fun `a mkdir -p over an existing folder keeps its spelling claimed`() = runTest {
+        val fake = ScriptedHydration()
+        fake.mkdir = MkdirResult.Existed
+        val handler = HydrationIpcHandler(fake)
+
+        assertTrue(handler.handle("conn1", """{"verb":"hydration.mkdir","path":"/$nfc","parents":true}""").contains("\"existed\":true"))
+
+        assertNameClash(handler.handle("conn2", """{"verb":"hydration.mkdir","path":"/$nfd"}""").trim())
+    }
+
     // #517 review: the rename's structured refusals are their own RenameResult variants, not Failed members —
     // a rename that answers one of them is a failed verb, and the destination spelling it claimed must be
     // rolled back, or the other spelling stays refused for nothing.

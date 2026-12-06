@@ -122,10 +122,10 @@ import java.util.concurrent.atomic.AtomicLong
  *
  *   mkdir       request:  {"verb":"hydration.mkdir","path":"/foo"[,"parents":true]}
  *               reply:    {"ok":true}
- *                         {"ok":true,"existed":true}                the folder was there already; with "parents":true the
- *                                                                   usual answer, and on any mkdir when the provider
- *                                                                   refused the create with 409 and the folder the drive
- *                                                                   has at the path was adopted into its row (gkrost/unidrive-cli#452)
+ *                         {"ok":true,"existed":true}                "parents":true only: the folder was there already
+ *                         {"ok":false,"error":"path_exists"}        without "parents":true: the folder is there already (EEXIST),
+ *                                                                   also when the provider refused the create with 409 and the
+ *                                                                   folder the drive has at the path was adopted into its row
  *                         {"ok":false,"error":"path_is_file"}       a file is at the path or above it (with "parents":true,
  *                                                                   or when the drive's 409 answers that a file holds the name)
  *               "parents":true (gkrost/unidrive-cli#445) is mkdir -p: the missing folders above the path are made, and the call is
@@ -616,12 +616,12 @@ class HydrationIpcHandler(
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
                 // gkrost/unidrive-cli#445: "parents":true makes the folders above and answers a folder that is there as existed.
                 val parents = request.bool("parents") == true
-                val r = claimed(rawPath(request, "path"), { it is MkdirResult.ParentNotFound || it is MkdirResult.Failed }) {
+                val r = claimed(rawPath(request, "path"), { it is MkdirResult.ParentNotFound || it is MkdirResult.Failed || (!parents && it is MkdirResult.Existed) }) {
                     if (parents) hydration.mkdirParents(path) else hydration.mkdir(path)
                 } ?: return nfcWins.clashReply(rawPath(request, "path"))
                 when (r) {
                     MkdirResult.Ok -> MkdirReply().encode()
-                    MkdirResult.Existed -> MkdirReply(existed = true).encode()
+                    MkdirResult.Existed -> if (parents) MkdirReply(existed = true).encode() else reply(ok = false, error = "path_exists")
                     MkdirResult.ParentNotFound -> reply(ok = false, error = "parent_not_found")
                     is MkdirResult.Failed -> reply(ok = false, error = r.error)
                 }

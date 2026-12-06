@@ -1046,15 +1046,13 @@ class OneDriveProvider(
     private fun visibleDeltaItems(items: List<DriveItem>): List<DriveItem> =
         items.mapNotNull { if (it.isRootItem()) it else listing.visibleItem(it) }
 
-    /**
-     * The delta items as [CloudItem]s, each with the path the engine keys it by. Graph documents that a delta item may
-     * come without `parentReference.path`, and OneDrive Business and SharePoint drives leave it off every item: such a
-     * live item is placed below its parent folder, found among the page's items or by id, and one whose
-     * folder is gone is left out (a deletion below it comes as its own tombstone). A tombstone without a path gets
-     * the unknown-path marker "/" the engine resolves by remote id; it never gets `/<name>`, which would name a file
-     * at the root. A failing lookup fails the page: guessing a path would delete or overwrite the wrong item.
-     */
     private suspend fun placed(items: List<DriveItem>): List<CloudItem> {
+        // The delta items as [CloudItem]s, each with the path the engine keys it by. Graph documents that a delta item
+        // may come without `parentReference.path`, and OneDrive Business and SharePoint drives leave it off every item:
+        // such a live item is placed below its parent folder, found among the page's items or by id, and one whose
+        // folder is gone is left out (a deletion below it comes as its own tombstone). A tombstone without a path gets
+        // the unknown-path marker "/" the engine resolves by remote id; it never gets `/<name>`, which would name a file
+        // at the root. A failing lookup fails the page: guessing a path would delete or overwrite the wrong item.
         if (knownFolders.size > MAX_KNOWN_FOLDERS) knownFolders.clear()
         for (item in items) {
             when {
