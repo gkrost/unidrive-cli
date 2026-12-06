@@ -8,7 +8,7 @@ The profile's `authority_url` decides which Microsoft authority the device-code 
 
 A work or school tenant can leave user consent off, and then a sign-in is refused until the tenant admin granted consent for the app once, tenant-wide. When the profile's authority is an organization's, `auth begin` answers with `admin_consent_url` beside the device code: the admin-consent URL Microsoft documents (`https://login.microsoftonline.com/{tenant}/v2.0/adminconsent` with `client_id`, `scope` and `redirect_uri`, read 2026-11-10) built from the app registration's id, the Graph scope the provider asks for and the registered localhost redirect. The admin opens it once and approves; the browser then lands on the localhost redirect, which answers nothing — the consent is already granted, and the user's sign-in goes through from then on. For the personal authority, and for `common`, no URL is derived (`common` is not to be used for admin consent).
 
-The app registration itself must allow organizational accounts ("Accounts in any organizational directory and personal Microsoft accounts" in the Azure portal) before any tenant can use it, and `http://localhost:8080/callback` (or the port `UNIDRIVE_ONEDRIVE_OAUTH_PORT` moves it to) must be a registered redirect URI for the admin-consent reply to have somewhere to land.
+The app registration itself must allow organizational accounts ("Accounts in any organizational directory and personal Microsoft accounts" in the Azure portal) before any tenant can use it, and `http://127.0.0.1:8080/callback` (or the port `UNIDRIVE_ONEDRIVE_OAUTH_PORT` moves it to) must be a registered redirect URI for the admin-consent reply to have somewhere to land. The profile key `oauth_redirect_host = "localhost"` switches the host back to `localhost` for one release.
 
 ## API surface used
 
@@ -123,7 +123,7 @@ no decode failures): the stub appeared in `root/children` but never in delta. Th
 documented Microsoft guarantee — which is why the `children` filter is treated as the load-bearing one and the capture instrument
 reports a walk with decode skips or a page cap as INCOMPLETE rather than concluding absence. The stub's shape is the filter's signature: no folder/file/package facet, size 0, and a name from the vault locale list or any non-blank
 name; an ordinary folder that merely shares a vault display name has a real folder facet and is synced normally. The skips are counted per
-daemon run and surface in `daemon.status` under `provider_health.skipped` (`EntrySkipReporting`; present only while a run skipped something).
+daemon run and surface in `daemon.status` under `provider_health.skipped` (`vault`, `package`, and `remote_item`: shortcut items whose facets and size are only on `remoteItem`, skipped while `include_shared` is off and listed with the facets, size and hash of `remoteItem` while it is on; never counted as vault) (`EntrySkipReporting`; present only while a run skipped something).
 A package (a OneNote notebook, the `package` facet) is left out of the listings by the same mechanism, so the engine never tries to download it.
 The live capture instrument is `LiveVaultCaptureTest` (gated, read-only; run it against a test account or the account owner's own profile).
 

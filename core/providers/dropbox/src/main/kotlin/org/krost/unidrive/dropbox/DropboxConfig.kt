@@ -12,7 +12,8 @@ data class DropboxConfig(
     val appKey: String,
     val tokenPath: Path = defaultTokenPath("dropbox"),
     val oauthCallbackPort: Int = resolveOAuthCallbackPort(System.getenv(OAUTH_PORT_ENV)),
-    val redirectUri: String = "http://localhost:$oauthCallbackPort/callback",
+    val oauthRedirectHost: String = DEFAULT_REDIRECT_HOST,
+    val redirectUri: String = "http://$oauthRedirectHost:$oauthCallbackPort/callback",
     val userAgent: String = DEFAULT_USER_AGENT,
     val apiBase: String = API_BASE,
     val contentBase: String = CONTENT_BASE,
@@ -40,6 +41,18 @@ data class DropboxConfig(
         const val UPLOAD_CHUNK_BYTES: Int = 16 * 1024 * 1024
 
         const val DEFAULT_OAUTH_CALLBACK_PORT = 8080
+
+        /** Profile key that picks the host of the redirect URI: `127.0.0.1` (default, RFC 8252 section 7.3) or `localhost`. */
+        const val REDIRECT_HOST_KEY = "oauth_redirect_host"
+        const val DEFAULT_REDIRECT_HOST = "127.0.0.1"
+        const val FALLBACK_REDIRECT_HOST = "localhost"
+
+        /**
+         * The host of the redirect URI from the profile key [REDIRECT_HOST_KEY]. Only `localhost` (the fallback for an app
+         * registered before the move to the loopback IP) changes the default; anything else keeps `127.0.0.1`.
+         */
+        fun resolveRedirectHost(raw: String?): String =
+            if (raw?.trim()?.lowercase() == FALLBACK_REDIRECT_HOST) FALLBACK_REDIRECT_HOST else DEFAULT_REDIRECT_HOST
 
         /** Environment variable that moves the browser sign-in callback off the default port. */
         const val OAUTH_PORT_ENV = "UNIDRIVE_DROPBOX_OAUTH_PORT"

@@ -121,6 +121,42 @@ class OneDriveSessionGoneClassificationTest {
             service.close()
         }
 
+    @Test
+    fun `retry after a gone chunk preserves If-Match and surfaces a stale retry as a conflict`() =
+        runTest {
+            val local = localFile()
+            val originalETag = "\"original\""
+            val createGuards = mutableListOf<String?>()
+            val engine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Post && request.url.encodedPath.endsWith("/createUploadSession") -> {
+                            createGuards += request.headers[HttpHeaders.IfMatch]
+                            if (createGuards.size == 1) {
+                                respond(
+                                    """{"uploadUrl":"https://upload.example/session","expirationDateTime":"2030-01-01T00:00:00Z"}""",
+                                    HttpStatusCode.OK,
+                                    jsonHeaders(),
+                                )
+                            } else {
+                                respond("""{"error":{"code":"notAllowed"}}""", HttpStatusCode.PreconditionFailed, jsonHeaders())
+                            }
+                        }
+                        request.method == HttpMethod.Put && request.url.host == "upload.example" ->
+                            respond("""{"error":{"code":"itemNotFound"}}""", HttpStatusCode.NotFound, jsonHeaders())
+                        else -> error("Unexpected request: ${request.method} ${request.url}")
+                    }
+                }
+
+            graphWith(engine).use { service ->
+                val failure = assertFailsWith<GraphApiException> {
+                    service.uploadLargeFile(local, "/big.bin", conflictBehavior = "replace", ifMatchETag = originalETag)
+                }
+                assertEquals(412, failure.statusCode)
+                assertEquals(listOf<String?>(originalETag, originalETag), createGuards)
+            }
+        }
+
     private fun localFile(): Path {
         val f = TestScratch.file(tokenDir, "big", ".bin")
         Files.write(f, ByteArray(fileSize.toInt()) { 4 })

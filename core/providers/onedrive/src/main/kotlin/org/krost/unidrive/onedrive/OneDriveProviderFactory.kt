@@ -107,6 +107,7 @@ open class OneDriveProviderFactory(
                 applicationId = applicationId,
                 tokenPath = tokenPath,
                 authEndpoint = authEndpoint,
+                oauthRedirectHost = OneDriveConfig.resolveRedirectHost(properties[OneDriveConfig.REDIRECT_HOST_KEY]),
                 includeShared = includeShared,
                 remoteNotifications = remoteNotifications,
                 credentialProtector = credentialProtector,
@@ -448,6 +449,7 @@ open class OneDriveProviderFactory(
             applicationId = applicationIdOf(properties),
             tokenPath = profileDir,
             authEndpoint = properties["authority_url"]?.trim()?.takeIf { it.isNotEmpty() } ?: OneDriveConfig.DEFAULT_AUTH_ENDPOINT,
+            oauthRedirectHost = OneDriveConfig.resolveRedirectHost(properties[OneDriveConfig.REDIRECT_HOST_KEY]),
             credentialProtector = credentialProtector,
         )
 

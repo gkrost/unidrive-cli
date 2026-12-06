@@ -41,14 +41,8 @@ class OneDriveProvider(
     private val oauthService = OAuthService(config, oauthHttpClient(engine))
     internal val tokenManager = TokenManager(config, oauthService, identityOf = { graphUserId(config, it, engine) })
 
-    private val loggedVaultThisSession = AtomicBoolean(false)
-    // The skip counts behind daemon.status's provider_health.skipped (gkrost/unidrive-cli#405): every
-    // entry the filter leaves out, of this run. A restart starts at 0, like the other run-local readings.
-    private val vaultSkips = java.util.concurrent.atomic.AtomicLong()
-    private val packageSkips = java.util.concurrent.atomic.AtomicLong()
-    override fun skippedEntries(): org.krost.unidrive.SkippedEntries =
-        org.krost.unidrive.SkippedEntries(vaultSkips.get(), packageSkips.get())
-    private val loggedPackageIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val listing = OneDriveListing(config.includeShared, log)
+    override fun skippedEntries(): SkippedEntries = listing.skippedEntries()
 
     // The folders delta pages and id lookups showed, by id, kept across the pages of a walk and across walks: a drive
     // that sends no parentReference.path (Business, SharePoint) placed every page's items through one GET per parent
@@ -197,9 +191,8 @@ class OneDriveProvider(
         log.debug("OneDrive change notifications: channel closed")
     }
 
-    override suspend fun listChildren(path: String): List<CloudItem> {
-            return graphApi.listChildren(path).filterNot { noteAndSkipVault(it) || noteAndSkipPackage(it) }.map { it.toCloudItem() }
-    }
+    override suspend fun listChildren(path: String): List<CloudItem> =
+        graphApi.listChildren(path).mapNotNull(listing::visibleItem).map { it.toCloudItem() }
 
     override suspend fun getMetadata(path: String): CloudItem = itemAt(path).toCloudItem()
 
@@ -825,12 +818,9 @@ class OneDriveProvider(
         // A walk from the start sends every folder again: nothing a skipped stretch of the change feed renamed survives.
         if (cursor == null) knownFolders.clear()
         val result = getDeltaConverting410(cursor, readOnly = scanContext?.readOnly == true)
-        val visibleItems =
-            result.items
-                .filterNot { it.isRootItem() }
-                .filterNot { noteAndSkipVault(it) || noteAndSkipPackage(it) }
+        val visibleItems = visibleDeltaItems(result.items)
         logDeletionStateSummary(visibleItems)
-        val items = placed(visibleItems, known = result.items)
+        val items = placed(visibleItems)
 
         return DeltaPage(
             items = items,
@@ -879,7 +869,7 @@ class OneDriveProvider(
         // From the latest token on, the changes before it are never seen: a folder kept from earlier may be renamed there.
         knownFolders.clear()
         val result = graphApi.getDelta(fromLatest = true, readOnly = scanContext?.readOnly == true)
-        val items = placed(result.items.filterNot { it.isRootItem() || noteAndSkipPackage(it) }, known = result.items)
+        val items = placed(visibleDeltaItems(result.items))
         return CapabilityResult.Success(
             DeltaPage(
                 items = items,
@@ -902,13 +892,7 @@ class OneDriveProvider(
         if (cursor == null) knownFolders.clear()
         val result = getDeltaConverting410(cursor)
 
-        val mainItems =
-            placed(
-                result.items
-                    .filterNot { it.isRootItem() }
-                    .filterNot { noteAndSkipVault(it) || noteAndSkipPackage(it) },
-                known = result.items,
-            )
+        val mainItems = placed(visibleDeltaItems(result.items))
 
         // The gather calls this once per delta page, and listSharedWithMe is one full listing of the
         // shared set: fetch it on the last page of the walk only (hasMore == false). On every page it
@@ -1059,20 +1043,20 @@ class OneDriveProvider(
         return if (parentPath.isEmpty() || parentPath == "/") "/$leaf" else "$parentPath/$leaf"
     }
 
+    private fun visibleDeltaItems(items: List<DriveItem>): List<DriveItem> =
+        items.mapNotNull { if (it.isRootItem()) it else listing.visibleItem(it) }
+
     /**
      * The delta items as [CloudItem]s, each with the path the engine keys it by. Graph documents that a delta item may
      * come without `parentReference.path`, and OneDrive Business and SharePoint drives leave it off every item: such a
-     * live item is placed below its parent folder, found among [known] (the page's own items) or by id, and one whose
+     * live item is placed below its parent folder, found among the page's items or by id, and one whose
      * folder is gone is left out (a deletion below it comes as its own tombstone). A tombstone without a path gets
      * the unknown-path marker "/" the engine resolves by remote id; it never gets `/<name>`, which would name a file
      * at the root. A failing lookup fails the page: guessing a path would delete or overwrite the wrong item.
      */
-    private suspend fun placed(
-        items: List<DriveItem>,
-        known: List<DriveItem>,
-    ): List<CloudItem> {
+    private suspend fun placed(items: List<DriveItem>): List<CloudItem> {
         if (knownFolders.size > MAX_KNOWN_FOLDERS) knownFolders.clear()
-        for (item in known) {
+        for (item in items) {
             when {
                 item.isTombstone() -> knownFolders.remove(item.id)
                 item.isFolder || item.root != null -> knownFolders[item.id] = item
@@ -1082,6 +1066,7 @@ class OneDriveProvider(
         val resolved = HashMap<String, String?>()
         val placedItems = ArrayList<CloudItem>(items.size)
         for (item in items) {
+            if (item.isRootItem()) continue
             val parentId = item.parentReference?.id
             if (item.parentReference?.decodedPath != null || item.isTombstone() || parentId == null) {
                 placedItems += item.toCloudItem()
@@ -1139,32 +1124,6 @@ class OneDriveProvider(
             }
         val leaf = folder.name ?: throw ProviderException("The OneDrive folder '${folder.id}' has no name")
         return if (parentPath == "/") "/$leaf" else "$parentPath/$leaf"
-    }
-
-    private fun noteAndSkipVault(item: DriveItem): Boolean {
-        if (!item.isPersonalVault) return false
-        vaultSkips.incrementAndGet()
-        val displayName = item.name ?: "(unnamed)"
-        if (loggedVaultThisSession.compareAndSet(false, true)) {
-            log.info("Skipping Personal Vault entry (protected): {}", displayName)
-        } else {
-            log.debug("Skipping Personal Vault entry (protected): {}", displayName)
-        }
-        return true
-    }
-
-    // A package (a OneNote notebook) is neither a file nor a folder: it is left out of the listings, so the engine never
-    // tries to download it. A tombstone stays in: a notebook tracked before as a file must still be removable. One INFO
-    // line per item and session, DEBUG after that.
-    private fun noteAndSkipPackage(item: DriveItem): Boolean {
-        if (item.packageFacet == null || item.isTombstone()) return false
-        packageSkips.incrementAndGet()
-        if (loggedPackageIds.add(item.id)) {
-            log.info("Skipping OneDrive package {} ({}): not a file or a folder", item.id, item.packageFacet.type ?: "unknown type")
-        } else {
-            log.debug("Skipping OneDrive package {} ({})", item.id, item.packageFacet.type ?: "unknown type")
-        }
-        return true
     }
 
     // [resolvedParentPath]: the parent folder's path, for an item that came without parentReference.path (see [placed]).
