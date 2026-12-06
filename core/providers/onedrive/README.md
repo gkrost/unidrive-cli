@@ -139,7 +139,7 @@ Personal-vs-Business concurrency: the 8-permit default holds for both empiricall
 
 ## Known gaps
 
-The forward work — the `$batch` API for reconciliation reads, `Range` requests against the download URL, conditional GET (`If-None-Match` + cTag) and a slim `$select` delta payload — is in the tracker ([#8](https://github.com/gkrost/unidrive-cli/issues/8), [#9](https://github.com/gkrost/unidrive-cli/issues/9), [#10](https://github.com/gkrost/unidrive-cli/issues/10), [#11](https://github.com/gkrost/unidrive-cli/issues/11)) and in `BOOSTERS.md`. `If-Match` on PATCH, the `fileSystemInfo` round-trip, hash-based local change detection and soft-vs-hard delete semantics have shipped (`CLOSED.md`).
+The slim `$select` delta payload has shipped ([#11](https://github.com/gkrost/unidrive-cli/issues/11)), and a download resumes from the bytes it kept through a ranged read of the download URL ([#9](https://github.com/gkrost/unidrive-cli/issues/9)); parallel segments are not built. `$batch` for reconciliation reads ([#8](https://github.com/gkrost/unidrive-cli/issues/8)) and conditional GET (`If-None-Match` + cTag) ([#10](https://github.com/gkrost/unidrive-cli/issues/10)) are not planned: delta plus the hash check stop repeated full downloads, and `$batch` carries the read-ahead of download URLs. Open is whether `If-Match` is checked again when a chunked upload session commits ([#1069](https://github.com/gkrost/unidrive-cli/issues/1069)). `If-Match` on PATCH, the `fileSystemInfo` round-trip, hash-based local change detection and soft-vs-hard delete semantics have shipped.
 
 ## Request-id correlation
 

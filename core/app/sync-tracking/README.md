@@ -6,10 +6,9 @@ for — are invisible to deletion logic, making the phantom-row
 delete-cascade class of bug structurally impossible.
 
 **Experimental and frozen.** Wired into the CLI as `unidrive ts {sync,claim,unclaim,status}`
-and exercised end-to-end against live Internxt and OneDrive profiles (see
-`CLOSED.md`). It is frozen until after the MVP: the legacy engine in
-`:app:sync` (`unidrive sync`) ships the MVP and is the only engine behind
-`sync`, the daemon, the mount and the platform clients. Use `--dry-run` first.
+and exercised end-to-end against live Internxt and OneDrive profiles. It is frozen until
+after the MVP: the legacy engine in `:app:sync` (`unidrive sync`) ships the MVP and is the
+only engine behind `sync`, the daemon, the mount and the platform clients. Use `--dry-run` first.
 
 ## Why it exists
 
