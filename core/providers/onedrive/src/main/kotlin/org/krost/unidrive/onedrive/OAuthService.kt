@@ -48,15 +48,14 @@ class OAuthService(
     private val json = Json { ignoreUnknownKeys = true }
 
     companion object {
-        val SCOPES =
-            listOf(
-                "openid",
-                "offline_access",
-                OneDriveConfig.GRAPH_FILES_SCOPE,
-            ).joinToString(" ")
-
         private const val TOKEN_FILE = "token.json"
     }
+
+    /**
+     * The scope string the authorize and device-code requests carry: the OIDC scopes around the Graph scopes the
+     * config names ([OneDriveConfig.requestedGraphScopes]).
+     */
+    internal val scopes: String = (listOf("openid", "offline_access") + config.requestedGraphScopes()).joinToString(" ")
 
        private val credentialStore: CredentialStore<Token> =
         CredentialStore(
@@ -95,7 +94,7 @@ class OAuthService(
                     parameters.append("client_id", config.applicationId)
                     parameters.append("response_type", "code")
                     parameters.append("redirect_uri", config.redirectUri)
-                    parameters.append("scope", SCOPES)
+                    parameters.append("scope", scopes)
                     parameters.append("state", state)
                     parameters.append("code_challenge", challenge)
                     parameters.append("code_challenge_method", "S256")
@@ -150,7 +149,7 @@ class OAuthService(
                     Parameters
                         .build {
                             append("client_id", config.applicationId)
-                            append("scope", SCOPES)
+                            append("scope", scopes)
                         }.formUrlEncode(),
                 )
             }
