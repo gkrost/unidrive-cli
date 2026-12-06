@@ -38,6 +38,16 @@ answers or qualifies a verb rather than naming one.
    token, then writes; a concurrent write in between is not caught) or `NONE` (ignored). Declared today: OneDrive and
    Dropbox atomic for both; S3 upload atomic on AWS, emulated elsewhere, delete emulated; Internxt upload emulated,
    delete none (it trashes); localfs none.
+
+   *OneDrive chunked uploads.* The guarded upload opens its Graph session with `If-Match`. In the
+   [concurrent-write experiment](https://github.com/gkrost/unidrive-cli/issues/1069), another client changed the file
+   between chunks. The final chunk received 404 `itemNotFound` because that session had been invalidated, and the other
+   client's content survived. A separate attempt to create a session with the original eTag returned 412 `notAllowed`.
+   The final chunk never reached a live session, so Graph's commit-time handling of the eTag remains unknown.
+
+   The engine retries an invalidated session once with the original `If-Match` value. For the observed sequence, the
+   stale eTag makes that retry fail with a conflict, preserving the concurrent write. This is the evidence for retaining
+   the `ATOMIC` declaration for chunked uploads.
 5. **`resumesDownloads`** (#47 item 2, #9, #41) declares whether a download that breaks keeps the bytes it staged and the
    retry asks for the rest with `Range: bytes=<staged>-` (`ResumableStaging` in `:app:core`), instead of starting from
    byte 0. The offset is the length of the staged partial, so it is not a parameter of `download`. A ranged body is taken
