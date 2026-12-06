@@ -61,4 +61,20 @@ class OneDriveOAuthPortTest {
             )
         }
     }
+
+    @Test
+    fun `the factory reads oauth_redirect_host from the profile properties`() {
+        fun redirectFor(props: Map<String, String?>): String {
+            val dir = org.krost.unidrive.testing.TestScratch.directory("od-redirect-host")
+            val provider = OneDriveProviderFactory().create(props, dir) as OneDriveProvider
+            try {
+                return provider.config.redirectUri
+            } finally {
+                provider.close()
+                dir.toFile().deleteRecursively()
+            }
+        }
+        assertEquals("http://127.0.0.1:8080/callback", redirectFor(emptyMap()))
+        assertEquals("http://localhost:8080/callback", redirectFor(mapOf("oauth_redirect_host" to "localhost")))
+    }
 }

@@ -263,4 +263,18 @@ class DropboxAuthTest {
             assertEquals("b".repeat(40), again)
             assertEquals(1, fake.callsTo("oauth2/token").size, "the stored token already answers the rejected one; no second refresh")
         }
+
+    @Test
+    fun `the factory reads oauth_redirect_host from the profile properties`() {
+        fun redirectFor(props: Map<String, String?>): String {
+            val provider = DropboxProviderFactory().create(props + ("client_id" to "key"), dir) as DropboxProvider
+            try {
+                return provider.config.redirectUri
+            } finally {
+                provider.close()
+            }
+        }
+        assertEquals("http://127.0.0.1:8080/callback", redirectFor(emptyMap()))
+        assertEquals("http://localhost:8080/callback", redirectFor(mapOf("oauth_redirect_host" to "localhost")))
+    }
 }
