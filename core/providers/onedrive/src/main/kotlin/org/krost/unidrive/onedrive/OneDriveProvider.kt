@@ -46,8 +46,10 @@ class OneDriveProvider(
     // entry the filter leaves out, of this run. A restart starts at 0, like the other run-local readings.
     private val vaultSkips = java.util.concurrent.atomic.AtomicLong()
     private val packageSkips = java.util.concurrent.atomic.AtomicLong()
+    private val remoteItemSkips = java.util.concurrent.atomic.AtomicLong()
+    private val loggedRemoteItemThisSession = AtomicBoolean(false)
     override fun skippedEntries(): org.krost.unidrive.SkippedEntries =
-        org.krost.unidrive.SkippedEntries(vaultSkips.get(), packageSkips.get())
+        org.krost.unidrive.SkippedEntries(vaultSkips.get(), packageSkips.get(), remoteItemSkips.get())
     private val loggedPackageIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     // The folders delta pages and id lookups showed, by id, kept across the pages of a walk and across walks: a drive
@@ -828,7 +830,8 @@ class OneDriveProvider(
         val visibleItems =
             result.items
                 .filterNot { it.isRootItem() }
-                .filterNot { noteAndSkipVault(it) || noteAndSkipPackage(it) }
+                .filterNot { noteAndSkipRemoteItem(it) || noteAndSkipVault(it) || noteAndSkipPackage(it) }
+                .map { it.withRemoteFacets() }
         logDeletionStateSummary(visibleItems)
         val items = placed(visibleItems, known = result.items)
 
@@ -1141,6 +1144,20 @@ class OneDriveProvider(
         return if (parentPath == "/") "/$leaf" else "$parentPath/$leaf"
     }
 
+    // #1247: a shortcut in My files whose facets and size are only on `remoteItem`. While include_shared is off it is left
+    // out on purpose and counted under its own class (never as a Personal Vault entry); while on it is listed (see
+    // withRemoteFacets). A tombstone is never skipped: a shortcut tracked before must still be removable.
+    private fun noteAndSkipRemoteItem(item: DriveItem): Boolean {
+        if (!item.isRemoteItemOnly || config.includeShared) return false
+        remoteItemSkips.incrementAndGet()
+        if (loggedRemoteItemThisSession.compareAndSet(false, true)) {
+            log.info("Skipping shortcut item (include_shared is off): {}", item.name ?: "(unnamed)")
+        } else {
+            log.debug("Skipping shortcut item (include_shared is off): {}", item.name ?: "(unnamed)")
+        }
+        return true
+    }
+
     private fun noteAndSkipVault(item: DriveItem): Boolean {
         if (!item.isPersonalVault) return false
         vaultSkips.incrementAndGet()
@@ -1156,6 +1173,17 @@ class OneDriveProvider(
     // A package (a OneNote notebook) is neither a file nor a folder: it is left out of the listings, so the engine never
     // tries to download it. A tombstone stays in: a notebook tracked before as a file must still be removable. One INFO
     // line per item and session, DEBUG after that.
+    // The shortcut keeps its own id and place; facets, size and hash come from remoteItem where the top level has none.
+    private fun DriveItem.withRemoteFacets(): DriveItem {
+        val remote = remoteItem
+        if (!isRemoteItemOnly || remote == null) return this
+        return copy(
+            size = if (size == 0L) remote.size ?: 0L else size,
+            folder = folder ?: remote.folder,
+            file = file ?: remote.file,
+        )
+    }
+
     private fun noteAndSkipPackage(item: DriveItem): Boolean {
         if (item.packageFacet == null || item.isTombstone()) return false
         packageSkips.incrementAndGet()

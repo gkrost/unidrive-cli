@@ -17,8 +17,8 @@ import kotlin.test.assertTrue
 
 /**
  * A shortcut added to My files is an item of the user's own drive that carries `remoteItem`; it comes through the plain
- * delta, whatever `include_shared` says. These cases record what the engine makes of it today, so that a successor for
- * the retired shared listing starts from measured behavior; they do not say that this is what it should be.
+ * delta. A shortcut whose facets and size are only on `remoteItem` is a named skip class while `include_shared` is off,
+ * and is listed with the facets, size and hash of `remoteItem` while it is on (#1247).
  */
 class ShortcutItemTest {
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -37,10 +37,13 @@ class ShortcutItemTest {
     private val folderFacets = ""","size":1234,"folder":{"childCount":3}"""
     private val fileFacets = ""","eTag":"e4","size":19121,"file":{"mimeType":"text/plain","hashes":{"quickXorHash":"AAAA"}}"""
 
-    private fun providerWith(engine: MockEngine): OneDriveProvider =
+    private fun providerWith(
+        engine: MockEngine,
+        config: OneDriveConfig = OneDriveConfig(),
+    ): OneDriveProvider =
         OneDriveProvider(
-            OneDriveConfig(),
-            graphApi = GraphApiService(config = OneDriveConfig(), httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" }),
+            config,
+            graphApi = GraphApiService(config = config, httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" }),
         )
 
     private fun requestedPath(request: HttpRequestData): String = URLDecoder.decode(request.url.encodedPath, Charsets.UTF_8)
@@ -81,17 +84,42 @@ class ShortcutItemTest {
             provider.close()
         }
 
+    private val remoteOnlyPage = """{"value":[${shortcut("S1", "Team", "", remoteFolder)},${shortcut("S2", "Plan", "", remoteFile)}]$deltaLink"""
+
     @Test
-    fun `a shortcut whose facets are only on the remote item is left out and counted as a vault entry`() =
+    fun `a shortcut whose facets are only on the remote item is skipped and counted under its own class while include_shared is off`() =
         runTest {
-            val page = """{"value":[${shortcut("S1", "Team", "", remoteFolder)},${shortcut("S2", "Plan", "", remoteFile)}]$deltaLink"""
-            val engine = MockEngine { respond(page, HttpStatusCode.OK, json) }
+            val engine = MockEngine { respond(remoteOnlyPage, HttpStatusCode.OK, json) }
             val provider = providerWith(engine)
 
             val items = provider.delta(null, null, null).items
 
-            assertEquals(emptyList(), items, "today the vault filter takes a facet-less shortcut")
-            assertEquals(2L, provider.skippedEntries().vault)
+            assertEquals(emptyList(), items)
+            assertEquals(2L, provider.skippedEntries().remoteItem)
+            assertEquals(0L, provider.skippedEntries().vault, "a shortcut is not a Personal Vault entry")
+            provider.close()
+        }
+
+    @Test
+    fun `a shortcut whose facets are only on the remote item is listed with its facets, size and hash while include_shared is on`() =
+        runTest {
+            val engine = MockEngine { respond(remoteOnlyPage.replace(""""size":19121""", """"size":19121,"file":{"mimeType":"text/plain","hashes":{"quickXorHash":"BBBB"}}""").replace(""""file":{"mimeType":"text/plain"},""", ""), HttpStatusCode.OK, json) }
+            val provider = providerWith(engine, OneDriveConfig(includeShared = true))
+
+            val items = provider.delta(null, null, null).items.associateBy { it.id }
+
+            assertEquals(setOf("S1", "S2"), items.keys)
+            val folder = items.getValue("S1")
+            assertTrue(folder.isFolder)
+            assertEquals(1234L, folder.size)
+            assertEquals("/Shortcuts/Team", folder.path)
+            val file = items.getValue("S2")
+            assertFalse(file.isFolder)
+            assertEquals(19121L, file.size)
+            assertEquals("BBBB", file.hash)
+            assertEquals("text/plain", file.mimeType)
+            assertEquals(0L, provider.skippedEntries().remoteItem)
+            assertEquals(0L, provider.skippedEntries().vault)
             provider.close()
         }
 
