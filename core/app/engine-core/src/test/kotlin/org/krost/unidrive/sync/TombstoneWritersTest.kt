@@ -8,6 +8,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /**
  * gkrost/unidrive-cli#1183 (static audit): how many `DELETED` rows each writer of a tombstone leaves per event, on a synthetic
@@ -46,6 +47,7 @@ class TombstoneWritersTest {
         repeat(50) { n -> db.upsertEntry(row("/a.txt", "id-${n + 2}")) } // 50 edits, each a new cloud id
         assertEquals(0L, dead())
         assertEquals(1L, db.deadLiveGauge().live)
+        assertEquals("id-51", db.getEntry("/a.txt")?.remoteId)
     }
 
     @Test
@@ -53,6 +55,8 @@ class TombstoneWritersTest {
         db.upsertEntry(row("/a.txt", "id-1"))
         db.renamePrefix("/a.txt", "/b.txt")
         assertEquals(0L, dead())
+        assertNull(db.getEntry("/a.txt"))
+        assertEquals("id-1", db.getEntry("/b.txt")?.remoteId)
     }
 
     @Test
