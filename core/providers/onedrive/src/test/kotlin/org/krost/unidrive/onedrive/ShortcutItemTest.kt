@@ -8,11 +8,15 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.CapabilityResult
+import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.testing.TestScratch
 import java.net.URLDecoder
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -21,6 +25,13 @@ import kotlin.test.assertTrue
  * and is listed with the facets, size and hash of `remoteItem` while it is on (#1247).
  */
 class ShortcutItemTest {
+    private val tokenDir = TestScratch.directory("onedrive-shortcut")
+
+    @AfterTest
+    fun cleanUp() {
+        tokenDir.toFile().deleteRecursively()
+    }
+
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
     private val deltaLink = ""","@odata.deltaLink":"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=T"}"""
 
@@ -40,11 +51,13 @@ class ShortcutItemTest {
     private fun providerWith(
         engine: MockEngine,
         config: OneDriveConfig = OneDriveConfig(),
-    ): OneDriveProvider =
-        OneDriveProvider(
-            config,
-            graphApi = GraphApiService(config = config, httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" }),
+    ): OneDriveProvider {
+        val scratchConfig = config.copy(tokenPath = tokenDir, credentialProtector = null)
+        return OneDriveProvider(
+            scratchConfig,
+            graphApi = GraphApiService(config = scratchConfig, httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" }),
         )
+    }
 
     private fun requestedPath(request: HttpRequestData): String = URLDecoder.decode(request.url.encodedPath, Charsets.UTF_8)
 
@@ -82,6 +95,44 @@ class ShortcutItemTest {
             assertEquals("text/plain", item.mimeType)
             assertEquals("e4", item.version)
             provider.close()
+        }
+
+    @Test
+    fun `a remote-only folder follows the shared setting in shared delta and child listings`() =
+        runTest {
+            val folder = shortcut("S1", "Team", "", remoteFolder)
+            for (includeShared in listOf(false, true)) {
+                val engine =
+                    MockEngine { request ->
+                        val body =
+                            when {
+                                requestedPath(request).endsWith("/delta") -> """{"value":[$folder]$deltaLink"""
+                                requestedPath(request).endsWith("/children") -> """{"value":[$folder]}"""
+                                requestedPath(request).endsWith("/sharedWithMe") -> """{"value":[]}"""
+                                else -> error("Unexpected request: ${line(request)}")
+                            }
+                        respond(body, HttpStatusCode.OK, json)
+                    }
+                val provider = providerWith(engine, OneDriveConfig(includeShared = includeShared))
+                try {
+                    val sharedDelta = provider.deltaWithShared(null)
+                    val children = provider.listChildren("/Shortcuts")
+                    if (includeShared) {
+                        val item = assertIs<CapabilityResult.Success<DeltaPage>>(sharedDelta).value.items.single()
+                        assertEquals(item, children.single())
+                        assertEquals("S1", item.id)
+                        assertTrue(item.isFolder)
+                        assertEquals(1234L, item.size)
+                    } else {
+                        assertIs<CapabilityResult.Unsupported>(sharedDelta)
+                        assertTrue(children.isEmpty())
+                        assertEquals(1L, provider.skippedEntries().remoteItem)
+                    }
+                    assertEquals(0L, provider.skippedEntries().vault)
+                } finally {
+                    provider.close()
+                }
+            }
         }
 
     private val remoteOnlyPage = """{"value":[${shortcut("S1", "Team", "", remoteFolder)},${shortcut("S2", "Plan", "", remoteFile)}]$deltaLink"""
