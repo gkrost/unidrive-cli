@@ -616,14 +616,9 @@ class HydrationIpcHandler(
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
                 // gkrost/unidrive-cli#445: "parents":true makes the folders above and answers a folder that is there as existed.
                 val parents = request.bool("parents") == true
-                // A plain mkdir over a folder that is there is refused (path_exists), so it gives its spelling back.
-                val r =
-                    claimed(
-                        rawPath(request, "path"),
-                        { it is MkdirResult.ParentNotFound || it is MkdirResult.Failed || (!parents && it is MkdirResult.Existed) },
-                    ) {
-                        if (parents) hydration.mkdirParents(path) else hydration.mkdir(path)
-                    } ?: return nfcWins.clashReply(rawPath(request, "path"))
+                val r = claimed(rawPath(request, "path"), { it is MkdirResult.ParentNotFound || it is MkdirResult.Failed || (!parents && it is MkdirResult.Existed) }) {
+                    if (parents) hydration.mkdirParents(path) else hydration.mkdir(path)
+                } ?: return nfcWins.clashReply(rawPath(request, "path"))
                 when (r) {
                     MkdirResult.Ok -> MkdirReply().encode()
                     MkdirResult.Existed -> if (parents) MkdirReply(existed = true).encode() else reply(ok = false, error = "path_exists")
