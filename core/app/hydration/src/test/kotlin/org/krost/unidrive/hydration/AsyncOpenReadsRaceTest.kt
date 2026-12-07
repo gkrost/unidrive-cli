@@ -36,6 +36,7 @@ import kotlin.test.assertTrue
 class AsyncOpenReadsRaceTest {
     private val base: Path = TestScratch.directory("ud-async-open-read-race")
     private val db = StateDatabase(base.resolve("state.db")).also { it.initialize() }
+    private val uploads = TestUploadScope()
     private val drive = MemProvider()
     private val engine =
         SyncEngine(
@@ -45,7 +46,7 @@ class AsyncOpenReadsRaceTest {
             cacheRoot = base.resolve("cache"),
             cacheKey = "profile",
         )
-    private val hydration = HydrationImpl(engine, db)
+    private val hydration = HydrationImpl(engine, db, recoveryUploadScope = uploads.scope)
     private val pool = Executors.newFixedThreadPool(4)
     private val scope = CoroutineScope(SupervisorJob() + pool.asCoroutineDispatcher())
 
@@ -61,8 +62,12 @@ class AsyncOpenReadsRaceTest {
     fun close() {
         scope.cancel()
         pool.shutdownNow()
-        db.close()
-        base.toFile().deleteRecursively()
+        try {
+            uploads.drain()
+        } finally {
+            db.close()
+            base.toFile().deleteRecursively()
+        }
     }
 
     private fun startCollector(go: CountDownLatch = collectorGo) {
