@@ -4,6 +4,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.NotSignedInException
+import org.krost.unidrive.SignInConsole
+import org.krost.unidrive.localfs.LocalFsProvider
 import org.krost.unidrive.testing.TestScratch
 import picocli.CommandLine
 import java.io.ByteArrayOutputStream
@@ -19,6 +23,7 @@ import kotlin.test.assertTrue
 
 /** #1133: `profile set xtra_encryption true` looks at the remote root when the profile has no sync state. */
 class XtraEnableProbeTest {
+    private val realCreateProvider = XtraEnableProbe.createProvider
     private val realListRoot = XtraEnableProbe.listRoot
     private lateinit var dir: Path
     private val out = ByteArrayOutputStream()
@@ -62,6 +67,7 @@ class XtraEnableProbeTest {
 
     @AfterTest
     fun tearDown() {
+        XtraEnableProbe.createProvider = realCreateProvider
         XtraEnableProbe.listRoot = realListRoot
         System.setOut(originalOut)
         System.setErr(originalErr)
@@ -119,6 +125,27 @@ class XtraEnableProbeTest {
         assertEquals(1, enable())
         assertEquals("state_present", error())
         assertEquals(0, listings)
+    }
+
+    @Test
+    fun `the real probe refuses a signed out provider without starting sign-in`() {
+        var signIns = 0
+        XtraEnableProbe.createProvider = { _, _ ->
+            object : CloudProvider by LocalFsProvider(dir) {
+                override suspend fun authenticate(): Unit = throw NotSignedInException("sign in required")
+
+                override suspend fun signIn(console: SignInConsole) {
+                    signIns++
+                }
+            }
+        }
+
+        val result = enable()
+
+        assertEquals(0, signIns)
+        assertEquals(1, result)
+        assertEquals("remote_unlistable", error())
+        assertEquals(config, configText())
     }
 
     @Test
