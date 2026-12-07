@@ -137,7 +137,6 @@ class S3Api(
     // The read-idle limit of every call: the only watchdog of a GET while its headers are awaited. A test passes a short one.
     socketTimeoutMs: Long = HttpDefaults.SOCKET_TIMEOUT_MS,
 ) : AutoCloseable {
-    constructor(config: S3Config) : this(config, engine = null)
 
     private val log = org.slf4j.LoggerFactory.getLogger(S3Api::class.java)
     // How far S3's clock is ahead of this host's (negative: behind), learned from a RequestTimeTooSkewed answer. A
