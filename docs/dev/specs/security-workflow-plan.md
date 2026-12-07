@@ -207,7 +207,7 @@ Section 5 of `ipc-model-and-engine-split-dev-plan.md` applies unchanged (worktre
 
 ## 6. The clients
 
-- **The Windows client** (unidrive-windows#1409, its own repo): its helper implements `sign` already, as the design note records from that session (not checked from here). It moves `profile remove`, `trash purge --remote --all`, `export-key` and `export-age` to the guard once S4b is in, and implements the sweep flow of §4a once S6 is in: `sweep_begin` when the user releases the hold, `sweep_add` pages, then the journal's deletes with `sweep_id`; on `sweep_unknown` a new `sweep_begin` over what is owed.
+- **The Windows client** (its own repository and tracker): its helper implements `sign` already, as the design note records from that session (not checked from here). It moves `profile remove`, `trash purge --remote --all`, `export-key` and `export-age` to the guard once S4b is in, and implements the sweep flow of §4a once S6 is in: `sweep_begin` when the user releases the hold, `sweep_add` pages, then the journal's deletes with `sweep_id`; on `sweep_unknown` a new `sweep_begin` over what is owed.
 - **The Linux mount** (`unidrive-mount-linux` at `1cf5b06`): sends no `sweep_total` and no `presence`; it reads a bare token and a `<token>: <parameter>` exactly. `rate_limited` can reach it only if it ever connects with the read token, which it does not (full scope). Nothing to change.
 - **The Android app:** none of these slices changes a surface it uses.
 
@@ -239,7 +239,7 @@ Each row names the test that enforces the invariant. If that test is removed or 
 - **#1046:** the probe file is owner-only; the token folder's owner is checked on Windows; the three decisions are recorded on the issue and, where "change", done with a test each.
 - **#1013:** the four commands refuse without a proof and run with one for their own parameters; both exports refuse a sync root by real path; `profile remove --stop` refuses under a live mount; `off` is unchanged. The issue closes; the Windows client's half stays in its repo.
 - **#1119:** a read-scope client past the budget is refused with `rate_limited` and `retry_after_ms`; a full-scope client is untouched; the spec names the rule; the corpus has the refusal.
-- **#798:** the sweep token is on the wire as designed, the sealed sweep survives a restart, `off` is unchanged, the design note's section 6 is marked decided; the issue closes with its client half in unidrive-windows#1409.
+- **#798:** the sweep token is on the wire as designed, the sealed sweep survives a restart, `off` is unchanged, the design note's section 6 is marked decided; the issue closes with its client half in the Windows client's tracker.
 - **#1221:** the owner's bucket policy is closed (the issue's checklist); with D6 yes, `doctor` reports an anonymous bucket.
 
 ## 9. Decisions for the owner before the start

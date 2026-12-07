@@ -14,7 +14,7 @@ token there, a sign-in failure answers `provider_error` like the other trash ver
 question 4's recommendation) to build `trash.purge {ids}` now, and (same day, for parity with the CLI's by-id purge of
 #1320) made it ADMIN class and presence-guarded like `trash.empty`, its proof bound to the `ids` array (section 3.2). On
 Internxt it purges behind a fresh listing of the trash (#1320): what is no longer there is skipped, not deleted.
-Client counterpart: gkrost/unidrive-windows#1409.
+Client counterpart: in the Windows client's tracker.
 **Verified against:** main `a5124792` (2026-12-01). Every `file:line` below is from that commit.
 **Owner decisions it builds on:** 2026-11-27 (issue #798): this batch guards profile remove, trash empty/purge, send held
 deletes and X-tra export-key; `relocate --delete-source` and vault re-key come later. 2026-12-01: design the IPC verbs first.
@@ -54,7 +54,7 @@ deletes and X-tra export-key; `relocate --delete-source` and vault re-key come l
     total starts a new sweep with a fresh UUID, and a sweep with no landing for 10 min is forgotten
     (`DeleteSweepProgress.kt:60-70`, `:76-83`, `:112`). The hold itself is the client's (`mount-delete-queue-design.md:55`).
 - The Windows client reaches the three non-delete actions by spawning the CLI: `trash purge --remote --all --yes --json`
-  (`AccountRowViewModel.EmptyTrash.cs:10`, `AccountProfileRowViewModel.EmptyTrash.cs:9` in unidrive-windows), and
+  (`AccountRowViewModel.EmptyTrash.cs:10`, `AccountProfileRowViewModel.EmptyTrash.cs:9` in the Windows client), and
   `profile remove` and `xtra export-key` likewise. No IPC call is involved.
 - Contract level on main: 29 (`DaemonRuntime.kt:1217`). A request is at most 64 KiB (`IpcServer.kt:969`).
 
@@ -74,7 +74,7 @@ is useless to it. A CLI proof cannot be replayed into a daemon either: its nonce
 | Works without a running daemon | no. Removing a stopped profile, or exporting with no daemon up, still needs the CLI | yes |
 | Covers CLI users | no (needs #1013 anyway) | yes |
 | Engine work | four handlers, a self-removing daemon (3.1), a file-writing daemon (3.3) | one proof step in three commands, the `sign` op client in the CLI |
-| Client work (unidrive-windows) | replace the three shell-outs with challenge, sign and verb (the `auth.logout` flow it has), and keep the CLI path as a fallback for a stopped daemon | keep the shell-outs; make sure an unlock helper is configured; map the new refusal tokens (`presence_declined`, `presence_unavailable`, ...) from the CLI's JSON |
+| Client work (Windows client) | replace the three shell-outs with challenge, sign and verb (the `auth.logout` flow it has), and keep the CLI path as a fallback for a stopped daemon | keep the shell-outs; make sure an unlock helper is configured; map the new refusal tokens (`presence_declined`, `presence_unavailable`, ...) from the CLI's JSON |
 | Prompt | the client's own Hello prompt, worded by the client | the helper's prompt, worded from the message the CLI hands it |
 | Internxt trash | the daemon's live provider, no second session | a second provider instance, as today |
 
@@ -270,7 +270,7 @@ The UI signs the decision record, and the mount host verifies it against `presen
 changes nothing. Cheapest, but the verifier is the client checking itself, and the deletes sent are not bound to the
 approval. Acceptable only if the owner rules engine changes for the drain out.
 
-**Client changes (unidrive-windows#1409).** 4a: the UI does challenge, prompt and `sweep_begin` when the user releases
+**Client changes (Windows client).** 4a: the UI does challenge, prompt and `sweep_begin` when the user releases
 the hold and writes `sweep_id` into the decision record; the host sends `sweep_add` pages, then the journal's deletes with
 `sweep_id`; on `sweep_unknown` it begins again over what is owed (one more prompt). 4c: the UI signs the record, the
 host verifies.

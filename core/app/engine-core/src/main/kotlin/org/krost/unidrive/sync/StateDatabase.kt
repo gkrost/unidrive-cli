@@ -1879,7 +1879,7 @@ class StateDatabase(
     }
 
     /**
-     * windows#454 item 10: deletes, in chunks that each commit, every alive row whose EFFECTIVE remote path
+     * Client-side review: deletes, in chunks that each commit, every alive row whose EFFECTIVE remote path
      * (`remote_path`, else `path`) lies outside [trackScope] (a scope root or below one) and is not one of
      * [ancestorPaths] (the scope roots' ancestor folders, which stay). The scope-narrowing of [ScopeTransition] used
      * to load the whole table and issue one DELETE per row inside one transaction (372k rows on a large profile).
@@ -1929,7 +1929,7 @@ class StateDatabase(
     }
 
     /**
-     * windows#454 item 9: flips every alive row of [paths] to `DELETED` (`last_synced` = now, as [markDeleted]), in chunks of
+     * Client-side review: flips every alive row of [paths] to `DELETED` (`last_synced` = now, as [markDeleted]), in chunks of
      * [chunkSize] rows, each its own commit unless a manual batch is open: a large reap never holds the monitor (and every
      * writer behind it) for one unbounded transaction (archive#147). The caller looks rows up and checks files BEFORE this.
      * With [expectedRows], a flip also requires the same remote identity and hydration state, no edit base and no pending local
@@ -2460,7 +2460,7 @@ class StateDatabase(
     fun nameBlock(pathRaw: String): NameBlock? =
         read("nameBlock") { c ->
             val path = PathNormalizer.nfc(pathRaw)
-            // windows#454 item 14: asked per item on the gather's hot path (RemoteGather): the statement is cached.
+            // Client-side review: asked per item on the gather's hot path (RemoteGather): the statement is cached.
             c.cached(NAME_BLOCK_SQL) { stmt ->
                 stmt.setString(1, path)
                 stmt.executeQuery().use { rs -> if (rs.next()) rs.getString(1)?.let { parseNameBlock(it) } else null }
@@ -2803,7 +2803,7 @@ class StateDatabase(
      */
     fun deleteLocalPendingRow(pathRaw: String): Boolean =
         locked("deleteLocalPendingRow") {
-            // The one write pair without beginWrite() (windows#454 item 11): a hydration delete that joins another
+            // The one write pair without beginWrite() (found by a client-side review): a hydration delete that joins another
             // thread's open manual batch rolls back with it and resurrects the row (archive#300 class), and the alive
             // count then lies. The path is normalised like every other writer's.
             beginWrite()
@@ -2822,7 +2822,7 @@ class StateDatabase(
      */
     fun deleteLocalEmptyRow(path: String): Boolean =
         locked("deleteLocalEmptyRow") {
-            beginWrite() // windows#454 item 11: same reasoning as deleteLocalPendingRow
+            beginWrite() // same reasoning as deleteLocalPendingRow
             conn
                 .prepareStatement(
                     "DELETE FROM sync_entries WHERE path=? AND status='EXISTS' AND pending_upload=1 AND is_folder=0 AND is_hydrated=0",

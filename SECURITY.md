@@ -93,7 +93,7 @@ What the code on the default branch does, so that a report can say what it chang
   config folder; the daemon refuses to start when it cannot create and verify them
   ([spec](docs/dev/specs/ipc-authentication.md)). The engine's own client and the Windows client fail closed without a
   token file. The Linux co-daemon speaks only protocol 2 (unidrive-mount-linux#133). The MCP bridge still carries a temporary
-  protocol-1 fallback ([unidrive-mcp#1](https://github.com/gkrost/unidrive-mcp/issues/1)): a client that finds no token
+  protocol-1 fallback: a client that finds no token
   file talks without the handshake, with a logged warning (every daemon of this engine requires the handshake, so
   this only helps against an older engine). Removing it waits until after the MVP release
   ([#33](https://github.com/gkrost/unidrive-cli/issues/33)). With `[general] require_presence` set to `destructive` or

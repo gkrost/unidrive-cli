@@ -14,7 +14,7 @@ import kotlin.test.assertNull
 import org.krost.unidrive.testing.TestScratch
 
 /**
- * windows#454 items 9 and 10: the removal writers that used to be one unbounded transaction per pass — the scope
+ * Client-side review: the removal writers that used to be one unbounded transaction per pass — the scope
  * narrowing (a DELETE per row over the whole table) — are chunked now ([StateDatabase.deleteOutOfScope],
  * [StateDatabase.markDeletedChunked]). These pin what they remove and count, and that each chunk commits.
  */

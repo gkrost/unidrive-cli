@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * windows#454 item 6: the whole refresh body ran inside NonCancellable under the mutex, so a token endpoint that
+ * Client-side review: the whole refresh body ran inside NonCancellable under the mutex, so a token endpoint that
  * accepted and then stalled held every request of the provider — and the daemon shutdown — until the client request
  * timeout (up to 600 s). The body is bounded by [RefreshableTokenLatch.REFRESH_TIMEOUT] now, and only the persist
  * ([RefreshableTokenLatch.commitIfCurrent]) survives a cancellation.

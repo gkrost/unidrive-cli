@@ -216,7 +216,7 @@ class StagedDownloadTest {
         }
     @Test
     fun `overlapping downloads into one destination do not share a staging name`() = runTest {
-        // windows#454 item 4: the staging name was one fixed CREATE/TRUNCATE sibling, so two overlapping downloads
+        // Client-side review: the staging name was one fixed CREATE/TRUNCATE sibling, so two overlapping downloads
         // zero-filled each other and a crash leftover sat at the same name for the next download to truncate.
         val destination = dir.resolve("shared.bin")
         val bodies =

@@ -781,7 +781,7 @@ scope.set {included:[...], version[, dry_run]}  -> {"ok":true,"applied":true|fal
   cloud, `offline_copies` for files with a clean copy here, which go from this computer and stay in the cloud), `unsynced` (`count`
   and the first 10 `paths` of files only this computer holds) and `re_enumerate`. A client removes the placeholders and copies of the
   folders that left (they are no longer in `hydration.list`) **without journalling any delete**.
-- **Refusal for local-only files** (owner decision 2026-11-24, windows#1277 Q10): when what would leave holds a file only this
+- **Refusal for local-only files** (owner decision 2026-11-24): when what would leave holds a file only this
   computer has (never uploaded, an edit not uploaded yet, an upload in flight), `scope.set` answers
   `{"ok":false,"error":"unsynced_in_removed_scope","effect":{...}}` with `effect.unsynced` naming the count and the first paths, and
   changes nothing, also for a `dry_run`. The client asks the user to wait for the uploads or to tick the folders again.
