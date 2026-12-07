@@ -235,10 +235,6 @@ class IpcServer(
         cancelOnPeerGoneVerbs.addAll(verbs)
     }
 
-    fun updateState(state: SyncState) {
-        syncStream.state = state
-    }
-
     // NEW-2: a line the shared stage refused (the fan-out loop not keeping up) is counted and logged.
     internal val droppedBroadcastEventsForTest: Long
         get() = syncStream.refused.get()
@@ -246,10 +242,18 @@ class IpcServer(
     // gkrost/unidrive-cli#1333: runs [block] holding the lock a subscribe takes its start and its dump's state under.
     internal fun <T> underSyncStreamLockForTest(block: () -> T): T = syncStream.underLock(block)
 
-    /** Puts [json] on the `sync.subscribe` stream; with [state], the state a new subscriber's dump shows changes with it. */
+    // gkrost/unidrive-cli#1333: sets the state under the stream's lock, for tests that need a state on a server nothing emits on.
+    internal fun setStateForTest(state: SyncState) {
+        underSyncStreamLockForTest { syncStream.state = state }
+    }
+
+    /**
+     * Puts [json] on the `sync.subscribe` stream; [state] steps the state a new subscriber's dump shows, applied with the
+     * line in one step under the stream's lock (gkrost/unidrive-cli#1333).
+     */
     fun emit(
         json: String,
-        state: SyncState? = null,
+        state: ((SyncState?) -> SyncState)? = null,
     ) {
         if (!syncStream.emit(json, state)) {
             log.warn("sync-progress broadcast event dropped (channel full, cap=256) — the fan-out loop did not keep up")

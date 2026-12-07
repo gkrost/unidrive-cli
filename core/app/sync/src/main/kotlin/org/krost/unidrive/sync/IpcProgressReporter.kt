@@ -14,11 +14,12 @@ class IpcProgressReporter(
     private val server: IpcServer,
     private val profileName: String,
 ) : ProgressReporter {
-    // gkrost/unidrive-cli#1333: [state], when given, changes with the line in one step, so a new subscriber's dump and the
-    // lines it is handed after it neither miss nor repeat this one.
+    // gkrost/unidrive-cli#1333: [state], when given, steps the state the server holds with the line in one step under the
+    // stream's lock, so a new subscriber's dump and the lines it is handed after it neither miss nor repeat this one, and
+    // no change another thread made between reading and writing is lost.
     private fun emit(
         event: String,
-        state: IpcServer.SyncState? = null,
+        state: ((IpcServer.SyncState?) -> IpcServer.SyncState)? = null,
         block: JsonObjectBuilder.() -> Unit,
     ) {
         val json =
@@ -31,8 +32,12 @@ class IpcProgressReporter(
         server.emit(json.toString(), state)
     }
 
+    // Turns a step over the state the server holds into one that starts from the reporter's own fresh state where none is.
+    private fun step(change: (IpcServer.SyncState) -> IpcServer.SyncState): (IpcServer.SyncState?) -> IpcServer.SyncState =
+        { current -> change(current ?: IpcServer.SyncState(profile = profileName)) }
+
     fun emitSyncStarted() {
-        emit("sync_started", IpcServer.SyncState(profile = profileName)) {}
+        emit("sync_started", step { IpcServer.SyncState(profile = profileName) }) {}
     }
 
     fun emitSyncError(message: String) {
@@ -58,8 +63,7 @@ class IpcProgressReporter(
         phase: String,
         count: Int,
     ) {
-        val current = server.syncState ?: IpcServer.SyncState(profile = profileName)
-        emit("scan_progress", current.copy(phase = phase, scanCount = count)) {
+        emit("scan_progress", step { it.copy(phase = phase, scanCount = count) }) {
             put("phase", phase)
             put("count", count)
         }
@@ -71,8 +75,7 @@ class IpcProgressReporter(
     ) {
         // UD-240g: reconcile-phase heartbeat. UI clients can render a progress
         // bar from (processed / total) and stop showing "stuck on local scan".
-        val current = server.syncState ?: IpcServer.SyncState(profile = profileName)
-        emit("reconcile_progress", current.copy(phase = "reconcile", scanCount = processed)) {
+        emit("reconcile_progress", step { it.copy(phase = "reconcile", scanCount = processed) }) {
             put("processed", processed)
             put("total", total)
         }
@@ -83,8 +86,7 @@ class IpcProgressReporter(
         preFilterTotal: Int,
         filterReason: String?,
     ) {
-        val current = server.syncState ?: IpcServer.SyncState(profile = profileName)
-        emit("action_count", current.copy(actionTotal = total)) {
+        emit("action_count", step { it.copy(actionTotal = total) }) {
             put("total", total)
             // UD-201: surface the pre-filter total and drop reason so IPC
             // clients (tray, `unidrive status`) can render the divergence
@@ -102,8 +104,7 @@ class IpcProgressReporter(
         action: String,
         path: String,
     ) {
-        val current = server.syncState ?: IpcServer.SyncState(profile = profileName)
-        emit("action_progress", current.copy(actionIndex = index, actionTotal = total, lastAction = action, lastPath = path)) {
+        emit("action_progress", step { it.copy(actionIndex = index, actionTotal = total, lastAction = action, lastPath = path) }) {
             put("index", index)
             put("total", total)
             put("action", action)
@@ -131,9 +132,7 @@ class IpcProgressReporter(
         actionCounts: Map<String, Int>,
         failed: Int,
     ) {
-        val current = server.syncState ?: IpcServer.SyncState(profile = profileName)
-        val done = current.copy(isComplete = true, downloaded = downloaded, uploaded = uploaded, conflicts = conflicts, durationMs = durationMs)
-        emit("sync_complete", done) {
+        emit("sync_complete", step { it.copy(isComplete = true, downloaded = downloaded, uploaded = uploaded, conflicts = conflicts, durationMs = durationMs) }) {
             put("downloaded", downloaded)
             put("uploaded", uploaded)
             put("conflicts", conflicts)

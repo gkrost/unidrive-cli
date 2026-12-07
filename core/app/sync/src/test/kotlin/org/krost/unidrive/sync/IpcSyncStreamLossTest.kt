@@ -45,7 +45,8 @@ class IpcSyncStreamLossTest {
 
     private val lost1 = """{"event":"lost","since_last":1}"""
 
-    private fun state(profile: String) = IpcServer.SyncState(profile = profile)
+    // The state a line steps to: wholesale, from nothing (the tests' own states carry only the profile).
+    private fun state(profile: String): (IpcServer.SyncState?) -> IpcServer.SyncState = { IpcServer.SyncState(profile = profile) }
 
     @Test
     fun a_line_the_shared_stage_refuses_is_reported_as_lost_to_every_subscriber() =

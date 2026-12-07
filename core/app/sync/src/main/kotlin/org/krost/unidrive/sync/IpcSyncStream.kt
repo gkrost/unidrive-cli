@@ -63,14 +63,17 @@ internal class IpcSyncStream(
         return scope.launch { for (line in channel) f.offer(line.json, line.seq, line.lostBefore) }
     }
 
-    /** Puts [json] on the shared stage, [newState] first when given. False when the stage was full and refused it; a
-     *  refusal is then flushed as a `lost` line of its own when no successor carries its count. */
+    /**
+     * Puts [json] on the shared stage; [newState] steps the state a subscriber's dump starts from, applied with the line
+     * under [lock]. False when the stage was full and refused it; a refusal is then flushed as a `lost` line of its own
+     * when no successor carries its count.
+     */
     fun emit(
         json: String,
-        newState: IpcServer.SyncState? = null,
+        newState: ((IpcServer.SyncState?) -> IpcServer.SyncState)? = null,
     ): Boolean {
         synchronized(lock) {
-            if (newState != null) state = newState
+            if (newState != null) state = newState(state)
             // trySend on a closed channel reports "closed" instead of throwing: a closed stage is neither sent to nor counted as a drop.
             val r = channel.trySend(Line(nextSeq++, json, refusedSinceLast))
             if (r.isSuccess) refusedSinceLast = 0

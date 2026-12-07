@@ -14,9 +14,10 @@ import kotlin.test.assertTrue
  * new state in its dump and get the line live as well, or, the other way round, miss both.
  *
  * Holding that lock stands in for the subscribe: while the reporter's thread waits for it, the state a dump would show must
- * still be the old one. Each reporter call that changes the state is checked, since each could be split on its own.
+ * still be the old one. Each reporter call that changes the state is checked, since each could be split on its own. The state
+ * the step reads is taken under the lock too: a state that moves while a reporter waits for the lock is not built over.
  *
- * If this test is deleted or loosened, a reporter that sets its state apart from its line passes unseen.
+ * If this test is deleted or loosened, a reporter that sets its state apart from its line, or reads it before the lock, passes unseen.
  */
 class IpcProgressReporterStateStepTest {
     private fun awaitBlocked(t: Thread) {
@@ -51,6 +52,33 @@ class IpcProgressReporterStateStepTest {
             assertTrue(!reporterThread.isAlive, "$name: the reporter finished")
             assertNotEquals(before, server.syncState, "$name: the state changed with its line")
         }
+        server.close()
+    }
+
+    @Test
+    fun a_reporter_step_reads_the_state_it_changes_under_the_lock() {
+        val server = IpcServer(TestScratch.directory("ipc-state-step").resolve("step-read.sock"))
+        val reporter = IpcProgressReporter(server, "p")
+        val reporterThread =
+            server.underSyncStreamLockForTest {
+                server.setStateForTest(IpcServer.SyncState(profile = "p", actionTotal = 1))
+                val t =
+                    thread(name = "reporter-step-read") {
+                        reporter.onScanProgress("remote", 7)
+                    }
+                awaitBlocked(t)
+                // The state moves while the reporter waits for the lock: a step that read before the lock would build its
+                // scan on the value from before it and lose this one.
+                server.setStateForTest(IpcServer.SyncState(profile = "p", actionTotal = 9))
+                t
+            }
+        reporterThread.join(10_000)
+        assertTrue(!reporterThread.isAlive, "the reporter finished")
+        assertEquals(
+            IpcServer.SyncState(profile = "p", phase = "remote", scanCount = 7, actionTotal = 9),
+            server.syncState,
+            "the step read the state under the lock, so the change made while it waited is not lost",
+        )
         server.close()
     }
 }
