@@ -8,3 +8,5 @@
 {"ok":false,"error":"parent_gone"}
 {"verb":"trash.restore","id":"t3"}
 {"ok":false,"error":"name_taken"}
+{"verb":"trash.restore","id":"t4"}
+{"ok":false,"error":"provider_error","message":"the stub's restore failed"}

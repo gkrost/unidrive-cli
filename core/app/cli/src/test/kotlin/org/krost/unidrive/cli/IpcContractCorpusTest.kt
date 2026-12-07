@@ -924,7 +924,8 @@ class IpcContractCorpusTest {
      * `sessions/trash-restore.ndjson` (gkrost/unidrive-cli#664): the `trash.restore` verb on a live mount daemon whose provider
      * restores from its trash: `daemon.status` lists the `trash.restore` capability, a restore answers the path, a second one
      * of the same id finds it no longer in the trash, an item whose folder is trashed is refused parent_gone and a taken name
-     * name_taken. The refusal shapes of a provider without the capability are `trash.restore.ndjson`.
+     * name_taken, and a restore the provider's own code fails answers provider_error with its text in `message`
+     * (gkrost/unidrive-cli#1332). The refusal shapes of a provider without the capability are `trash.restore.ndjson`.
      */
     @Test
     fun trash_restore_session_matches_corpus_over_live_socket() = runBlocking {
@@ -933,6 +934,7 @@ class IpcContractCorpusTest {
                 TrashItem("t1", false, "a.txt", originalParentId = "old", originalParentLive = true),
                 TrashItem("t2", false, "b.txt", originalParentId = "gone", originalParentLive = false),
                 TrashItem("t3", false, "taken", originalParentId = "old", originalParentLive = true),
+                TrashItem("t4", false, "broken", originalParentId = "old", originalParentLive = true),
             )
         replayOneConnectionSession("trash-restore", "ipc-contract-trash-restore") { StubProvider(trashItems = trash) }
     }
@@ -989,6 +991,35 @@ class IpcContractCorpusTest {
                 TrashItem("t3", false, "restored"),
             )
         replayOneConnectionSession("trash-purge", "ipc-contract-trash-purge") { StubProvider(trashItems = trash) }
+    }
+
+    /**
+     * `sessions/request-refusals.ndjson` (gkrost/unidrive-cli#1332): the request-level refusals on a live mount daemon, on one
+     * authenticated connection that stays open after each: `unknown_verb` for a name the daemon does not register,
+     * `missing_verb` for a request without one.
+     */
+    @Test
+    fun request_refusal_session_matches_corpus_over_live_socket() = runBlocking {
+        replayOneConnectionSession("request-refusals", "ipc-contract-request-refusals") { StubProvider() }
+    }
+
+    /**
+     * `sessions/delete-sweep-refusals.ndjson` and `sessions/delete-sweep-store-failed.ndjson` (gkrost/unidrive-cli#1332): the
+     * held-delete sweep's refusals the verb fixtures cannot reach. A delete that names a sweep whose list has not fully
+     * arrived is `sweep_not_sealed`; a page that completes the count with a list whose hash is not the begin's is
+     * `sweep_mismatch` and drops the sweep (its id is then `sweep_unknown`); a begin whose record cannot be written is
+     * `sweep_store_failed` (the record's place is taken by a folder).
+     */
+    @Test
+    fun delete_sweep_refusal_sessions_match_corpus() = runBlocking {
+        val dir = TestScratch.directory("ipc-contract-sweep-refusals")
+        val blocked = dir.resolve("blocked.sweep").also { Files.createDirectories(it.resolve("in-the-way")) }
+        for ((session, store) in listOf("delete-sweep-refusals" to dir.resolve("deletes.sweep"), "delete-sweep-store-failed" to blocked)) {
+            val handler = HydrationIpcHandler(ScriptedHydration(), handleIdRun = "0123456789ab", sweeps = DeleteSweepAuthorizations(store, newSweepId = counterSweepIds()))
+            for ((request, expectedReply) in loadSession(session)) {
+                assertEquals(expectedReply, handler.handle(connectionId = "conn-contract", jsonRequest = request), "$session: reply to $request")
+            }
+        }
     }
 
     private suspend fun replayOneConnectionSession(
@@ -1782,9 +1813,18 @@ class IpcContractCorpusTest {
      * `history_unavailable` (never an empty list that reads as "no transfers").
      */
     @Test
-    fun history_verbs_on_a_mirror_daemon_match_corpus_over_live_socket() = runBlocking {
-        val pairs = loadSession("history-unavailable")
-        val tempDir = TestScratch.directory("ipc-contract-history-mirror")
+    fun history_verbs_on_a_mirror_daemon_match_corpus_over_live_socket() = replayMirrorSession("history-unavailable")
+
+    /**
+     * `sessions/mirror-wrong-mode.ndjson` (gkrost/unidrive-cli#1332): a mirror daemon has no hydration layer, so a hydration
+     * verb, `sync.enumerate` and `scope.set` answer `wrong_mode`.
+     */
+    @Test
+    fun mount_verbs_on_a_mirror_daemon_match_corpus_over_live_socket() = replayMirrorSession("mirror-wrong-mode")
+
+    private fun replayMirrorSession(session: String) = runBlocking {
+        val pairs = loadSession(session)
+        val tempDir = TestScratch.directory("ipc-contract-mirror-$session")
         val socketPath = tempDir.resolve("daemon.sock")
         val runtime = DaemonRuntime(
             profileMode = ProfileMode.MIRROR,
@@ -1807,7 +1847,7 @@ class IpcContractCorpusTest {
                     assertJsonMatches(
                         expected = Json.parseToJsonElement(expectedReply),
                         actual = Json.parseToJsonElement(readFirstLine(channel, timeoutMs = 5_000)),
-                        at = "history-unavailable: reply to $request",
+                        at = "$session: reply to $request",
                     )
                 } finally {
                     channel.close()
@@ -2693,8 +2733,13 @@ class IpcContractCorpusTest {
             return org.krost.unidrive.TrashEmptyOutcome.Completed
         }
 
+        // An item named `broken` fails in the provider's own code (provider_error).
         override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome =
-            if (item.name == "taken") TrashRestoreOutcome.NameTaken else TrashRestoreOutcome.Restored("/Old/${item.name}").also { restoredTrash += item.id }
+            when (item.name) {
+                "taken" -> TrashRestoreOutcome.NameTaken
+                "broken" -> error("the stub's restore failed")
+                else -> TrashRestoreOutcome.Restored("/Old/${item.name}").also { restoredTrash += item.id }
+            }
 
         override suspend fun share(
             path: String,
