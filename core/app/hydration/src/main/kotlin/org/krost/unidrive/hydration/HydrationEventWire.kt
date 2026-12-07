@@ -77,12 +77,3 @@ private fun HydrationEvent.Completed.completedLine(seq: Long?): CompletedEvent {
 // The error text of an event: a provider's exception message can quote a request URL whose query is a credential
 // (a pre-authenticated download or upload URL). The stable tokens (`not_found`, `busy`, ...) pass unchanged.
 private fun errorText(s: String): String = UrlRedaction.redact(s)
-
-// The members of an open's ok reply after cache_path (and the issued handle_id): also an async open_read's completed (#445 item 7).
-internal fun servedTail(r: OpenResult.Ok): String {
-    val excluded = if (r.excluded) ""","excluded":true""" else ""
-    val contentId = r.contentId?.let { ""","content_id":${jsonEsc(it)}""" } ?: ""
-    val etag = r.etag?.let { ""","etag":${jsonEsc(it)}""" } ?: ""
-    val size = r.size?.let { ""","size":$it""" } ?: ""
-    return "$excluded$contentId$etag$size"
-}
