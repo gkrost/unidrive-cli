@@ -286,7 +286,7 @@ class IpcServerTest {
             try {
                 server = IpcServer(socketPath)
                 server!!.start(serverScope)
-                server!!.updateState(
+                server!!.setStateForTest(
                     IpcServer.SyncState(
                         profile = "test_profile",
                         phase = "reconcile",
@@ -410,7 +410,7 @@ class IpcServerTest {
                 server!!.start(serverScope)
                 delay(100)
 
-                server!!.updateState(
+                server!!.setStateForTest(
                     IpcServer.SyncState(
                         profile = "onedrive",
                         phase = "local",

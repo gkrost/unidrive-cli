@@ -1,6 +1,7 @@
 package org.krost.unidrive.cli
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
@@ -53,6 +55,9 @@ import org.krost.unidrive.hydration.ViewPageResult
 import org.krost.unidrive.hydration.serialiseHydrationEvent
 import org.krost.unidrive.ipc.DaemonStatusReply
 import org.krost.unidrive.ipc.IpcWire
+import org.krost.unidrive.ipc.LostEvent
+import org.krost.unidrive.ipc.RefreshDoneEvent
+import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
@@ -1537,6 +1542,30 @@ class IpcContractCorpusTest {
             serveJob.cancel()
             runCatching { dir.toFile().deleteRecursively() }
         }
+    }
+
+    /**
+     * gkrost/unidrive-cli#1333: `events/refresh.done.ndjson`, `events/enumerate.done.ndjson` and `events/sync-lost.ndjson`, three
+     * lines of the `sync.subscribe` stream: the end of a `refresh.run` job, the end of a `sync.enumerate` job (as the handler emits
+     * it, its random job id set to the fixture's) and the `lost` line a subscriber gets where lines were dropped. Byte for byte.
+     */
+    @Test
+    fun sync_stream_done_and_lost_lines_match_corpus() = runBlocking {
+        val zero = "00000000-0000-0000-0000-000000000000"
+        assertEquals(loadEventLine("refresh.done"), RefreshDoneEvent(jobId = zero, ok = true).encode(), "events/refresh.done")
+        assertEquals(loadEventLine("sync-lost"), LostEvent(sinceLast = 3).encode(), "events/sync-lost")
+
+        val engine =
+            object : org.krost.unidrive.engine.EnumerationEntryPoint {
+                override suspend fun enumerateRemoteIntoState(reset: Boolean) = EnumerateResult(ok = true, upserted = 3, reaped = 1, complete = true)
+            }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlin.coroutines.coroutineContext + kotlinx.coroutines.SupervisorJob())
+        val emitted = mutableListOf<String>()
+        val handler = EnumerateRpcHandler(engine, scope, emit = { emitted.add(it) })
+        val jobId = (Json.parseToJsonElement(handler.handle("c", """{"verb":"sync.enumerate"}""")) as JsonObject).getValue("job_id").jsonPrimitive.content
+        handler.awaitInFlight()
+        scope.cancel()
+        assertEquals(loadEventLine("enumerate.done"), emitted.single().replace(jobId, zero), "events/enumerate.done")
     }
 
     /**
