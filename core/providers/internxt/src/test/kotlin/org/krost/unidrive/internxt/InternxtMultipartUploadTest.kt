@@ -196,7 +196,8 @@ class InternxtMultipartUploadTest {
         json: io.ktor.http.Headers,
     ): HttpResponseData =
         if (url.contains("/shard")) {
-            // The single-part PUT: no part bookkeeping.
+            // The single-part PUT: no part bookkeeping; its body is read as the storage host reads it.
+            readBodyToEnd(request.body)
             respond("", HttpStatusCode.OK, headersOf(HttpHeaders.ETag, "\"etag-shard\""))
         } else {
             handlePartPut(request, json)

@@ -141,6 +141,7 @@ class InternxtCreateCollisionTest {
                             // PUT shard
                             url == shardUrl -> {
                                 putCalls.incrementAndGet()
+                                readBodyToEnd(request.body)
                                 respond("", HttpStatusCode.OK)
                             }
                             // finishUpload
@@ -300,7 +301,7 @@ class InternxtCreateCollisionTest {
                                     headers = headersOf("Content-Type", "application/json"),
                                 )
                             url == shardUrl ->
-                                respond("", HttpStatusCode.OK)
+                                readBodyToEnd(request.body).let { respond("", HttpStatusCode.OK) }
                             url.contains("/v2/buckets/") && url.contains("/files/finish") ->
                                 respond(
                                     content = """{"id":"$localFileId","index":"${"cc".repeat(32)}","bucket":"6928426c1a2316b856c9ab81","name":"enc-notes"}""",
@@ -411,7 +412,7 @@ class InternxtCreateCollisionTest {
                                     headers = headersOf("Content-Type", "application/json"),
                                 )
                             url == shardUrl ->
-                                respond("", HttpStatusCode.OK)
+                                readBodyToEnd(request.body).let { respond("", HttpStatusCode.OK) }
                             url.contains("/v2/buckets/") && url.contains("/files/finish") ->
                                 respond(
                                     content = """{"id":"local-fid","index":"${"dd".repeat(32)}","bucket":"6928426c1a2316b856c9ab81","name":"enc"}""",
@@ -516,7 +517,7 @@ class InternxtCreateCollisionTest {
                                     status = HttpStatusCode.OK,
                                     headers = headersOf("Content-Type", "application/json"),
                                 )
-                            url == shardUrl -> respond("", HttpStatusCode.OK)
+                            url == shardUrl -> readBodyToEnd(request.body).let { respond("", HttpStatusCode.OK) }
                             url.contains("/v2/buckets/") && url.contains("/files/finish") ->
                                 respond(
                                     content = """{"id":"$localFileId","index":"${"aa".repeat(32)}","bucket":"6928426c1a2316b856c9ab81","name":"enc-agents"}""",
@@ -635,7 +636,7 @@ class InternxtCreateCollisionTest {
                                     status = HttpStatusCode.OK,
                                     headers = headersOf("Content-Type", "application/json"),
                                 )
-                            url == shardUrl -> respond("", HttpStatusCode.OK)
+                            url == shardUrl -> readBodyToEnd(request.body).let { respond("", HttpStatusCode.OK) }
                             url.contains("/v2/buckets/") && url.contains("/files/finish") ->
                                 respond(
                                     content = """{"id":"$localFileId","index":"${"cc".repeat(32)}","bucket":"6928426c1a2316b856c9ab81","name":"enc-notes"}""",
@@ -730,7 +731,7 @@ class InternxtCreateCollisionTest {
                                     status = HttpStatusCode.OK,
                                     headers = headersOf("Content-Type", "application/json"),
                                 )
-                            url == shardUrl -> respond("", HttpStatusCode.OK)
+                            url == shardUrl -> readBodyToEnd(request.body).let { respond("", HttpStatusCode.OK) }
                             url.contains("/v2/buckets/") && url.contains("/files/finish") ->
                                 respond(
                                     content = """{"id":"$localFileId","index":"${"ee".repeat(32)}","bucket":"6928426c1a2316b856c9ab81","name":"enc-notes"}""",
@@ -828,7 +829,7 @@ class InternxtCreateCollisionTest {
                 when {
                     url.contains("/v2/buckets/") && url.contains("/files/start") ->
                         respond("""{"uploads":[{"index":0,"uuid":"shard-s","url":"$shardUrl"}]}""", HttpStatusCode.OK, json)
-                    url == shardUrl && request.method == HttpMethod.Put -> respond("", HttpStatusCode.OK)
+                    url == shardUrl && request.method == HttpMethod.Put -> readBodyToEnd(request.body).let { respond("", HttpStatusCode.OK) }
                     url.contains("/v2/buckets/") && url.contains("/files/finish") ->
                         respond("""{"id":"$localFileId","index":"${"ee".repeat(32)}","bucket":"$bucketId","name":"enc"}""", HttpStatusCode.OK, json)
                     path == "/drive/files" && request.method == HttpMethod.Post -> {
@@ -1043,7 +1044,10 @@ class InternxtCreateCollisionTest {
                 when {
                     url.contains("/v2/buckets/") && url.contains("/files/start") ->
                         respond("""{"uploads":[{"index":0,"uuid":"shard-s","url":"$shardUrl"}]}""", HttpStatusCode.OK, json)
-                    url == shardUrl && request.method == HttpMethod.Put -> respond("", HttpStatusCode.OK)
+                    url == shardUrl && request.method == HttpMethod.Put -> {
+                        readBodyToEnd(request.body)
+                        respond("", HttpStatusCode.OK)
+                    }
                     url.contains("/v2/buckets/") && url.contains("/files/finish") ->
                         respond(
                             """{"id":"$localFileId","index":"${"ee".repeat(32)}","bucket":"$bucketId","name":"enc"}""",

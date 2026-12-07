@@ -24,7 +24,8 @@ class InternxtLocalSpacePreflightTest {
             val tmp = TestScratch.directory("ud-space-")
             try {
                 val drive = UploadDrive()
-                val provider = rootedInternxtProvider(tmp, drive.engine)
+                // The staged path: a file of the small-file path stages nothing and is not checked (the last test).
+                val provider = rootedInternxtProvider(tmp, drive.engine).also { it.smallUploadMaxBytes = 0 }
                 try {
                     block(drive, provider, tmp)
                 } finally {
@@ -65,6 +66,17 @@ class InternxtLocalSpacePreflightTest {
     fun `an unreadable free-space figure does not block the upload`() =
         withDrive { drive, provider, tmp ->
             provider.usableSpaceOf = { throw java.io.IOException("statvfs failed") }
+
+            provider.upload(local(tmp), "/f.txt", existingRemoteId = null, onProgress = null)
+
+            assertEquals(1, drive.createBodies.size)
+        }
+
+    @Test
+    fun `a small file stages nothing, so a full staging volume does not block it`() =
+        withDrive { drive, provider, tmp ->
+            provider.smallUploadMaxBytes = SMALL_UPLOAD_MAX_BYTES
+            provider.usableSpaceOf = { 0L }
 
             provider.upload(local(tmp), "/f.txt", existingRemoteId = null, onProgress = null)
 

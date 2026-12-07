@@ -122,7 +122,7 @@ class InternxtSeedCacheTest {
             crypto = counting,
         )
 
-    private fun MockRequestHandleScope.handle(request: HttpRequestData): HttpResponseData {
+    private suspend fun MockRequestHandleScope.handle(request: HttpRequestData): HttpResponseData {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         return when {
             request.url.encodedPath == "/drive/files/$fileUuid/meta" && request.method == HttpMethod.Get ->
@@ -145,7 +145,7 @@ class InternxtSeedCacheTest {
                     headersOf(HttpHeaders.ContentType, "application/octet-stream"),
                 )
             request.url.host == "shard-host.invalid" && request.method == HttpMethod.Put ->
-                respond("", HttpStatusCode.OK)
+                readBodyToEnd(request.body).let { respond("", HttpStatusCode.OK) }
             request.url.encodedPath == "/v2/buckets/$bucket/files/start" ->
                 respond("""{"uploads":[{"index":0,"uuid":"shard-1","url":"$shardUrl"}]}""", HttpStatusCode.OK, json)
             request.url.encodedPath == "/v2/buckets/$bucket/files/finish" ->

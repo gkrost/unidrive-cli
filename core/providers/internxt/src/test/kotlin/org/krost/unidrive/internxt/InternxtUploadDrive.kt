@@ -8,6 +8,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import io.ktor.utils.io.toByteArray
+import kotlinx.coroutines.async
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -87,6 +89,26 @@ internal class UploadDrive(
 
     /** The body length of every shard PUT, -1 when the body does not say. */
     val shardPutLengths = CopyOnWriteArrayList<Long>()
+
+    /** The bytes of every shard PUT body, read to its end as the storage host reads it (a body that fails to write fails the PUT). */
+    val shardPutBodies = CopyOnWriteArrayList<ByteArray>()
+
+    /** Every `files/finish` request body. */
+    val finishBodies = CopyOnWriteArrayList<JsonObject>()
+
+    /** Runs when a shard PUT arrives, before its body is read. */
+    @Volatile var onShardPut: (() -> Unit)? = null
+
+    /** Answers a shard PUT with this status after reading its body (null lets it through); [call] counts from 1. */
+    @Volatile var shardPutFault: ((call: Int) -> HttpStatusCode?)? = null
+    private val shardPutCalls = AtomicInteger()
+
+    /** Answers a `files/finish` with this status instead (null lets it through); [call] counts from 1. */
+    @Volatile var finishFault: ((call: Int) -> HttpStatusCode?)? = null
+    private val finishCalls = AtomicInteger()
+
+    /** Every finish names a bucket entry of its own, `<bucketEntryId>-<n>`, instead of the one fixed id. */
+    @Volatile var entryPerFinish: Boolean = false
     val createSizes = CopyOnWriteArrayList<Long>()
     val createCalls = AtomicInteger()
 
@@ -190,7 +212,9 @@ internal class UploadDrive(
                     respond("""{"uploads":[{"index":0,"uuid":"shard-uuid-1","url":"$shardUrl"}]}""", HttpStatusCode.OK, jsonHeaders)
                 url == shardUrl -> {
                     shardPutLengths += request.body.contentLength ?: -1L
-                    respond("", HttpStatusCode.OK)
+                    onShardPut?.invoke()
+                    shardPutBodies += readBodyToEnd(request.body)
+                    respond("", shardPutFault?.invoke(shardPutCalls.incrementAndGet()) ?: HttpStatusCode.OK)
                 }
                 request.method == HttpMethod.Get && Regex("/buckets/[^/]+/files/([^/]+)/info").containsMatchIn(path) -> {
                     val id = Regex("/files/([^/]+)/info").find(path)!!.groupValues[1]
@@ -200,12 +224,17 @@ internal class UploadDrive(
                         respond("""{"bucket":"6928426c1a2316b856c9ab81","id":"$id","index":"${"aa".repeat(32)}","shards":[]}""", HttpStatusCode.OK, jsonHeaders)
                     }
                 }
-                url.contains("/v2/buckets/") && url.contains("/files/finish") ->
-                    respond(
-                        """{"id":"$bucketEntryId","index":"${"aa".repeat(32)}","bucket":"6928426c1a2316b856c9ab81","name":"enc"}""",
-                        HttpStatusCode.OK,
-                        jsonHeaders,
-                    )
+                url.contains("/v2/buckets/") && url.contains("/files/finish") -> {
+                    finishBodies += body()
+                    val call = finishCalls.incrementAndGet()
+                    val fault = finishFault?.invoke(call)
+                    val id = if (entryPerFinish) "$bucketEntryId-$call" else bucketEntryId
+                    if (fault != null) {
+                        respond("""{"statusCode":${fault.value},"message":"injected"}""", fault, jsonHeaders)
+                    } else {
+                        respond("""{"id":"$id","index":"${"aa".repeat(32)}","bucket":"6928426c1a2316b856c9ab81","name":"enc"}""", HttpStatusCode.OK, jsonHeaders)
+                    }
+                }
                 request.method == HttpMethod.Post && path.endsWith("/drive/files") -> {
                     val b = body()
                     val plain = b.getValue("plainName").jsonPrimitive.content
@@ -348,3 +377,28 @@ internal class UploadDrive(
             }
         }
 }
+
+/** The bytes of a request body, written to its end as the engine would write it to the wire; a body whose write fails throws. */
+internal suspend fun readBodyToEnd(content: io.ktor.http.content.OutgoingContent): ByteArray =
+    when (content) {
+        is ByteArrayContent -> content.bytes()
+        is TextContent -> content.bytes()
+        is io.ktor.http.content.OutgoingContent.NoContent -> ByteArray(0)
+        is io.ktor.http.content.OutgoingContent.ReadChannelContent -> content.readFrom().toByteArray()
+        is io.ktor.http.content.OutgoingContent.WriteChannelContent ->
+            kotlinx.coroutines.coroutineScope {
+                val channel = io.ktor.utils.io.ByteChannel(autoFlush = true)
+                val writer =
+                    async(kotlinx.coroutines.Dispatchers.IO) {
+                        try {
+                            content.writeTo(channel)
+                        } finally {
+                            channel.flushAndClose()
+                        }
+                    }
+                val bytes = runCatching { channel.toByteArray() }
+                writer.await()
+                bytes.getOrThrow()
+            }
+        else -> error("unexpected OutgoingContent type: ${content.javaClass}")
+    }

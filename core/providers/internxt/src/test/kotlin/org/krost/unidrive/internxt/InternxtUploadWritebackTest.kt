@@ -80,7 +80,7 @@ class InternxtUploadWritebackTest {
                     status = HttpStatusCode.OK,
                     headers = headersOf("Content-Type", "application/json"),
                 )
-            url == shardUrl -> respond("", HttpStatusCode.OK)
+            url == shardUrl -> readBodyToEnd(request.body).let { respond("", HttpStatusCode.OK) }
             url.contains("/v2/buckets/") && url.contains("/files/finish") ->
                 respond(
                     content = """{"id":"$localFileId","index":"${"ab".repeat(32)}","bucket":"6928426c1a2316b856c9ab81","name":"enc"}""",
@@ -262,7 +262,7 @@ class InternxtUploadWritebackTest {
                     status = HttpStatusCode.OK,
                     headers = headersOf("Content-Type", "application/json"),
                 )
-            url == shardUrl -> respond("", HttpStatusCode.OK)
+            url == shardUrl -> readBodyToEnd(request.body).let { respond("", HttpStatusCode.OK) }
             // finishUpload POST → simulate the configured IO failure.
             url.contains("/v2/buckets/") && url.contains("/files/finish") -> {
                 finishPosts.incrementAndGet()

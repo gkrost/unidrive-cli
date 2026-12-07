@@ -1601,17 +1601,17 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return json.decodeFromString<BucketEntry>(body)
     }
 
-    // The shard PUT takes its retry at the provider layer: that wrap also needs to keep
-    // indexBytes / iv / fileKey stable across attempts (see Design constraint in BACKLOG.md history).
+    // Retried at the provider layer, which keeps or redraws indexBytes / iv / fileKey; [open] is the body, [file] by default (InternxtSmallUpload.kt streams its encrypt pass).
     suspend fun putEncryptedShardFromFile(
         url: String,
         file: java.nio.file.Path,
         size: Long,
         onBytesSent: ((Long) -> Unit)? = null,
         progressIntervalMs: Long = SHARD_PROGRESS_INTERVAL_MS,
+        open: () -> java.io.InputStream = { java.nio.file.Files.newInputStream(file) },
     ) {
         bridgeBudget.awaitSlot()
-        watchedShardPut(url, size, onBytesSent, progressIntervalMs) { progress -> progressTrackingFileBody(file, size, progress) }
+        watchedShardPut(url, size, onBytesSent, progressIntervalMs) { progress -> progressTrackingFileBody(file, size, progress, open = open) }
     }
 
     // archive#578: start a multipart session — the same files/start endpoint with multiparts=N

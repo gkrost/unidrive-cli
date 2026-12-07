@@ -98,6 +98,7 @@ class InternxtUploadRefusalTest {
                         }
                         url.startsWith("$shardUrl-") -> {
                             scenario.onPut()
+                            readBodyToEnd(request.body)
                             respond("", HttpStatusCode.OK)
                         }
                         url.contains("/v2/buckets/") && url.contains("/files/finish") -> {
@@ -209,7 +210,7 @@ class InternxtUploadRefusalTest {
                 newProviderWith(
                     HttpStatusCode.OK,
                     scenario = UploadScenario(onStart = { starts.incrementAndGet() }, onFinish = { finishes.incrementAndGet() }),
-                )
+                ).also { it.smallUploadMaxBytes = 0 } // the staged path: the small one writes no record before its PUT
             provider.withSidecarWriteFailure { tombstone ->
                 if (tombstone.stage == UploadTombstone.Stage.PUT_PENDING) {
                     java.nio.file.AccessDeniedException("injected", null, null)

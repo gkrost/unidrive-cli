@@ -1253,7 +1253,7 @@ class InternxtApiServiceTest {
             // Tombstone-isolated tempDir so this test can't trip over a
             // sidecar from a prior failed run (or leak one to the next).
             val tmpRoot = TestScratch.directory("ud-iv-pin-")
-            val provider = newProviderRooted(tmpRoot, engine)
+            val provider = newProviderRooted(tmpRoot, engine).also { it.smallUploadMaxBytes = 0 } // the staged path pins; the small path redraws per PUT (InternxtSmallUploadTest)
             val tempLocal =
                 java.nio.file.Files
                     .createTempFile(tmpRoot, "iv-pin-test-", ".bin")
@@ -1403,6 +1403,7 @@ class InternxtApiServiceTest {
                 }
                 url == shardUrl -> {
                     counters.putCalls.incrementAndGet()
+                    readBodyToEnd(request.body)
                     respond("", io.ktor.http.HttpStatusCode.OK)
                 }
                 url.startsWith("https://api.internxt.com/v2/buckets/") && url.contains("/files/finish") -> {
@@ -2810,6 +2811,7 @@ class InternxtApiServiceTest {
                     }
                     url == "https://shard-b.invalid/put" -> {
                         putCallsB.incrementAndGet()
+                        readBodyToEnd(request.body)
                         respond("", io.ktor.http.HttpStatusCode.OK)
                     }
                     url.startsWith("https://api.internxt.com/v2/buckets/") && url.contains("/files/start") -> {
@@ -2914,7 +2916,7 @@ class InternxtApiServiceTest {
                                     headers = io.ktor.http.headersOf("Content-Type", "application/json"),
                                 )
                             url == "https://shard-host.invalid/put" ->
-                                respond("", io.ktor.http.HttpStatusCode.OK)
+                                readBodyToEnd(request.body).let { respond("", io.ktor.http.HttpStatusCode.OK) }
                             url.startsWith("https://api.internxt.com/v2/buckets/") && url.contains("/files/finish") ->
                                 respond(
                                     content = """{"id":"bridge-fileId-new","index":"00","bucket":"test-bucket","name":"enc-name"}""",
@@ -2990,7 +2992,7 @@ class InternxtApiServiceTest {
                                     headers = io.ktor.http.headersOf("Content-Type", "application/json"),
                                 )
                             url == "https://shard-host.invalid/put" ->
-                                respond("", io.ktor.http.HttpStatusCode.OK)
+                                readBodyToEnd(request.body).let { respond("", io.ktor.http.HttpStatusCode.OK) }
                             url.startsWith("https://api.internxt.com/v2/buckets/") && url.contains("/files/finish") ->
                                 respond(
                                     content = """{"id":"bridge-fileId-new","index":"00","bucket":"test-bucket","name":"enc-name"}""",
@@ -3089,7 +3091,7 @@ class InternxtApiServiceTest {
                                     headers = io.ktor.http.headersOf("Content-Type", "application/json"),
                                 )
                             url == "https://shard-host.invalid/put" ->
-                                respond("", io.ktor.http.HttpStatusCode.OK)
+                                readBodyToEnd(request.body).let { respond("", io.ktor.http.HttpStatusCode.OK) }
                             url.startsWith("https://api.internxt.com/v2/buckets/") && url.contains("/files/finish") ->
                                 respond(
                                     content = """{"id":"bridge-fileId-new","index":"00","bucket":"test-bucket","name":"enc-name"}""",
@@ -3181,7 +3183,7 @@ class InternxtApiServiceTest {
                                     headers = io.ktor.http.headersOf("Content-Type", "application/json"),
                                 )
                             url == "https://shard-host.invalid/put" ->
-                                respond("", io.ktor.http.HttpStatusCode.OK)
+                                readBodyToEnd(request.body).let { respond("", io.ktor.http.HttpStatusCode.OK) }
                             url.startsWith("https://api.internxt.com/v2/buckets/") && url.contains("/files/finish") ->
                                 respond(
                                     content = """{"id":"bridge-fileId-new","index":"00","bucket":"test-bucket","name":"enc-name"}""",
