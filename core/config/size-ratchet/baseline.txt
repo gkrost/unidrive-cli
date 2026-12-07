@@ -18,7 +18,7 @@ file:app/sync/src/main/kotlin/org/krost/unidrive/sync/Reconciler.kt 2215
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncConfig.kt 1205
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt 5265
 file:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtApiService.kt 2254
-file:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt 6330
+file:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt 6342
 file:providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt 2009
 file:providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OneDriveProvider.kt 1311
 fun:app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt::lifecycle#1 806
@@ -58,6 +58,6 @@ fun:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvi
 fun:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt::deltaImpl#1 229
 fun:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt::downloadStoredObject#1 157
 fun:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt::multipartUploadEntry#1 268
-fun:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt::uploadUnclassified#1 947
+fun:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt::uploadUnclassified#1 951
 fun:providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt::downloadFileReading#1 186
 fun:providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OneDriveProvider.kt::upload#1 145

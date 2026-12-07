@@ -66,6 +66,7 @@ class InternxtUploadRefusalTest {
     private fun newProviderWith(
         createStatus: HttpStatusCode,
         scenario: UploadScenario = UploadScenario(),
+        smallUploadMaxBytes: Long = SMALL_UPLOAD_MAX_BYTES,
     ): InternxtProvider {
         val payloadB64 = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("""{"exp":9999999999}""".toByteArray())
         val json = headersOf("Content-Type", "application/json")
@@ -130,6 +131,7 @@ class InternxtUploadRefusalTest {
                     bridgeUserId = "bridge-secret",
                     bucket = bucket,
                 ),
+            smallUploadMaxBytes = smallUploadMaxBytes,
         ).also { it.parentRelistDelayMs = 0 }
     }
 
@@ -210,7 +212,9 @@ class InternxtUploadRefusalTest {
                 newProviderWith(
                     HttpStatusCode.OK,
                     scenario = UploadScenario(onStart = { starts.incrementAndGet() }, onFinish = { finishes.incrementAndGet() }),
-                ).also { it.smallUploadMaxBytes = 0 } // the staged path: the small one writes no record before its PUT
+                    // The staged path: the small one writes no record before its PUT.
+                    smallUploadMaxBytes = 0,
+                )
             provider.withSidecarWriteFailure { tombstone ->
                 if (tombstone.stage == UploadTombstone.Stage.PUT_PENDING) {
                     java.nio.file.AccessDeniedException("injected", null, null)

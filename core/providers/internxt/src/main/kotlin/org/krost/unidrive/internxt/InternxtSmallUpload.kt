@@ -8,6 +8,7 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.UploadSource
 import org.krost.unidrive.engine.FileEvents
 import org.krost.unidrive.internxt.model.BucketEntry
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.withLocalIoRetry
 import java.io.IOException
 import java.io.InputStream
@@ -38,10 +39,11 @@ import javax.crypto.Cipher
  * 1. ENCRYPTING (pins the index bytes before the `.enc` is written): dropped. There is no `.enc` to resume; a retry
  *    draws fresh index bytes.
  * 2. PUT_PENDING after the encrypt (pins the `.enc`'s size and hash): dropped, same reason.
- * 3. PUT_PENDING with the shard session (resumes a PUT to the same presigned URL): dropped. Within one call the session
- *    is held in memory and reused for [InternxtConfig.URL_TTL_MS], as the staged path does; across calls a new one is
- *    started. An abandoned session is a start without a finish, which the staged path leaves behind as well (an expired
- *    URL, a missing-session recovery): the bridge never makes a file of it, and no Drive row names it.
+ * 3. PUT_PENDING with the shard session (resumes a PUT to the same presigned URL): dropped. Every PUT attempt starts a
+ *    session of its own: the attempt sends new ciphertext (fresh index bytes), so reusing the earlier attempt's URL could
+ *    let a first PUT that landed late leave the shard holding ciphertext the finished index does not decrypt. An
+ *    abandoned session is a start without a finish, which the staged path leaves behind as well (an expired URL, a
+ *    missing-session recovery): the bridge never makes a file of it, and no Drive row names it.
  * 4. PUT_DONE (skips the re-PUT before a finish): dropped as a record, kept in memory: a finish that fails after its PUT
  *    landed is retried by the ladder without a second PUT, as before. Across calls a crash between PUT and finish sends
  *    the file again under new index bytes; the first object stays unfinished, as in 3.
@@ -126,7 +128,7 @@ internal class InternxtSmallUpload(
 ) {
     private val log = org.slf4j.LoggerFactory.getLogger(InternxtSmallUpload::class.java)
 
-    private class Session(val shardUuid: String, val url: String, val startedAtMillis: Long)
+    private class Session(val shardUuid: String, val url: String)
 
     private class Landed(val indexHex: String, val cipherSha256: String, val plainSha256: String, val shardUuid: String)
 
@@ -134,7 +136,6 @@ internal class InternxtSmallUpload(
     suspend fun entry(job: SmallUploadJob): Pair<BucketEntry, UploadTombstone> {
         val base = job.record
         var firstIndex: ByteArray? = job.indexBytes
-        var session: Session? = null
         var landed: Landed? = null
         // The first PUT's source is opened before the ladder: a file that vanished fails at once with its own
         // NoSuchFileException, as on the staged path, instead of being retried like a broken connection.
@@ -142,15 +143,16 @@ internal class InternxtSmallUpload(
         val entry =
             try {
                 retry({
-                    // A finish-409 whose reconcile found nothing: the session is exhausted. Forget it and the PUT; the one
+                    // A finish-409 whose reconcile found nothing: the attempt is exhausted. Forget the PUT; the one
                     // bounded recovery starts a new session and sends the file again under new index bytes.
                     landed = null
-                    session = null
                 }) {
                     val put =
                         landed ?: run {
-                            val s = session?.takeIf { System.currentTimeMillis() - it.startedAtMillis <= InternxtConfig.URL_TTL_MS } ?: start(base, job.remotePath)
-                            session = s
+                            // A session of the attempt's own, every time: the attempt sends new ciphertext (fresh index
+                            // bytes), and a reuse of the earlier attempt's URL could let a first PUT that landed late
+                            // leave the shard holding ciphertext the finished index does not decrypt.
+                            val s = start(base, job.remotePath)
                             val index = firstIndex ?: ByteArray(32).also(random::nextBytes)
                             firstIndex = null // every later PUT re-reads the source, so it gets its own key and IV
                             val input = firstInput ?: openSource(job)
@@ -192,7 +194,7 @@ internal class InternxtSmallUpload(
         try {
             withContext(Dispatchers.IO) { store().write(job.pathHash, record) }
         } catch (e: IOException) {
-            log.warn("could not record the finished commit of {} ({}); continuing, the upload does not depend on it", job.remotePath, e.message ?: e.javaClass.simpleName)
+            log.warn("could not record the finished commit of {} ({}); continuing, the upload does not depend on it", LogPath.of(job.remotePath), e.message ?: e.javaClass.simpleName)
         }
         return entry to record
     }
@@ -203,7 +205,7 @@ internal class InternxtSmallUpload(
     ): Session {
         val descriptor = api.startUpload(base.bucket, base.localSize).uploads.firstOrNull() ?: throw ProviderException("No upload URL returned for $remotePath")
         val url = descriptor.url ?: throw ProviderException("Upload descriptor has no URL for $remotePath")
-        return Session(descriptor.uuid, url, System.currentTimeMillis())
+        return Session(descriptor.uuid, url)
     }
 
     // A file another process holds is retried by withLocalIoRetry; a vanished one fails with its own NoSuchFileException.

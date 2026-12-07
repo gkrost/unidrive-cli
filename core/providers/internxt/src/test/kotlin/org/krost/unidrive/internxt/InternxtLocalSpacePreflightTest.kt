@@ -19,13 +19,16 @@ import kotlin.test.assertTrue
 class InternxtLocalSpacePreflightTest {
     private val content = "hello world"
 
-    private fun withDrive(block: suspend (UploadDrive, InternxtProvider, Path) -> Unit) =
+    private fun withDrive(
+        smallUploadMaxBytes: Long = 0L,
+        block: suspend (UploadDrive, InternxtProvider, Path) -> Unit,
+    ) =
         runTest {
             val tmp = TestScratch.directory("ud-space-")
             try {
                 val drive = UploadDrive()
-                // The staged path: a file of the small-file path stages nothing and is not checked (the last test).
-                val provider = rootedInternxtProvider(tmp, drive.engine).also { it.smallUploadMaxBytes = 0 }
+                // The staged path by default: a file of the small-file path stages nothing and is not checked (the last test).
+                val provider = rootedInternxtProvider(tmp, drive.engine, smallUploadMaxBytes = smallUploadMaxBytes)
                 try {
                     block(drive, provider, tmp)
                 } finally {
@@ -74,8 +77,7 @@ class InternxtLocalSpacePreflightTest {
 
     @Test
     fun `a small file stages nothing, so a full staging volume does not block it`() =
-        withDrive { drive, provider, tmp ->
-            provider.smallUploadMaxBytes = SMALL_UPLOAD_MAX_BYTES
+        withDrive(smallUploadMaxBytes = SMALL_UPLOAD_MAX_BYTES) { drive, provider, tmp ->
             provider.usableSpaceOf = { 0L }
 
             provider.upload(local(tmp), "/f.txt", existingRemoteId = null, onProgress = null)

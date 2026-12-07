@@ -65,6 +65,9 @@ class InternxtSmallUploadTest {
     private fun finishHash(drive: UploadDrive, n: Int) =
         drive.finishBodies[n]["shards"]!!.jsonArray.single().jsonObject["hash"]!!.jsonPrimitive.content
 
+    private fun finishShardUuid(drive: UploadDrive, n: Int) =
+        drive.finishBodies[n]["shards"]!!.jsonArray.single().jsonObject["uuid"]!!.jsonPrimitive.content
+
     private fun tombstoneDir() = tmp.resolve("upload-tombstones")
 
     private fun stagedFiles(): List<String> =
@@ -73,10 +76,11 @@ class InternxtSmallUploadTest {
     private fun local(name: String = "doc.bin"): Path = tmp.resolve("src").also { Files.createDirectories(it) }.resolve(name).also { Files.write(it, content) }
 
     // The stages of every sidecar write, through the store's write seam (each write is one forced, owner-only replace).
-    private fun countWrites(provider: InternxtProvider): MutableList<UploadTombstone.Stage> {
-        val stages = CopyOnWriteArrayList<UploadTombstone.Stage>()
+    private fun countWrites(
+        provider: InternxtProvider,
+        stages: CopyOnWriteArrayList<UploadTombstone.Stage>,
+    ) {
         provider.tombstoneStore.writeFailure = { stages += it.stage; null }
-        return stages
     }
 
     private class CountingSource(
@@ -119,15 +123,22 @@ class InternxtSmallUploadTest {
     fun `a small file writes one durable sidecar, a staged one still writes all five`() =
         runTest {
             val drive = UploadDrive()
-            val provider = rootedInternxtProvider(tmp, drive.engine)
-            val stages = countWrites(provider)
+            val stages = CopyOnWriteArrayList<UploadTombstone.Stage>()
+            val small = rootedInternxtProvider(tmp, drive.engine)
+            countWrites(small, stages)
             try {
-                provider.upload(local("small.bin"), "/small.bin", existingRemoteId = null, onProgress = null)
+                small.upload(local("small.bin"), "/small.bin", existingRemoteId = null, onProgress = null)
                 assertEquals(listOf(UploadTombstone.Stage.FINISH_DONE), stages.toList(), "one record, after the finish")
+            } finally {
+                small.close()
+            }
 
-                stages.clear()
-                provider.smallUploadMaxBytes = content.size - 1L
-                provider.upload(local("staged.bin"), "/staged.bin", existingRemoteId = null, onProgress = null)
+            stages.clear()
+            val staged =
+                rootedInternxtProvider(tmp, drive.engine, smallUploadMaxBytes = content.size - 1L)
+            countWrites(staged, stages)
+            try {
+                staged.upload(local("staged.bin"), "/staged.bin", existingRemoteId = null, onProgress = null)
                 assertEquals(
                     listOf(
                         UploadTombstone.Stage.ENCRYPTING,
@@ -140,7 +151,7 @@ class InternxtSmallUploadTest {
                     "above the threshold the staged path is unchanged",
                 )
             } finally {
-                provider.close()
+                staged.close()
             }
         }
 
@@ -148,7 +159,7 @@ class InternxtSmallUploadTest {
     fun `a file above the threshold is staged to an enc file as before`() =
         runTest {
             val drive = UploadDrive()
-            val provider = rootedInternxtProvider(tmp, drive.engine).also { it.smallUploadMaxBytes = content.size - 1L }
+            val provider = rootedInternxtProvider(tmp, drive.engine, smallUploadMaxBytes = content.size - 1L)
             val staged = CopyOnWriteArrayList<List<String>>()
             drive.onShardPut = { staged += stagedFiles() }
             try {
@@ -176,6 +187,43 @@ class InternxtSmallUploadTest {
                 assertEquals(1, drive.finishBodies.size, "only one finish")
                 assertContentEquals(content, decrypt(second, finishIndex(drive, 0)), "the finish names the index of the PUT that landed")
                 assertEquals(hex(Ripemd160.digest(sha256(second))), finishHash(drive, 0))
+                assertEquals(1, drive.files.size)
+            } finally {
+                provider.close()
+            }
+        }
+
+    @Test
+    fun `a retried PUT starts a session of its own, not the first attempt's presigned URL`() =
+        runTest {
+            val drive = UploadDrive().apply { shardPutFault = { call -> if (call == 1) HttpStatusCode.ServiceUnavailable else null } }
+            val provider = rootedInternxtProvider(tmp, drive.engine)
+            try {
+                provider.upload(local(), "/doc.bin", existingRemoteId = null, onProgress = null)
+
+                assertEquals(2, drive.shardPutUrls.size)
+                assertNotEquals(drive.shardPutUrls[0], drive.shardPutUrls[1], "every PUT attempt drives its own session")
+            } finally {
+                provider.close()
+            }
+        }
+
+    @Test
+    fun `a cut first PUT that lands after the retried one leaves the finished shard decrypting under the finished index`() =
+        runTest {
+            val drive = UploadDrive().apply { shardPutCut = { call -> call == 1 } }
+            val provider = rootedInternxtProvider(tmp, drive.engine)
+            try {
+                provider.upload(local(), "/doc.bin", existingRemoteId = null, onProgress = null)
+
+                assertEquals(2, drive.shardPutBodies.size, "the cut PUT was retried")
+                assertEquals(1, drive.finishBodies.size)
+                val finished = checkNotNull(drive.shardContents[finishShardUuid(drive, 0)]) { "the shard the finish names holds bytes" }
+                assertContentEquals(
+                    content,
+                    decrypt(finished, finishIndex(drive, 0)),
+                    "the finished shard decrypts under the finished index, though the cut PUT's bytes landed after the retry's",
+                )
                 assertEquals(1, drive.files.size)
             } finally {
                 provider.close()

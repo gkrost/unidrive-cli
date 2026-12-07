@@ -805,6 +805,7 @@ class InternxtCreateCollisionTest {
         val createPlainNames: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf<String>())
         val replaceFileCalls = AtomicInteger(0)
         val shardDownloads = AtomicInteger(0)
+        val sourceOpens = AtomicInteger(0)
     }
 
     private val bucketId = "6928426c1a2316b856c9ab81"
@@ -890,7 +891,17 @@ class InternxtCreateCollisionTest {
         val provider = newProviderRooted(tmp, engine)
         try {
             case.compareCapBytes?.let { provider.collisionCompareMaxBytes = it }
-            return provider.upload(local, "/report.pdf", existingRemoteId = null, onProgress = null)
+            val inner = org.krost.unidrive.PathUploadSource(local)
+            val source =
+                object : org.krost.unidrive.UploadSource by inner {
+                    // A source without a local path is read through open, where the count sees it.
+                    override val localPath: java.nio.file.Path? = null
+                    override fun open(offset: Long): java.io.InputStream {
+                        case.sourceOpens.incrementAndGet()
+                        return inner.open(offset)
+                    }
+                }
+            return provider.upload(source, "/report.pdf", existingRemoteId = null, onProgress = null)
         } finally {
             provider.close()
             tmp.toFile().deleteRecursively()
@@ -911,6 +922,22 @@ class InternxtCreateCollisionTest {
             assertEquals(0, case.replaceFileCalls.get(), "the remote is adopted as it is, not replaced")
             assertEquals(1, case.shardDownloads.get(), "the remote was read to compare it")
             assertEquals("existing-file-uuid", item.id, "the row takes the existing remote file")
+        }
+
+    // The small path's record holds the digest its encrypt pass read (InternxtSmallUpload.kt): the compare reuses it
+    // and reads the source no second time.
+    @Test
+    fun `create collision on the small path compares with the digest its pass read and re-reads no source`() =
+        runTest {
+            val bytes = "the same quarterly figures".toByteArray()
+            val case = SameSizeCollision(localBytes = bytes, remoteBytes = bytes.copyOf())
+
+            val item = uploadIntoSameSizeCollision(case)
+
+            assertEquals(listOf("report"), case.createPlainNames, "no conflict copy")
+            assertEquals("existing-file-uuid", item.id, "the remote is adopted on the digest the pass recorded")
+            assertEquals(1, case.shardDownloads.get(), "the remote is still read to compare it")
+            assertEquals(1, case.sourceOpens.get(), "the encrypt pass is the one read of the source")
         }
 
     @Test

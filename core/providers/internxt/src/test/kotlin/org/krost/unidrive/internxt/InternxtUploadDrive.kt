@@ -29,6 +29,7 @@ internal fun rootedInternxtProvider(
     stateDir: Path,
     engine: MockEngine,
     keepOverwritten: Boolean = false,
+    smallUploadMaxBytes: Long = SMALL_UPLOAD_MAX_BYTES,
     tune: (InternxtConfig) -> InternxtConfig = { it },
 ): InternxtProvider {
     val payload = Base64.getUrlEncoder().withoutPadding().encodeToString("""{"exp":9999999999}""".toByteArray())
@@ -45,6 +46,7 @@ internal fun rootedInternxtProvider(
                 bridgeUserId = "bridge-secret",
                 bucket = "6928426c1a2316b856c9ab81",
             ),
+        smallUploadMaxBytes = smallUploadMaxBytes,
     )
 }
 
@@ -93,6 +95,12 @@ internal class UploadDrive(
     /** The bytes of every shard PUT body, read to its end as the storage host reads it (a body that fails to write fails the PUT). */
     val shardPutBodies = CopyOnWriteArrayList<ByteArray>()
 
+    /** The presigned URL of every shard PUT, in order. */
+    val shardPutUrls = CopyOnWriteArrayList<String>()
+
+    /** The bytes each shard (its start's uuid) holds once its PUT landed. A cut PUT's bytes land late: [shardPutCut]. */
+    val shardContents = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
     /** Every `files/finish` request body. */
     val finishBodies = CopyOnWriteArrayList<JsonObject>()
 
@@ -101,6 +109,13 @@ internal class UploadDrive(
 
     /** Answers a shard PUT with this status after reading its body (null lets it through); [call] counts from 1. */
     @Volatile var shardPutFault: ((call: Int) -> HttpStatusCode?)? = null
+
+    /**
+     * Cut a shard PUT after its whole body was read (true for [call], counting from 1): the client gets no answer, but the
+     * host holds the bytes, and they commit only after the next PUT's bytes did (the watchdog's late-landing case).
+     */
+    @Volatile var shardPutCut: ((call: Int) -> Boolean)? = null
+    private val landedLate = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, ByteArray>>()
     private val shardPutCalls = AtomicInteger()
 
     /** Answers a `files/finish` with this status instead (null lets it through); [call] counts from 1. */
@@ -208,13 +223,31 @@ internal class UploadDrive(
             when {
                 url.contains("/v2/buckets/") && url.contains("/files/start") && startCalls.incrementAndGet() > 0 && startRefusal != null ->
                     respond(startRefusal!!.second, startRefusal!!.first, jsonHeaders)
-                url.contains("/v2/buckets/") && url.contains("/files/start") ->
-                    respond("""{"uploads":[{"index":0,"uuid":"shard-uuid-1","url":"$shardUrl"}]}""", HttpStatusCode.OK, jsonHeaders)
-                url == shardUrl -> {
+                url.contains("/v2/buckets/") && url.contains("/files/start") -> {
+                    // A session of its own per start, as the bridge allocates one; the shard rides in the URL's query.
+                    val n = startCalls.get()
+                    respond("""{"uploads":[{"index":0,"uuid":"shard-uuid-$n","url":"$shardUrl?shard=shard-uuid-$n"}]}""", HttpStatusCode.OK, jsonHeaders)
+                }
+                url.startsWith(shardUrl) -> {
                     shardPutLengths += request.body.contentLength ?: -1L
                     onShardPut?.invoke()
-                    shardPutBodies += readBodyToEnd(request.body)
-                    respond("", shardPutFault?.invoke(shardPutCalls.incrementAndGet()) ?: HttpStatusCode.OK)
+                    val body = readBodyToEnd(request.body)
+                    shardPutBodies += body
+                    shardPutUrls += url
+                    val call = shardPutCalls.incrementAndGet()
+                    val shard = request.url.parameters["shard"].orEmpty()
+                    if (shardPutCut?.invoke(call) == true) {
+                        // The host received the body the connection delivered; the answer never reached the client, and
+                        // the bytes commit only once a later PUT's bytes did.
+                        landedLate += shard to body
+                        throw java.io.IOException("the shard connection was cut before an answer (injected)")
+                    }
+                    shardContents[shard] = body
+                    while (landedLate.peek() != null) {
+                        val (uuid, bytes) = landedLate.poll()!!
+                        shardContents[uuid] = bytes
+                    }
+                    respond("", shardPutFault?.invoke(call) ?: HttpStatusCode.OK)
                 }
                 request.method == HttpMethod.Get && Regex("/buckets/[^/]+/files/([^/]+)/info").containsMatchIn(path) -> {
                     val id = Regex("/files/([^/]+)/info").find(path)!!.groupValues[1]
