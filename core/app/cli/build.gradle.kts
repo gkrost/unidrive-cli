@@ -563,7 +563,7 @@ fun deployWindows(
         // Only a presence refusal stops the deploy (the kill step must not destroy a guarded daemon); any other
         // failure falls through to the kill step, as before.
         val cause = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
-        if (cause.javaClass.simpleName == "DeployStopRefusedException") throw GradleException(cause.message, cause)
+        if (cause.javaClass.simpleName == "DeployStopRefusedException") throw GradleException(cause.message ?: "A daemon refused to stop", cause)
         println("[deploy] could not stop the running profiles by their locks (${cause.javaClass.simpleName}: ${cause.message}); the kill step below is next")
     }
 
