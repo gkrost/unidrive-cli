@@ -4,8 +4,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import org.krost.unidrive.io.ndjsonString
 import org.krost.unidrive.ipc.LostEvent
+import org.krost.unidrive.ipc.SubscribedReply
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -133,8 +133,7 @@ internal class HydrationEventStream(
                 replayState = if (sameRun && sinceSeq >= replayFloor) "complete" else "gap"
             }
             register(connectionId, replay, if (sinceSeq != null && replayState != null && sinceSeq <= tail) sinceSeq else tail)
-            val replayMember = replayState?.let { ""","replay":"$it"""" } ?: ""
-            """{"ok":true,"tail_seq":$tail,"run_id":${ndjsonString(runId)}$replayMember}"""
+            SubscribedReply(tailSeq = tail, runId = runId, replay = replayState).encode()
         }
 
     private fun register(connectionId: String, replay: List<Sequenced>, startedAfterSeq: Long) {
