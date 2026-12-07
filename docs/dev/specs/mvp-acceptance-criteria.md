@@ -18,7 +18,8 @@
 4. **Crash-injection matrix.** kill -9 (Windows: TerminateProcess) at each defined point — mid-download, mid-upload, mid-apply, mid-hydrate, mid-enumerate — leaves no data loss and self-heals on the next pass. Each point is a scripted scenario, re-runnable.
 5. **Scale envelope.** Proposed defaults (owner-tunable, set once before the first gate): 100k files / 500 GiB profile — steady-state incremental poll ≤ 5 min; no full content re-read per pass; RSS ≤ 2 GiB; mount `ls` responsive during a running sync pass.
 6. **The release decision is the checklist walkthrough** — the owner walks criteria 1–5 for the surface and records the result on the surface's gate issue. Nothing else is required; nothing less suffices.
-7. **Per-release registration gate (not CI-enforced).** The 127.0.0.1 redirect URI is registered in the Entra app before tagging v0.0.5 (#1240); without it OneDrive sign-in is refused. Mirrors the comment in `.github/workflows/release.yml`.
+
+**Release checklist for the loopback redirect migration.** Before tagging the release that changes the default redirect host, verify the Entra app registers the 127.0.0.1 redirect URI. OneDrive browser sign-in and the admin-consent redirect require this registration. Device-code sign-in uses no redirect URI.
 
 ## Soak protocol
 

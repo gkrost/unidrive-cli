@@ -8,7 +8,8 @@ name: release
 #
 # Release gate (not enforced by CI, check by hand before pushing a v* tag):
 #   - the 127.0.0.1 redirect URI is registered in the Entra app before tagging
-#     v0.0.5 (#1240); without it OneDrive sign-in is refused.
+#     v0.0.5 (#1240). OneDrive browser sign-in and the admin-consent redirect
+#     require this registration. Device-code sign-in uses no redirect URI.
 on:
   push:
     tags:
