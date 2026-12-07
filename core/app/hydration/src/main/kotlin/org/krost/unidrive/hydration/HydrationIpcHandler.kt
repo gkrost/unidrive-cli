@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Translates IpcServer JSON-line requests to Hydration verb calls
- * and back. Registers six verbs on the IpcServer; the per-connection
+ * and back. Answers the 26 verbs of [VERBS] on the IpcServer; the per-connection
  * id used in the Hydration API is the IpcServer's per-client opaque
  * connection identifier (passed by the caller of handle()).
  *
