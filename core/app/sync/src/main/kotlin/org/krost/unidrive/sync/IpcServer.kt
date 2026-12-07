@@ -15,6 +15,10 @@ import org.krost.unidrive.io.ndjsonLine
 import org.krost.unidrive.io.ndjsonString
 import org.krost.unidrive.ipc.ActionCountEvent
 import org.krost.unidrive.ipc.ActionProgressEvent
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.HandlerThrewReply
+import org.krost.unidrive.ipc.IpcErrorTokens
+import org.krost.unidrive.ipc.OkReply
 import org.krost.unidrive.ipc.ScanProgressEvent
 import org.krost.unidrive.ipc.SyncStartedEvent
 import org.slf4j.LoggerFactory
@@ -393,7 +397,7 @@ class IpcServer(
                 flushStateDumpTo(connId)
                 registerSyncSubscriber(connId)
             }
-            """{"ok":true}"""
+            OkReply().encode()
         }
         registerConnectionCloseListener { connId -> unregisterSyncSubscriber(connId) }
     }
@@ -693,9 +697,7 @@ class IpcServer(
         verb: String,
         e: Exception,
     ): String {
-        val head = """{"ok":false,"error":"handler_threw","verb":${jsonString(verb)}"""
-        val full = auth == null || authSessions[connId]?.scope == IpcAuth.Scope.FULL
-        return if (full) "$head,\"message\":${jsonString(UrlRedaction.redact(e.message ?: ""))}}" else "$head}"
+        return HandlerThrewReply(verb = verb, message = if (auth == null || authSessions[connId]?.scope == IpcAuth.Scope.FULL) UrlRedaction.redact(e.message ?: "") else null).encode()
     }
 
     private suspend fun dispatchRequest(
@@ -739,11 +741,11 @@ class IpcServer(
             gate != null -> gate.json
             verb == null -> {
                 log.warn("IPC: request without a usable 'verb' (missing, not a string, repeated, or not one JSON object): {}", requestShape(line))
-                """{"ok":false,"error":"missing_verb"}"""
+                ErrorReply(error = IpcErrorTokens.MissingVerb.token).encode()
             }
             handler == null -> {
                 log.warn("IPC: no handler for verb {}", jsonString(verb.take(80)))
-                """{"ok":false,"error":"unknown_verb"}"""
+                ErrorReply(error = IpcErrorTokens.UnknownVerb.token).encode()
             }
             else -> try {
                 // gkrost/unidrive-cli#74: a verb is user-started, so it runs on the user lane and may take the reserved slot.
@@ -867,7 +869,7 @@ class IpcServer(
     ) {
         try {
             sc.configureBlocking(false)
-            val line = ByteBuffer.wrap(TOO_MANY_CLIENTS_LINE.toByteArray(Charsets.UTF_8))
+            val line = ByteBuffer.wrap((IpcClientSlots.TOO_MANY_CLIENTS + "\n").toByteArray(Charsets.UTF_8))
             writeWhileWritable(sc, line, System.nanoTime() + REFUSAL_WRITE_TIMEOUT_NS)
             sc.shutdownOutput()
         } catch (_: Exception) {
@@ -912,9 +914,6 @@ class IpcServer(
 
         internal fun readMaxClientsFromEnv(): Int = parseMaxClients(System.getenv("UNIDRIVE_IPC_MAX_CLIENTS"))
 
-        // What a connection over the cap reads before it is closed (contract corpus:
-        // ipc-contract/connection/too_many_clients.ndjson).
-        private const val TOO_MANY_CLIENTS_LINE = "{\"ok\":false,\"error\":\"too_many_clients\"}\n"
         private const val REFUSAL_WRITE_TIMEOUT_NS = 200_000_000L
 
         // How long a refused connection is kept open, reading and dropping its input, for the peer's end of
