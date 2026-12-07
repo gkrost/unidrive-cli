@@ -25,7 +25,8 @@ import org.krost.unidrive.testing.TestScratch
 /**
  * `refresh.run` with `"reset": true` and no mount client clears state.db and re-enumerates. The rows that
  * still await upload, and the rows whose hydration cache holds an edit the cloud has not seen, stay. The
- * request is read as JSON: only a top-level boolean `reset` / `force_delete` counts.
+ * request is read as JSON: only a top-level `reset` / `force_delete` counts, and one that is not a JSON boolean is
+ * refused (`invalid_reset` / `invalid_force_delete`).
  */
 class RefreshResetKeepsPendingTest {
     private lateinit var tmp: Path
@@ -217,20 +218,80 @@ class RefreshResetKeepsPendingTest {
         }
     }
 
-    @Test
-    fun `only the JSON boolean true is a reset`() {
-        for (body in listOf(
-            """{"verb":"refresh.run","reset":"true"}""",
-            """{"verb":"refresh.run","reset":1}""",
-            """{"verb":"refresh.run","reset":null}""",
-            """{"verb":"refresh.run","reset":"yes"}""",
-            """{"verb":"refresh.run","reset":[true]}""",
-            """{"verb":"refresh.run","reset":{"value":true}}""",
-        )) {
-            refresh(body)
-            assertNothingCleared(body)
+    // gkrost/unidrive-cli#1334: a flag that is not a JSON boolean is refused, as daemon.pause, auth.logout and scope do;
+    // the refusal runs nothing on either route, emits no refresh.done and clears nothing.
+    private fun assertRefused(
+        body: String,
+        token: String,
+    ) {
+        for (mounted in listOf(false, true)) {
+            engine.enumerateCalled = false
+            val before = events.size
+            val reply = refresh(body, mounted = mounted)
+            assertEquals("""{"ok":false,"error":"$token"}""", reply, "$body (mounted=$mounted)")
+            assertFalse(engine.syncOnceCalled, "$body (mounted=$mounted): no refresh runs")
+            assertFalse(engine.enumerateCalled, "$body (mounted=$mounted): no enumeration runs")
+            assertEquals(before, events.size, "$body (mounted=$mounted): no refresh.done")
+            assertNotNull(db.getEntry("/synced.txt"), "$body: the synced row stays")
+            assertNotNull(db.getEntry("/pending.txt"), "$body: the pending row stays")
+            assertEquals("cursor-before", db.getSyncState("delta_cursor"), "$body: the cursor stays")
         }
     }
+
+    @Test
+    fun `a quoted true reset is refused as invalid_reset`() {
+        assertRefused("""{"verb":"refresh.run","reset":"true"}""", "invalid_reset")
+        assertRefused("""{"verb":"refresh.run","reset":"false"}""", "invalid_reset")
+    }
+
+    @Test
+    fun `a yes reset is refused as invalid_reset`() {
+        assertRefused("""{"verb":"refresh.run","reset":"yes"}""", "invalid_reset")
+    }
+
+    @Test
+    fun `a numeric reset is refused as invalid_reset`() {
+        assertRefused("""{"verb":"refresh.run","reset":1}""", "invalid_reset")
+        assertRefused("""{"verb":"refresh.run","reset":0}""", "invalid_reset")
+    }
+
+    @Test
+    fun `a null reset is refused as invalid_reset`() {
+        assertRefused("""{"verb":"refresh.run","reset":null}""", "invalid_reset")
+    }
+
+    @Test
+    fun `an array or object reset is refused as invalid_reset`() {
+        assertRefused("""{"verb":"refresh.run","reset":[true]}""", "invalid_reset")
+        assertRefused("""{"verb":"refresh.run","reset":{"value":true}}""", "invalid_reset")
+    }
+
+    @Test
+    fun `an absent reset is a plain refresh, not a refusal`() {
+        val reply = refresh("""{"verb":"refresh.run"}""")
+        assertTrue(reply.startsWith("""{"ok":true"""), reply)
+        assertNothingCleared("no reset field")
+    }
+
+    @Test
+    fun `a non-boolean force_delete is refused as invalid_force_delete`() {
+        for (value in listOf("\"true\"", "\"yes\"", "1", "null")) {
+            assertRefused("""{"verb":"refresh.run","force_delete":$value}""", "invalid_force_delete")
+        }
+    }
+
+    @Test
+    fun `a refused refresh holds no in-flight slot`() =
+        runBlocking {
+            val handler =
+                RefreshRpcHandler(server, engine, db, CoroutineScope(coroutineContext + SupervisorJob()), emit = { events += it })
+            assertEquals("""{"ok":false,"error":"invalid_reset"}""", handler.handle("conn-1", """{"verb":"refresh.run","reset":"true"}"""))
+            assertFalse(handler.isInFlight(), "the refusal reserved nothing")
+            val next = handler.handle("conn-1", """{"verb":"refresh.run","reset":true}""")
+            assertTrue(next.startsWith("""{"ok":true"""), "the next valid request is not answered busy: $next")
+            handler.awaitInFlight()
+            assertNull(db.getEntry("/synced.txt"), "the valid reset ran")
+        }
 
     @Test
     fun `a body that is not a JSON object clears nothing`() {
@@ -278,7 +339,6 @@ class RefreshResetKeepsPendingTest {
         for (body in listOf(
             """{"verb":"refresh.run"}""",
             """{"verb":"refresh.run","force_delete":false}""",
-            """{"verb":"refresh.run","force_delete":"true"}""",
             """{"verb":"refresh.run","opts":{"force_delete":true}}""",
             """{"verb":"refresh.run","note":"\"force_delete\":true"}""",
         )) {

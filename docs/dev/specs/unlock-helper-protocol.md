@@ -287,11 +287,42 @@ is never logged; the log line names the outcome only.
 
 A daemon of an Internxt profile with `vault.enc` advertises `vault-internxt-password:v1` (contract level 17).
 
+## The `vault.unlock` and `vault.lock` verbs
+
+Admin class, full scope only (ipc-authentication.md section 4); under `require_presence = "admin"` both carry a
+presence proof (section 4a there). The verbs are registered on every daemon; one without `vault.enc` answers both
+`vault_absent`, and only a daemon with `vault.enc` advertises `vault-unlock:v1` (contract level 6).
+
+```
+{"verb":"vault.unlock","passphrase":"<vault passphrase>"}
+{"ok":true}
+{"ok":false,"error":"missing_passphrase"}     no passphrase member
+{"ok":false,"error":"invalid_passphrase"}     the member is not a string
+{"ok":false,"error":"vault_absent"}           this daemon has no vault.enc
+{"ok":false,"error":"already_unlocked"}       the vault is open already; nothing changes
+{"ok":false,"error":"vault_bad_passphrase"}   after the growing wrong-passphrase delay (ipc-authentication.md section 4a)
+{"ok":false,"error":"vault_unlock_failed"}    vault.enc could not be read for a reason other than the passphrase
+                                              (a damaged or truncated file); nothing changes
+
+{"verb":"vault.lock"}
+{"ok":true}
+{"ok":false,"error":"vault_absent"}
+```
+
+**`vault.unlock`** opens `vault.enc` with the passphrase and keeps its data in memory; the passphrase is not kept or
+logged. A daemon that started locked then runs the rest of its start (the profiles that wait for the vault start), and a
+daemon that `vault.lock` locked while it ran resumes what the lock paused.
+
+**`vault.lock`** drops the in-memory vault data and pauses the profiles that depend on it, with the pause `daemon.pause`
+uses (reason `vault_locked`, `auto`). What the lock pauses, replaces and keeps, and what `daemon.status` reports then,
+follow the daemon's pause rules — see `unidrive-daemon-design.md` §4.7, "The vault lock" — so this text does not
+restate them. It is idempotent: locking a daemon that waits or is locked already answers ok and changes nothing.
+A lock and an unlock never interleave: each verb's whole transition runs under one lock.
+
 ## Out of scope here
 
 - What the helper does with the keyring (enrollment, wrapping, witness) is the client
   platform's business (Windows Hello design, phase P2). The engine only requires this
   wire.
-- The `vault.unlock` / `vault.lock` IPC verbs (a client delivers the unlocked secret to
-  a running daemon) are separate: see `docs/dev/specs/ipc-authentication.md` for the
-  transport and the verb classes.
+- The IPC transport and the verb classes of `vault.unlock` / `vault.lock` (above): see
+  `docs/dev/specs/ipc-authentication.md`.

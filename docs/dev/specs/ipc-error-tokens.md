@@ -137,6 +137,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `invalid_dry_run` | bare |
 | `invalid_endpoint_class` | bare |
 | `invalid_filters` | bare |
+| `invalid_force_delete` | bare |
 | `invalid_included` | bare |
 | `invalid_is_dir` | bare |
 | `invalid_list_excluded` | bare |
@@ -147,6 +148,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `invalid_prefix` | bare |
 | `invalid_range` | bare |
 | `invalid_reason` | bare |
+| `invalid_reset` | bare |
 | `invalid_result` | bare |
 | `invalid_superseded` | bare |
 | `invalid_target` | bare |
