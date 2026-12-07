@@ -533,6 +533,28 @@ class IpcAuthTest {
     }
 
     @Test
+    fun `issue into a folder the current user owns writes both tokens`() {
+        IpcAuth.issue(dir, "p1", "test-engine")
+        for (scope in IpcAuth.Scope.entries) assertTrue(Files.exists(IpcAuth.tokenFile(dir, scope)), "$scope token")
+    }
+
+    @Test
+    fun `issue refuses a folder another user owns and writes nothing`() {
+        val e = assertFailsWith<IpcAuth.StartupRefused> { IpcAuth.issue(dir, "p1", "test-engine", ownerProblem = { "it is owned by S-1-5-21-9, not by the current user" }) }
+        assertTrue(e.message!!.startsWith("IPC startup refused: "), e.message)
+        assertTrue("not owned by the current user" in e.message!! && "S-1-5-21-9" in e.message!!, e.message)
+        assertTrue(dir.toString() in e.message!!, e.message)
+        assertEquals(0L, Files.list(dir).use { it.count() }, "nothing is written into a folder another user owns")
+    }
+
+    @Test
+    fun `issue fails closed when the folder's owner cannot be read`() {
+        val e = assertFailsWith<IpcAuth.StartupRefused> { IpcAuth.issue(dir, "p1", "test-engine", ownerProblem = { throw java.io.IOException("no security descriptor") }) }
+        assertTrue("owner cannot be read" in e.message!!, e.message)
+        assertEquals(0L, Files.list(dir).use { it.count() }, "nothing is written when the owner is unknown")
+    }
+
+    @Test
     fun `issue refuses a profile folder that is missing or not a folder`() {
         val missing = assertFailsWith<IpcAuth.StartupRefused> { IpcAuth.issue(dir.resolve("absent"), "p1", "v") }
         assertTrue(missing.message!!.startsWith("IPC startup refused: "), missing.message)

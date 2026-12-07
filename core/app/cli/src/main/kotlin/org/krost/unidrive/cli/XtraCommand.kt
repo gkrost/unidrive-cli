@@ -14,6 +14,7 @@ import picocli.CommandLine.Command
 import picocli.CommandLine.Option
 import picocli.CommandLine.ParentCommand
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.concurrent.Callable
 
@@ -345,15 +346,15 @@ class XtraImportCommand : Callable<Int> {
         val passphrase = xtraCmd.parent.xtraPassphrase()
         // Prove the import is a key before it can replace one: it must load from a temp path, so a wrong file
         // fails here with the installation's key untouched.
-        val probe = Files.createTempFile("xtra-import-", ".key")
+        var probe: Path? = null
         try {
-            Files.write(probe, data)
+            probe = XtraImportProbe.create(data)
             loadKeyFile(algorithm, probe, passphrase)
         } catch (e: Exception) {
             System.err.println("The imported file is not a usable X-tra key (${e.javaClass.simpleName}: ${e.message}); the local key is untouched.")
             return 1
         } finally {
-            Files.deleteIfExists(probe)
+            probe?.let(Files::deleteIfExists)
         }
         try {
             when (algorithm) {
