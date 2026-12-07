@@ -16,7 +16,7 @@ By default sign-in uses this build's public client registration. A fork or redis
 
 ## Migrating `include_shared` (#1247)
 
-Microsoft retired `GET /me/drive/sharedWithMe`, the listing `include_shared = true` reads. With the flag on, an empty or failing listing is treated as unknown, not as empty: rows already synced under `shared:` ids are held, never deleted locally, but no new shares are discovered and changed shared items are not refreshed through that listing. To sync shared content, add it to My files in OneDrive ("Add shortcut to My files"). A shortcut whose facets and size are only on `remoteItem` is counted under `skipped.remote_item` while `include_shared` is off. The stored `shared:` rows stay held; they are not removed automatically.
+Microsoft retired `GET /me/drive/sharedWithMe`, the listing `include_shared = true` reads. With the flag on, an empty or failing listing is treated as unknown, not as empty: rows already synced under `shared:` ids are held, never deleted locally, but no new shares are discovered and changed shared items are not refreshed through that listing. To sync shared content, add it to My files in OneDrive ("Add shortcut to My files") and set `include_shared = true`: a shortcut whose facets and size are only on `remoteItem` is followed (listed with the facets, size and hash of `remoteItem`) only while `include_shared` is on. With the default `include_shared = false` it is counted under `skipped.remote_item` and nothing of it syncs. The stored `shared:` rows stay held; they are not removed automatically.
 
 ## API surface used
 
