@@ -823,7 +823,7 @@ class HydrationIpcHandler(
             is UnlinkResult.Ok -> deleteOk(rawPath(request, "path"), sweepTotal, sweep)
             UnlinkResult.PathIsFolder -> refused(sweep, "path_is_folder")
             UnlinkResult.Busy -> refused(sweep, "busy")
-            is UnlinkResult.Failed -> reply(ok = false, error = r.error)
+            is UnlinkResult.Failed -> failed(sweep, r.error)
         }
     }
 
@@ -844,7 +844,7 @@ class HydrationIpcHandler(
             RmdirResult.PathIsFile -> refused(sweep, "path_is_file")
             is RmdirResult.NotEmpty -> refused(sweep, "not_empty", notEmptyReply(r))
             RmdirResult.Busy -> refused(sweep, "busy")
-            is RmdirResult.Failed -> reply(ok = false, error = r.error)
+            is RmdirResult.Failed -> failed(sweep, r.error)
         }
     }
 
@@ -865,6 +865,9 @@ class HydrationIpcHandler(
     // gkrost/unidrive-cli#1330: a refusal that deleted nothing gives its sweep item back (DeleteSweepAuthorizations.refused);
     // a provider failure (Failed) does not come here, its item stays spent.
     private fun refused(sweep: DeleteSweepAuth, token: String, refusal: String = reply(ok = false, error = token)): String = sweeps?.refused(sweep, token, refusal) ?: refusal
+
+    // gkrost/unidrive-cli#1330: a failed delete's item stays spent; the released-hold bar counts it off (DeleteSweepAuthorizations.failed).
+    private fun failed(sweep: DeleteSweepAuth, error: HydrationError): String = reply(ok = false, error = error).also { sweeps?.failed(sweep) }
 
     // gkrost/unidrive-cli#798: the sweep authorisation of a delete; with no store only the destructive mark rule applies.
     private fun sweepAuth(op: String, path: String, request: HydrationRequest, recursive: Boolean, discardLocal: Boolean, permanent: Boolean): DeleteSweepAuth {

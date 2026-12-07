@@ -1,0 +1,99 @@
+package org.krost.unidrive.hydration
+
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.krost.unidrive.auth.CredentialSeal
+import org.krost.unidrive.testing.TestScratch
+import java.nio.file.Path
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/**
+ * gkrost/unidrive-cli#1330: every event sequence (up to three events) of a sealed two-item sweep, replayed against the real
+ * handler, sweep store and released-hold bar on one fake clock, checked after each event against a model: the bar shows
+ * the sweep exactly while it is live and has items it can still run, and then `remaining` is that number.
+ */
+class DeleteSweepBarModelTest {
+    private val dirs = mutableListOf<Path>()
+
+    @AfterTest
+    fun tearDown() {
+        dirs.forEach { it.toFile().deleteRecursively() }
+        CredentialSeal.clear()
+    }
+
+    private enum class Event(val terminal: Boolean = false) {
+        OK_A, OK_B, FAIL_A, FAIL_B, REFUSE_A, REFUSE_B,
+        CANCEL(terminal = true), EXPIRE(terminal = true), PAGE_AFTER_SEAL(terminal = true), REPLACING_BEGIN(terminal = true),
+    }
+
+    private fun sequences(depth: Int): List<List<Event>> {
+        val out = mutableListOf<List<Event>>()
+        fun grow(prefix: List<Event>) {
+            if (prefix.isNotEmpty()) out += prefix
+            if (prefix.size == depth || prefix.lastOrNull()?.terminal == true) return
+            Event.entries.forEach { grow(prefix + it) }
+        }
+        grow(emptyList())
+        return out
+    }
+
+    private fun item(path: String) = """{"op":"unlink","path":"$path"}"""
+
+    private fun hashOf(vararg items: String) = DeleteSweepAuthorizations.itemsHashOf(items.map { Json.parseToJsonElement(it) })
+
+    @Test
+    fun `every_event_sequence_of_a_two_item_sweep_keeps_the_bar_equal_to_what_the_sweep_can_still_run`() = runTest {
+        val env = HydrationTestEnv()
+        for ((run, events) in sequences(depth = 3).withIndex()) {
+            var now = 1_000_000L
+            val progress = DeleteSweepProgress(nowMs = { now })
+            val record = TestScratch.directory("delete-sweep-bar-model").also(dirs::add).resolve("deletes.sweep")
+            val store = DeleteSweepAuthorizations(record, deleteSweep = progress, nowMs = { now })
+            val h = HydrationIpcHandler(env.hydration, deleteSweep = progress, sweeps = store, markedDeleteNeedsSweep = true)
+            val a = "/m$run-a.txt"
+            val b = "/m$run-b.txt"
+            val begin = h.handle("conn", """{"verb":"deletes.sweep_begin","count":2,"items_hash":"${hashOf(item(a), item(b))}"}""")
+            val sweepId = Json.parseToJsonElement(begin).jsonObject.getValue("sweep_id").jsonPrimitive.content
+            h.handle("conn", """{"verb":"deletes.sweep_add","sweep_id":"$sweepId","items":[${item(a)},${item(b)}]}""")
+
+            var live = true
+            val runnable = mutableSetOf(a, b)
+            suspend fun delete(path: String, row: String) {
+                env.stateDb.insertUnhydratedEntry(path, remoteSize = 5, isFolder = row == "folder")
+                env.providerForTest.deleteFailure = if (row == "failing") java.io.IOException("the provider answered 500 (model)") else null
+                h.handle("conn", """{"verb":"hydration.unlink","path":"$path","sweep_id":"$sweepId"}""")
+                env.providerForTest.deleteFailure = null
+            }
+            for ((step, event) in events.withIndex()) {
+                when (event) {
+                    Event.OK_A -> delete(a, "file").also { runnable -= a }
+                    Event.OK_B -> delete(b, "file").also { runnable -= b }
+                    Event.FAIL_A -> delete(a, "failing").also { runnable -= a }
+                    Event.FAIL_B -> delete(b, "failing").also { runnable -= b }
+                    Event.REFUSE_A -> delete(a, "folder")
+                    Event.REFUSE_B -> delete(b, "folder")
+                    Event.CANCEL -> h.handle("conn", """{"verb":"deletes.sweep_cancel","sweep_id":"$sweepId"}""")
+                    Event.EXPIRE -> {
+                        now += DeleteSweepProgress.SWEEP_QUIET_MS + 1
+                        h.handle("conn", """{"verb":"hydration.unlink","path":"$a","sweep_id":"$sweepId"}""")
+                    }
+                    Event.PAGE_AFTER_SEAL -> h.handle("conn", """{"verb":"deletes.sweep_add","sweep_id":"$sweepId","items":[${item(a)}]}""")
+                    Event.REPLACING_BEGIN -> h.handle("conn", """{"verb":"deletes.sweep_begin","count":1,"items_hash":"${hashOf(item(a))}"}""")
+                }
+                if (event.terminal) live = false
+                val at = "after ${events.take(step + 1)}"
+                val bar = progress.snapshot()
+                if (!live || runnable.isEmpty()) {
+                    assertNull(bar, "$at: the sweep can run nothing, so there is no bar")
+                } else {
+                    assertEquals(sweepId to runnable.size, bar?.let { it.sweepId to it.remaining }, "$at: the bar is the sweep and counts what it can still run")
+                }
+            }
+        }
+    }
+}

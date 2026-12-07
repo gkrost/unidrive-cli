@@ -240,7 +240,21 @@ class DeleteSweepAuthorizations(
         item.spent = false
         if (tryPersist(current)) return refusal
         item.spent = true
+        // Spent without landing: it can never run again, so the released-hold bar counts it off.
+        deleteSweep?.completed(current.count, landed = false)
         return SweepUnspendFailedReply(refused = token).encode()
+    }
+
+    /**
+     * gkrost/unidrive-cli#1330: the approved delete failed (a provider failure: whether it deleted is unknown), so its
+     * item stays spent and can never run again under this sweep: the released-hold bar counts it off. Nothing landed,
+     * so neither quiet window restarts.
+     */
+    @Synchronized
+    fun failed(auth: DeleteSweepAuth) {
+        val item = (auth as? DeleteSweepAuth.Approved)?.item ?: return
+        val current = sweep?.takeIf { s -> s.items.any { it === item } } ?: return
+        deleteSweep?.completed(current.count, landed = false)
     }
 
     /**
@@ -262,6 +276,7 @@ class DeleteSweepAuthorizations(
         count: Int,
         itemsHash: String,
     ) {
+        sweep?.let(::dropBar)
         sweep = Sweep(newSweepId(), count, itemsHash, mutableListOf(), mutableListOf(), sealed = false, lastActivityMs = nowMs())
         try {
             persistLocked()
@@ -294,8 +309,14 @@ class DeleteSweepAuthorizations(
     }
 
     private fun dropLocked() {
+        sweep?.let(::dropBar)
         sweep = null
         runCatching { Files.deleteIfExists(file) }.onFailure { log.warn("deletes.sweep: the stored sweep cannot be removed: {}", it.message) }
+    }
+
+    // gkrost/unidrive-cli#1330: a dropped sealed sweep can run nothing: the released-hold bar its seal started goes with it.
+    private fun dropBar(dropped: Sweep) {
+        if (dropped.sealed) deleteSweep?.dropped(dropped.sweepId)
     }
 
     private fun dropAndReply(token: String): String {
