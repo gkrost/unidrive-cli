@@ -261,6 +261,45 @@ the hold and writes `sweep_id` into the decision record; the host sends `sweep_a
 `sweep_id`; on `sweep_unknown` it begins again over what is owed (one more prompt). 4c: the UI signs the record, the
 host verifies.
 
+## Recorded limit: the anchor has no attestation (#1046 item 2)
+
+**Decision (owner, 2026-12-07, D3 of `security-workflow-plan.md`):** the limit is documented and accepted; `presence.enroll`
+gets no attestation step.
+
+The daemon takes as anchor any RSA public key of at least 2048 bits (`PresenceProofs.MIN_RSA_BITS`) whose possession the
+request proves. Nothing in the request says where the private key lives or that using it needs a person, so the daemon
+cannot tell a Windows Hello or TPM key from a software key a script generated.
+
+What a local attacker who can enroll can do. Such an attacker is a process of the same user holding the full IPC token
+and, for a first enrollment, the vault passphrase, under a `require_presence` other than `off`:
+
+- **Enroll first.** Before any client enrolls, it can enroll a software key of its own and from then on sign every proof
+  for that profile without a prompt: `require_presence` no longer stops it, neither at the daemon's gate nor in the CLI
+  guards of #1013, which verify against the same `presence.anchor`.
+- **Keep the anchor.** A rotation needs a signature under the current anchor, so the user's own client cannot replace the
+  foreign key over IPC: its `presence.enroll` is refused with `presence_required` (`"enrolled":true`), and its
+  helper-signed proofs fail with `presence_invalid`. That refusal is the visible sign. The way out is the one for a lost
+  credential (`ipc-authentication.md` section 4a): stop the daemon, delete `presence.anchor`, enroll again with the
+  passphrase.
+
+What it cannot do:
+
+- Replace an anchor that is already enrolled over IPC: the passphrase alone never replaces one, and a rotation needs a
+  signature by the current anchor.
+- Enroll a first anchor without the vault passphrase (wrong guesses are slowed by the shared `GuessBackoff`), or enroll at
+  all under `require_presence = "off"` (`presence_disabled`).
+- Enroll a key that is not RSA or has fewer than 2048 bits (`invalid_public_key`; such a file on disk counts as no anchor).
+- Use a proof for another profile, verb or set of params, or a second time: the signed message carries the profile name,
+  the verb and the params hash, and the nonce is single-use and expires after 60 s.
+
+Why it is accepted: the control is built against a copied IPC token alone, and a token alone cannot enroll (it lacks the
+passphrase for the first anchor and the anchor's key for a rotation). The attacker this limit needs is the same-user
+process that the threat model already puts outside the control: it can rewrite `presence.anchor` or `require_presence`
+in the profile's own files without enrolling at all (`ipc-authentication.md` section 4a, Limits; the daemon reads the
+anchor file at start and applies changes on restart, while the CLI reads it at each guarded command). Attestation would not close that, and it would need one
+attestation format per platform with none on Linux; the Windows Hello audit
+(`docs/audits/windows-hello-credential-protection.md`) measured key attestation as `NotSupported` on its test machine.
+
 ## 5. Test plan
 
 One named test per invariant (engine side; `PresenceProofsTest`, the handler tests, `IpcContractCorpusTest`,
@@ -317,42 +356,3 @@ that does not verify under the anchor, served on a valid one, never served under
    request, more than any held delete ever held, and stays open by requirement (section 4). Options: a ceiling per
    connection and time window under `destructive` (a refusal, not a proof), or an explicit decision that it stays open.
    Recommendation: decide explicitly; the ceiling fits "ordinary deletes stay unguarded".
-
-## 7. Recorded limit: the anchor has no attestation (#1046 item 2)
-
-**Decision (owner, 2026-12-07, D3 of `security-workflow-plan.md`):** the limit is documented and accepted; `presence.enroll`
-gets no attestation step.
-
-The daemon takes as anchor any RSA public key of at least 2048 bits (`PresenceProofs.MIN_RSA_BITS`) whose possession the
-request proves. Nothing in the request says where the private key lives or that using it needs a person, so the daemon
-cannot tell a Windows Hello or TPM key from a software key a script generated.
-
-What a local attacker who can enroll can do. Such an attacker is a process of the same user holding the full IPC token
-and, for a first enrollment, the vault passphrase, under a `require_presence` other than `off`:
-
-- **Enroll first.** Before any client enrolls, it can enroll a software key of its own and from then on sign every proof
-  for that profile without a prompt: `require_presence` no longer stops it, neither at the daemon's gate nor in the CLI
-  guards of #1013, which verify against the same `presence.anchor`.
-- **Keep the anchor.** A rotation needs a signature under the current anchor, so the user's own client cannot replace the
-  foreign key over IPC: its `presence.enroll` is refused with `presence_required` (`"enrolled":true`), and its
-  helper-signed proofs fail with `presence_invalid`. That refusal is the visible sign. The way out is the one for a lost
-  credential (`ipc-authentication.md` section 4a): stop the daemon, delete `presence.anchor`, enroll again with the
-  passphrase.
-
-What it cannot do:
-
-- Replace an anchor that is already enrolled over IPC: the passphrase alone never replaces one, and a rotation needs a
-  signature by the current anchor.
-- Enroll a first anchor without the vault passphrase (wrong guesses are slowed by the shared `GuessBackoff`), or enroll at
-  all under `require_presence = "off"` (`presence_disabled`).
-- Enroll a key that is not RSA or has fewer than 2048 bits (`invalid_public_key`; such a file on disk counts as no anchor).
-- Use a proof for another profile, verb or set of params, or a second time: the signed message carries the profile name,
-  the verb and the params hash, and the nonce is single-use and expires after 60 s.
-
-Why it is accepted: the control is built against a copied IPC token alone, and a token alone cannot enroll (it lacks the
-passphrase for the first anchor and the anchor's key for a rotation). The attacker this limit needs is the same-user
-process that the threat model already puts outside the control: it can rewrite `presence.anchor` or `require_presence`
-in the profile's own files without enrolling at all (`ipc-authentication.md` section 4a, Limits; the daemon reads the
-anchor file at start, the CLI at each guarded command). Attestation would not close that, and it would need one
-attestation format per platform with none on Linux; the Windows Hello audit
-(`docs/audits/windows-hello-credential-protection.md`) measured key attestation as `NotSupported` on its test machine.
