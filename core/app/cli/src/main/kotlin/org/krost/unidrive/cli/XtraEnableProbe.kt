@@ -1,7 +1,11 @@
 package org.krost.unidrive.cli
 
 import kotlinx.coroutines.runBlocking
+import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.auth.CredentialLockedException
+import org.krost.unidrive.authenticateAndLog
 import org.krost.unidrive.http.Priority
 import org.krost.unidrive.sync.RawProvider
 import java.nio.file.Path
@@ -13,13 +17,16 @@ import java.nio.file.Path
  * `xtra init` only creates a key and names an algorithm.
  */
 internal object XtraEnableProbe {
+    @Volatile
+    internal var createProvider: (Main, String) -> CloudProvider = Main::createProviderForName
+
     /** Lists the remote root of a profile. A seam so tests answer from a fake provider instead of a real drive. */
     @Volatile
     internal var listRoot: (Main, String) -> List<CloudItem> = { main, profile ->
-        val provider = main.createProviderForName(profile)
+        val provider = createProvider(main, profile)
         try {
             runBlocking(Priority.Foreground) {
-                provider.authenticateOrSignIn()
+                provider.authenticateAndLog()
                 provider.listChildren("/")
             }
         } finally {
@@ -52,10 +59,16 @@ internal object XtraEnableProbe {
             try {
                 listRoot(main, profile)
             } catch (@Suppress("TooGenericExceptionCaught", "SwallowedException") e: Exception) {
+                val advice =
+                    when (e) {
+                        is CredentialLockedException -> "Unlock the credentials for this profile and retry."
+                        is AuthenticationException -> "Sign in to this profile and retry."
+                        else -> "Pass --force to turn it on anyway."
+                    }
                 throw ProfileCommandError(
                     "remote_unlistable",
                     "could not list the remote of profile '$profile' (${e.javaClass.simpleName}), so it is not known whether it " +
-                        "already holds plain files; X-tra does not encrypt files already stored. Pass --force to turn it on anyway.",
+                        "already holds plain files. X-tra does not encrypt files already stored. $advice",
                 )
             }
         if (items.any { !it.deleted }) {
