@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import org.krost.unidrive.io.string
 import org.slf4j.LoggerFactory
+import org.krost.unidrive.ipc.ErrorReply
 
 /**
  * The sign-in verbs (docs/dev/specs/unidrive-daemon-design.md §4.11): a front-end signs an account in again while its
@@ -87,21 +88,21 @@ internal class AuthLoginRpcHandler(
         jsonRequest: String,
         block: suspend (ProfileTarget, JsonObject) -> JsonObject,
     ): String {
-        val profile = target ?: return SIGN_IN_UNAVAILABLE
-        val body = jsonRequest.asJsonObjectOrNull() ?: return INVALID_REQUEST
-        return ndjsonLine(oneAtATime.withLock {
+        val profile = target ?: return ErrorReply(error = "sign_in_unavailable", message = SIGN_IN_UNAVAILABLE_MESSAGE).encode()
+        val body = jsonRequest.asJsonObjectOrNull() ?: return ErrorReply(error = "invalid_request", message = NOT_ONE_OBJECT).encode()
+        return oneAtATime.withLock {
             try {
-                block(profile, body).toString()
+                ndjsonLine(block(profile, body).toString())
             } catch (e: LifecycleError) {
                 log.info("{}: refused ({})", verb, e.token)
-                lifecycleErrorJson(e).toString()
+                refusalOf(e)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log.warn("{}: the sign-in failed: {}", verb, e.javaClass.simpleName)
-                lifecycleErrorJson(LifecycleError("internal_error", "unexpected failure: ${e.javaClass.simpleName}")).toString()
+                ErrorReply(error = "internal_error", message = "unexpected failure: ${e.javaClass.simpleName}").encode()
             }
-        })
+        }
     }
 
     companion object {
@@ -109,8 +110,6 @@ internal class AuthLoginRpcHandler(
         const val COMPLETE: String = "auth.complete"
         const val LOGIN: String = "auth.login"
 
-        private const val SIGN_IN_UNAVAILABLE =
-            """{"ok":false,"error":"sign_in_unavailable","message":"this daemon cannot sign its profile in; stop it and sign in with the CLI"}"""
-        private const val INVALID_REQUEST = """{"ok":false,"error":"invalid_request","message":"the request is not one JSON object"}"""
+        private const val SIGN_IN_UNAVAILABLE_MESSAGE = "this daemon cannot sign its profile in; stop it and sign in with the CLI"
     }
 }

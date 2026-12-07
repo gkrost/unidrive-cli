@@ -18,6 +18,9 @@ import org.krost.unidrive.internxt.internxtCredentialProtector
 import org.krost.unidrive.internxt.TfaInvalidException
 import org.krost.unidrive.internxt.TfaRequiredException
 import org.krost.unidrive.sync.IpcEndpoint
+import org.krost.unidrive.ipc.SignInPendingReply
+import org.krost.unidrive.ipc.SignedInReply
+import org.krost.unidrive.ipc.toJsonObject
 
 /*
  * The steps of a console-free sign-in (`auth begin`, `auth complete`, `auth login`), shared by the two callers that run
@@ -108,21 +111,9 @@ internal suspend fun completeSignInOnce(
     val outcome =
         providerStep("complete_failed", "completed") { factory.completeInteractiveAuth(target.profileDir, handle, secret, target.properties) }
     return when (outcome) {
-        is CompleteAuthResult.Success ->
-            buildJsonObject {
-                put("ok", true)
-                put("profile", target.name)
-                put("status", "authenticated")
-                // Absent, not null, when the provider could not say it.
-                outcome.account?.let { put("account", it) }
-            }
-        is CompleteAuthResult.Pending ->
-            buildJsonObject {
-                put("ok", true)
-                put("profile", target.name)
-                put("status", "pending")
-                put("retry_after_seconds", outcome.retryAfterSeconds)
-            }
+        // The account is absent, not null, when the provider could not say it.
+        is CompleteAuthResult.Success -> SignedInReply(profile = target.name, account = outcome.account).toJsonObject()
+        is CompleteAuthResult.Pending -> SignInPendingReply(profile = target.name, retryAfterSeconds = outcome.retryAfterSeconds).toJsonObject()
         is CompleteAuthResult.Failure -> {
             val token =
                 when (outcome.reason) {
@@ -176,12 +167,7 @@ internal suspend fun loginInternxt(
     val account = email.trim()
     callInternxtLogin(target, account, password, totp?.trim()?.takeIf { it.isNotEmpty() })
     AccountName.write(target.profileDir, account)
-    return buildJsonObject {
-        put("ok", true)
-        put("profile", target.name)
-        put("status", "authenticated")
-        put("account", account)
-    }
+    return SignedInReply(profile = target.name, account = account).toJsonObject()
 }
 
 /** The library sign-in, its failures mapped to tokens without their messages (they could quote a response). */

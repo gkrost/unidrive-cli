@@ -8,9 +8,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.http.UrlRedaction
-import org.krost.unidrive.io.ndjsonString
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.IpcErrorTokens
+import org.krost.unidrive.ipc.ShareCreatedReply
 
 /**
  * The `share.create` verb (docs/dev/specs/unidrive-daemon-design.md §4.13): one share link for one remote path, what
@@ -36,7 +36,7 @@ class ShareRpcHandler(
         val body = jsonRequest.asJsonObjectOrNull()
         val path =
             (body?.get("path") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }
-                ?: return MISSING_PATH
+                ?: return ErrorReply(error = "missing_path").encode()
         val result =
             try {
                 withContext(io) { provider.share(path) }
@@ -47,12 +47,8 @@ class ShareRpcHandler(
                 return ErrorReply(error = IpcErrorTokens.ProviderError.token, message = reason).encode()
             }
         return when (result) {
-            is CapabilityResult.Success -> """{"ok":true,"url":${ndjsonString(result.value)}}"""
-            is CapabilityResult.Unsupported -> """{"ok":false,"error":"unsupported","message":${ndjsonString(result.reason)}}"""
+            is CapabilityResult.Success -> ShareCreatedReply(url = result.value).encode()
+            is CapabilityResult.Unsupported -> ErrorReply(error = "unsupported", message = result.reason).encode()
         }
-    }
-
-    private companion object {
-        const val MISSING_PATH = """{"ok":false,"error":"missing_path"}"""
     }
 }

@@ -20,6 +20,7 @@ import java.time.Instant
 import org.slf4j.LoggerFactory
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
+import org.krost.unidrive.ipc.EnumerateStartedReply
 
 /**
  * IPC verb handler for `refresh.run` (spec §4.2 of unidrive-daemon-design.md).
@@ -187,7 +188,7 @@ class RefreshRpcHandler(
         inFlight.compareAndSet(placeholder, RefreshJob(jobId, launched))
         // A job that ends without reaching the line above (cancelled, or failed with an Error) still frees its slot.
         launched.invokeOnCompletion { inFlight.updateAndGet { if (it?.id == jobId) null else it } }
-        return """{"ok":true,"job_id":"$jobId"}"""
+        return EnumerateStartedReply(jobId = jobId).encode()
     }
 
     // #863: a reset on a mounted profile also drops the tombstones no pending operation names (never an alive row, so the view

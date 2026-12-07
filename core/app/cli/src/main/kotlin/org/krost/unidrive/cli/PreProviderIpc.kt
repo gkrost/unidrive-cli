@@ -18,6 +18,7 @@ import org.krost.unidrive.telemetry.TransferHistory
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import org.krost.unidrive.ipc.OkReply
 
 /**
  * The IPC surface a daemon serves before its provider exists (issue#796): the auth + socket come
@@ -175,7 +176,7 @@ internal suspend fun servePreProviderIpc(
         val askedBy = server.clientOf(connId)?.let { client -> "$client (scope ${server.scopeOf(connId) ?: "unknown"})" }
         hooks.noteShutdownRequester(askedBy)
         server.scheduleAfterReply(connId) { hooks.close() }
-        """{"ok":true}"""
+        OkReply().encode()
     }
 
     var socketBoundEarly = false

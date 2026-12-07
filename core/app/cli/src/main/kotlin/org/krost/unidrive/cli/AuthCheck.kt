@@ -22,6 +22,10 @@ import picocli.CommandLine.Command
 import picocli.CommandLine.Option
 import picocli.CommandLine.ParentCommand
 import java.util.concurrent.Callable
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.SignedInReply
+import org.krost.unidrive.ipc.toJsonObject
+import org.krost.unidrive.io.ndjsonLine
 
 /*
  * `auth check` (archive#1240): proves the stored sign-in of a profile against the provider with ONE authenticated call
@@ -104,13 +108,8 @@ internal suspend fun checkProvider(
     val proof =
         askProvider(provider, timeoutSeconds)
             ?: throw LifecycleError("network_error", "the provider did not answer within $timeoutSeconds s")
-    return buildJsonObject {
-        put("ok", true)
-        put("profile", profile)
-        put("status", "authenticated")
-        // Absent, not null, when the provider does not say it.
-        proof.account?.let { put("account", it) }
-    }
+    // The account is absent, not null, when the provider does not say it.
+    return SignedInReply(profile = profile, account = proof.account).toJsonObject()
 }
 
 /** The `--timeout` of the command or of the request: 1 to [AUTH_CHECK_MAX_TIMEOUT_SECONDS], else `invalid_timeout`. */
@@ -194,34 +193,30 @@ internal class AuthCheckRpcHandler(
 
     @Suppress("TooGenericExceptionCaught")
     suspend fun check(jsonRequest: String): String {
-        val body = jsonRequest.asJsonObjectOrNull() ?: return INVALID_REQUEST
+        val body = jsonRequest.asJsonObjectOrNull() ?: return ErrorReply(error = "invalid_request", message = NOT_ONE_OBJECT).encode()
         // gkrost/unidrive-cli#442: a timeout is a JSON number, as every other count of the IPC verbs; a string "5" is refused.
         // An explicit null is absent (the default), as in metrics.query.
         val seconds =
             when (val element = body["timeout_seconds"]) {
                 null, JsonNull -> AUTH_CHECK_DEFAULT_TIMEOUT_SECONDS
-                else -> element.strictLongOrNull() ?: return INVALID_TIMEOUT
+                else -> element.strictLongOrNull() ?: return ErrorReply(error = "invalid_timeout", message = "timeout_seconds must be a whole number of seconds").encode()
             }
         return oneAtATime.withLock {
             try {
-                checkProvider(profile, provider, requireCheckTimeout(seconds)).toString()
+                ndjsonLine(checkProvider(profile, provider, requireCheckTimeout(seconds)).toString())
             } catch (e: LifecycleError) {
                 log.info("{}: refused ({})", VERB, e.token)
-                lifecycleErrorJson(e).toString()
+                refusalOf(e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log.warn("{}: the check failed: {}", VERB, e.javaClass.simpleName)
-                lifecycleErrorJson(LifecycleError("provider_error", "the check failed: ${e.javaClass.simpleName}")).toString()
+                ErrorReply(error = "provider_error", message = "the check failed: ${e.javaClass.simpleName}").encode()
             }
         }
     }
 
     companion object {
         const val VERB: String = "auth.check"
-
-        private const val INVALID_REQUEST = """{"ok":false,"error":"invalid_request","message":"the request is not one JSON object"}"""
-        private const val INVALID_TIMEOUT =
-            """{"ok":false,"error":"invalid_timeout","message":"timeout_seconds must be a whole number of seconds"}"""
     }
 }
