@@ -51,7 +51,7 @@ class StateDatabase(
     // touching the on-disk state.db. dbPath is retained for callers that
     // still want to know "where the real one lives" but is not used for the
     // connection URL.
-    private val inMemory: Boolean = false,
+    internal val inMemory: Boolean = false,
     // A throwaway on-disk copy made by [snapshotOf]; close() deletes it.
     private val disposableFile: Path? = null,
     // Open the existing file read-only (SQLite mode=ro) for commands that only report: no mkdir, no
@@ -59,7 +59,7 @@ class StateDatabase(
     // every write fails. Missing file: refused, and none is created.
     private val readOnly: Boolean = false,
     // Where the connections come from: the xerial JDBC driver on desktop, the app's own SQLite on Android.
-    private val connector: StateDatabaseConnector = JdbcStateDatabaseConnector,
+    internal val connector: StateDatabaseConnector = JdbcStateDatabaseConnector,
     // Test seam: the busy timeout a connection waits for the write lock (the BEGIN IMMEDIATE regression test).
     private val busyTimeoutMs: Int = SqliteConnections.BUSY_TIMEOUT_MS,
 ) {

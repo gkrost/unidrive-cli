@@ -1413,7 +1413,7 @@ class InternxtProvider(
         // 1. Get file size + mtime without loading into memory. NoSuchFileException
         // here means the local file vanished between scan and upload; surface
         // after clearing any prior tombstone for the missing path. The content
-        // fingerprint (archive#311) pins the head+tail windows of the same file so a
+        // fingerprint (archive#311, whole file since #1046) pins the content so a
         // same-mtime-same-size rewrite can't ride a resume.
         val fileSize: Long
         val localMtime: java.time.Instant
@@ -1461,7 +1461,7 @@ class InternxtProvider(
         val nowMillis = System.currentTimeMillis()
         // archive#311: mtime+size do not prove content identity — in-place writers
         // that restore mtime can swap bytes underneath a resume. The tombstone
-        // pins a head+tail fingerprint at cold start; a mismatch (or a null,
+        // pins a whole-file fingerprint at cold start; a mismatch (or a null,
         // i.e. hand-written tombstone) forces fresh indexBytes so the pinned
         // CTR keystream is never applied to different plaintext.
         val contentDrifted = existingTomb != null && existingTomb.contentFingerprintHex != contentFingerprint
@@ -1496,7 +1496,7 @@ class InternxtProvider(
         // ciphertext state can't be byte-validated on disk (.enc missing or
         // size-mismatched), the fall-through would re-encrypt *current* bytes
         // under the pinned keystream — a second use of the same (key, IV) if
-        // content drifted past the fingerprint windows. Discard and
+        // content changed after its fingerprint was read. Discard and
         // cold-restart with fresh indexBytes instead. At ENCRYPTING no shard
         // was ever started, so a re-encrypt there stays first-use.
         if (tomb != null && tomb.stage != UploadTombstone.Stage.ENCRYPTING) {

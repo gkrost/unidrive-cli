@@ -5,7 +5,9 @@ policy (PR #944), and, of section 6's answers, the held-delete sweep token of se
 `feat/798-held-delete-sweep-token`, the stored sweep of Q7 included). The CLI-side guards of (B) are implemented too
 (#1013: `profile remove`, `trash purge --remote --all`, `xtra export-key` and `export-age`, the sync-root refusal of both exports, and the
 live-mount refusal of `profile remove --stop`; the refusal tokens are `presence_declined`, `presence_unavailable`,
-`presence_invalid`, `inside_sync_root` and `mount_live`). Client counterpart: gkrost/unidrive-windows#1409.
+`presence_invalid`, `inside_sync_root` and `mount_live`), and so is the CLI's own proof for the guarded IPC verbs it
+sends to a running daemon (#1013 item 1: `CliPresence.attachIfGuarded`, called once in `ipcRequest` and by `refresh`).
+Client counterpart: gkrost/unidrive-windows#1409.
 **Verified against:** main `a5124792` (2026-12-01). Every `file:line` below is from that commit.
 **Owner decisions it builds on:** 2026-11-27 (issue #798): this batch guards profile remove, trash empty/purge, send held
 deletes and X-tra export-key; `relocate --delete-source` and vault re-key come later. 2026-12-01: design the IPC verbs first.
@@ -261,6 +263,45 @@ the hold and writes `sweep_id` into the decision record; the host sends `sweep_a
 `sweep_id`; on `sweep_unknown` it begins again over what is owed (one more prompt). 4c: the UI signs the record, the
 host verifies.
 
+## Recorded limit: the anchor has no attestation (#1046 item 2)
+
+**Decision (owner, 2026-12-07, D3 of `security-workflow-plan.md`):** the limit is documented and accepted; `presence.enroll`
+gets no attestation step.
+
+The daemon takes as anchor any RSA public key of at least 2048 bits (`PresenceProofs.MIN_RSA_BITS`) whose possession the
+request proves. Nothing in the request says where the private key lives or that using it needs a person, so the daemon
+cannot tell a Windows Hello or TPM key from a software key a script generated.
+
+What a local attacker who can enroll can do. Such an attacker is a process of the same user holding the full IPC token
+and, for a first enrollment, the vault passphrase, under a `require_presence` other than `off`:
+
+- **Enroll first.** Before any client enrolls, it can enroll a software key of its own and from then on sign every proof
+  for that profile without a prompt: `require_presence` no longer stops it, neither at the daemon's gate nor in the CLI
+  guards of #1013, which verify against the same `presence.anchor`.
+- **Keep the anchor.** A rotation needs a signature under the current anchor, so the user's own client cannot replace the
+  foreign key over IPC: its `presence.enroll` is refused with `presence_required` (`"enrolled":true`), and its
+  helper-signed proofs fail with `presence_invalid`. That refusal is the visible sign. The way out is the one for a lost
+  credential (`ipc-authentication.md` section 4a): stop the daemon, delete `presence.anchor`, enroll again with the
+  passphrase.
+
+What it cannot do:
+
+- Replace an anchor that is already enrolled over IPC: the passphrase alone never replaces one, and a rotation needs a
+  signature by the current anchor.
+- Enroll a first anchor without the vault passphrase (wrong guesses are slowed by the shared `GuessBackoff`), or enroll at
+  all under `require_presence = "off"` (`presence_disabled`).
+- Enroll a key that is not RSA or has fewer than 2048 bits (`invalid_public_key`; such a file on disk counts as no anchor).
+- Use a proof for another profile, verb or set of params, or a second time: the signed message carries the profile name,
+  the verb and the params hash, and the nonce is single-use and expires after 60 s.
+
+Why it is accepted: the control is built against a copied IPC token alone, and a token alone cannot enroll (it lacks the
+passphrase for the first anchor and the anchor's key for a rotation). The attacker this limit needs is the same-user
+process that the threat model already puts outside the control: it can rewrite `presence.anchor` or `require_presence`
+in the profile's own files without enrolling at all (`ipc-authentication.md` section 4a, Limits; the daemon reads the
+anchor file at start and applies changes on restart, while the CLI reads it at each guarded command). Attestation would not close that, and it would need one
+attestation format per platform with none on Linux; the Windows Hello audit
+(`docs/audits/windows-hello-credential-protection.md`) measured key attestation as `NotSupported` on its test machine.
+
 ## 5. Test plan
 
 One named test per invariant (engine side; `PresenceProofsTest`, the handler tests, `IpcContractCorpusTest`,
@@ -296,24 +337,29 @@ for a different target refused: `presence-profile-remove.ndjson`, `presence-tras
 item). For (B), the CLI tests are #1013's: refused when `sign` answers `declined` / `unavailable`, refused on a signature
 that does not verify under the anchor, served on a valid one, never served under a soft-unavailable helper.
 
-## 6. Open questions for the owner
+## 6. Questions for the owner (decided)
 
-1. **(A) or (B) for profile remove, trash empty, export-key?** Recommendation: (B) via #1013; keep section 3 on file.
-2. **Held deletes: sweep token (4a), `deletes.send` (4b) or client-side proof (4c)?** Recommendation: 4a.
-3. **If (A): may the daemon remove its own profile and exit (3.1 option 3)?** Recommendation: yes; refusing is useless to the client. With a live mount: `mount_live` unless `force_mount` (3.1).
-4. **Build `trash.purge` (selected items) now?** Recommendation: no, no provider can serve it; `trash.empty` only.
-5. **Require `expected_count` on `trash.empty`?** Recommendation: optional on the wire, always sent by the client.
-6. **Refuse an export directory inside a sync root, in both (A) and #1013?** Recommendation: yes.
-7. **Should a sweep survive a daemon restart?** Recommendation: no; resume with a new prompt over what is owed.
+All decided by the owner on 2026-12-01 (maintainer questionnaire, #798; recorded on #798 and #1013).
+
+1. **(A) or (B) for profile remove, trash empty, export-key?** **Decided: (B)**, the CLI guard of #1013. Section 3 stays
+   on file.
+2. **Held deletes: sweep token (4a), `deletes.send` (4b) or client-side proof (4c)?** **Decided: 4a.**
+3. **If (A): may the daemon remove its own profile and exit (3.1 option 3)?** **Decided: yes**, with `mount_live` unless
+   the proof covers `force_mount`; the CLI path has the same check (`profile remove --stop` refuses without
+   `--force-mount`).
+4. **Build `trash.purge` (selected items) now?** **Decided: no**; `trash.empty` only.
+5. **Require `expected_count` on `trash.empty`?** **Decided: optional on the wire, always sent by the client.**
+6. **Refuse an export directory inside a sync root, in both (A) and #1013?** **Decided: yes**, inside a sync root or a
+   mount root, comparing real paths.
+7. **Should a sweep survive a daemon restart?** **Decided: yes** (against the recommendation): a sealed sweep resumes
+   without a second prompt; step 6 of section 4a carries the stored form.
 8. **Does the unlock helper's `sign` key equal the enrolled anchor**, so (B) can verify against `presence.anchor`?
    **Closed: yes, one key per install**, not per profile (answer from the Windows client session, PR comment 7311160376:
    `HelloKeyring.CredentialName(installId)`, `PresenceEnroller` enrolls that key as each daemon's anchor, the helper's
    `sign` op opens the same keyring). A helper-signed proof verifies against any profile's anchor; the signed message
    carries the profile name (`PresenceProofs.kt:335-341`), so a proof for profile A still fails for B. The client file
    locations are reported by that session and not checked from this repository. #1013 builds on one key per install.
-9. **Put `xtra export-age` under the same guard and sync-root refusal (section 3.3)?** Recommendation: yes, one more verb in
-   the batch; keep the clear export itself.
-10. **A ceiling on unmarked recursive deletes?** An unmarked `rmdir` with `recursive:true` removes a whole tree in one
-   request, more than any held delete ever held, and stays open by requirement (section 4). Options: a ceiling per
-   connection and time window under `destructive` (a refusal, not a proof), or an explicit decision that it stays open.
-   Recommendation: decide explicitly; the ceiling fits "ordinary deletes stay unguarded".
+9. **Put `xtra export-age` under the same guard and sync-root refusal (section 3.3)?** **Decided: yes**; the clear export
+   itself stays.
+10. **A ceiling on unmarked recursive deletes?** **Decided: no ceiling**; unmarked recursive deletes stay open, as an
+   explicit decision.

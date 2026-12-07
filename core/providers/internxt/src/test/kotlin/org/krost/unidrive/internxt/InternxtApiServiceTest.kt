@@ -2141,6 +2141,156 @@ class InternxtApiServiceTest {
             }
         }
 
+    // #1046 item 13: a PUT_DONE tombstone over a 192 KiB file (two 64 KiB windows and a middle) whose staged ciphertext is
+    // intact, pinned with [fingerprint]; then the upload runs against [local] as it is on disk.
+    private suspend fun resumeLargeFile(
+        tmp: java.nio.file.Path,
+        local: java.nio.file.Path,
+        pinnedIndex: String,
+        fingerprint: String,
+        rewrite: (() -> Unit)? = null,
+    ): TombMockCounters {
+        val store = UploadTombstoneStore(tmp.resolve("upload-tombstones"))
+        val pathHash = UploadTombstoneStore.pathHash(local.toAbsolutePath().toString())
+        val now = System.currentTimeMillis()
+        val mtime = java.nio.file.Files.getLastModifiedTime(local)
+        store.write(
+            pathHash,
+            UploadTombstone(
+                localPath = local.toAbsolutePath().toString(),
+                localMtimeMillis = mtime.toMillis(),
+                localSize = java.nio.file.Files.size(local),
+                bucket = tombstoneBucket,
+                folderUuid = "root-folder-uuid",
+                plainName = local.fileName.toString().substringBeforeLast('.'),
+                ext = "bin",
+                indexBytesHex = pinnedIndex,
+                shardUuid = "shard-uuid-put-once",
+                bridgePutUrl = "https://shard-host.invalid/put-target",
+                encryptedSize = 48L,
+                hashHex = "cd".repeat(32),
+                contentFingerprintHex = fingerprint,
+                stage = UploadTombstone.Stage.PUT_DONE,
+                startedAtMillis = now,
+                tombstoneWrittenAtMillis = now,
+            ),
+        )
+        seedEnc(store, pathHash, 48L)
+        rewrite?.let {
+            it()
+            java.nio.file.Files.setLastModifiedTime(local, mtime)
+        }
+        val counters = TombMockCounters()
+        newProviderRooted(tmp, tombMockEngine(counters)).upload(local, "/${local.fileName}", existingRemoteId = null, onProgress = null)
+        return counters
+    }
+
+    private fun largeFileBytes(middleByte: Byte? = null): ByteArray {
+        val size = 3 * 64 * 1024
+        return ByteArray(size) { if (middleByte != null && it == size / 2) middleByte else (it % 229).toByte() }
+    }
+
+    @Test
+    fun `a same-size rewrite in the middle of a large file discards the resume and uploads fresh content (#1046 item 13)`() =
+        kotlinx.coroutines.test.runTest {
+            val tmp = TestScratch.directory("ud-tomb-mid-")
+            val local = TestScratch.file(tmp, "src-", ".bin").also { java.nio.file.Files.write(it, largeFileBytes()) }
+            try {
+                val pinnedIndex = "a1".repeat(32)
+                val counters =
+                    resumeLargeFile(tmp, local, pinnedIndex, UploadTombstoneStore.contentFingerprint(local)) {
+                        java.nio.file.Files.write(local, largeFileBytes(middleByte = 0x7F))
+                    }
+                assertEquals(1, counters.startCalls.get(), "a mid-file change → cold restart (fresh startUpload)")
+                assertEquals(1, counters.putCalls.get(), "the new content's ciphertext is what gets PUT, not the staged one")
+                kotlin.test.assertNotEquals(pinnedIndex, counters.capturedFinishIndexHex.single(), "fresh indexBytes after the drift")
+            } finally {
+                tmp.toFile().deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `an unchanged large file still resumes from its tombstone (#1046 item 13)`() =
+        kotlinx.coroutines.test.runTest {
+            val tmp = TestScratch.directory("ud-tomb-same-")
+            val local = TestScratch.file(tmp, "src-", ".bin").also { java.nio.file.Files.write(it, largeFileBytes()) }
+            try {
+                val pinnedIndex = "a2".repeat(32)
+                val counters = resumeLargeFile(tmp, local, pinnedIndex, UploadTombstoneStore.contentFingerprint(local))
+                assertEquals(0, counters.startCalls.get(), "startUpload skipped on the PUT_DONE resume")
+                assertEquals(0, counters.putCalls.get(), "the staged ciphertext is not sent again")
+                assertEquals(pinnedIndex, counters.capturedFinishIndexHex.single(), "the pinned indexBytes are resumed")
+            } finally {
+                tmp.toFile().deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `a tombstone with a legacy head-and-tail fingerprint is not resumed and the upload starts fresh (#1046 item 13)`() =
+        kotlinx.coroutines.test.runTest {
+            val tmp = TestScratch.directory("ud-tomb-legacy-")
+            val bytes = largeFileBytes()
+            val local = TestScratch.file(tmp, "src-", ".bin").also { java.nio.file.Files.write(it, bytes) }
+            try {
+                val pinnedIndex = "a3".repeat(32)
+                val legacy = UploadTombstoneContentFingerprintTest.legacyHeadTailFingerprint(bytes)
+                val counters = resumeLargeFile(tmp, local, pinnedIndex, legacy)
+                assertEquals(1, counters.startCalls.get(), "a legacy record → cold restart, no crash")
+                assertEquals(1, counters.putCalls.get(), "the file is encrypted and sent afresh")
+                kotlin.test.assertNotEquals(pinnedIndex, counters.capturedFinishIndexHex.single(), "fresh indexBytes")
+            } finally {
+                tmp.toFile().deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `a read error while fingerprinting fails the upload closed without resuming (#1046 item 13)`() =
+        kotlinx.coroutines.test.runTest {
+            val tmp = TestScratch.directory("ud-tomb-readerr-")
+            try {
+                val size = 3L * 64 * 1024
+                val resumeKey = "test-source:readerr"
+                val healthy = UploadTombstoneContentFingerprintTest.failingSource(size, LongRange.EMPTY, resumeKey)
+                val failing = UploadTombstoneContentFingerprintTest.failingSource(size, size / 2 until size / 2 + 1, resumeKey)
+                val store = UploadTombstoneStore(tmp.resolve("upload-tombstones"))
+                val pathHash = UploadTombstoneStore.pathHash(resumeKey)
+                val now = System.currentTimeMillis()
+                store.write(
+                    pathHash,
+                    UploadTombstone(
+                        localPath = resumeKey,
+                        localMtimeMillis = healthy.modifiedMillis,
+                        localSize = size,
+                        bucket = tombstoneBucket,
+                        folderUuid = "root-folder-uuid",
+                        plainName = "readerr",
+                        ext = "bin",
+                        indexBytesHex = "a4".repeat(32),
+                        shardUuid = "shard-uuid-put-once",
+                        bridgePutUrl = "https://shard-host.invalid/put-target",
+                        encryptedSize = 48L,
+                        hashHex = "cd".repeat(32),
+                        contentFingerprintHex = UploadTombstoneStore.contentFingerprint(healthy),
+                        stage = UploadTombstone.Stage.PUT_DONE,
+                        startedAtMillis = now,
+                        tombstoneWrittenAtMillis = now,
+                    ),
+                )
+                seedEnc(store, pathHash, 48L)
+
+                val counters = TombMockCounters()
+                val provider = newProviderRooted(tmp, tombMockEngine(counters))
+                kotlin.test.assertFailsWith<java.io.IOException> {
+                    provider.upload(failing, "/readerr.bin", existingRemoteId = null, ifMatchETag = null, onProgress = null)
+                }
+                assertEquals(0, counters.finishCalls.get(), "no resume: the pinned upload is not finished")
+                assertEquals(0, counters.createFileCalls.get(), "no resume: nothing is registered")
+                assertEquals(0, counters.startCalls.get() + counters.putCalls.get(), "nothing is sent")
+            } finally {
+                tmp.toFile().deleteRecursively()
+            }
+        }
+
     /**
      * archive#311 regression (stale-upload variant). PUT_PENDING with an intact,
      * size-matching .enc and a still-fresh presigned URL: without the

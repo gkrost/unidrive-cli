@@ -14,6 +14,7 @@ import picocli.CommandLine.Command
 import picocli.CommandLine.Option
 import picocli.CommandLine.ParentCommand
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.concurrent.Callable
 
@@ -192,7 +193,15 @@ class XtraInitCommand : Callable<Int> {
     @Option(names = ["--algorithm"], description = ["aes-gcm-sym (default) or aes-gcm"])
     var algorithmName: String? = null
 
+    @Option(names = ["--json"], description = ["Answer one JSON object; never prompts (needs --passphrase-stdin)"])
+    var json: Boolean = false
+
+    @Option(names = ["--passphrase-stdin"], description = ["With --json: read the new passphrase from the first line of standard input"])
+    var passphraseStdin: Boolean = false
+
     override fun call(): Int {
+        if (json) return xtraInitJson(xtraCmd.parent, algorithmName, passphraseStdin)
+        if (passphraseStdin) { System.err.println("--passphrase-stdin is only read together with --json."); return 1 }
         val algorithm = keyVerbAlgorithm(algorithmName, XtraAlgorithm.NEW_KEY_DEFAULT) ?: return 1
         val configDir = xtraCmd.parent.configBaseDir()
         val keyPath = configDir.resolve(algorithm.keyFileName)
@@ -258,7 +267,11 @@ class XtraExportCommand : Callable<Int> {
     @Option(names = ["--algorithm"], description = ["aes-gcm-sym or aes-gcm (default: aes-gcm where xtra.key exists, else aes-gcm-sym)"])
     var algorithmName: String? = null
 
+    @Option(names = ["--json"], description = ["Answer one JSON object (the refusals carry a stable error token)"])
+    var json: Boolean = false
+
     override fun call(): Int {
+        if (json) return xtraExportJson(xtraCmd.parent, output, algorithmName)
         val configDir = xtraCmd.parent.configBaseDir()
         val algorithm = keyVerbAlgorithm(algorithmName, XtraAlgorithm.keyVerbDefault(configDir)) ?: return 1
         val keyPath = configDir.resolve(algorithm.keyFileName)
@@ -345,15 +358,15 @@ class XtraImportCommand : Callable<Int> {
         val passphrase = xtraCmd.parent.xtraPassphrase()
         // Prove the import is a key before it can replace one: it must load from a temp path, so a wrong file
         // fails here with the installation's key untouched.
-        val probe = Files.createTempFile("xtra-import-", ".key")
+        var probe: Path? = null
         try {
-            Files.write(probe, data)
+            probe = XtraImportProbe.create(data)
             loadKeyFile(algorithm, probe, passphrase)
         } catch (e: Exception) {
             System.err.println("The imported file is not a usable X-tra key (${e.javaClass.simpleName}: ${e.message}); the local key is untouched.")
             return 1
         } finally {
-            Files.deleteIfExists(probe)
+            probe?.let(Files::deleteIfExists)
         }
         try {
             when (algorithm) {
@@ -629,19 +642,29 @@ private fun guardExport(
     algorithm: String,
 ): Boolean =
     try {
-        val configDir = main.configBaseDir()
-        refuseInsideSyncRoot(configDir, directory)
-        val params =
-            buildJsonObject {
-                put("directory", directory.toAbsolutePath().normalize().toString())
-                put("algorithm", algorithm)
-            }
-        CliPresence.proofFor(configDir, { main.resolveCurrentProfile().name }, verb, params)
+        requireExportGuards(main, verb, directory, algorithm)
         true
     } catch (e: LifecycleError) {
         System.err.println("Error: ${e.token}: ${e.message}")
         false
     }
+
+/** The guards of an export: not inside a sync root, and the presence proof where `[general] require_presence` asks for one. */
+internal fun requireExportGuards(
+    main: Main,
+    verb: String,
+    directory: java.nio.file.Path,
+    algorithm: String,
+) {
+    val configDir = main.configBaseDir()
+    refuseInsideSyncRoot(configDir, directory)
+    val params =
+        buildJsonObject {
+            put("directory", directory.toAbsolutePath().normalize().toString())
+            put("algorithm", algorithm)
+        }
+    CliPresence.proofFor(configDir, { main.resolveCurrentProfile().name }, verb, params)
+}
 
 // Real paths on both sides, so a symlink on the way into a root is caught, also where the export or the root is yet to be created.
 private fun refuseInsideSyncRoot(

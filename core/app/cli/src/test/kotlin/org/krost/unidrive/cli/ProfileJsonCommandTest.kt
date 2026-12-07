@@ -35,6 +35,7 @@ import kotlin.test.assertTrue
  * may start a daemon or leave anything but config.toml behind.
  */
 class ProfileJsonCommandTest {
+    private val realListRoot = XtraEnableProbe.listRoot
     private lateinit var dir: Path
     private val out = ByteArrayOutputStream()
     private val err = ByteArrayOutputStream()
@@ -47,10 +48,12 @@ class ProfileJsonCommandTest {
         dir = TestScratch.directory("profile-json")
         System.setOut(PrintStream(out, true, Charsets.UTF_8))
         System.setErr(PrintStream(err, true, Charsets.UTF_8))
+        XtraEnableProbe.listRoot = { _, _ -> emptyList() }
     }
 
     @AfterTest
     fun tearDown() {
+        XtraEnableProbe.listRoot = realListRoot
         System.setOut(originalOut)
         System.setErr(originalErr)
         System.setIn(originalIn)

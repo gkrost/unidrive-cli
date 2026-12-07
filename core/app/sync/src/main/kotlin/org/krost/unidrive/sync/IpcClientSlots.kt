@@ -1,5 +1,8 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.IpcErrorTokens
+
 /**
  * gkrost/unidrive-cli#926 S4: who gets a connection slot of [IpcServer], and which connections its idle timeout spares.
  *
@@ -22,8 +25,11 @@ internal object IpcClientSlots {
     /** How many read-scope connections may be open at once: every slot but the ones kept for the full scope (none of a single slot). */
     fun readScopeLimit(maxClients: Int): Int = maxClients - (maxClients / 8).coerceIn(1, FULL_SCOPE_RESERVE).coerceAtMost(maxClients - 1)
 
+    /** The connection-cap line: what a connection over the cap reads before it is closed (corpus `connection/too_many_clients`). */
+    val TOO_MANY_CLIENTS: String = ErrorReply(error = IpcErrorTokens.TooManyClients.token).encode()
+
     /** What a read-scope handshake gets when it completes over [readScopeLimit]: the connection-cap line, then the close. */
-    val READ_REFUSAL = IpcAuth.Reply("""{"ok":false,"error":"too_many_clients"}""", close = true)
+    val READ_REFUSAL = IpcAuth.Reply(TOO_MANY_CLIENTS, close = true)
 
     /** True when a connection that just got [scope] makes more read-scope connections among [sessions] than [readScopeLimit] allows. */
     fun overReadLimit(

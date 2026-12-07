@@ -1,11 +1,14 @@
 package org.krost.unidrive.cli
 
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.OkReply
 import org.krost.unidrive.sync.ConfigValueException
 import org.krost.unidrive.sync.GuessBackoff
 import org.krost.unidrive.sync.IpcAuth
@@ -16,8 +19,6 @@ import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.RawGeneral
 import org.krost.unidrive.telemetry.TransferHistory
 import org.slf4j.LoggerFactory
-import java.nio.file.Files
-import java.nio.file.Path
 
 /**
  * The IPC surface a daemon serves before its provider exists (issue#796): the auth + socket come
@@ -175,7 +176,7 @@ internal suspend fun servePreProviderIpc(
         val askedBy = server.clientOf(connId)?.let { client -> "$client (scope ${server.scopeOf(connId) ?: "unknown"})" }
         hooks.noteShutdownRequester(askedBy)
         server.scheduleAfterReply(connId) { hooks.close() }
-        """{"ok":true}"""
+        OkReply().encode()
     }
 
     var socketBoundEarly = false

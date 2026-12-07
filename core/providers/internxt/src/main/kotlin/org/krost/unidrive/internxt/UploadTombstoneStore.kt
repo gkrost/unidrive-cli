@@ -4,11 +4,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.krost.unidrive.UnidriveJson
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.HexFormat
 
@@ -286,12 +283,11 @@ internal class UploadTombstoneStore(
     companion object {
         private val json: Json = UnidriveJson
 
-        /**
-         * Head/tail window size for [contentFingerprint]. Files at or below
-         * this size are hashed in full, so any byte change trips the check;
-         * larger files pin the first and last 64 KiB.
-         */
-        private const val FINGERPRINT_WINDOW_BYTES: Int = 64 * 1024
+        // Read buffer of contentFingerprint.
+        private const val FINGERPRINT_BUFFER_BYTES: Int = 64 * 1024
+
+        // The fingerprint of a source that never resumes: not hex, so it never equals a hashed one.
+        private const val NO_RESUME_FINGERPRINT: String = "no-resume"
 
         /**
          * `sha256(localPath.absolute().toString())` as lowercase hex.
@@ -307,59 +303,40 @@ internal class UploadTombstoneStore(
         }
 
         /**
-         * Cheap content-identity fingerprint (archive#311): SHA-256 over the first
-         * and last [FINGERPRINT_WINDOW_BYTES] of the file (the whole file
-         * when it is no larger than one window). mtime+size alone do not
-         * prove content identity — in-place writers that restore mtime
-         * (`rsync --times`, editors that save in place) can swap bytes
-         * underneath a resume — so the tombstone pins this fingerprint at
-         * cold start and the provider re-derives and compares it before any
-         * reuse of the pinned `indexBytes`.
+         * Content-identity fingerprint (archive#311): SHA-256 over the whole file, lowercase hex. mtime+size alone do not
+         * prove content identity — in-place writers that restore mtime (`rsync --times`, editors that save in place) can
+         * swap bytes underneath a resume — so the tombstone pins this fingerprint at cold start and the provider
+         * re-derives and compares it before any reuse of the pinned `indexBytes`.
          *
-         * Not a general integrity check: a same-size rewrite confined to the
-         * middle of a file larger than two windows is invisible to it. That
-         * residual is covered separately in the provider — a stage beyond
-         * ENCRYPTING whose `.enc` can't be byte-validated always cold-restarts
-         * rather than re-encrypting under the pinned keystream.
+         * #1046 item 13: it covered only the first and last 64 KiB, so a same-size rewrite in the middle resumed onto
+         * the staged ciphertext of the old content. The whole file costs one more read of it per upload (measured at
+         * 0.65 to 0.75 s per 2 GB, warm cache). A record pinned by the head-and-tail form still matches only where both
+         * forms hashed the same bytes (a file of at most 64 KiB, or of exactly 128 KiB); any other is discarded as drift
+         * and the upload starts fresh. A read error throws: no partial fingerprint is returned, so no resume follows it.
          */
-        fun contentFingerprint(localPath: Path): String {
-            val digest = MessageDigest.getInstance("SHA-256")
-            FileChannel.open(localPath, StandardOpenOption.READ).use { channel ->
-                val size = channel.size()
-                val window = FINGERPRINT_WINDOW_BYTES.toLong()
-                digest.update(readWindow(channel, 0L, minOf(size, window)))
-                if (size > window) {
-                    digest.update(readWindow(channel, size - window, window))
-                }
-            }
-            return HexFormat.of().formatHex(digest.digest())
-        }
+        fun contentFingerprint(localPath: Path): String = Files.newInputStream(localPath).use(::sha256Hex)
 
         /**
-         * [contentFingerprint] of an [org.krost.unidrive.UploadSource] (GHSA-2gr6 item 2): a source with a real file is that file's fingerprint;
-         * one without reads the same two windows through [org.krost.unidrive.UploadSource.open].
+         * [contentFingerprint] of an [org.krost.unidrive.UploadSource] (GHSA-2gr6 item 2): a source with a real file is
+         * that file's fingerprint; one without is read whole through [org.krost.unidrive.UploadSource.open]. A source
+         * without a resume key is not read: its tombstone key is one-off and dropped when the upload ends, so nothing
+         * ever compares its fingerprint, and re-deriving a whole X-tra ciphertext for it would be a wasted pass.
          */
         fun contentFingerprint(source: org.krost.unidrive.UploadSource): String {
             source.localPath?.let { return contentFingerprint(it) }
-            val digest = MessageDigest.getInstance("SHA-256")
-            val size = source.length
-            val window = FINGERPRINT_WINDOW_BYTES.toLong()
-            digest.update(source.open(0).use { it.readNBytes(minOf(size, window).toInt()) })
-            if (size > window) digest.update(source.open(size - window).use { it.readNBytes(window.toInt()) })
-            return HexFormat.of().formatHex(digest.digest())
+            if (source.resumeKey == null) return NO_RESUME_FINGERPRINT
+            return source.open(0).use(::sha256Hex)
         }
 
-        private fun readWindow(
-            channel: FileChannel,
-            position: Long,
-            length: Long,
-        ): ByteArray {
-            val buffer = ByteBuffer.allocate(length.toInt())
-            while (buffer.hasRemaining()) {
-                val read = channel.read(buffer, position + buffer.position())
-                if (read < 0) break // file shrank between size() and this read
+        private fun sha256Hex(input: java.io.InputStream): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(FINGERPRINT_BUFFER_BYTES)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
             }
-            return buffer.array().copyOf(buffer.position())
+            return HexFormat.of().formatHex(digest.digest())
         }
     }
 }
@@ -421,12 +398,8 @@ internal data class UploadTombstone(
     val hashHex: String? = null,
     val existingRemoteId: String? = null,
     /**
-     * archive#311: `UploadTombstoneStore.contentFingerprint()` of the local file at
-     * cold start. The resume path re-derives it and treats a mismatch — or
-     * a null (only possible in hand-written tombstones; schema-1 sidecars
-     * are rejected at parse time) — as staleness, forcing a cold restart
-     * with fresh indexBytes instead of reusing the pinned CTR keystream
-     * over unknown plaintext.
+     * Whole-file SHA-256 from cold start (#1046 item 13), or `no-resume` for a source without a resume key, whose
+     * record is never compared. A missing or mismatched fingerprint forces a fresh upload with new index bytes.
      */
     val contentFingerprintHex: String? = null,
     val stage: Stage,

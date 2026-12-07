@@ -216,7 +216,8 @@ class RemoteEnumeration(
     private suspend fun enumerateRemoteIntoStateLocked(reset: Boolean): EnumerateResult {
         tracker.begin()
         try {
-            val result = runEnumeration(reset)
+            // gkrost/unidrive-cli#976: the pass's change set lives in a scratch file, not on the heap; it goes with the pass.
+            val result = SpilledChanges.nextTo(db, log).also(onSpillOpened).use { runEnumeration(reset, it) }
             // The tracker's terminal state is the last thing an attempt does with state.db around it: a client that
             // sees it may ask for the next enumeration at once, and is bounced as busy while this one still holds
             // the in-flight guards. So whatever reads or writes the database comes before it.
@@ -263,6 +264,9 @@ class RemoteEnumeration(
     // has ended reads them once, and keeps what it read only if no attempt has settled in the meantime: its read
     // began before that one and may hold older values.
     private val settledStatus = AtomicReference<SettledStatus?>(null)
+
+    // Test seam (gkrost/unidrive-cli#976): each pass's change set as it is opened.
+    internal var onSpillOpened: (SpilledChanges) -> Unit = {}
 
     // Tests hold a read here, after it has read the keys and before it returns them.
     internal var settledStatusRead: () -> Unit = {}
@@ -336,14 +340,20 @@ class RemoteEnumeration(
         remoteChanges: Map<String, CloudItem>,
         listingMs: Long,
     ) {
-        val live = remoteChanges.values.filter { !it.deleted }
-        db.setSyncState(FULL_ENUMERATION_ITEMS_KEY, live.size.toString())
-        db.setSyncState(FULL_ENUMERATION_FOLDERS_KEY, live.count { it.isFolder }.toString())
+        var items = 0
+        var folders = 0
+        for (item in remoteChanges.values) {
+            if (item.deleted) continue
+            items++
+            if (item.isFolder) folders++
+        }
+        db.setSyncState(FULL_ENUMERATION_ITEMS_KEY, items.toString())
+        db.setSyncState(FULL_ENUMERATION_FOLDERS_KEY, folders.toString())
         db.setSyncState(FULL_ENUMERATION_MS_KEY, listingMs.toString())
     }
 
     @Suppress("CyclomaticComplexMethod", "LongMethod", "NestedBlockDepth") // The enumeration phases and their recovery guards run in one ordered transaction flow.
-    private suspend fun runEnumeration(reset: Boolean): EnumerateResult {
+    private suspend fun runEnumeration(reset: Boolean, spill: SpilledChanges): EnumerateResult {
         // reset clears only delta_cursor (NOT db.resetAll) so a gather that then fails never
         // leaves the mount serving an empty view. A reset forces a full re-enumeration whose
         // complete-reap below sweeps stale rows (mark-and-sweep), with no empty-view window.
@@ -364,7 +374,7 @@ class RemoteEnumeration(
         val preGatherTrackedRows = db.getEntryCount()
         val remoteChanges: Map<String, CloudItem> =
             try {
-                gather.gather(progress = tracker).filterKeys { gather.isTracked(it) }.toMutableMap().also(gather::expandDeletedFolders)
+                spill.also { gather.gather(progress = tracker, changes = it); it.keys.removeAll { key -> !gather.isTracked(key) }; gather.expandDeletedFolders(it) }
             } catch (e: ProviderException) {
                 // The streak and the settled status first: the failed state is what a client waits for (see the end of
                 // enumerateRemoteIntoStateLocked).
@@ -417,13 +427,9 @@ class RemoteEnumeration(
         // names the folder alone, and the merge moves only the rows it carries.
         val folderMoves = gather.moveRenamedFolders(remoteChanges, canonicalToLocalTop)
         val merges =
-            remoteChanges.entries
-                .sortedBy { it.key }
-                .chunked(mergeChunkRows)
-                .map { chunk ->
-                    val chunkMap = buildMap<String, CloudItem>(chunk.size) { chunk.forEach { put(it.key, it.value) } }
-                    db.batch { gather.updateRemoteEntries(chunkMap, canonicalToLocalTop, remoteChanges, keepPendingUploads = true, cacheIsPlainCopy = reapGuards::cacheIsPlainCopy) }
-                }
+            spill.sortedChunks(mergeChunkRows).map { chunkMap ->
+                db.batch { gather.updateRemoteEntries(chunkMap, canonicalToLocalTop, remoteChanges, keepPendingUploads = true, cacheIsPlainCopy = reapGuards::cacheIsPlainCopy) }
+            }.toList()
         upsertedViewPaths =
             buildSet {
                 folderMoves.forEach { add(it.from); add(it.to) }

@@ -90,7 +90,7 @@
     <ID>SwallowedException:IpcAuthClient.kt$IpcAuthClient$e: Throwable</ID>
     <ID>SwallowedException:LegacyEngine410SelfHealTest.kt$LegacyEngine410SelfHealTest$e: DeltaCursorExpiredException</ID>
     <ID>SwallowedException:LegacyEngine410SelfHealTest.kt$LegacyEngine410SelfHealTest$e: ProviderException</ID>
-    <ID>ThrowsCount:IpcAuth.kt$IpcAuth.Companion$fun issue( profileDir: Path, profileName: String, engineVersion: String, random: SecureRandom = secureRandom, grantProblem: (Path) -&gt; String? = { OwnerOnly.grantProblem(it) }, ): IpcAuth</ID>
+    <ID>ThrowsCount:IpcAuth.kt$IpcAuth.Companion$fun issue( profileDir: Path, profileName: String, engineVersion: String, random: SecureRandom = secureRandom, grantProblem: (Path) -&gt; String? = { OwnerOnly.grantProblem(it) }, ownerProblem: (Path) -&gt; String? = { OwnerOnly.ownerProblem(it) }, ): IpcAuth</ID>
     <ID>ThrowsCount:IpcAuth.kt$IpcAuth.Companion$private fun writeToken( target: Path, token: ByteArray, grantProblem: (Path) -&gt; String?, )</ID>
     <ID>ThrowsCount:IpcAuthClient.kt$IpcAuthClient$private fun handshake( channel: SocketChannel, key: ByteArray, scope: IpcAuth.Scope, profile: String, client: String, clientNonce: String, tokenFile: Path, deadline: Long, )</ID>
     <ID>ThrowsCount:IpcAuthClient.kt$IpcAuthClient$private fun request( channel: SocketChannel, line: String, deadline: Long, ): JsonObject</ID>
