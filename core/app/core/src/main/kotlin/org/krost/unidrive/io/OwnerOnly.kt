@@ -77,7 +77,7 @@ public object OwnerOnly {
             } else {
                 val ownership = "it is owned by $owner, not by the current user $user"
                 if (owner.equals(WindowsSecurity.ADMINISTRATORS_SID, ignoreCase = true)) {
-                    "$ownership. Set the profile folder's owner to the current user before starting without elevation"
+                    "$ownership (set its owner to the current user to use it without elevation)"
                 } else {
                     ownership
                 }
