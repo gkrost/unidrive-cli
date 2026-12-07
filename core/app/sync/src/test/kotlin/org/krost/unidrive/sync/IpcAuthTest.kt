@@ -549,9 +549,14 @@ class IpcAuthTest {
 
     @Test
     fun `issue fails closed when the folder's owner cannot be read`() {
-        val e = assertFailsWith<IpcAuth.StartupRefused> { IpcAuth.issue(dir, "p1", "test-engine", ownerProblem = { throw java.io.IOException("no security descriptor") }) }
-        assertTrue("owner cannot be read" in e.message!!, e.message)
-        assertEquals(0L, Files.list(dir).use { it.count() }, "nothing is written when the owner is unknown")
+        val failures = listOf(java.io.IOException("no security descriptor"), UnsupportedOperationException("owner unavailable"))
+        for (failure in failures) {
+            val e = assertFailsWith<IpcAuth.StartupRefused> {
+                IpcAuth.issue(dir, "p1", "test-engine", ownerProblem = { throw failure })
+            }
+            assertTrue("owner cannot be read" in e.message!!, e.message)
+            assertEquals(0L, Files.list(dir).use { it.count() }, "nothing is written when the owner is unknown")
+        }
     }
 
     @Test

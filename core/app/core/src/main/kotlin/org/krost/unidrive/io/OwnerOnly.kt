@@ -75,7 +75,12 @@ public object OwnerOnly {
             return if (windowsOwnerAccepted(owner, user, WindowsSecurity.processIsAdministrator)) {
                 null
             } else {
-                "it is owned by $owner, not by the current user $user"
+                val ownership = "it is owned by $owner, not by the current user $user"
+                if (owner.equals(WindowsSecurity.ADMINISTRATORS_SID, ignoreCase = true)) {
+                    "$ownership. Set the profile folder's owner to the current user before starting without elevation"
+                } else {
+                    ownership
+                }
             }
         }
         val owner = Files.getAttribute(path, "unix:uid", LinkOption.NOFOLLOW_LINKS) as Int
