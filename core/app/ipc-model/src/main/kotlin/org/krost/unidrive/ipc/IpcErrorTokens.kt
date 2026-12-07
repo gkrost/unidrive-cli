@@ -148,6 +148,7 @@ enum class IpcErrorTokens(
 
     // The vault verbs.
     VaultBadPassphrase("vault_bad_passphrase", false),
+    VaultLocked("vault_locked", false),
     AlreadyUnlocked("already_unlocked", false),
     MissingPassphrase("missing_passphrase", false),
     InvalidPassphrase("invalid_passphrase", false),

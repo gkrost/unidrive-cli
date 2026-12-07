@@ -109,6 +109,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `credential_protection_unavailable` | bare |
 | `invalid_timeout` | bare |
 | `vault_bad_passphrase` | bare |
+| `vault_locked` | bare |
 | `already_unlocked` | bare |
 | `missing_passphrase` | bare |
 | `invalid_passphrase` | bare |
