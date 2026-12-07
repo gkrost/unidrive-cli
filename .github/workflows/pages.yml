@@ -2,7 +2,17 @@ name: Pages
 on:
   push:
     branches: [main]
+  # A pull request builds the site only when it changes what the build reads or tests; main always builds, it deploys.
   pull_request:
+    paths:
+      - "site/**"
+      - "scripts/site/**"
+      - "scripts/golden/**"
+      - ".github/workflows/pages.yml"
+      # test_docs_claims.py wording-regression tests read these three; they run nowhere else.
+      - "README.md"
+      - "SECURITY.md"
+      - "docs/user/local-data.md"
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +20,7 @@ concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  build:
+  pages-build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,7 +47,7 @@ jobs:
           if-no-files-found: error
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
+    needs: pages-build
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
