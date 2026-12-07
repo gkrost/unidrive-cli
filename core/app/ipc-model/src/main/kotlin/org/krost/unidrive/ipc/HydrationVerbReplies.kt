@@ -7,6 +7,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 /** hydration.last_synced's success: when the file was last synced. */
 @Serializable
@@ -90,6 +91,23 @@ data class ParentGoneResolvedReply(
 data class SpentReply(
     @EncodeDefault val ok: Boolean = true,
     @EncodeDefault val spent: Boolean = true,
+) : IpcLine {
+    override fun encode(): String = IpcWire.encode(serializer(), this)
+}
+
+/**
+ * gkrost/unidrive-cli#1330: a delete under a `sweep_id` was refused (the delete did not complete; a retry continues
+ * it), but giving its item back could not be written: the item stays spent (a retry with the same `sweep_id` answers
+ * spent:true and deletes nothing). [refused] is the refusal's own token (`busy`, `not_empty`, `path_is_folder`,
+ * `path_is_file`, `name_clash`); [reply] is the refusal this reply replaces, as an object, so its detail survives
+ * (`not_empty` keeps its `reason` and `child`, `name_clash` its `sibling` and `reason`).
+ */
+@Serializable
+data class SweepUnspendFailedReply(
+    @EncodeDefault val ok: Boolean = false,
+    @EncodeDefault val error: String = "sweep_unspend_failed",
+    val refused: String,
+    val reply: JsonObject,
 ) : IpcLine {
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }

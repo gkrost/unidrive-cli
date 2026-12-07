@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
 import org.krost.unidrive.auth.CredentialProtectionException
 import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.auth.CredentialProtectors
@@ -15,6 +16,7 @@ import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.OkReply
 import org.krost.unidrive.ipc.SweepAddedReply
 import org.krost.unidrive.ipc.SweepBeganReply
+import org.krost.unidrive.ipc.SweepUnspendFailedReply
 import org.slf4j.LoggerFactory
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -52,6 +54,7 @@ import java.util.UUID
  * Honest limit, as the design records: an unmarked recursive `rmdir` has no ceiling under `destructive` — this
  * guards the approved release, not a stolen token.
  */
+@Suppress("TooManyFunctions") // the sweep's whole life (begin, pages, seal, gate, give-back, bar) in one place, #1330
 class DeleteSweepAuthorizations(
     private val file: Path,
     // The released-hold progress the status reports: a sealed sweep starts it with the begin's sweep_id and count.
@@ -209,10 +212,55 @@ class DeleteSweepAuthorizations(
                 ?: return DeleteSweepAuth.Refused(SWEEP_ITEM_UNKNOWN)
         if (item.spent) return DeleteSweepAuth.SpentAlready
         // The spend goes to disk BEFORE the delete runs: a write that fails refuses the delete (nothing runs off an
-        // unwritten spend, the client retries), and a delete that then fails leaves its item spent — the safe direction.
+        // unwritten spend, the client retries), and a delete that then fails at the provider leaves its item spent — the
+        // safe direction; a refusal whose delete did not complete gives it back ([refused], gkrost/unidrive-cli#1330).
         item.spent = true
-        if (!tryPersist(current)) return DeleteSweepAuth.Refused(SWEEP_STORE_FAILED)
+        if (!tryPersist(current)) {
+            // The disk still says owed: so must memory, or the documented retry answers spent:true and deletes nothing.
+            item.spent = false
+            return DeleteSweepAuth.Refused(SWEEP_STORE_FAILED)
+        }
         return DeleteSweepAuth.Approved(item)
+    }
+
+    /**
+     * gkrost/unidrive-cli#1330: the approved delete was refused — the delete did not complete and a retry continues it
+     * (`busy`, `not_empty`, `path_is_folder`, `path_is_file`, `name_clash`; [token]). One path of `busy` has already
+     * deleted: a recursive rmdir whose folder row is gone unlinks its child rows one by one and answers busy at the
+     * first busy one (HydrationImpl.rmdirRowless), so "deleted nothing" does not hold there — the un-spend is the
+     * design's step-4 behaviour all the same, and the retry continues the tree. The item is owed again, and the
+     * un-spend goes to disk before [refusal] is answered, so a retry with the same `sweep_id` runs the delete, after a
+     * restart too. A provider failure never comes here: whether it deleted is unknown, so its item stays spent. An
+     * un-spend that cannot be written keeps the item spent, in memory as on disk (fail safe), and answers
+     * `sweep_unspend_failed` carrying [refusal] itself. A sweep dropped or replaced while the delete ran has nothing to
+     * give back: the refusal stands.
+     */
+    @Synchronized
+    fun refused(
+        auth: DeleteSweepAuth,
+        token: String,
+        refusal: String,
+    ): String {
+        val item = (auth as? DeleteSweepAuth.Approved)?.item ?: return refusal
+        val current = sweep?.takeIf { s -> s.items.any { it === item } } ?: return refusal
+        item.spent = false
+        if (tryPersist(current)) return refusal
+        item.spent = true
+        // Spent without landing: it can never run again, so the released-hold bar counts it off.
+        deleteSweep?.completed(current.count, landed = false)
+        return SweepUnspendFailedReply(refused = token, reply = Json.parseToJsonElement(refusal).jsonObject).encode()
+    }
+
+    /**
+     * gkrost/unidrive-cli#1330: the approved delete failed (a provider failure: whether it deleted is unknown), so its
+     * item stays spent and can never run again under this sweep: the released-hold bar counts it off. Nothing landed,
+     * so neither quiet window restarts.
+     */
+    @Synchronized
+    fun failed(auth: DeleteSweepAuth) {
+        val item = (auth as? DeleteSweepAuth.Approved)?.item ?: return
+        val current = sweep?.takeIf { s -> s.items.any { it === item } } ?: return
+        deleteSweep?.completed(current.count, landed = false)
     }
 
     /**
@@ -234,6 +282,7 @@ class DeleteSweepAuthorizations(
         count: Int,
         itemsHash: String,
     ) {
+        sweep?.let(::dropBar)
         sweep = Sweep(newSweepId(), count, itemsHash, mutableListOf(), mutableListOf(), sealed = false, lastActivityMs = nowMs())
         try {
             persistLocked()
@@ -266,8 +315,14 @@ class DeleteSweepAuthorizations(
     }
 
     private fun dropLocked() {
+        sweep?.let(::dropBar)
         sweep = null
         runCatching { Files.deleteIfExists(file) }.onFailure { log.warn("deletes.sweep: the stored sweep cannot be removed: {}", it.message) }
+    }
+
+    // gkrost/unidrive-cli#1330: a dropped sealed sweep can run nothing: the released-hold bar its seal started goes with it.
+    private fun dropBar(dropped: Sweep) {
+        if (dropped.sealed) deleteSweep?.dropped(dropped.sweepId)
     }
 
     private fun dropAndReply(token: String): String {
