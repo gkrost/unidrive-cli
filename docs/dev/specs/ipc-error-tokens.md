@@ -124,6 +124,10 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `until_in_past` | bare |
 | `not_in_trash` | bare |
 | `name_taken` | bare |
+| `trash_changed` | bare |
+| `invalid_expected_count` | bare |
+| `missing_ids` | bare |
+| `invalid_ids` | bare |
 | `invalid_request` | bare |
 | `invalid_action` | bare |
 | `invalid_auto` | bare |

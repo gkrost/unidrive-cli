@@ -411,9 +411,41 @@ class IpcContractCorpusTest {
      * `presence_expired`.
      */
     @Test
-    fun presence_destructive_session_matches_corpus_over_live_socket() = runBlocking {
-        val pairs = loadSession("presence-destructive")
-        val tempDir = TestScratch.directory("ipc-contract-presence")
+    fun presence_destructive_session_matches_corpus_over_live_socket() = replayPresenceSession("presence-destructive", "ipc-contract-presence") { StubProvider() }
+
+    /**
+     * `sessions/presence-trash-empty.ndjson`: the guarded `trash.empty` over the socket under `require_presence =
+     * "destructive"` (presence-destructive-verbs-design.md section 5): refused without a proof, the enrollment, refused with a
+     * proof for another target, served with a proof bound to its `expected_count`, and the replay of that proof refused.
+     */
+    @Test
+    fun presence_trash_empty_session_matches_corpus_over_live_socket() =
+        replayPresenceSession("presence-trash-empty", "ipc-contract-presence-trash-empty") {
+            StubProvider(trashItems = listOf(TrashItem("t1", false, "a.txt"), TrashItem("t2", true, "Old")))
+        }
+
+    /**
+     * `sessions/presence-trash-purge.ndjson`: the guarded `trash.purge` over the socket under `require_presence =
+     * "destructive"`: refused without a proof, the enrollment, refused with a proof for another target and with one over
+     * other ids, served with a proof bound to its `ids` array (the target and params hash the CLI's by-id purge signs), and
+     * the replay of that proof refused.
+     */
+    @Test
+    fun presence_trash_purge_session_matches_corpus_over_live_socket() =
+        replayPresenceSession("presence-trash-purge", "ipc-contract-presence-trash-purge") {
+            StubProvider(trashItems = listOf(TrashItem("t1", false, "a.txt"), TrashItem("t2", true, "Old")))
+        }
+
+    // A presence session on ONE connection against a live mount daemon under require_presence = "destructive" with the
+    // corpus vault and the counter nonces; the clock moves past the nonce TTL before a request whose pinned reply is
+    // presence_expired.
+    private fun replayPresenceSession(
+        session: String,
+        scratch: String,
+        provider: () -> StubProvider,
+    ) = runBlocking {
+        val pairs = loadSession(session)
+        val tempDir = TestScratch.directory(scratch)
         val socketPath = tempDir.resolve("daemon.sock")
         val runtime = DaemonRuntime(
             profileMode = ProfileMode.MOUNT,
@@ -422,7 +454,7 @@ class IpcContractCorpusTest {
             dbPath = tempDir.resolve("state.db"),
             syncRoot = tempDir,
             socketPath = socketPath,
-            providerFactory = { StubProvider() },
+            providerFactory = { provider() },
             providerHasQuota = false,
         )
         runtime.vault = scriptedVault()
@@ -432,20 +464,20 @@ class IpcContractCorpusTest {
         val daemonJob = launch { runtime.start() }
         try {
             awaitDaemonSocket(socketPath)
-            val session = IpcAuthClient.connect(IpcEndpoint(socketPath, tempDir, "contract_profile"), IpcAuth.Scope.FULL)
+            val channel = IpcAuthClient.connect(IpcEndpoint(socketPath, tempDir, "contract_profile"), IpcAuth.Scope.FULL)
             try {
-                session.configureBlocking(false)
+                channel.configureBlocking(false)
                 for ((request, expectedReply) in pairs) {
                     if (expectedReply.contains("\"presence_expired\"")) nowMs += org.krost.unidrive.sync.PresenceProofs.NONCE_TTL_MS + 1
-                    session.write(ByteBuffer.wrap((request + "\n").toByteArray()))
+                    channel.write(ByteBuffer.wrap((request + "\n").toByteArray()))
                     assertJsonMatches(
                         expected = Json.parseToJsonElement(expectedReply),
-                        actual = Json.parseToJsonElement(readFirstLine(session, timeoutMs = 5_000)),
-                        at = "presence-destructive: reply to ${request.take(120)}",
+                        actual = Json.parseToJsonElement(readFirstLine(channel, timeoutMs = 5_000)),
+                        at = "$session: reply to ${request.take(120)}",
                     )
                 }
             } finally {
-                session.close()
+                channel.close()
             }
             assertTrue(Files.exists(tempDir.resolve(org.krost.unidrive.sync.PresenceProofs.ANCHOR_FILE)), "the anchor is beside the IPC tokens")
         } finally {
@@ -888,8 +920,9 @@ class IpcContractCorpusTest {
      * `sessions/trash-purge.ndjson`: the `trash.purge` verb on a live mount daemon whose provider purges selected items of
      * its trash: `daemon.status` lists the `trash.purge` capability, malformed `ids` are refused, a request naming an id the
      * trash does not hold is `not_in_trash` with that id and purges nothing (the next purge of the known id still finds it),
-     * a purge answers the count, and a second purge of the same id finds it gone. The refusal shapes of a provider without a
-     * trash are `trash.purge.ndjson`.
+     * a purge answers the count and `skipped` 0, a second purge of the same id finds it gone, and a purge of two items one
+     * of which the provider finds restored when it looks again answers count 1 and skipped 1. The refusal shapes of a
+     * provider without a trash are `trash.purge.ndjson`.
      */
     @Test
     fun trash_purge_session_matches_corpus_over_live_socket() = runBlocking {
@@ -897,6 +930,7 @@ class IpcContractCorpusTest {
             listOf(
                 TrashItem("t1", false, "a.txt"),
                 TrashItem("t2", true, "Old"),
+                TrashItem("t3", false, "restored"),
             )
         replayOneConnectionSession("trash-purge", "ipc-contract-trash-purge") { StubProvider(trashItems = trash) }
     }
@@ -2586,9 +2620,12 @@ class IpcContractCorpusTest {
         // trash.purge: the selected items leave the stub's listing.
         private val purgedTrash = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-        override suspend fun purgeTrash(items: List<TrashItem>) {
+        // An item named `restored` is no longer in the trash when the stub looks again before the delete: skipped, not purged.
+        override suspend fun purgeTrash(items: List<TrashItem>): org.krost.unidrive.TrashPurgeOutcome {
             if (trashItems == null) return super.purgeTrash(items)
-            purgedTrash += items.map { it.id }
+            val (skipped, purged) = items.partition { it.name == "restored" }
+            purgedTrash += purged.map { it.id }
+            return org.krost.unidrive.TrashPurgeOutcome(purged, skipped)
         }
 
         // trash.empty: everything still in the trash goes; the stub's listing is empty afterwards.

@@ -9,6 +9,8 @@
 {"verb":"trash.purge","ids":["t1","nope"]}
 {"ok":false,"error":"not_in_trash","ids":["nope"]}
 {"verb":"trash.purge","ids":["t1","t1"]}
-{"ok":true,"result":"purged","count":1}
+{"ok":true,"result":"purged","count":1,"skipped":0}
 {"verb":"trash.purge","ids":["t1"]}
 {"ok":false,"error":"not_in_trash","ids":["t1"]}
+{"verb":"trash.purge","ids":["t2","t3"]}
+{"ok":true,"result":"purged","count":1,"skipped":1}

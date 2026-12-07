@@ -11,9 +11,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.TrashEmptyOutcome
+import org.krost.unidrive.UnsupportedCapabilityException
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.IpcErrorTokens
+import org.krost.unidrive.ipc.TrashChangedReply
+import org.krost.unidrive.ipc.TrashEmptyReply
 
 /**
  * The `trash.empty` verb (docs/dev/specs/presence-destructive-verbs-design.md section 3.2): empties the provider's own trash
@@ -30,9 +33,10 @@ import org.krost.unidrive.ipc.IpcErrorTokens
  *   `count` is the number of items at listing time, `queued` a provider that only enqueued the deletion
  *   ([TrashEmptyOutcome.Queued]; Internxt above 10,000 items). An empty trash answers `emptied` with count 0.
  * - Refusals: `unsupported` (the provider declares no [Capability.RemoteTrash]; checked first, and `daemon.status` then does
- *   not list the capability), `invalid_expected_count`, `trash_changed`, `provider_error` with the redacted message.
- * - Selected items are `trash.purge` ([TrashPurgeRpcHandler]). On Internxt the whole-trash empty is the safe one: it deletes
- *   only the rows still in the trash, while a selective purge deletes by uuid with no trashed-status condition.
+ *   not list the capability; or its SPI refuses with [UnsupportedCapabilityException]), `invalid_expected_count`,
+ *   `trash_changed`, `provider_error` with the redacted message.
+ * - Selected items are `trash.purge` ([TrashPurgeRpcHandler]). On Internxt the whole-trash empty deletes only the rows still
+ *   in the trash; a selective purge deletes by uuid, so that provider lists the trash again right before each delete.
  * - After a completed empty the daemon runs [afterEmpty] off the reply (the quota refresh, so the next `daemon.status`
  *   shows the freed space).
  */
@@ -62,22 +66,24 @@ class TrashEmptyRpcHandler(
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: UnsupportedCapabilityException) {
+                return refusal(IpcErrorTokens.Unsupported)
             } catch (e: Exception) {
                 val reason = e.message?.let(UrlRedaction::redact) ?: e.javaClass.simpleName
                 return ErrorReply(error = IpcErrorTokens.ProviderError.token, message = reason).encode()
             }
-        if (outcome == null) return """{"ok":false,"error":"${IpcErrorTokens.TrashChanged.token}","count":$count}"""
+        if (outcome == null) return TrashChangedReply(count = count).encode()
         if (outcome == TrashEmptyOutcome.Completed) {
             if (launcher != null) launcher.launch { afterEmpty() } else afterEmpty()
         }
         val result = if (outcome == TrashEmptyOutcome.Queued) "queued" else "emptied"
-        return """{"ok":true,"result":"$result","count":$count}"""
+        return TrashEmptyReply(result = result, count = count).encode()
     }
 
     companion object {
         /** The verb, and the `daemon.status` capability that says the daemon's provider can serve it. */
         const val VERB = "trash.empty"
 
-        private fun refusal(token: IpcErrorTokens) = """{"ok":false,"error":"${token.token}"}"""
+        private fun refusal(token: IpcErrorTokens) = ErrorReply(error = token.token).encode()
     }
 }

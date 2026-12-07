@@ -157,6 +157,20 @@ class TrashListRpcHandlerTest {
         }
 
     @Test
+    fun `trash_list_answers_the_total_of_the_prefix_on_every_page`() =
+        runTest {
+            val provider = Provider(trash)
+            val first = ask(provider, """{"verb":"trash.list","prefix":"/","limit":2}""")
+            assertEquals("5", first.getValue("total").jsonPrimitive.content, "every item under the prefix, not the page")
+            val cursor = first.getValue("next_cursor").jsonPrimitive.content
+            val second = ask(provider, """{"verb":"trash.list","prefix":"/","limit":2,"cursor":"$cursor"}""")
+            assertEquals("5", second.getValue("total").jsonPrimitive.content, "a later page answers the same total")
+            assertEquals("3", ask(provider, """{"verb":"trash.list","prefix":"/Docs"}""").getValue("total").jsonPrimitive.content)
+            assertEquals("6", ask(provider, """{"verb":"trash.list"}""").getValue("total").jsonPrimitive.content, "without a prefix: the whole trash")
+            assertEquals("0", ask(provider, """{"verb":"trash.list","prefix":"/Elsewhere"}""").getValue("total").jsonPrimitive.content)
+        }
+
+    @Test
     fun `an item restored between two pages moves no other item`() =
         runTest {
             val first = ask(Provider(trash), """{"verb":"trash.list","prefix":"/","limit":2}""")

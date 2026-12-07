@@ -10,6 +10,7 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.ScanContext
 import org.krost.unidrive.TrashEmptyOutcome
 import org.krost.unidrive.TrashItem
+import org.krost.unidrive.UnsupportedCapabilityException
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.PresencePolicy
 import java.nio.file.Path
@@ -49,7 +50,7 @@ class TrashEmptyRpcHandlerTest {
             return answer
         }
 
-        override suspend fun purgeTrash(items: List<TrashItem>): Unit = error("trash.empty never purges selected items")
+        override suspend fun purgeTrash(items: List<TrashItem>): org.krost.unidrive.TrashPurgeOutcome = error("trash.empty never purges selected items")
 
         override suspend fun authenticate() {}
         override suspend fun quota(): org.krost.unidrive.QuotaInfo = error("not used")
@@ -157,6 +158,14 @@ class TrashEmptyRpcHandlerTest {
             val reply = handler(provider).handle("""{"verb":"trash.empty"}""")
             assertTrue(reply.startsWith("""{"ok":false,"error":"provider_error","message":"""), reply)
             assertFalse("SECRET" in reply, reply)
+            assertEquals(0, followUps)
+        }
+
+    @Test
+    fun `trash_empty_maps_the_spi_default_refusal_to_unsupported`() =
+        runTest {
+            val provider = Provider(two, failure = UnsupportedCapabilityException(Capability.RemoteTrash, "Provider cannot empty its trash"))
+            assertEquals("""{"ok":false,"error":"unsupported"}""", handler(provider).handle("""{"verb":"trash.empty"}"""))
             assertEquals(0, followUps)
         }
 

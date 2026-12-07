@@ -108,8 +108,8 @@ Classified by the exact wire string; a verb that is not listed is `admin` (defau
 | Class | Verbs |
 |---|---|
 | read | `hydration.close_read`, `daemon.status`, `hydration.list`, `hydration.stat`, `hydration.locate`, `hydration.handle_status`, `hydration.last_synced`, `hydration.subscribe`, `sync.subscribe`, `hydration.open_read`, `history.list`, `history.subscribe`, `metrics.query`, `ignore.explain`, `view.page`, `scope.get`, `trash.list` |
-| write | `hydration.hydrate`, `hydration.dehydrate`, `hydration.create`, `hydration.open_write`, `hydration.open_write_begin`, `hydration.close_handle`, `hydration.mkdir`, `hydration.unlink`, `hydration.rmdir`, `hydration.rename`, `hydration.cancel`, `sync.enumerate`, `hydration.matches_local`, `hydration.refuse_name`, `share.create`, `history.retry`, `history.report`, `trash.restore`, `trash.purge`, `uploads.parent_gone.resolve` |
-| admin | `daemon.shutdown`, `daemon.pause`, `daemon.resume`, `refresh.run`, `auth.logout`, `auth.begin`, `auth.complete`, `auth.login`, `auth.check`, `vault.unlock`, `vault.lock`, `vault.internxt_password.set`, `vault.internxt_password.clear`, `scope.set`, `presence.enroll`, `presence.challenge`, `deletes.sweep_begin`, `deletes.sweep_add`, `deletes.sweep_cancel`, `trash.empty` |
+| write | `hydration.hydrate`, `hydration.dehydrate`, `hydration.create`, `hydration.open_write`, `hydration.open_write_begin`, `hydration.close_handle`, `hydration.mkdir`, `hydration.unlink`, `hydration.rmdir`, `hydration.rename`, `hydration.cancel`, `sync.enumerate`, `hydration.matches_local`, `hydration.refuse_name`, `share.create`, `history.retry`, `history.report`, `trash.restore`, `uploads.parent_gone.resolve` |
+| admin | `daemon.shutdown`, `daemon.pause`, `daemon.resume`, `refresh.run`, `auth.logout`, `auth.begin`, `auth.complete`, `auth.login`, `auth.check`, `vault.unlock`, `vault.lock`, `vault.internxt_password.set`, `vault.internxt_password.clear`, `scope.set`, `presence.enroll`, `presence.challenge`, `deletes.sweep_begin`, `deletes.sweep_add`, `deletes.sweep_cancel`, `trash.empty`, `trash.purge` |
 
 Scope `full` may call every verb; scope `read` only the read class. A refused request gets
 `{"ok":false,"error":"forbidden","scope":"read"}` and the connection stays open. For a `read`
@@ -147,7 +147,7 @@ daemon only verifies; it never prompts and never talks to a platform API.
 | Value | Guarded verbs |
 |---|---|
 | `off` (default, also when unset) | none: the daemon behaves as before |
-| `destructive` | `auth.logout`, `deletes.sweep_begin`, `trash.empty` |
+| `destructive` | `auth.logout`, `deletes.sweep_begin`, `trash.empty`, `trash.purge` |
 | `admin` | every admin-class verb of section 4 except `presence.enroll` and `presence.challenge` |
 
 Any other value is a configuration error: `daemon run` exits 78 and names the value (a typo is never read as `off`).
@@ -159,9 +159,10 @@ Any other value is a configuration error: `daemon run` exits 78 and names the va
 The `destructive` row is `IpcAuth.PRESENCE_DESTRUCTIVE_VERBS`: `auth.logout`, the held-delete sweep's
 `deletes.sweep_begin` (gkrost/unidrive-cli#798), whose proof binds the count and the hash of the approved item list
 (design 4a of presence-destructive-verbs-design.md; the sweep's pages and its cancel are not guarded — the begin carried
-the proof, and the cancel can only reduce deleting), and `trash.empty` (design 3.2), whose proof binds `expected_count`
-when the request sends one. The rest of the design's destructive list — `profile remove`, `trash purge --remote` (the
-CLI's `--all` signs the same `trash.empty` target), `relocate --delete-source`, `xtra export-key`, `vault
+the proof, and the cancel can only reduce deleting), `trash.empty` (design 3.2), whose proof binds `expected_count`
+when the request sends one, and `trash.purge` (design 3.2), whose proof binds its `ids` array. The rest of the design's
+destructive list — `profile remove`, `trash purge --remote` (the CLI's `--all` signs the same `trash.empty` target and its
+`--id` the same `trash.purge` target over the same `ids`), `relocate --delete-source`, `xtra export-key`, `vault
 change-passphrase` — runs without the daemon and is guarded CLI-side (gkrost/unidrive-cli#1013). Under `destructive` a delete marked `sweep_total` without a
 `sweep_id` is refused `sweep_required` by the delete verbs themselves; an ordinary (unmarked) delete stays unguarded,
 the design's recorded limit.

@@ -67,11 +67,15 @@ data class TrashListItem(
     @SerialName("parent_live") val parentLive: Boolean?,
 )
 
-/** `trash.list`'s success: a page of items and the cursor of the next page (`null`, written, on the last). */
+/**
+ * `trash.list`'s success: a page of items, [total] (every item under the prefix at this listing, not only the page's; contract
+ * level 34) and the cursor of the next page (`null`, written, on the last).
+ */
 @Serializable
 data class TrashListReply(
     @EncodeDefault val ok: Boolean = true,
     val items: List<TrashListItem>,
+    val total: Int,
     @SerialName("next_cursor") val nextCursor: String?,
 ) : IpcLine {
     override fun encode(): String = IpcWire.encode(serializer(), this)
