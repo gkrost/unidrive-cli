@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.ipc.IpcErrorTokens
+import org.krost.unidrive.ipc.IpcWire
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
@@ -18,6 +19,12 @@ import kotlin.test.assertTrue
  * registered — or a free text where a token belongs — fails here instead of reaching the wire unnamed. The render
  * boundary itself (bare stays bare, Generic answers provider_error) is pinned in :app:hydration
  * (ErrorTokenRegistryTest); the byte shape of a refusal with a message in :app:ipc-model (CorpusRoundTripTest).
+ *
+ * The literal scan sees only `error = "…"`. A token that reaches a reply through a typed reply's default, a constant, a
+ * helper such as `refusal("x")` or another module's error type (`LifecycleError`, `HistoryRetryOutcome.Refused`) is
+ * checked where the line is encoded (gkrost/unidrive-cli#1332): [IpcWire] fails any test that encodes an unregistered
+ * `error`, which makes every handler and corpus test of the daemon a registry check (IpcWireErrorTokenCheckTest in
+ * :app:ipc-model pins the check itself).
  */
 class IpcErrorTokenRegistryTest {
     private val json = Json { ignoreUnknownKeys = true }
@@ -80,6 +87,24 @@ class IpcErrorTokenRegistryTest {
                 .distinct()
         assertEquals(emptyList(), offenders, "every error = \"…\" literal is a registry token (IpcErrorTokens)")
     }
+
+    @Test
+    fun the_encode_check_is_on_in_the_daemon_tests() {
+        assertTrue(IpcWire::class.java.desiredAssertionStatus(), "the test task runs with -ea, or no handler test checks its tokens")
+    }
+
+    // gkrost/unidrive-cli#1332: the check holds a pass-through token as it holds a literal. A real handler's refusal, its token a
+    // helper's argument the literal scan never matched, is flagged once that token is left out of the registry.
+    @Test
+    fun a_handler_refusal_whose_token_leaves_the_registry_fails_the_encode_check() =
+        kotlinx.coroutines.runBlocking {
+            val handler = ScopeRpcHandler(null, persist = {}, listRoot = { emptyList() })
+            val line = handler.set("""{"verb":"scope.set","included":["/A"],"version":1}""")
+            assertEquals("""{"ok":false,"error":"invalid_version"}""", line)
+            assertEquals(null, IpcWire.unregisteredError(line))
+            val withoutIt: (String) -> Boolean = { it != "invalid_version" && IpcErrorTokens.ofWireError(it) != null }
+            assertEquals("invalid_version", IpcWire.unregisteredError(line, withoutIt))
+        }
 
     @Test
     fun the_scan_exception_is_still_where_the_allowlist_names_it() {

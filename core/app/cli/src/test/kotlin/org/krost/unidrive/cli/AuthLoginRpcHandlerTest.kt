@@ -168,6 +168,8 @@ class AuthLoginRpcHandlerTest {
     /** A device-code factory whose polls are scripted; it records the secrets it was handed. */
     private class DeviceFactory(
         val polls: ArrayDeque<CompleteAuthResult>,
+        // What the begin step throws, if anything (a complete with no scripted poll left throws too).
+        val beginFailure: Exception? = null,
     ) : ProviderFactory {
         override val id = "onedrive"
         override val metadata = ProviderMetadata("onedrive", "Fake", "test", "oauth", "none", "x", true, false, null, "Test")
@@ -186,7 +188,7 @@ class AuthLoginRpcHandlerTest {
         override fun supportsInteractiveAuth() = true
 
         override suspend fun beginInteractiveAuth(profileDir: Path): BeginAuthResult =
-            BeginAuthResult.of(
+            beginFailure?.let { throw it } ?: BeginAuthResult.of(
                 continuationHandle = "handle-1",
                 fields = linkedMapOf("user_code" to JsonPrimitive("ABCD-1234"), "verification_uri" to JsonPrimitive("https://example.test/device")),
                 expiresAt = Instant.parse("2030-01-01T00:00:00Z"),
@@ -232,6 +234,58 @@ class AuthLoginRpcHandlerTest {
 
         assertEquals("missing_handle", parse(h.complete("""{"verb":"auth.complete"}""")).getValue("error").jsonPrimitive.content)
         assertEquals("flow_expired", parse(h.complete("""{"verb":"auth.complete","handle":"handle-1"}""")).getValue("error").jsonPrimitive.content)
+        assertEquals(0, reloads)
+    }
+
+    // -- the sign-in steps' pass-through tokens (gkrost/unidrive-cli#1332): each reaches the wire through LifecycleError, so
+    // the encode-site check holds it to the registry ------------------------------------------------------------------
+
+    @Test
+    fun `a device-code sign-in the provider refuses answers its reason's token, and auth_failed where it names none`() = runBlocking {
+        val refusals =
+            listOf(
+                CompleteAuthResult.Failure("no such flow", CompleteAuthResult.Reason.UNKNOWN_HANDLE),
+                CompleteAuthResult.Failure("the user declined", CompleteAuthResult.Reason.ACCESS_DENIED),
+                CompleteAuthResult.Failure("refused", null),
+            )
+        val factory = DeviceFactory(ArrayDeque(refusals))
+        LifecycleHooks.factoryFor = { factory }
+        var reloads = 0
+        val h = handler(ProfileTarget("od", "onedrive", dir)) { reloads++ }
+
+        val tokens = List(3) { parse(h.complete("""{"verb":"auth.complete","handle":"handle-1"}""")).getValue("error").jsonPrimitive.content }
+
+        assertEquals(listOf("unknown_handle", "access_denied", "auth_failed"), tokens)
+        assertEquals(0, reloads)
+    }
+
+    @Test
+    fun `a device-code step whose provider code throws is begin_failed or complete_failed`() = runBlocking {
+        LifecycleHooks.factoryFor = { DeviceFactory(ArrayDeque(), beginFailure = IllegalStateException("broken")) }
+        val h = handler(ProfileTarget("od", "onedrive", dir))
+
+        assertEquals("begin_failed", parse(h.begin("""{"verb":"auth.begin"}""")).getValue("error").jsonPrimitive.content)
+        // No scripted poll left: the provider's complete throws.
+        assertEquals("complete_failed", parse(h.complete("""{"verb":"auth.complete","handle":"handle-1"}""")).getValue("error").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a login the library refuses or fails is tfa_required, auth_failed or login_failed`() = runBlocking {
+        val failures =
+            ArrayDeque(
+                listOf<Exception>(
+                    org.krost.unidrive.internxt.TfaRequiredException(),
+                    AuthenticationException("refused"),
+                    IllegalStateException("broken"),
+                ),
+            )
+        LifecycleHooks.internxtLogin = { _, _, _, _ -> throw failures.removeFirst() }
+        var reloads = 0
+        val h = handler { reloads++ }
+
+        val tokens = List(3) { parse(h.login("""{"verb":"auth.login","email":"user@example.test","password":"pw-1"}""")).getValue("error").jsonPrimitive.content }
+
+        assertEquals(listOf("tfa_required", "auth_failed", "login_failed"), tokens)
         assertEquals(0, reloads)
     }
 

@@ -86,9 +86,12 @@ class RefreshCommand : Runnable, CommandLine.IExitCodeGenerator {
         // archive#142: the first client connection starts the profile's daemon — `unidrive refresh` works on a
         // fresh machine without the operator starting a daemon by hand. A stale socket file (a killed
         // daemon left it behind) also lands here: the probe connects before it believes.
+        // The probe's locked line stays silent: a locked daemon refuses refresh.run below, and `daemonLocked`
+        // says it once with this command's prefix (gkrost/unidrive-cli#1329 review: it printed twice).
         DaemonAutospawn.ensureDaemonRunning(
             profileName = profile.name,
             configDir = parent.providerConfigDir(),
+            probe = { name, socket -> DaemonAutospawn.daemonAnswers(name, socket, parent.providerConfigDir(), err = {}) },
         )
         if (!Files.exists(socketPath)) {
             System.err.println(
@@ -122,7 +125,7 @@ class RefreshCommand : Runnable, CommandLine.IExitCodeGenerator {
             val request = CliPresence.attachIfGuarded(endpoint, refreshRunLine(reset))
             val exit =
                 IpcAuthClient.connect(endpoint, IpcAuth.Scope.FULL).use { channel ->
-                    runRefresh(channel, { println(it) }, { System.err.println(it) }, request)
+                    runRefresh(channel, { println(it) }, { System.err.println(it) }, request, profile.name)
                 }
             if (exit != 0) System.exit(exit)
         } catch (e: LifecycleError) {
@@ -144,7 +147,8 @@ class RefreshCommand : Runnable, CommandLine.IExitCodeGenerator {
 /**
  * The refresh exchange on an authenticated connection: subscribe, `refresh.run`, then the events up to `refresh.done`.
  * The event lines go to [out], whole and as the daemon wrote them, and the problems to [err]; the result is the exit
- * code, 0 only when the `refresh.done` line says ok.
+ * code, 0 only when the `refresh.done` line says ok. A daemon of [profile] that answers `vault_locked` (it started locked,
+ * gkrost/unidrive-cli#1329) is said to be locked, exit 1.
  *
  * The daemon may push an event in the same write as a reply, so one [IpcLineClient] reads the whole exchange: what
  * comes after a reply line is the next line, not lost. A line with an `event` member is an event; the first line
@@ -155,18 +159,21 @@ internal fun runRefresh(
     out: (String) -> Unit,
     err: (String) -> Unit,
     request: String,
+    profile: String,
 ): Int {
     val lines = IpcLineClient(channel)
 
     // Subscribe to progress events. Nothing of ours runs yet, so an event before the reply is not ours to print.
     lines.writeLine("""{"verb":"sync.subscribe"}""")
+    var subscribed: String
     do {
-        val line = (lines.readLine() as? IpcLineRead.Line)?.text ?: return daemonClosed(err)
-    } while (line.asJsonObjectOrNull()?.containsKey("event") == true)
+        subscribed = (lines.readLine() as? IpcLineRead.Line)?.text ?: return daemonClosed(err)
+    } while (subscribed.asJsonObjectOrNull()?.containsKey("event") == true)
+    if (isVaultLocked(subscribed)) return daemonLocked(err, profile)
 
     // Issue refresh.run (with optional reset flag — F9 fix), with its presence proof where one is needed.
     lines.writeLine(request)
-    val events = RefreshEvents(out, err)
+    val events = RefreshEvents(out, err, profile)
     while (true) {
         val line = (lines.readLine() as? IpcLineRead.Line)?.text ?: return daemonClosed(err)
         events.onLine(line)?.let { return it }
@@ -180,6 +187,7 @@ internal fun refreshRunLine(reset: Boolean): String = if (reset) """{"verb":"ref
 private class RefreshEvents(
     private val out: (String) -> Unit,
     private val err: (String) -> Unit,
+    private val profile: String,
 ) {
     private var replied = false
     private var jobId: String? = null
@@ -197,6 +205,7 @@ private class RefreshEvents(
         if (replied) return null
         replied = true
         if (json?.isOkReply() != true) {
+            if (isVaultLocked(line)) return daemonLocked(err, profile)
             err("unidrive refresh: daemon rejected refresh.run: $line")
             return 1
         }
@@ -221,6 +230,17 @@ private class RefreshEvents(
         }
         return 1
     }
+}
+
+// gkrost/unidrive-cli#1329: a daemon that started locked answers its verbs vault_locked until it is unlocked.
+private fun isVaultLocked(line: String): Boolean = (line.asJsonObjectOrNull()?.get("error") as? JsonPrimitive)?.content == "vault_locked"
+
+private fun daemonLocked(
+    err: (String) -> Unit,
+    profile: String,
+): Int {
+    err("unidrive refresh: ${lockedDaemonMessage(profile)}")
+    return 1
 }
 
 // EOF — daemon shut down per spec F9
