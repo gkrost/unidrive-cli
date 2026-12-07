@@ -131,6 +131,10 @@ enum class IpcErrorTokens(
     PresenceInvalid("presence_invalid", false),
     PresenceExpired("presence_expired", false),
     PresenceDisabled("presence_disabled", false),
+    InvalidPublicKey("invalid_public_key", false),
+    MissingProof("missing_proof", false),
+    VaultAbsent("vault_absent", false),
+    AnchorWriteFailed("anchor_write_failed", false),
     HandlerThrew("handler_threw", false),
 
     // cli-auth-check.md (the `auth check` verdicts and its CLI).
