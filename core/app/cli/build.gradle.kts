@@ -548,7 +548,7 @@ fun deployWindows(
     // ProcessHandle's command line reads EMPTY for the running daemons on Windows (measured), so the kill step
     // below cannot find them and the copy then fails on the locked jar. The .lock.pid sidecar under the config
     // dir names every holder; the class is loaded from the jar just built, like LegacyLogonEntry below.
-    runCatching {
+    try {
         URLClassLoader(arrayOf(jarFile.toURI().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
             // The config dir is the one the engine itself resolves (SyncConfig.defaultConfigDir), so only the
             // profiles this deploy is for are touched.
@@ -559,7 +559,10 @@ fun deployWindows(
                     .invoke(null) as List<*>
             stopped.forEach { println("[deploy] $it") }
         }
-    }.onFailure { println("[deploy] could not stop the running profiles by their locks (${it.javaClass.simpleName}: ${it.message}); the kill step below is next") }
+    } catch (e: java.lang.reflect.InvocationTargetException) {
+        val cause = e.targetException
+        throw GradleException(cause.message ?: "Could not stop the running profiles", cause)
+    }
 
     // UD-712 (inline-rewritten 2026-04-29): Kill any running unidrive java
     // process before overwriting the JAR. The previous Get-CimInstance

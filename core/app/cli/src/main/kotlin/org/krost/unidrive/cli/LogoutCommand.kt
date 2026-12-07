@@ -477,6 +477,7 @@ internal fun sendDaemonRequest(
     return try {
         (ipcRequest(endpoint, IpcAuth.Scope.FULL, request, timeoutMs) as? IpcReply.Line)?.text?.asJsonObjectOrNull()
     } catch (e: LifecycleError) {
+        // A presence refusal must reach the caller instead of triggering direct credential cleanup.
         throw e
     } catch (_: Exception) {
         null

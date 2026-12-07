@@ -122,7 +122,7 @@ class RefreshCommand : Runnable, CommandLine.IExitCodeGenerator {
             val request = CliPresence.attachIfGuarded(endpoint, refreshRunLine(reset))
             val exit =
                 IpcAuthClient.connect(endpoint, IpcAuth.Scope.FULL).use { channel ->
-                    runRefresh(channel, reset, { println(it) }, { System.err.println(it) }, request)
+                    runRefresh(channel, { println(it) }, { System.err.println(it) }, request)
                 }
             if (exit != 0) System.exit(exit)
         } catch (e: LifecycleError) {
@@ -152,10 +152,9 @@ class RefreshCommand : Runnable, CommandLine.IExitCodeGenerator {
  */
 internal fun runRefresh(
     channel: ByteChannel,
-    reset: Boolean,
     out: (String) -> Unit,
     err: (String) -> Unit,
-    request: String = refreshRunLine(reset),
+    request: String,
 ): Int {
     val lines = IpcLineClient(channel)
 
