@@ -207,6 +207,9 @@ class IpcServer(
         }
     }
 
+    /** gkrost/unidrive-cli#1329: the reply to a verb without a handler, asked after the gate; null answers `unknown_verb`. */
+    @Volatile var unregisteredVerbReply: (verb: String) -> String? = { null }
+
     /**
      * Register a listener invoked when a client disconnects (EOF or IOException).
      * Called with the same connectionId that was passed to registered handlers.
@@ -743,7 +746,7 @@ class IpcServer(
                 log.warn("IPC: request without a usable 'verb' (missing, not a string, repeated, or not one JSON object): {}", requestShape(line))
                 ErrorReply(error = IpcErrorTokens.MissingVerb.token).encode()
             }
-            handler == null -> {
+            handler == null -> unregisteredVerbReply(verb) ?: run {
                 log.warn("IPC: no handler for verb {}", jsonString(verb.take(80)))
                 ErrorReply(error = IpcErrorTokens.UnknownVerb.token).encode()
             }
@@ -1086,10 +1089,4 @@ class IpcServer(
 
         internal fun diskNameDirectory(): Path = IpcSocketPaths.diskNameDirectory()
     }
-}
-
-// The index of the first '\n' byte at or after [from], or -1 (archive#1054 S2).
-private fun ByteArray.indexOfNewline(from: Int): Int {
-    for (i in from until size) if (this[i] == '\n'.code.toByte()) return i
-    return -1
 }

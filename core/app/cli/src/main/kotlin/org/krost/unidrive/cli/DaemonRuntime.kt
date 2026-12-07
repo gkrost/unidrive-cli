@@ -66,19 +66,22 @@ import java.nio.file.Path
  *   1. Acquire ProcessLock(DAEMON). On contention: render holder info, exit 1.
  *   2. Warn on stale FUSE mounts (best-effort). Never abort.
  *   3. Open StateDatabase. On failure: release lock (in cleanup), rethrow.
- *   4. Call provider.authenticateAndLog(). On failure: release lock, rethrow.
- *      NO socket is bound until this succeeds.
- *   5. Register handlers, then bind IpcServer LAST — a client that can
+ *   4. Issue the IPC tokens and register the pre-provider verbs (servePreProviderIpc). A start whose vault
+ *      has no answering source (issue#796) binds the socket here and serves the locked phase: daemon.status
+ *      in its locked shape, the vault and presence verbs, daemon.shutdown; every other documented verb
+ *      answers vault_locked (gkrost/unidrive-cli#1329) until step 6. vault.unlock goes on to step 5,
+ *      daemon.shutdown to cleanup.
+ *   5. Call provider.authenticateAndLog(). On failure: release lock, rethrow.
+ *      Except after a locked start, NO socket is bound until this succeeds.
+ *   6. Register handlers, then bind IpcServer LAST — a client that can
  *      connect is guaranteed a reply for every documented verb; binding
  *      earlier accepted requests into the unregistered window and hung
- *      their senders. On bind failure: release lock, rethrow.
- *   6. SERVE until close() is called.
- *   7. On close: graceful shutdown bounded by SHUTDOWN_DEADLINE_MS (spec I7): the IPC server closes, the
+ *      their senders. On bind failure: release lock, rethrow. (A locked start is
+ *      already bound: its vault_locked answers end here.)
+ *   7. SERVE until close() is called.
+ *   8. On close: graceful shutdown bounded by SHUTDOWN_DEADLINE_MS (spec I7): the IPC server closes, the
  *      uploads that are transferring get up to HydrationImpl.UPLOAD_DRAIN_MS to finish (gkrost/unidrive-cli#72),
  *      the rest is cancelled, then state.db, the socket and the lock are released.
- *
- * Phase 2 scope: hydration.* verbs + sync.subscribe wired. refresh.run and
- * daemon.status come in Phase 3.
  */
 // The constructor lists the daemon's seams one by one (tests build it with named arguments); its baseline entry
 // quoted the whole parameter list, so it is suppressed here instead.
@@ -1016,9 +1019,9 @@ class DaemonRuntime(
                 // a connect that succeeds is guaranteed a reply for every
                 // documented verb; authentication, engine construction and handler
                 // registration all complete before the socket exists. (A locked
-                // start bound earlier to take vault.unlock — issue#796; the verbs
-                // it serves while waiting are the pre-registered set.)
-                if (!pre.socketBoundEarly) server.start(serveScope)
+                // start bound earlier to take vault.unlock — issue#796; until here its
+                // other documented verbs answered vault_locked, gkrost/unidrive-cli#1329.)
+                if (!pre.socketBoundEarly) server.start(serveScope) else server.unregisteredVerbReply = { null }
                 startedAtMs = System.currentTimeMillis()
 
                 System.err.println(
@@ -1189,8 +1192,8 @@ class DaemonRuntime(
         // contract_level (gkrost/unidrive-cli#445): an integer raised by one with every additive IPC change (a new
         // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
-        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798; 34: trash.empty and trash.purge).
-        const val IPC_CONTRACT_LEVEL: Int = 34
+        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798; 34: trash.empty and trash.purge; 35: #1329's vault_locked).
+        const val IPC_CONTRACT_LEVEL: Int = 35
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

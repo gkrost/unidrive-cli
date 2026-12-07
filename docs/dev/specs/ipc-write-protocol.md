@@ -24,7 +24,12 @@ code. Request/reply byte shapes are pinned by the golden corpus under
 - The daemon binds the socket only after every handler is registered: **a
   connect that succeeds is guaranteed a reply for every documented verb.**
   Clients poll for the socket file's existence, connect, and send; there is no
-  window in which an accepted request is silently dropped. A verb the daemon
+  window in which an accepted request is silently dropped. A daemon that started
+  with its vault locked binds before its provider exists (unidrive-daemon-design.md
+  G7): until `vault.unlock` has let it finish starting, `daemon.status` answers its
+  locked shape (`locked: true`) and every other documented verb outside the locked
+  phase's eight answers `{"ok":false,"error":"vault_locked"}` (contract level 35,
+  gkrost/unidrive-cli#1329) — never `unknown_verb`, which a client reads as "too old". A verb the daemon
   does not know is answered with `{"ok":false,"error":"unknown_verb"}`; a
   request without a `verb` field gets `{"ok":false,"error":"missing_verb"}` —
   never silence — with one exception: a request longer than 64 KiB (`MAX_REQUEST_BYTES`, counted before the
@@ -1148,6 +1153,7 @@ The complete token list, with its wire form, is generated from the engine's regi
 | `missing_kind` / `invalid_offset` / `invalid_limit` | view.page | no `kind`, or an `offset` or `limit` that is not a whole number in its range (section 4.2); the provider was not asked |
 | `invalid_cursor` / `invalid_limit` | hydration.list | a paged listing's `cursor` is not one the engine handed out for that folder, or its `limit` is not a whole number in `1..10000` (section 3.9, `hydration.list_paging`); nothing was listed |
 | `unknown_verb` / `missing_verb` | any | request-level refusal (startup-safe) |
+| `vault_locked` | any documented verb outside the locked phase's eight, on a daemon that started locked (section 1); `vault.internxt_password.set` / `.clear` while the vault is locked | the daemon waits for `vault.unlock`; nothing was done. Since contract level 35 (capability `vault-locked:v1`, gkrost/unidrive-cli#1329); an older locked daemon answered `unknown_verb`. A client says the daemon is locked and offers the unlock; it never reads this as "too old" |
 | `provider_error` | refresh.run and sync.enumerate's `done` event, trash.list, trash.restore, trash.empty, trash.purge, share.create | the provider's own code failed or answered unusably; since contract level 31 (capability `error.tokens:v1`, gkrost/unidrive-cli#266) the redacted text rides in the reply's `message` member and never in `error` — a client that does not know the token retry-bounds it, as it did the free text. The engine log keeps the text |
 | `sweep_required` | `hydration.unlink`, `hydration.rmdir` (section 3.7, 3.11) | under `[general] require_presence = "destructive"`, a delete marked `sweep_total` without a `sweep_id`: the release of a held delete needs the sweep token (`deletes.sweep_begin` under a presence proof). Nothing was deleted. An unmarked delete is never refused this way |
 | `sweep_unknown` | `deletes.sweep_add`, `deletes.sweep_cancel`, and a delete that carries a `sweep_id` | no live sweep with that id (never was, already cancelled or dropped, expired after its quiet window, or not resumed after a restart). Nothing was deleted. Pinned by `sessions/presence-delete-sweep.ndjson` |

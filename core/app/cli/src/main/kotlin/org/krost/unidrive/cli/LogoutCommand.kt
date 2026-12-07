@@ -373,6 +373,8 @@ private fun daemonRefusal(
                 "the credential marker of profile '${target.name}' could not be removed from the OS secret store; unlock it and retry",
             )
         "presence_required", "presence_invalid", "presence_expired" -> presenceRefusal(target.name, token, reply)
+        // gkrost/unidrive-cli#1329: a daemon that started locked; before level 35 it answered unknown_verb (read as too old below).
+        "vault_locked" -> LifecycleError(token, lockedDaemonMessage(target.name))
         "unknown_verb" ->
             LifecycleError(
                 "daemon_running",
