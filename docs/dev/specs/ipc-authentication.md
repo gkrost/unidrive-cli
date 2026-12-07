@@ -343,7 +343,7 @@ Interactive input uses the console's character reader and encoding for every fie
 | Token | When |
 |---|---|
 | `auth_required` | any verb other than `hello`, `hello.proof`, `daemon.status` before authentication |
-| `auth_failed` | a refused handshake step (after a 250 ms wait; the third closes the connection) |
+| `auth_failed` | a refused handshake step (after a 250 ms wait; the third closes the connection). From `auth.complete` or `auth.login` (and the CLI's `auth complete` / `auth login`) it is a refused sign-in step instead: the provider refused the sign-in without a more specific reason, nothing was stored, and the connection stays open and authenticated |
 | `forbidden` | a verb outside the connection's scope (with `"scope":"read"`) |
 | `presence_required`, `presence_invalid`, `presence_expired` | a guarded verb without a valid presence proof (section 4a) |
 | `handler_threw` | the verb's handler failed (with `"verb"`); only a `full` connection also gets `"message"`, the exception text with URL queries redacted. The daemon log has the detail. |

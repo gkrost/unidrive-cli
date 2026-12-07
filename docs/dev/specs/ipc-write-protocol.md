@@ -1109,7 +1109,7 @@ the cancel came keeps no handle and still ends `cancelled`.
 
 ## 7. Error tokens (stable cross-repo contract)
 
-The complete token list, with its wire form, is generated from the engine's registry in [ipc-error-tokens.md](ipc-error-tokens.md) and checked by `IpcErrorTokenDocTest` (gkrost/unidrive-cli#266); a token named below that the registry lacks fails that test.
+The token list, with each token's wire form, is generated from the engine's registry (`IpcErrorTokens`) in [ipc-error-tokens.md](ipc-error-tokens.md). `IpcErrorTokenDocTest` (gkrost/unidrive-cli#266) fails when that file differs from the registry and when the table below names a token the registry lacks. The table below gives meanings and is not the full list: [ipc-authentication.md](ipc-authentication.md) section 6 and [cli-auth-check.md](cli-auth-check.md) name more, and some verbs name their own refusals only in their sections. Two checks hold the wire to the registry: every `error` the golden corpus pins is a registry token (`IpcErrorTokenRegistryTest`), and every reply or event line the daemon's tests encode must carry a registry token in a string `error`, or the test fails where the line is encoded (`IpcWire`, gkrost/unidrive-cli#1332). A token can therefore reach a client unregistered only on a path no test drives. The one exception is the failure `error` of the `completed` event, which still carries the engine's own text (section 4).
 
 | Token | Raised by | Meaning |
 |---|---|---|
@@ -1168,6 +1168,7 @@ The complete token list, with its wire form, is generated from the engine's regi
 | `missing_handle_id` / `missing_path` / `missing_cache_path` / `missing_old_path` / `missing_new_path` / `missing_local_path` / `missing_prefix` | the hydration verbs that take the member | the member is absent (or, for `cache_path` and `local_path`, empty); nothing was touched. A path that is present but unusable answers `invalid_path` |
 | `wrong_mode` | every hydration verb, `sync.enumerate`, `ignore.explain` | the daemon serves a mirror profile and has no hydration layer (section 1) |
 | `auth_required` / `auth_failed` / `forbidden` | any | not authenticated yet, a refused handshake step, a verb outside the connection's scope ([ipc-authentication.md](ipc-authentication.md)) |
+| `auth_failed` | auth.complete, auth.login | its second meaning: a refused sign-in step. The provider refused the sign-in without a more specific reason (no `flow_expired`, `access_denied`, `bad_credentials`, ...); nothing was stored and the connection stays authenticated ([ipc-authentication.md](ipc-authentication.md) section 6) |
 | `version_conflict` / `unsynced_in_removed_scope` / `busy` | scope.set | the set changed since it was read, what would leave holds a file only this computer has, or an enumeration did not end in time; nothing changed (section 3.10) |
 | `too_many_clients` | connection (no request) | the daemon's connection cap is reached; the line is written once and the connection closed (§1) |
 
