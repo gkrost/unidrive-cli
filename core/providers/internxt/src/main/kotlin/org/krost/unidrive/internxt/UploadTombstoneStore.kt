@@ -398,8 +398,8 @@ internal data class UploadTombstone(
     val hashHex: String? = null,
     val existingRemoteId: String? = null,
     /**
-     * Whole-file fingerprint from cold start, or the stable-source marker for a source that verifies
-     * its bytes on every read. A missing or mismatched fingerprint forces a new upload with fresh index bytes.
+     * Whole-file SHA-256 from cold start (#1046 item 13), or `no-resume` for a source without a resume key, whose
+     * record is never compared. A missing or mismatched fingerprint forces a fresh upload with new index bytes.
      */
     val contentFingerprintHex: String? = null,
     val stage: Stage,
