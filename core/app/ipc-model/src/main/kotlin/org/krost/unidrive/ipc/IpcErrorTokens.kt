@@ -170,6 +170,14 @@ enum class IpcErrorTokens(
     NotInTrash("not_in_trash", false),
     NameTaken("name_taken", false),
 
+    // trash.empty: the trash no longer holds the expected_count the caller approved (the reply carries the `count` it holds).
+    TrashChanged("trash_changed", false),
+    InvalidExpectedCount("invalid_expected_count", false),
+
+    // trash.purge: no `ids` (absent, not an array, empty), or a member that is not a non-empty string.
+    MissingIds("missing_ids", false),
+    InvalidIds("invalid_ids", false),
+
     // The remaining request-validation refusals the corpus pins.
     InvalidRequest("invalid_request", false),
     InvalidAction("invalid_action", false),

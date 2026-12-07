@@ -31,8 +31,10 @@ import java.util.Base64
  * - The match is by path segment: `/Docs` matches `/Docs` and `/Docs/a.txt`, never `/Docs2/a.txt`. Both sides are compared
  *   NFC-normalised. An item whose original path the provider cannot name is not listed for a prefix.
  * - The reply: `{"ok":true,"items":[{"id","name","is_folder","original_path","deleted_at_ms","size","parent_live"}],
- *   "next_cursor":...}`, items in order of original path then id (keyset: a page lists the trash afresh and keeps what sorts
- *   after the cursor, so an item restored between two pages moves no other item). A member the provider does not report is
+ *   "total":N,"next_cursor":...}`; `total` counts every item under the prefix at this listing (contract level 34), so the
+ *   first page tells a caller the `expected_count` of `trash.empty` without walking the rest. Items come in order of
+ *   original path then id (keyset: a page lists the trash afresh and keeps what sorts after the cursor, so an item
+ *   restored between two pages moves no other item). A member the provider does not report is
  *   null; `parent_live` is whether the folder the item came from is live (a restore lands only there). `id` is what
  *   `trash.restore` takes.
  * - Refusals: `unsupported` (the provider declares no [Capability.RemoteTrash]; `daemon.status` then does not list the
@@ -66,6 +68,7 @@ class TrashListRpcHandler(
         val page = rest.take(limit)
         return TrashListReply(
             items = page.map(::wire),
+            total = matching.size,
             nextCursor = if (rest.size > limit) encodeCursor(prefix, page.last()) else null,
         ).encode()
     }

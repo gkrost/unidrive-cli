@@ -32,6 +32,8 @@ class HandlerReplyRoundTripTest {
 
     private fun keys(line: String): Set<String> = (IpcWire.json.parseToJsonElement(line) as JsonObject).keys
 
+    private fun errorOf(line: String): String? = ((IpcWire.json.parseToJsonElement(line) as JsonObject)["error"] as? JsonPrimitive)?.contentOrNull
+
     private fun isRefusal(line: String) = (IpcWire.json.parseToJsonElement(line) as JsonObject)["ok"].toString() == "false"
 
     private fun roundTrip(
@@ -71,9 +73,40 @@ class HandlerReplyRoundTripTest {
     fun trash_list_replies_round_trip_byte_for_byte() {
         roundTrip("trash.list") { plainRefusal(it) ?: TrashListReply.serializer() }
         assertEquals(
-            """{"ok":true,"items":[{"id":"1","name":"a","is_folder":false,"original_path":null,"deleted_at_ms":null,"size":null,"parent_live":null}],"next_cursor":null}""",
-            TrashListReply(items = listOf(TrashListItem("1", "a", false, null, null, null, null)), nextCursor = null).encode(),
+            """{"ok":true,"items":[{"id":"1","name":"a","is_folder":false,"original_path":null,"deleted_at_ms":null,"size":null,"parent_live":null}],"total":1,"next_cursor":null}""",
+            TrashListReply(items = listOf(TrashListItem("1", "a", false, null, null, null, null)), total = 1, nextCursor = null).encode(),
         )
+    }
+
+    @Test
+    fun trash_empty_replies_round_trip_byte_for_byte() {
+        val typed =
+            roundTrip("trash.empty") {
+                // A presence refusal (verb, enrolled) is the gate's, not this handler's: not typed here.
+                plainRefusal(it) ?: when {
+                    !isRefusal(it) -> TrashEmptyReply.serializer()
+                    errorOf(it) == "trash_changed" -> TrashChangedReply.serializer()
+                    else -> null
+                }
+            }
+        assertTrue(typed >= 3)
+        assertEquals("""{"ok":true,"result":"emptied","count":2}""", TrashEmptyReply(result = "emptied", count = 2).encode())
+        assertEquals("""{"ok":false,"error":"trash_changed","count":2}""", TrashChangedReply(count = 2).encode())
+    }
+
+    @Test
+    fun trash_purge_replies_round_trip_byte_for_byte() {
+        val typed =
+            roundTrip("trash.purge") {
+                plainRefusal(it) ?: when {
+                    !isRefusal(it) -> TrashPurgedReply.serializer()
+                    errorOf(it) == "not_in_trash" -> TrashNotInTrashReply.serializer()
+                    else -> null
+                }
+            }
+        assertTrue(typed >= 3)
+        assertEquals("""{"ok":true,"result":"purged","count":1,"skipped":1}""", TrashPurgedReply(count = 1, skipped = 1).encode())
+        assertEquals("""{"ok":false,"error":"not_in_trash","ids":["a"]}""", TrashNotInTrashReply(ids = listOf("a")).encode())
     }
 
     @Test

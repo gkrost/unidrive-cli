@@ -7,6 +7,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assume.assumeTrue
@@ -154,7 +156,7 @@ class PresenceProofsTest {
             IpcAuth.PRESENCE_DESTRUCTIVE_VERBS,
             IpcAuth.VERB_CLASSES.keys.filter { PresencePolicy.DESTRUCTIVE.guards(it) }.toSet(),
         )
-        assertEquals(setOf("auth.logout", "deletes.sweep_begin"), IpcAuth.PRESENCE_DESTRUCTIVE_VERBS)
+        assertEquals(setOf("auth.logout", "deletes.sweep_begin", "trash.empty", "trash.purge"), IpcAuth.PRESENCE_DESTRUCTIVE_VERBS)
     }
 
     @Test
@@ -226,6 +228,61 @@ class PresenceProofsTest {
             val forBound =
                 """{"verb":"deletes.sweep_begin","count":2,"items_hash":"$hashTwoItems","presence":${proof(p, key, "deletes.sweep_begin", bound)}}"""
             assertNull(p.gate("deletes.sweep_begin", forBound), "the proof of the exact list lets its begin through")
+        }
+
+    // ── trash.empty (presence-destructive-verbs-design.md section 3.2): the proof binds expected_count when sent ──
+
+    @Test
+    fun trash_empty_without_a_proof_is_refused_presence_required_and_passes_under_policy_off() =
+        runTest {
+            val p = proofs()
+            enrolled(p, keyPair())
+            assertEquals("presence_required", error(p.gate("trash.empty", """{"verb":"trash.empty","expected_count":2}""")))
+            assertNull(proofs(PresencePolicy.OFF).gate("trash.empty", """{"verb":"trash.empty","expected_count":2}"""), "require_presence off asks nothing")
+        }
+
+    @Test
+    fun trash_empty_proof_does_not_cover_other_expected_count() =
+        runTest {
+            val p = proofs()
+            val key = keyPair()
+            enrolled(p, key)
+            val bound = JsonObject(mapOf("expected_count" to JsonPrimitive(2)))
+            val forOther = """{"verb":"trash.empty","expected_count":3,"presence":${proof(p, key, "trash.empty", bound)}}"""
+            assertEquals("presence_invalid", error(p.gate("trash.empty", forOther)), "a proof for another count is worthless")
+            val withoutCount = """{"verb":"trash.empty","presence":${proof(p, key, "trash.empty", bound)}}"""
+            assertEquals("presence_invalid", error(p.gate("trash.empty", withoutCount)), "a proof for a count does not cover emptying whatever is there")
+            val forBound = """{"verb":"trash.empty","expected_count":2,"presence":${proof(p, key, "trash.empty", bound)}}"""
+            assertNull(p.gate("trash.empty", forBound), "the proof of the exact count lets the empty through")
+        }
+
+    // ── trash.purge (owner decision 2026-12-07): the proof binds the ids array, as the CLI's `trash purge --remote --id` signs it ──
+
+    @Test
+    fun trash_purge_without_a_proof_is_refused_presence_required_and_passes_under_policy_off() =
+        runTest {
+            val p = proofs()
+            enrolled(p, keyPair())
+            assertEquals("presence_required", error(p.gate("trash.purge", """{"verb":"trash.purge","ids":["t1"]}""")))
+            assertNull(proofs(PresencePolicy.OFF).gate("trash.purge", """{"verb":"trash.purge","ids":["t1"]}"""), "require_presence off asks nothing")
+        }
+
+    @Test
+    fun trash_purge_proof_binds_the_ids_array() =
+        runTest {
+            val p = proofs()
+            val key = keyPair()
+            enrolled(p, key)
+            // The params the CLI's by-id purge hashes (TrashPurgeCommand.purgeRemote): {"ids":[...]} in the order it purges them.
+            val bound = buildJsonObject { putJsonArray("ids") { add(JsonPrimitive("t1")); add(JsonPrimitive("t2")) } }
+            val forOther = """{"verb":"trash.purge","ids":["t1","t3"],"presence":${proof(p, key, "trash.purge", bound)}}"""
+            assertEquals("presence_invalid", error(p.gate("trash.purge", forOther)), "a proof for other ids is worthless")
+            val forFewer = """{"verb":"trash.purge","ids":["t1"],"presence":${proof(p, key, "trash.purge", bound)}}"""
+            assertEquals("presence_invalid", error(p.gate("trash.purge", forFewer)), "a proof for two ids does not cover one of them")
+            val forEmpty = """{"verb":"trash.purge","ids":["t1","t2"],"presence":${proof(p, key, "trash.empty", bound)}}"""
+            assertEquals("presence_invalid", error(p.gate("trash.purge", forEmpty)), "a proof for another verb is worthless")
+            val forBound = """{"verb":"trash.purge","ids":["t1","t2"],"presence":${proof(p, key, "trash.purge", bound)}}"""
+            assertNull(p.gate("trash.purge", forBound), "the proof of the exact ids lets the purge through")
         }
 
     @Test

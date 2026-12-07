@@ -7,6 +7,13 @@ policy (PR #944), and, of section 6's answers, the held-delete sweep token of se
 live-mount refusal of `profile remove --stop`; the refusal tokens are `presence_declined`, `presence_unavailable`,
 `presence_invalid`, `inside_sync_root` and `mount_live`), and so is the CLI's own proof for the guarded IPC verbs it
 sends to a running daemon (#1013 item 1: `CliPresence.attachIfGuarded`, called once in `ipcRequest` and by `refresh`).
+Section 3.2's `trash.empty` IPC verb is implemented as well
+(owner decision 2026-12-07: a bench empties the Internxt test account's trash through the tray-unlocked daemon, where a
+standalone CLI has no unlock source; contract level 34, `TrashEmptyRpcHandler.kt`); `auth_required` is not a separate
+token there, a sign-in failure answers `provider_error` like the other trash verbs. The owner also chose (same day, against
+question 4's recommendation) to build `trash.purge {ids}` now, and (same day, for parity with the CLI's by-id purge of
+#1320) made it ADMIN class and presence-guarded like `trash.empty`, its proof bound to the `ids` array (section 3.2). On
+Internxt it purges behind a fresh listing of the trash (#1320): what is no longer there is skipped, not deleted.
 Client counterpart: gkrost/unidrive-windows#1409.
 **Verified against:** main `a5124792` (2026-12-01). Every `file:line` below is from that commit.
 **Owner decisions it builds on:** 2026-11-27 (issue #798): this batch guards profile remove, trash empty/purge, send held
@@ -34,7 +41,8 @@ deletes and X-tra export-key; `relocate --delete-source` and vault re-key come l
     `emptyTrash()` for `--all` or `purgeTrash(items)` for `--id`/`--path` (`:330-343`). Only Internxt declares
     `Capability.RemoteTrash` (`InternxtProvider.kt:248`; OneDrive declares only `RemoteTrashRestore`,
     `OneDriveProvider.kt:85-86`), and Internxt refuses a selective purge fail-closed (`InternxtProvider.kt:2858-2869`).
-    So **only "empty the whole trash" works on any provider today.**
+    So **only "empty the whole trash" works on any provider today.** (Since #1320, Internxt purges selected items behind
+    a fresh listing of the trash instead, and `trash.purge` serves them over IPC; see section 3.2.)
   - `xtra export-key` copies the key file as stored, which opens only under its passphrase, to `<dir>/<key file name>`,
     owner-only and create-new (`XtraCommand.kt:248-278`, comment at `:269-271`; `createOwnerOnlyExclusively`,
     `core/app/xtra/.../XtraKeyFiles.kt:48-68`). `export-age` is different: it writes the age identity in clear
@@ -132,7 +140,7 @@ the engine never touches it. A hydration cache with unsent edits is kept, as on 
 Idempotence: a second request finds no daemon; the client reports the profile gone, or falls back to the CLI if the
 config section is still there.
 
-### 3.2 `trash.empty` (and `trash.purge`, shape only)
+### 3.2 `trash.empty` (and `trash.purge`)
 
 | | |
 |---|---|
@@ -149,9 +157,13 @@ listing and the provider call goes too; Internxt empties server-side, `InternxtP
 Idempotent: an empty trash answers `emptied` with `count` 0. The daemon keeps no rows for trashed items
 (`TrashCommand.kt:33-35`), so nothing in the state changes; a quota refresh afterwards is useful.
 
-`trash.purge {"ids":[…]}` (selected items) would bind the exact `ids` array (the client sends it sorted and without
-duplicates; a different order is a different hash and simply needs its own proof). No provider can serve it today
-(Internxt refuses, `InternxtProvider.kt:2858-2869`). **Recommendation: do not build it until a provider can.**
+`trash.purge {"ids":[…]}` (selected items) binds the exact `ids` array as sent (a different order is a different hash and
+simply needs its own proof). Built after all (owner decision 2026-12-07, contract level 34; unidrive-daemon-design.md
+section 4.18): ADMIN class and in `PRESENCE_DESTRUCTIVE_VERBS`, its proof's target `trash.purge` and its `params_hash`
+over `{"ids":[…]}`, the same message the CLI's `trash purge --remote --id` signs (#1320, in the order of its `--id`
+options). The reply is `{"ok":true,"result":"purged","count":N,"skipped":M}`: on Internxt, which deletes by uuid with no
+trashed-status condition, the provider lists the trash again right before each delete and skips what is gone (#1320).
+The recommendation this paragraph made before (do not build it until a provider can) was answered by that.
 
 ### 3.3 `xtra.export_key`
 
@@ -311,7 +323,7 @@ One named test per invariant (engine side; `PresenceProofsTest`, the handler tes
 |---|---|
 | each new verb is in `PRESENCE_DESTRUCTIVE_VERBS` and ADMIN class | `destructive_table_lists_the_new_verbs_as_admin` |
 | no handler runs before the gate refuses | `guarded_verb_handler_is_not_called_without_proof` |
-| a proof for one target never authorises another | `profile_remove_proof_does_not_cover_other_flags`, `export_key_proof_does_not_cover_other_directory`, `trash_empty_proof_does_not_cover_other_expected_count`, `sweep_proof_does_not_cover_other_items_hash` |
+| a proof for one target never authorises another | `profile_remove_proof_does_not_cover_other_flags`, `export_key_proof_does_not_cover_other_directory`, `trash_empty_proof_does_not_cover_other_expected_count`, `trash_purge_proof_binds_the_ids_array`, `sweep_proof_does_not_cover_other_items_hash` |
 | a spent proof is refused | `replayed_proof_is_presence_invalid` (per verb, in the corpus) |
 | removal leaves the sync root and keeps a cache with unsent edits | `profile_remove_over_ipc_keeps_sync_root_and_unsent_cache` |
 | the reply of a self-removal is written before the socket goes | `profile_remove_replies_before_socket_and_tokens_are_deleted` |
@@ -332,9 +344,9 @@ One named test per invariant (engine side; `PresenceProofsTest`, the handler tes
 
 Corpus sessions (`core/app/cli/src/test/resources/ipc-contract/sessions/`), fixed keys and signatures like
 `presence-destructive.ndjson`, each with four exchanges: refused without proof, served with proof, replay refused, proof
-for a different target refused: `presence-profile-remove.ndjson`, `presence-trash-empty.ndjson`,
-`presence-xtra-export-key.ndjson`, `presence-delete-sweep.ndjson` (the last also: delete before seal, unlisted path, spent
-item). For (B), the CLI tests are #1013's: refused when `sign` answers `declined` / `unavailable`, refused on a signature
+for a different target refused: `presence-profile-remove.ndjson`, `presence-trash-empty.ndjson` (implemented),
+`presence-trash-purge.ndjson` (implemented; also a proof over other ids refused), `presence-xtra-export-key.ndjson`,
+`presence-delete-sweep.ndjson` (the last also: delete before seal, unlisted path, spent item). For (B), the CLI tests are #1013's: refused when `sign` answers `declined` / `unavailable`, refused on a signature
 that does not verify under the anchor, served on a valid one, never served under a soft-unavailable helper.
 
 ## 6. Questions for the owner (decided)
@@ -347,7 +359,8 @@ All decided by the owner on 2026-12-01 (maintainer questionnaire, #798; recorded
 3. **If (A): may the daemon remove its own profile and exit (3.1 option 3)?** **Decided: yes**, with `mount_live` unless
    the proof covers `force_mount`; the CLI path has the same check (`profile remove --stop` refuses without
    `--force-mount`).
-4. **Build `trash.purge` (selected items) now?** **Decided: no**; `trash.empty` only.
+4. **Build `trash.purge` (selected items) now?** **Decided: no**; `trash.empty` only. Reversed by the owner on
+   2026-12-07: built, ADMIN class and presence-guarded, the proof bound to the `ids` array (section 3.2).
 5. **Require `expected_count` on `trash.empty`?** **Decided: optional on the wire, always sent by the client.**
 6. **Refuse an export directory inside a sync root, in both (A) and #1013?** **Decided: yes**, inside a sync root or a
    mount root, comparing real paths.

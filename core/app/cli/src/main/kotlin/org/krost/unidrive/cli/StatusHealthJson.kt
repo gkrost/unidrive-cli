@@ -480,6 +480,8 @@ internal fun ipcStatusJson(requestCounts: Map<String, Long>): JsonObject =
  * `hydration.queued_handle` (gkrost/unidrive-cli#445): the `queued` event names the handle, and `uploading` at 0 bytes marks the start.
  * `trash.restore` (gkrost/unidrive-cli#664): the daemon's provider puts an item of its own trash back where it was;
  * `trash.list` (the same issue): it lists its own trash by original path.
+ * `trash.empty` (presence-destructive-verbs-design.md section 3.2): it empties its own trash for good, presence-guarded;
+ * `trash.purge`: it deletes named items of its own trash for good (where the provider's API can do that safely).
  */
 @Suppress("LongParameterList") // one flag per optional capability group
 internal fun daemonCapabilities(
@@ -497,7 +499,8 @@ internal fun daemonCapabilities(
     scopeSettable: Boolean = false,
     // gkrost/unidrive-cli#861: an Internxt daemon keeps its sign-in in the vault and signs an expired session in again.
     internxtPassword: Boolean = false,
-    // gkrost/unidrive-cli#664: the capabilities of the provider's own trash: trash.restore (it restores an item) and trash.list (it lists its trash by path).
+    // gkrost/unidrive-cli#664: the capabilities of the provider's own trash: trash.restore (it restores an item), trash.list (it lists its
+    // trash by path), trash.empty (it empties the whole trash) and trash.purge (it purges named items).
     trashVerbs: List<String> = emptyList(),
 ): List<String> =
     profileMode.capabilities + NOTIFICATIONS_STATUS_CAPABILITY + ERROR_TOKENS_CAPABILITY +
