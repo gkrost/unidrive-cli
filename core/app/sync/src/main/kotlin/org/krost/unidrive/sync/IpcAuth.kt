@@ -297,8 +297,8 @@ class IpcAuth(
          * listens. The folder is made owner-only first; each token goes into a temporary file in that
          * folder, which is restricted and checked before the token is written into it, then renamed
          * over the target atomically, so a reader never sees half a token or a token with wider
-         * permissions. Throws [StartupRefused] when any step fails; [grantProblem] is the permission
-         * check (a seam for tests).
+         * permissions. Throws [StartupRefused] when any step fails, a folder owned by another user included;
+         * [grantProblem] is the permission check and [ownerProblem] the owner check (seams for tests).
          */
         fun issue(
             profileDir: Path,
@@ -306,8 +306,11 @@ class IpcAuth(
             engineVersion: String,
             random: SecureRandom = secureRandom,
             grantProblem: (Path) -> String? = { OwnerOnly.grantProblem(it) },
+            ownerProblem: (Path) -> String? = { OwnerOnly.ownerProblem(it) },
         ): IpcAuth {
             if (!Files.isDirectory(profileDir)) throw StartupRefused("the profile folder does not exist or is not a folder", profileDir)
+            // A folder another user owns is refused before anything is changed or written; an owner that cannot be read refuses too.
+            requireOwner(profileDir, ownerProblem)
             val folder = OwnerOnly.restrictDirectory(profileDir)
             if (!folder.restricted) throw StartupRefused("the profile folder cannot be restricted to the current user ($folder)", profileDir)
             grantProblem(profileDir)?.let { throw StartupRefused("the profile folder is not owner-only, $it", profileDir) }
@@ -316,6 +319,21 @@ class IpcAuth(
             writeToken(tokenFile(profileDir, Scope.FULL), full, grantProblem)
             writeToken(tokenFile(profileDir, Scope.READ), read, grantProblem)
             return IpcAuth(profileName, full, read, engineVersion)
+        }
+
+        private fun requireOwner(
+            profileDir: Path,
+            ownerProblem: (Path) -> String?,
+        ) {
+            val problem =
+                try {
+                    ownerProblem(profileDir)
+                } catch (e: IOException) {
+                    "its owner cannot be read (${e.message})"
+                } catch (@Suppress("TooGenericExceptionCaught") e: RuntimeException) {
+                    "its owner cannot be read (${e.message})"
+                }
+            if (problem != null) throw StartupRefused("the profile folder is not owned by the current user, $problem", profileDir)
         }
 
         /**
