@@ -25,8 +25,9 @@ import org.slf4j.LoggerFactory
 /**
  * IPC verb handler for `refresh.run` (spec §4.2 of unidrive-daemon-design.md).
  *
- * Synchronous reply: `{"ok":true,"job_id":"<uuid>"}` immediately, or
- * `{"ok":false,"error":"busy",...}` if another refresh is in flight.
+ * Synchronous reply: `{"ok":true,"job_id":"<uuid>"}` immediately, or a refusal that starts nothing:
+ * `invalid_reset` / `invalid_force_delete` for a flag that is not a JSON boolean, `paused` while the daemon
+ * is paused, `{"ok":false,"error":"busy",...}` if another refresh is in flight.
  *
  * Progress + terminal events are streamed post-reply via the IpcServer's
  * subscriber-set mechanism (sync.subscribe fan-out, mechanism β).
@@ -77,6 +78,7 @@ class RefreshRpcHandler(
      * If accepted (ok:true), launches the refresh body as a child of [scope].
      */
     fun handle(@Suppress("UNUSED_PARAMETER") connectionId: String, jsonRequest: String): String {
+        Flags.invalid(jsonRequest)?.let { return ErrorReply(error = it.token).encode() }
         if (paused()) return ErrorReply(error = IpcErrorTokens.Paused.token).encode()
         val jobId = UUID.randomUUID().toString()
         // Reserve the in-flight slot BEFORE launching: a placeholder job is swapped
@@ -92,8 +94,8 @@ class RefreshRpcHandler(
         // initial §4.2 ("no parameters"): F9 added `reset` to cover the
         // delta-cursor recovery path that was lost when RefreshCommand
         // dropped SyncCommand inheritance in Task 11. Read from the request as JSON:
-        // only a top-level boolean counts (see [Flags]); the daemon RPC contract is
-        // append-only, so other fields are ignored.
+        // only a top-level field counts, and it is a boolean (see [Flags]); the daemon RPC
+        // contract is append-only, so other fields are ignored.
         val (reset, forceDelete) = Flags.of(jsonRequest)
         val mounted = mountClientConnected()
         val launched =
@@ -210,14 +212,26 @@ class RefreshRpcHandler(
     /**
      * The two optional flags of a `refresh.run` request. A flag is set only by a top-level field of that
      * name whose value is the JSON boolean `true`; a field of the same name inside a nested object or array
-     * or a string value, a value of another type (the string "true", a number, null) and a body that is not
-     * a JSON object all leave it unset.
+     * or a string value and a body that is not a JSON object leave it unset. `refresh.run` refuses a top-level
+     * flag that is not a JSON boolean ([invalid]) before it reads them; `sync.enumerate` reads `reset` with
+     * [of] alone, so there any other value leaves it unset.
      */
     internal data class Flags(val reset: Boolean, val forceDelete: Boolean) {
         companion object {
             fun of(jsonRequest: String): Flags {
                 val body = jsonRequest.asJsonObjectOrNull() ?: return Flags(reset = false, forceDelete = false)
                 return Flags(reset = body.isTrue("reset"), forceDelete = body.isTrue("force_delete"))
+            }
+
+            /** gkrost/unidrive-cli#1334: the refusal of a top-level `reset` / `force_delete` that is not a JSON boolean ("true", 1, null), or null. */
+            fun invalid(jsonRequest: String): IpcErrorTokens? {
+                val body = jsonRequest.asJsonObjectOrNull() ?: return null
+                fun notBoolean(key: String) = body[key]?.let { it.strictBooleanOrNull() == null } == true
+                return when {
+                    notBoolean("reset") -> IpcErrorTokens.InvalidReset
+                    notBoolean("force_delete") -> IpcErrorTokens.InvalidForceDelete
+                    else -> null
+                }
             }
         }
     }
