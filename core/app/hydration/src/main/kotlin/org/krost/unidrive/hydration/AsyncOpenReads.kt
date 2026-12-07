@@ -13,7 +13,8 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.QueuedReply
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -72,12 +73,12 @@ internal class AsyncOpenReads(
     /** Starts the read and answers the request: `queued`, `busy` for a read of that handle id pending on the connection, `unsupported` unstarted. */
     @OptIn(DelicateCoroutinesApi::class) // CoroutineStart.ATOMIC, as HydrationImpl does
     fun start(connectionId: String, handleId: String, path: String): String {
-        val scope = scope ?: return """{"ok":false,"error":"unsupported"}"""
+        val scope = scope ?: return ErrorReply(error = "unsupported").encode()
         val p = Pending(connectionId, handleId, path)
-        if (pending.putIfAbsent(p.key, p) != null) return """{"ok":false,"error":"busy"}"""
+        if (pending.putIfAbsent(p.key, p) != null) return ErrorReply(error = "busy").encode()
         // ATOMIC: the body runs even when a cancel comes first, so every pending read ends with its completed (run reads the flag).
         scope.launch(start = CoroutineStart.ATOMIC) { run(p) }
-        return """{"ok":true,"queued":true,"handle_id":${ndjsonString(handleId)},"path":${ndjsonString(path)}}"""
+        return QueuedReply(handleId = handleId, path = path).encode()
     }
 
     @Suppress("TooGenericExceptionCaught") // whatever escapes openForRead ends the read as a failure, never the daemon's scope
