@@ -819,16 +819,7 @@ class HydrationIpcHandler(
         // gkrost/unidrive-cli#851: the mark is declared before the delete runs, so a failed first op stays owed.
         val sweepTotal = sweepMark(request, request.string("sweep_id"))
         nameClash(rawPath(request, "path"))?.let { return refused(sweep, "name_clash", it) }
-        // gkrost/unidrive-cli#1330 review: a delete that throws or is cancelled (its client went away) has the same
-        // unknown outcome as a provider failure — its spent item is counted off the bar here, where Failed would.
-        val r =
-            try {
-                hydration.unlink(path, permanent)
-            } catch (e: Exception) {
-                sweeps?.failed(sweep)
-                throw e
-            }
-        return when (r) {
+        return when (val r = countedOffOnThrow(sweep) { hydration.unlink(path, permanent) }) {
             is UnlinkResult.Ok -> deleteOk(rawPath(request, "path"), sweepTotal, sweep)
             UnlinkResult.PathIsFolder -> refused(sweep, "path_is_folder")
             UnlinkResult.Busy -> refused(sweep, "busy")
@@ -847,15 +838,8 @@ class HydrationIpcHandler(
         // gkrost/unidrive-cli#851: one rmdir, recursive or not, is one item of the sweep, like the client counts it.
         val sweepTotal = sweepMark(request, request.string("sweep_id"))
         nameClash(rawPath(request, "path"))?.let { return refused(sweep, "name_clash", it) }
-        // Same guard as unlink above: a delete that throws or is cancelled counts its spent item off the bar.
-        val r =
-            try {
-                if (recursive && request.bool("discard_local") == true) hydration.rmdirDiscardingLocal(path, permanent) else hydration.rmdir(path, recursive, permanent)
-            } catch (e: Exception) {
-                sweeps?.failed(sweep)
-                throw e
-            }
-        return when (r) {
+        val discard = recursive && request.bool("discard_local") == true
+        return when (val r = countedOffOnThrow(sweep) { if (discard) hydration.rmdirDiscardingLocal(path, permanent) else hydration.rmdir(path, recursive, permanent) }) {
             is RmdirResult.Ok -> deleteOk(rawPath(request, "path"), sweepTotal, sweep)
             RmdirResult.PathIsFile -> refused(sweep, "path_is_file")
             is RmdirResult.NotEmpty -> refused(sweep, "not_empty", notEmptyReply(r))
@@ -877,6 +861,16 @@ class HydrationIpcHandler(
         }
         return reply(ok = true)
     }
+
+    // gkrost/unidrive-cli#1330 review: a delete that throws or is cancelled (its client went away) has the unknown outcome
+    // of a provider failure: its spent item is counted off the bar, as Failed is, and the throw goes on.
+    private inline fun <T> countedOffOnThrow(sweep: DeleteSweepAuth, delete: () -> T): T =
+        try {
+            delete()
+        } catch (e: Exception) {
+            sweeps?.failed(sweep)
+            throw e
+        }
 
     // gkrost/unidrive-cli#1330: a refusal whose delete did not complete gives its sweep item back
     // (DeleteSweepAuthorizations.refused); a provider failure (Failed) does not come here, its item stays spent.
