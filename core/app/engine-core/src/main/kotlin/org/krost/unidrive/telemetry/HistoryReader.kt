@@ -93,7 +93,7 @@ class HistoryReader internal constructor(
     @Synchronized
     private fun connection(): Connection {
         conn?.let { if (!it.isClosed) return it }
-        // windows#454 item 17: the shared connector opens the file by URI (a raw jdbc path breaks on a "?" in a
+        // Client-side review: the shared connector opens the file by URI (a raw jdbc path breaks on a "?" in a
         // Linux path, where the driver starts reading pragmas), and the reader then sets query_only itself.
         val opened = org.krost.unidrive.sync.JdbcStateDatabaseConnector.openReadOnly(dbPath)
         opened.createStatement().use { it.execute("PRAGMA query_only=1") }

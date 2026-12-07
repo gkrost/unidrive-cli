@@ -819,7 +819,7 @@ class RemoteGather(
                 backups = guard.backups.enabled,
             )
 
-        // (windows#454 item 18: the per-page call is inside pageAll below, which takes the scan context as its
+        // (Client-side review: the per-page call is inside pageAll below, which takes the scan context as its
         // argument — the main pass and the 410 recovery pass share it.)
 
         // Persist the running completeness flag alongside the cursor.
@@ -855,7 +855,7 @@ class RemoteGather(
         // treats it as an enumeration failure (deletes suppressed) — no infinite
         // loop, no recursive recovery.
         //
-        // windows#454 item 18: the main pass and the recovery pass share ONE paging loop ([pageAll]) instead of two
+        // Client-side review: the main pass and the recovery pass share ONE paging loop ([pageAll]) instead of two
         // copies of admit/persist/heartbeat per page that could drift.
         suspend fun pageAll(start: String?, context: org.krost.unidrive.ScanContext, label: String) {
             suspend fun nextPage(c: String?): DeltaPage {
@@ -934,8 +934,8 @@ class RemoteGather(
             skippedPaths.clear()
             allComplete = true
             isFullSync = true
-            // Recovery: full enumeration from null cursor, through the same paging loop as the main pass (windows#454
-            // item 18). Any ProviderException here propagates to the caller (treated as an enumeration failure,
+            // Recovery: full enumeration from null cursor, through the same paging loop as the main pass.
+            // Any ProviderException here propagates to the caller (treated as an enumeration failure,
             // deletes suppressed) — never recover recursively.
             pageAll(null, recoveryScanContext, label = " (recovery)")
             if (allComplete) {

@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 
 /**
  * gkrost/unidrive-cli#508: the stall watchdog, the pacer and the progress meter read a download's bytes from its staging
- * files. The providers' own staging name carries a random part (writeStagedDownload, windows#454), so it is found by the
+ * files. The providers' own staging name carries a random part (writeStagedDownload), so it is found by the
  * mount's name as a prefix, and the mount's name is short enough that the provider never falls back to a name without it.
  */
 class HydrationStagingTest {

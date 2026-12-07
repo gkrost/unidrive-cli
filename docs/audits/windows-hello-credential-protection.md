@@ -1,6 +1,6 @@
 # Windows Hello for unidrive credential protection — research
 
-Question: how can unidrive-windows use Windows Hello (fingerprint / face / PIN) to better secure unidrive's
+Question: how can the Windows client use Windows Hello (fingerprint / face / PIN) to better secure unidrive's
 account credentials and credential storage? This is a research note, not a decision. It maps what exists
 today, what Hello actually guarantees (and what it does not), how comparable products use it, and which
 integration shape fits the engine/client split.
@@ -212,7 +212,7 @@ a valid proof under the current anchor**, and nonces are single-use, short-TTL, 
 
 Rig: `dev/git/spike-hello` outside the repos (csproj + Program.cs + JcaVerify.java, `net10.0-windows10.0.26100.0`,
 JDK 27 for the verify side), Windows 10.0.26300 with Hello enrolled. Credentials, blobs and Temp copies
-deleted after each round. Full tables live in the two comments on windows#1402.
+deleted after each round. Full tables live in two comments in the Windows client's tracker.
 
 | Unknown | Result |
 | --- | --- |

@@ -883,7 +883,7 @@ WRITE class (full scope; the read token is refused), mount profiles only (a mirr
 
 - **`recreate`** makes the cloud folder with the folders above it (what `hydration.mkdir` with `"parents":true` does), then clears the refusals of the rows refused for that folder, and for the folders above it which exist now, and offers each row once, the way #951's back-offer does when it sees the folder again. `offered` is the number of rows offered; their uploads run afterwards and report as any upload does. A folder that is gone again refuses them again.
 - **`keep_local`** records an acknowledgement of the folder (a set in `sync_state`, so it survives a restart and needs no schema change): the folder leaves `uploads.parent_gone`, and with it its rows from `count`. The rows stay refused and the local files stay. `acknowledged` is the number of rows that stopped being reported. When the folder is seen alive again (#951) its rows are offered as before and the acknowledgement is dropped; `recreate` drops it too.
-- Removing the local copies is the client's, through its mass-delete guard (windows#1225); there is no engine verb for it.
+- Removing the local copies is the client's, through its mass-delete guard; there is no engine verb for it.
 
 Refusal tokens: `missing_folder` (no `folder`, not a string, or empty), `invalid_action`, `folder_unknown` (not an absolute folder path, or the root), `not_parent_gone` (no alive row holds a `parent_gone` refusal for that folder now: never refused, resolved already, or the content changed since), `create_failed` with a redacted `message` (the folder could not be made), `unsupported` (a daemon whose hydration layer cannot).
 

@@ -11,7 +11,7 @@ import java.util.UUID
  * the count the mount publishes only goes down, so a client that joins late cannot show "remaining of total", an ETA,
  * or whether a bar from an earlier sweep is still the same one. The daemon tracks what the marks tell it and answers
  * from [snapshot]: the size the sweep started with, what is still owed, when the first delete landed, and a sweep id
- * that changes with every new sweep. Counts only, no paths — the held record is counts-only by design (windows#1310),
+ * that changes with every new sweep. Counts only, no paths — the held record is counts-only by design,
  * and this status sits where other programs read it.
  *
  * The tracker counts the ops the client counts: one marked `hydration.unlink` or `hydration.rmdir` (recursive or not)

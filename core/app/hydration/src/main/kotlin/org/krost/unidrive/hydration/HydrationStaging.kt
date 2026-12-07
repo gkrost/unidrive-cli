@@ -10,7 +10,7 @@ import java.util.UUID
  * The mount hands the provider a staging path of its own (`<cache name>.hydrating-<uuid>`). The providers stream into a
  * staging file of THEIR own next to it and move that over the mount's path only at the end, so the mount's file stays
  * empty until then. Their name is the mount's name plus `.<random>.unidrive-tmp` (`writeStagedDownload`, localfs) or plus
- * `.unidrive-tmp` (Internxt). The random part (windows#454) means the provider's file cannot be named in advance: it is
+ * `.unidrive-tmp` (Internxt). The random part means the provider's file cannot be named in advance: it is
  * found by listing the folder for the mount's name as a prefix.
  */
 internal object HydrationStaging {

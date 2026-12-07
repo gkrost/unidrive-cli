@@ -323,7 +323,7 @@ As PRs #1138, #1147 and #928: `Part of #<issue>` and the slice; `## What`; `## D
 
 | Client | After | Work |
 |---|---|---|
-| Windows (`gkrost/unidrive-windows`) | I1 merged | refresh the vendored corpus (`tests/Unidrive.TestDaemon/Corpus/ipc-contract/`, `scripts/dev/compare-ipc-corpus.ps1`); a row in `EngineTokens` for any token the table lacks (`provider_error` is there); `EngineTokensTests` green. Optional: keep `message` on `IpcException` for the log. A small PR in that repository, by an agent of its own, after the sessions working there have been asked |
+| Windows client | I1 merged | refresh the vendored corpus (`tests/Unidrive.TestDaemon/Corpus/ipc-contract/`, `scripts/dev/compare-ipc-corpus.ps1`); a row in `EngineTokens` for any token the table lacks (`provider_error` is there); `EngineTokensTests` green. Optional: keep `message` on `IpcException` for the log. A small PR in that repository, by an agent of its own, after the sessions working there have been asked |
 | Linux mount (`gkrost/unidrive-mount-linux`) | nothing | its exact-match tokens are pinned by I1's test; a note in its README that a `message` member may appear on a refusal |
 | Android (`logic-arts-official/unidrive-android`) | nothing, if D1 and D2 are answered as recommended | its composite build still says `includeBuild("../unidrive/core")`; that path is the retired repository's (D5) |
 

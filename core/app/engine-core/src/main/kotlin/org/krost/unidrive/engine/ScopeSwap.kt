@@ -16,7 +16,7 @@ import java.util.TreeSet
  * A narrower scope never deletes in the cloud (owner decision 2026-11-21): the engine stops tracking the rows of what
  * leaves and drops the clean cache copies of their files. A change that would drop a file only this computer holds (one
  * [RemoteEnumeration.ReapGuards.holdsUnsyncedEdit] names: never uploaded, an edit not uploaded, an upload in flight) is
- * refused whole and changes nothing (owner decision 2026-11-24, windows#1277 Q10).
+ * refused whole and changes nothing (owner decision 2026-11-24).
  */
 class ScopeSwap(
     private val wiring: MountWiring,

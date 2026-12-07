@@ -231,7 +231,7 @@ class RemoteEnumeration(
             settleStatus()
             throw e
         } catch (e: Exception) {
-            // windows#454 item 15: a failure that is not a ProviderException (a client bug surfacing as an
+            // Client-side review: a failure that is not a ProviderException (a client bug surfacing as an
             // IllegalStateException, a decode error thrown outside the provider wrapper) used to skip the failure
             // streak, and the poller after a restart did not back off for it. It counts like any other failure.
             recordEnumerateFailureStreak()
@@ -462,7 +462,7 @@ class RemoteEnumeration(
             val corroborated = if (bulk) missingNow.intersect(deferredMissing) else missingNow
             // archive#1033: the key is the REMOTE path (its row may live elsewhere). 745 f10: a tombstone of another item than
             // the row it meets says nothing about that row: it is not missing now (no count) and not corroboration (not carried).
-            // windows#454 item 9: the per-row lookups and the file-stat guards run BEFORE any write transaction, and
+            // Client-side review: the per-row lookups and the file-stat guards run BEFORE any write transaction, and
             // the flips go through markDeletedChunked — a large reap no longer holds the monitor and every writer
             // behind it for one unbounded transaction (the merge was chunked for the same reason, archive#147).
             val rows = mutableListOf<Pair<String, SyncEntry>>()

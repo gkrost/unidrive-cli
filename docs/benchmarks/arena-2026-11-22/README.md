@@ -3,7 +3,7 @@
 Raw output of the Windows runs. Data set: `bench.ps1 -Phase dataset`, 323 files, 113,368,230 bytes (seeded, incompressible; the `tree/` folders are left out, they regenerate from the seed).
 Delete guards were disabled for these runs (client `.settings` and engine `bulk_reap_guard` / `top_level_guard`), so guard pauses do not distort the times.
 
-## `unidrive-windows/` (scripts/dev/bench.ps1, `-Phase all`, from unidrive-windows)
+## `unidrive-windows/` (scripts/dev/bench.ps1, `-Phase all`, from the Windows client's repository)
 | Run folder | Profile | Build | Note |
 |---|---|---|---|
 | internxt-2-20261122-124753 | internxt-2 | before the main-139 deploy | first baseline |
