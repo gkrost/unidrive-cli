@@ -288,10 +288,10 @@ class InternxtScopedDeltaTest {
     @Test
     fun `a gather that ended in the walk skips the account-wide attempt on the next gather`() =
         runTest {
-            checkWalkFallback(1)
+            checkWalkFallback()
         }
 
-    private suspend fun checkWalkFallback(iteration: Int) {
+    private suspend fun checkWalkFallback() {
         val accountWide = java.util.concurrent.atomic.AtomicInteger(0)
         val cursorWide = java.util.concurrent.atomic.AtomicInteger(0)
         val engine =
@@ -316,7 +316,7 @@ class InternxtScopedDeltaTest {
             val first = p.delta(null, null, scanContext)
             val wideAfterFirst = accountWide.get()
             val cursorAfterFirst = cursorWide.get()
-            val firstCounts = "iteration $iteration, cursor $cursorAfterFirst, offset $wideAfterFirst"
+            val firstCounts = "cursor $cursorAfterFirst, offset $wideAfterFirst"
             assertTrue(first.complete, firstCounts)
             assertTrue(cursorAfterFirst > 0, "the first gather tried the cursor listing ($firstCounts)")
             assertTrue(wideAfterFirst > 0, "the first gather tried the offset listing ($firstCounts)")
@@ -324,7 +324,7 @@ class InternxtScopedDeltaTest {
             val second = p.delta(null, null, scanContext)
             val wideAfterSecond = accountWide.get()
             val cursorAfterSecond = cursorWide.get()
-            val counts = "iteration $iteration, cursor $cursorAfterFirst -> $cursorAfterSecond, offset $wideAfterFirst -> $wideAfterSecond"
+            val counts = "cursor $cursorAfterFirst -> $cursorAfterSecond, offset $wideAfterFirst -> $wideAfterSecond"
             assertEquals(
                 setOf("/_INBOX", "/other", "/top.txt", "/_INBOX/a.txt", "/other/o.txt"),
                 second.items.map { it.path }.toSet(),
