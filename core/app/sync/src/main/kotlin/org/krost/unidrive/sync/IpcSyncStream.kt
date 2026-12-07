@@ -1,0 +1,135 @@
+package org.krost.unidrive.sync
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import org.krost.unidrive.ipc.ActionCountEvent
+import org.krost.unidrive.ipc.ActionProgressEvent
+import org.krost.unidrive.ipc.ScanProgressEvent
+import org.krost.unidrive.ipc.SyncStartedEvent
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * The `sync.subscribe` stream of an [IpcServer] up to the subscribers' queues: [emit] puts a line on the shared stage (a
+ * bounded channel, [capacity] lines) without waiting, and one loop deals each line to the [IpcSyncFanOut]'s queues.
+ *
+ * gkrost/unidrive-cli#1333: every emitted line gets the next number, refused or not, under [lock]. A line the full stage
+ * refuses is counted onto the next line it takes, and every subscriber is told with a `lost` line where that gap is. A
+ * subscriber starts at a number taken under the same lock as the state its dump shows ([subscribe]): what was emitted before
+ * is in the dump and is not handed to it, what comes after waits in its queue until the dump is written.
+ */
+internal class IpcSyncStream(
+    private val capacity: Int = SHARED_CAPACITY,
+) {
+    private class Line(
+        val seq: Long,
+        val json: String,
+        val lostBefore: Long,
+    )
+
+    private val channel = Channel<Line>(capacity)
+    private val lock = Any()
+
+    // Under [lock]: the number of the next line, and the lines refused since the stage last took one.
+    private var nextSeq = 0L
+    private var refusedSinceLast = 0L
+
+    @Volatile
+    var state: IpcServer.SyncState? = null
+
+    @Volatile
+    private var fanOut: IpcSyncFanOut? = null
+
+    /** Lines the shared stage refused because it was full. */
+    val refused = AtomicLong(0)
+
+    fun start(
+        scope: CoroutineScope,
+        write: suspend (connectionId: String, line: String) -> Boolean,
+    ): Job {
+        val f = IpcSyncFanOut(scope, write)
+        fanOut = f
+        return scope.launch { for (line in channel) f.offer(line.json, line.seq, line.lostBefore) }
+    }
+
+    /** Puts [json] on the shared stage, [newState] first when given. False when the stage was full and refused it. */
+    fun emit(
+        json: String,
+        newState: IpcServer.SyncState? = null,
+    ): Boolean {
+        synchronized(lock) {
+            if (newState != null) state = newState
+            // trySend on a closed channel reports "closed" instead of throwing: a closed stage is neither sent to nor counted as a drop.
+            val r = channel.trySend(Line(nextSeq++, json, refusedSinceLast))
+            if (r.isSuccess) refusedSinceLast = 0
+            if (r.isSuccess || r.isClosed) return true
+            refusedSinceLast++
+        }
+        refused.incrementAndGet()
+        return false
+    }
+
+    /**
+     * `sync.subscribe` for [connectionId]: [dump] writes the state the stream starts from, then the lines emitted after it follow.
+     * A connection that is subscribed already keeps its queue and gets no second dump.
+     */
+    suspend fun subscribe(
+        connectionId: String,
+        dump: suspend (IpcServer.SyncState?) -> Unit,
+    ) {
+        val f = fanOut ?: return
+        val start = synchronized(lock) { if (f.add(connectionId, nextSeq, held = true)) state else return }
+        try {
+            dump(start)
+        } finally {
+            f.release(connectionId)
+        }
+    }
+
+    /** A subscriber without a state dump (the tests' own `sync.subscribe` verbs): the lines emitted from now on. */
+    fun subscribeNow(connectionId: String) {
+        val f = fanOut ?: return
+        synchronized(lock) { f.add(connectionId, nextSeq) }
+    }
+
+    fun remove(connectionId: String) {
+        fanOut?.remove(connectionId)
+    }
+
+    fun clear() {
+        fanOut?.clear()
+    }
+
+    fun close() {
+        channel.close()
+    }
+
+    companion object {
+        const val SHARED_CAPACITY = 256
+
+        /** The state dump of a new subscriber: one line per fact [state] holds. */
+        fun dumpLines(
+            state: IpcServer.SyncState,
+            timestamp: String,
+        ): List<String> {
+            val lines = mutableListOf(SyncStartedEvent(profile = state.profile, timestamp = timestamp).encode())
+            if (state.phase != null) {
+                lines += ScanProgressEvent(profile = state.profile, phase = state.phase, count = state.scanCount, timestamp = timestamp).encode()
+            }
+            if (state.actionTotal > 0) lines += ActionCountEvent(profile = state.profile, total = state.actionTotal, timestamp = timestamp).encode()
+            if (state.actionIndex > 0 && state.lastAction != null) {
+                lines +=
+                    ActionProgressEvent(
+                        profile = state.profile,
+                        index = state.actionIndex,
+                        total = state.actionTotal,
+                        action = state.lastAction,
+                        path = state.lastPath ?: "",
+                        timestamp = timestamp,
+                    ).encode()
+            }
+            return lines
+        }
+    }
+}

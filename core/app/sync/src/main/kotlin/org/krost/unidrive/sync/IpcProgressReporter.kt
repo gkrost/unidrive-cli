@@ -14,8 +14,11 @@ class IpcProgressReporter(
     private val server: IpcServer,
     private val profileName: String,
 ) : ProgressReporter {
+    // gkrost/unidrive-cli#1333: [state], when given, changes with the line in one step, so a new subscriber's dump and the
+    // lines it is handed after it neither miss nor repeat this one.
     private fun emit(
         event: String,
+        state: IpcServer.SyncState? = null,
         block: JsonObjectBuilder.() -> Unit,
     ) {
         val json =
@@ -25,12 +28,11 @@ class IpcProgressReporter(
                 block()
                 put("timestamp", Instant.now().toString())
             }
-        server.emit(json.toString())
+        server.emit(json.toString(), state)
     }
 
     fun emitSyncStarted() {
-        server.updateState(IpcServer.SyncState(profile = profileName))
-        emit("sync_started") {}
+        emit("sync_started", IpcServer.SyncState(profile = profileName)) {}
     }
 
     fun emitSyncError(message: String) {
@@ -57,8 +59,7 @@ class IpcProgressReporter(
         count: Int,
     ) {
         val current = server.syncState ?: IpcServer.SyncState(profile = profileName)
-        server.updateState(current.copy(phase = phase, scanCount = count))
-        emit("scan_progress") {
+        emit("scan_progress", current.copy(phase = phase, scanCount = count)) {
             put("phase", phase)
             put("count", count)
         }
@@ -71,8 +72,7 @@ class IpcProgressReporter(
         // UD-240g: reconcile-phase heartbeat. UI clients can render a progress
         // bar from (processed / total) and stop showing "stuck on local scan".
         val current = server.syncState ?: IpcServer.SyncState(profile = profileName)
-        server.updateState(current.copy(phase = "reconcile", scanCount = processed))
-        emit("reconcile_progress") {
+        emit("reconcile_progress", current.copy(phase = "reconcile", scanCount = processed)) {
             put("processed", processed)
             put("total", total)
         }
@@ -84,8 +84,7 @@ class IpcProgressReporter(
         filterReason: String?,
     ) {
         val current = server.syncState ?: IpcServer.SyncState(profile = profileName)
-        server.updateState(current.copy(actionTotal = total))
-        emit("action_count") {
+        emit("action_count", current.copy(actionTotal = total)) {
             put("total", total)
             // UD-201: surface the pre-filter total and drop reason so IPC
             // clients (tray, `unidrive status`) can render the divergence
@@ -104,8 +103,7 @@ class IpcProgressReporter(
         path: String,
     ) {
         val current = server.syncState ?: IpcServer.SyncState(profile = profileName)
-        server.updateState(current.copy(actionIndex = index, actionTotal = total, lastAction = action, lastPath = path))
-        emit("action_progress") {
+        emit("action_progress", current.copy(actionIndex = index, actionTotal = total, lastAction = action, lastPath = path)) {
             put("index", index)
             put("total", total)
             put("action", action)
@@ -134,16 +132,8 @@ class IpcProgressReporter(
         failed: Int,
     ) {
         val current = server.syncState ?: IpcServer.SyncState(profile = profileName)
-        server.updateState(
-            current.copy(
-                isComplete = true,
-                downloaded = downloaded,
-                uploaded = uploaded,
-                conflicts = conflicts,
-                durationMs = durationMs,
-            ),
-        )
-        emit("sync_complete") {
+        val done = current.copy(isComplete = true, downloaded = downloaded, uploaded = uploaded, conflicts = conflicts, durationMs = durationMs)
+        emit("sync_complete", done) {
             put("downloaded", downloaded)
             put("uploaded", uploaded)
             put("conflicts", conflicts)

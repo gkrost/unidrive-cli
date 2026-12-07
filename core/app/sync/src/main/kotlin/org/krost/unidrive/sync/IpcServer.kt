@@ -1,7 +1,6 @@
 package org.krost.unidrive.sync
 
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -13,14 +12,10 @@ import org.krost.unidrive.io.Os
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.ndjsonLine
 import org.krost.unidrive.io.ndjsonString
-import org.krost.unidrive.ipc.ActionCountEvent
-import org.krost.unidrive.ipc.ActionProgressEvent
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.HandlerThrewReply
 import org.krost.unidrive.ipc.IpcErrorTokens
 import org.krost.unidrive.ipc.OkReply
-import org.krost.unidrive.ipc.ScanProgressEvent
-import org.krost.unidrive.ipc.SyncStartedEvent
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.net.StandardProtocolFamily
@@ -100,9 +95,8 @@ class IpcServer(
         val durationMs: Long = 0,
     )
 
-    @Volatile
-    var syncState: SyncState? = null
-        private set
+    val syncState: SyncState?
+        get() = syncStream.state
 
     /**
      * UD-214: number of currently-connected clients. Exposed so callers can
@@ -135,7 +129,7 @@ class IpcServer(
         var idleExempt: Boolean = false
     }
     private val clients = CopyOnWriteArrayList<ClientEntry>()
-    private val channel = Channel<String>(capacity = 256)
+    private val syncStream = IpcSyncStream()
     private val handlers = java.util.concurrent.ConcurrentHashMap<String, suspend (String, String) -> String>()
 
     // gkrost/unidrive-cli#460: requests served per verb since this server was made (daemon.status `ipc.requests`). Only a
@@ -159,9 +153,6 @@ class IpcServer(
     private var acceptJob: Job? = null
     private var broadcastJob: Job? = null
 
-    // gkrost/unidrive-cli#926 S3: one queue and writer per sync subscriber; made by start().
-    @Volatile
-    private var syncFanOut: IpcSyncFanOut? = null
     private var socketWatchJob: Job? = null
     private var socketWatcher: IpcSocketWatcher? = null
 
@@ -245,25 +236,19 @@ class IpcServer(
     }
 
     fun updateState(state: SyncState) {
-        syncState = state
+        syncStream.state = state
     }
 
-    // NEW-2: count silently-dropped broadcast events so a full-channel drop
-    // (the fan-out loop not keeping up; a slow subscriber no longer fills the
-    // channel, each has its own queue) is observable instead of invisible. Exposed
-    // internally for the regression test; production drop semantics are
-    // unchanged (we still drop — observability only).
-    private val droppedBroadcastEvents = java.util.concurrent.atomic.AtomicLong(0)
-
+    // NEW-2: a line the shared stage refused (the fan-out loop not keeping up) is counted and logged.
     internal val droppedBroadcastEventsForTest: Long
-        get() = droppedBroadcastEvents.get()
+        get() = syncStream.refused.get()
 
-    fun emit(json: String) {
-        // trySend on a closed channel reports "closed" instead of throwing, so no isClosedForSend
-        // pre-check (a delicate API) is needed: a closed channel is neither sent to nor counted as a drop.
-        val r = channel.trySend(json)
-        if (r.isFailure && !r.isClosed) {
-            droppedBroadcastEvents.incrementAndGet()
+    /** Puts [json] on the `sync.subscribe` stream; with [state], the state a new subscriber's dump shows changes with it. */
+    fun emit(
+        json: String,
+        state: SyncState? = null,
+    ) {
+        if (!syncStream.emit(json, state)) {
             log.warn("sync-progress broadcast event dropped (channel full, cap=256) — the fan-out loop did not keep up")
         }
     }
@@ -314,7 +299,7 @@ class IpcServer(
      */
     fun registerSyncSubscriber(connectionId: String) {
         syncSubscribers.add(connectionId)
-        syncFanOut?.add(connectionId)
+        syncStream.subscribeNow(connectionId)
     }
 
     /**
@@ -325,7 +310,7 @@ class IpcServer(
      */
     fun unregisterSyncSubscriber(connectionId: String) {
         syncSubscribers.remove(connectionId)
-        syncFanOut?.remove(connectionId)
+        syncStream.remove(connectionId)
     }
 
     /**
@@ -386,16 +371,17 @@ class IpcServer(
         }
 
     /**
-     * `sync.subscribe` (spec docs/dev/specs/sync-progress-subscriber-set-design.md), as both hosts serve it, the daemon and
+     * `sync.subscribe` (spec docs/dev/specs/sync-progress-events.md), as both hosts serve it, the daemon and
      * `unidrive sync` (gkrost/unidrive-cli#442): the client reads `{"ok":true}` as the first line, then the state dump, then the
-     * live events. The post-reply hook defers the dump and the registration until the reply is written, so no event is
-     * interleaved with it; a closed connection leaves the subscriber set.
+     * live events. The post-reply hook registers the subscriber and writes the dump once the reply is written; the events
+     * emitted meanwhile wait behind the dump (gkrost/unidrive-cli#1333). A repeat subscribe keeps its queue and gets no second
+     * dump. A closed connection leaves the subscriber set.
      */
     fun registerSyncSubscribeVerb() {
         registerHandler("sync.subscribe") { connId, _ ->
             scheduleAfterReply(connId) {
-                flushStateDumpTo(connId)
-                registerSyncSubscriber(connId)
+                syncStream.subscribe(connId) { flushStateDumpTo(connId, it) }
+                syncSubscribers.add(connId)
             }
             OkReply().encode()
         }
@@ -533,15 +519,13 @@ class IpcServer(
         if (socketWatchIntervalMs > 0) socketWatchJob = scope.launch(transport) { watcher.run() }
 
         // gkrost/unidrive-cli#926 S3: the loop only deals each event to the subscribers' queues; their writers do the waiting.
-        val fanOut = IpcSyncFanOut(CoroutineScope(scope.coroutineContext + transport), ::writeToConnection)
-        syncFanOut = fanOut
-        broadcastJob = scope.launch(transport) { for (json in channel) fanOut.offer(json) }
+        broadcastJob = syncStream.start(CoroutineScope(scope.coroutineContext + transport), ::writeToConnection)
     }
 
     fun close() {
         closing = true
         socketWatchJob?.cancel()
-        channel.close()
+        syncStream.close()
         // With the watcher's rebind excluded: it never installs a new listener after this block.
         synchronized(rebindLock) {
             acceptJob?.cancel()
@@ -557,7 +541,7 @@ class IpcServer(
         readSelector?.close()
         readSelector = null
         syncSubscribers.clear()
-        syncFanOut?.clear()
+        syncStream.clear()
         pendingPostReply.clear()
         authSessions.clear()
         // archive#419: only remove the files of a socket THIS server bound. A start() that was refused
@@ -618,7 +602,7 @@ class IpcServer(
     }
 
     /**
-     * Replay the current SyncState as initial state-dump events to a
+     * Replay [state] (the current SyncState unless given) as initial state-dump events to a
      * single subscriber connection. Called from the `sync.subscribe`
      * post-reply hook (see scheduleAfterReply) so that subscribers see
      * context for the in-progress sync, but non-subscribers (e.g. the
@@ -640,8 +624,11 @@ class IpcServer(
      * unhealthy connection. Subscribers should validate they receive
      * expected event shapes rather than assume the dump completed.
      */
-    suspend fun flushStateDumpTo(connectionId: String) {
-        val state = syncState ?: return
+    suspend fun flushStateDumpTo(
+        connectionId: String,
+        state: SyncState? = syncState,
+    ) {
+        if (state == null) return
         val entry = clients.firstOrNull { it.id == connectionId } ?: run {
             log.warn(
                 "IPC: flushStateDumpTo called for unknown connection id={}; " +
@@ -650,30 +637,7 @@ class IpcServer(
             )
             return
         }
-        val ts =
-            java.time.Instant
-                .now()
-                .toString()
-        val lines = mutableListOf<String>()
-        lines.add(SyncStartedEvent(profile = state.profile, timestamp = ts).encode())
-        if (state.phase != null) {
-            lines.add(ScanProgressEvent(profile = state.profile, phase = state.phase, count = state.scanCount, timestamp = ts).encode())
-        }
-        if (state.actionTotal > 0) {
-            lines.add(ActionCountEvent(profile = state.profile, total = state.actionTotal, timestamp = ts).encode())
-        }
-        if (state.actionIndex > 0 && state.lastAction != null) {
-            lines.add(
-                ActionProgressEvent(
-                    profile = state.profile,
-                    index = state.actionIndex,
-                    total = state.actionTotal,
-                    action = state.lastAction,
-                    path = state.lastPath ?: "",
-                    timestamp = ts,
-                ).encode(),
-            )
-        }
+        val lines = IpcSyncStream.dumpLines(state, java.time.Instant.now().toString())
         for (line in lines) {
             val bytes = (line + "\n").toByteArray(Charsets.UTF_8)
             try {
