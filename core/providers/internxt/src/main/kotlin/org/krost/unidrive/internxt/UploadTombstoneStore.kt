@@ -398,12 +398,8 @@ internal data class UploadTombstone(
     val hashHex: String? = null,
     val existingRemoteId: String? = null,
     /**
-     * archive#311: `UploadTombstoneStore.contentFingerprint()` of the local file at
-     * cold start. The resume path re-derives it and treats a mismatch — or
-     * a null (only possible in hand-written tombstones; schema-1 sidecars
-     * are rejected at parse time) — as staleness, forcing a cold restart
-     * with fresh indexBytes instead of reusing the pinned CTR keystream
-     * over unknown plaintext.
+     * Whole-file fingerprint from cold start, or the stable-source marker for a source that verifies
+     * its bytes on every read. A missing or mismatched fingerprint forces a new upload with fresh index bytes.
      */
     val contentFingerprintHex: String? = null,
     val stage: Stage,
