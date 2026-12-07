@@ -234,9 +234,14 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
   the cloud): a cloud that still holds plain files from before lists them and refuses their download as
   `content_refused` ("not encrypted; upload it again under X-tra or turn X-tra off"). Set `xtra_algorithm = "aes-gcm-sym"` to write a profile's new files with it. See
   [`config.example.toml`](docs/config-schema/config.example.toml).
+  A profile that ran encrypted remembers it (`xtra-encryption-on` in its folder): when config.toml later says off,
+  `daemon run`, `mount` and `sync` refuse until `xtra_encryption = true` is back or
+  `profile set <p> xtra_encryption false` turns it off on purpose.
+
   **For a front-end without a console** (the Windows client), `xtra init --passphrase-stdin --json` creates the key
   reading the new passphrase only from the first line of standard input (never from an argument or the environment),
-  and `xtra export-key --json --output <dir>` exports it. Each answers one JSON object on stdout. Success:
+  and `xtra export-key --json --output <dir>` exports it. Front-ends should tell users to back up the key after
+  initialization. Encrypted files cannot be recovered if the key is lost. Each command answers one JSON object on stdout. Success:
   `{"ok":true,"key_file":"xtra-sym.key","algorithm":"aes-gcm-sym","profile":"<name or null>"}` (plus a `note` where
   `init` leaves the profile's algorithm alone), and for the export `{"ok":true,"exported":"<path>","key_file":...,"algorithm":...}`.
   A refusal is `{"ok":false,"error":<token>,"message":...}` with exit 1: `invalid_request` (`--passphrase-stdin`
@@ -245,10 +250,6 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
   (shorter than `min_length`), and for the export `key_missing`, `exists_at_destination`, `inside_sync_root` and
   `presence_refused` (`reason` names the `presence_*` token). The passphrase never appears in the output; `export-key`
   takes no passphrase, the file is the key as stored (it still opens only under its passphrase).
-
-  A profile that ran encrypted remembers it (`xtra-encryption-on` in its folder): when config.toml later says off,
-  `daemon run`, `mount` and `sync` refuse until `xtra_encryption = true` is back or
-  `profile set <p> xtra_encryption false` turns it off on purpose.
 
 ### Front-ends and `--json`
 A command run with `--json` never prompts and always answers with one JSON object, a refusal included, so a front-end

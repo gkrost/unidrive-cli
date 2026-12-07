@@ -65,12 +65,22 @@ internal fun xtraInitJson(
         } finally {
             passphrase.fill('\u0000')
         }
+        val note =
+            try {
+                pinProfileAlgorithm(configDir, profile, algorithm)
+            } catch (e: java.io.IOException) {
+                throw LifecycleError(
+                    "internal_error",
+                    "the key was created as ${algorithm.keyFileName}, but the profile's algorithm could not be saved",
+                    e,
+                )
+            }
         buildJsonObject {
             put("ok", true)
             put("key_file", algorithm.keyFileName)
             put("algorithm", algorithm.configName)
             put("profile", profile?.let { JsonPrimitive(it) } ?: JsonNull)
-            pinProfileAlgorithm(configDir, profile, algorithm)?.let { put("note", it) }
+            note?.let { put("note", it) }
         }
     }
 

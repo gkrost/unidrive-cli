@@ -158,7 +158,7 @@ class XtraJsonTest {
     fun init_refuses_where_a_key_already_exists_and_leaves_it_untouched() {
         XtraSymmetricKeyStore(symKey).generate("the-first-passphrase".toCharArray())
         val before = Files.readAllBytes(symKey)
-        assertEquals(1, init("$pass\n"))
+        assertEquals(1, run("xtra", "init", "--passphrase-stdin", "--json", stdin = ForbiddenStdin()))
         assertRefused("key_exists")
         assertContentEquals(before, Files.readAllBytes(symKey))
         assertNoSecretAnywhere()
