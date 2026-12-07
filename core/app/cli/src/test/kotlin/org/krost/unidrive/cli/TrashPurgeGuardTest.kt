@@ -1,7 +1,9 @@
 package org.krost.unidrive.cli
 
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.TrashItem
 import org.krost.unidrive.sync.PresenceProofs
@@ -64,7 +66,7 @@ class TrashPurgeGuardTest {
 
     private fun run(
         provider: CloudProvider,
-        vararg args: String,
+        target: Array<String> = arrayOf("--all"),
     ): Int {
         out.reset()
         err.reset()
@@ -74,7 +76,30 @@ class TrashPurgeGuardTest {
             }
         return CommandLine(main)
             .also { it.executionExceptionHandler = cliExecutionExceptionHandler }
-            .execute("-c", dir.toString(), "-p", "work", "trash", "purge", "--remote", "--all", "--yes", "--json", *args)
+            .execute("-c", dir.toString(), "-p", "work", "trash", "purge", "--remote", *target, "--yes", "--json")
+    }
+
+    @Test
+    fun a_selective_purge_refuses_without_a_proof() {
+        writeConfig("destructive", helper = false)
+        val provider = TrashRemoteJsonTest.TrashProvider(items)
+        assertEquals(1, run(provider, arrayOf("--id", "id-0")))
+        assertTrue("presence_unavailable" in out.toString(Charsets.UTF_8), out.toString())
+        assertTrue(provider.purgeCalls.isEmpty(), "nothing was purged")
+    }
+
+    @Test
+    fun a_selective_purge_sends_the_ids_it_purges() {
+        presence.approves()
+        val provider = TrashRemoteJsonTest.TrashProvider(items)
+        assertEquals(0, run(provider, arrayOf("--id", "id-2", "--id", "id-0")), err.toString())
+        assertEquals(listOf(listOf("id-2", "id-0")), provider.purgeCalls.map { call -> call.map { it.id } })
+        val message = String(presence.messages.single())
+        val ids = buildJsonObject { putJsonArray("ids") { add(JsonPrimitive("id-2")); add(JsonPrimitive("id-0")) } }
+        assertEquals(
+            String(PresenceProofs.message("work", "trash.purge", PresenceProofs.paramsHash(ids), message.substringAfterLast('|'))),
+            message,
+        )
     }
 
     @Test
