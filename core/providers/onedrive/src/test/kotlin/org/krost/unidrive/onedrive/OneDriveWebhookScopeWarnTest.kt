@@ -44,6 +44,7 @@ class OneDriveWebhookScopeWarnTest {
         val provider = OneDriveProvider(config, graphApi = api)
         provider.tokenManager.token = Token("a", "Bearer", Long.MAX_VALUE, "r", grantedScope)
         val root = LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME) as Logger
+        val previous = root.level
         val appender = ListAppender<ILoggingEvent>().also { it.start() }
         root.level = Level.DEBUG
         root.addAppender(appender)
@@ -52,6 +53,9 @@ class OneDriveWebhookScopeWarnTest {
                 runBlocking { provider.createSubscription("https://hook.example/n", "2030-01-01T00:00:00Z", profile) }
             } finally {
                 root.detachAppender(appender)
+                root.level = previous
+                appender.stop()
+                provider.close()
             }
         return sub to appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
     }
