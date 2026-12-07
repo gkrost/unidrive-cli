@@ -103,34 +103,7 @@ class RefreshRpcHandler(
                 scope.launch {
                     val terminalEvent = try {
                         if (mounted) {
-                            // Mount-view refresh: one-way remote→state.db. enumerateRemoteIntoState
-                            // handles `reset` internally (clears only the cursor — NOT db.resetAll,
-                            // which would empty the view if the gather then failed). force_delete is
-                            // meaningless here (enumerate cannot delete remote content), so surface
-                            // that it was ignored rather than dropping it silently (review gap 5).
-                            log.info("refresh.run routed to enumerate (mount client connected): job_id=$jobId reset=$reset")
-                            // enumerateRemoteIntoState converts provider failures into EnumerateResult(ok=false)
-                            // rather than throwing, so a false result must be surfaced — not emitted as success.
-                            // gkrost/unidrive-cli#442: a plain refresh that meets a running pass (which refreshes the view,
-                            // but `done` now would come before it has) answers once that pass has ended, with its outcome; the
-                            // wait is bounded (RemoteEnumeration.JOIN_MAX_WAIT_MS), then it answers provider_error and frees
-                            // the in-flight slot. A reset is not served by another pass: it stays skipped (busy below).
-                            val result =
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    if (reset) resetEnumerate(jobId) else engine.enumerateOrJoin(false)
-                                }
-                            if (result.ok && result.skipped && reset) {
-                                // archive#1037: another pass held the single-flight flag, so the cursor reset never ran. A plain
-                                // refresh is served by that pass; a reset is not, and "done" would leave an operator who
-                                // meant to recover from a poisoned cursor with it.
-                                log.info("refresh.run reset skipped: another enumeration is running: job_id=$jobId")
-                                RefreshDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.Busy.token, message = RESET_BUSY_MESSAGE).encode()
-                            } else if (result.ok) {
-                                RefreshDoneEvent(jobId = jobId, ok = true, forceDeleteIgnored = forceDelete).encode()
-                            } else {
-                                log.warn("refresh.run enumerate failed: job_id=$jobId error=${result.error}")
-                                RefreshDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.ProviderError.token, message = result.error?.let(UrlRedaction::redact) ?: "").encode()
-                            }
+                            mountedRefresh(jobId, reset, forceDelete)
                         } else {
                             // Blocking JDBC and a sync_root scan: off the caller's dispatcher.
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -191,6 +164,38 @@ class RefreshRpcHandler(
         // A job that ends without reaching the line above (cancelled, or failed with an Error) still frees its slot.
         launched.invokeOnCompletion { inFlight.updateAndGet { if (it?.id == jobId) null else it } }
         return EnumerateStartedReply(jobId = jobId).encode()
+    }
+
+    // The mount-view arm of refresh.run, its terminal refresh.done line (split out of [handle], size ratchet).
+    private suspend fun mountedRefresh(jobId: String, reset: Boolean, forceDelete: Boolean): String {
+        // Mount-view refresh: one-way remote→state.db. enumerateRemoteIntoState
+        // handles `reset` internally (clears only the cursor — NOT db.resetAll,
+        // which would empty the view if the gather then failed). force_delete is
+        // meaningless here (enumerate cannot delete remote content), so surface
+        // that it was ignored rather than dropping it silently (review gap 5).
+        log.info("refresh.run routed to enumerate (mount client connected): job_id=$jobId reset=$reset")
+        // enumerateRemoteIntoState converts provider failures into EnumerateResult(ok=false)
+        // rather than throwing, so a false result must be surfaced — not emitted as success.
+        // gkrost/unidrive-cli#442: a plain refresh that meets a running pass (which refreshes the view,
+        // but `done` now would come before it has) answers once that pass has ended, with its outcome; the
+        // wait is bounded (RemoteEnumeration.JOIN_MAX_WAIT_MS), then it answers provider_error and frees
+        // the in-flight slot. A reset is not served by another pass: it stays skipped (busy below).
+        val result =
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                if (reset) resetEnumerate(jobId) else engine.enumerateOrJoin(false)
+            }
+        return if (result.ok && result.skipped && reset) {
+            // archive#1037: another pass held the single-flight flag, so the cursor reset never ran. A plain
+            // refresh is served by that pass; a reset is not, and "done" would leave an operator who
+            // meant to recover from a poisoned cursor with it.
+            log.info("refresh.run reset skipped: another enumeration is running: job_id=$jobId")
+            RefreshDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.Busy.token, message = RESET_BUSY_MESSAGE).encode()
+        } else if (result.ok) {
+            RefreshDoneEvent(jobId = jobId, ok = true, forceDeleteIgnored = forceDelete).encode()
+        } else {
+            log.warn("refresh.run enumerate failed: job_id=$jobId error=${result.error}")
+            RefreshDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.ProviderError.token, message = result.error?.let(UrlRedaction::redact) ?: "").encode()
+        }
     }
 
     // #863: a reset on a mounted profile also drops the tombstones no pending operation names (never an alive row, so the view
