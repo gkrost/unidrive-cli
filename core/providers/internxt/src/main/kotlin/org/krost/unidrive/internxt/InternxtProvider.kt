@@ -46,6 +46,8 @@ class InternxtProvider(
     credentials: InternxtCredentials? = null,
     // Tests hand in a crypto that counts its seed derivations; production uses the default one.
     private val crypto: InternxtCrypto = InternxtCrypto(),
+    // The small-file path's size limit (InternxtSmallUpload.kt); 0 sends every file down the staged path (a test seam).
+    private val smallUploadMaxBytes: Long = SMALL_UPLOAD_MAX_BYTES,
 ) : CloudProvider, TypedDeleteProvider,
     org.krost.unidrive.RequestStatusReporting {
     override val id = "internxt"
@@ -127,6 +129,7 @@ class InternxtProvider(
     // of a resumable-upload protocol.
     // internal and var only so a test can hand in a store whose rename misbehaves (archive#1203); nothing else assigns it.
     internal var tombstoneStore = UploadTombstoneStore(config.tokenPath.resolve("upload-tombstones"))
+    private val smallUpload = InternxtSmallUpload(api, crypto, secureRandom, { tombstoneStore }) { onMissing, op -> retryShardCommit(onMissing, op) }
 
     // The path hashes of the uploads this provider is running right now, so the inline tombstone
     // GC at the top of one upload never judges the tombstone of another upload of this process:
@@ -1410,22 +1413,10 @@ class InternxtProvider(
         val pathHashStr = UploadTombstoneStore.pathHash(tombKey)
         val tempFile = tombstoneStore.ciphertextPath(pathHashStr)
 
-        // 1. Get file size + mtime without loading into memory. NoSuchFileException
-        // here means the local file vanished between scan and upload; surface
-        // after clearing any prior tombstone for the missing path. The content
-        // fingerprint (archive#311, whole file since #1046) pins the content so a
-        // same-mtime-same-size rewrite can't ride a resume.
-        val fileSize: Long
-        val localMtime: java.time.Instant
-        val contentFingerprint: String
-        try {
-            fileSize = upSource.length
-            localMtime = java.time.Instant.ofEpochMilli(upSource.modifiedMillis)
-            contentFingerprint = withContext(Dispatchers.IO) { withLocalIoRetry { UploadTombstoneStore.contentFingerprint(upSource) } }
-        } catch (e: java.nio.file.NoSuchFileException) {
-            withContext(Dispatchers.IO) { tombstoneStore.discard(pathHashStr) }
-            throw e
-        }
+        // 1. Size + mtime without loading into memory; a source that vanished takes any prior record for the path with it. The
+        // content fingerprint (archive#311, whole file since #1046), read below only where a record is resumed or pinned, keeps a
+        // same-mtime-same-size rewrite from riding a resume.
+        val (fileSize, localMtime) = tombstoneStore.readOrDiscard(pathHashStr) { upSource.length to java.time.Instant.ofEpochMilli(upSource.modifiedMillis) }
         onProgress?.invoke(0L, fileSize)
 
         // archive#485: an empty file has no bucket entry. The drive API refuses a fileId for size 0 (and requires one above), on
@@ -1457,6 +1448,9 @@ class InternxtProvider(
             }
         val existingTomb =
             withContext(Dispatchers.IO) { tombstoneStore.read(pathHashStr) }
+        // The small-file path (InternxtSmallUpload.kt) takes a cold start (no record left to resume) of a file the single PUT takes.
+        val smallSize = fileSize <= minOf(smallUploadMaxBytes, config.uploadCutoffMb.toLong() * 1_024L * 1_024L)
+        val contentFingerprint = if (existingTomb == null && smallSize) null else tombstoneStore.contentFingerprintOrDiscard(upSource, pathHashStr)
         val localMtimeMillis = localMtime.toEpochMilli()
         val nowMillis = System.currentTimeMillis()
         // archive#311: mtime+size do not prove content identity — in-place writers
@@ -1498,8 +1492,8 @@ class InternxtProvider(
         // under the pinned keystream — a second use of the same (key, IV) if
         // content changed after its fingerprint was read. Discard and
         // cold-restart with fresh indexBytes instead. At ENCRYPTING no shard
-        // was ever started, so a re-encrypt there stays first-use.
-        if (tomb != null && tomb.stage != UploadTombstone.Stage.ENCRYPTING) {
+        // was ever started, so a re-encrypt there stays first-use. A small upload's finished record sends nothing again.
+        if (tomb != null && tomb.stage != UploadTombstone.Stage.ENCRYPTING && !tomb.finishedWithoutCiphertext()) {
             val pinnedCiphertextVerifiable =
                 tomb.encryptedSize != null &&
                     tomb.hashHex != null &&
@@ -1526,6 +1520,7 @@ class InternxtProvider(
             withContext(Dispatchers.IO) { tombstoneStore.discard(pathHashStr) }
             tomb = null
         }
+        val smallFast = tomb == null && smallSize
 
         // 2. indexBytes — RESUMED from the tombstone when present (the server-
         //    stored hex MUST match the bytes the ciphertext was encrypted under,
@@ -1569,7 +1564,7 @@ class InternxtProvider(
                 startedAtMillis = uploadStartedAtMillis,
                 tombstoneWrittenAtMillis = nowMillis,
             )
-        if (tomb == null) {
+        if (tomb == null && !smallFast) {
             withContext(Dispatchers.IO) { tombstoneStore.write(pathHashStr, currentTomb) }
         }
 
@@ -1579,11 +1574,11 @@ class InternxtProvider(
         // encryptedSize — a tombstone that can't honour that was already
         // discarded by the archive#311 backstop above).
         val needsEncrypt =
-            currentTomb.stage == UploadTombstone.Stage.ENCRYPTING ||
+            !smallFast && !currentTomb.finishedWithoutCiphertext() && (currentTomb.stage == UploadTombstone.Stage.ENCRYPTING ||
                 currentTomb.encryptedSize == null ||
                 currentTomb.hashHex == null ||
                 !withContext(Dispatchers.IO) { Files.exists(tempFile) } ||
-                withContext(Dispatchers.IO) { Files.size(tempFile) } != currentTomb.encryptedSize
+                withContext(Dispatchers.IO) { Files.size(tempFile) } != currentTomb.encryptedSize)
         val encryptedSize: Long
         val hashHex: String
         if (needsEncrypt) {
@@ -1644,8 +1639,8 @@ class InternxtProvider(
             )
             withContext(Dispatchers.IO) { tombstoneStore.write(pathHashStr, currentTomb) }
         } else {
-            encryptedSize = currentTomb.encryptedSize
-            hashHex = currentTomb.hashHex
+            encryptedSize = currentTomb.encryptedSize ?: fileSize // null on the small path only: it learns size and hash with its PUT
+            hashHex = currentTomb.hashHex ?: ""
         }
 
         // Temp file deletion brackets stages 5-7 (plus the retry loop wrapping
@@ -2098,7 +2093,10 @@ class InternxtProvider(
         val useMultipart = currentTomb.multipart != null ||
             (currentTomb.shardUuid == null && fileSize > cutoffBytes)
         val bucketEntry =
-            if (useMultipart) {
+            if (smallFast) {
+                val (entry, record) = smallUpload.entry(SmallUploadJob(currentTomb, upSource, remotePath, indexBytes, bucketKey, uploadStartedAt, pathHashStr, onProgress, sourceSha256))
+                entry.also { currentTomb = record }
+            } else if (useMultipart) {
                 retryShardCommit(
                     onMissingUploadSession = {
                         // A multipart finish-409 whose reconcile finds no landed entry means
@@ -2266,7 +2264,7 @@ class InternxtProvider(
                         } else if (
                             remoteFile != null &&
                                 remoteSize == fileSize &&
-                                sameContentAsRemote(remoteFile, remotePath, upSource, fileSize, tempFile)
+                                sameContentAsRemote(remoteFile, remotePath, upSource, fileSize, tempFile, currentTomb.contentFingerprintHex)
                         ) {
                             // A fresh upload always gets a new bucket entry, so a different fileId says nothing about the
                             // content: the bytes decide. Equal: the remote is the file already, adopted as it is (no
@@ -2544,14 +2542,16 @@ class InternxtProvider(
     }
 
     // A create's 409 names a remote of the same size: read it (decrypted into the staging directory, deleted right after)
-    // and compare its plaintext SHA-256 with the local file's. A read or compare that fails proves nothing: false, and
-    // the caller keeps both as before. Above COLLISION_COMPARE_MAX_BYTES nothing is read: false as well.
+    // and compare its plaintext SHA-256 with the local file's ([localSha256Hex] when the upload's own pass read it, else the
+    // source is hashed now). A read or compare that fails proves nothing: false, and the caller keeps both as before. Above
+    // COLLISION_COMPARE_MAX_BYTES nothing is read: false as well.
     private suspend fun sameContentAsRemote(
         remote: InternxtFile,
         remotePath: String,
         source: org.krost.unidrive.UploadSource,
         size: Long,
         stagedCiphertext: Path,
+        localSha256Hex: String?,
     ): Boolean {
         if (size > collisionCompareMaxBytes) {
             log.info(
@@ -2565,7 +2565,7 @@ class InternxtProvider(
         return try {
             val receipt = downloadWithFileUuid(remote.uuid, remotePath, probe)
             val remoteSha256 = receipt.plaintextSha256 ?: return false
-            val localSha256 = withContext(Dispatchers.IO) { withLocalIoRetry { org.krost.unidrive.io.sourceDigestHex(source, "SHA-256") } }
+            val localSha256 = localSha256Hex ?: withContext(Dispatchers.IO) { withLocalIoRetry { org.krost.unidrive.io.sourceDigestHex(source, "SHA-256") } }
             receipt.bytesWritten == size &&
                 remoteSha256.equals(localSha256, ignoreCase = true)
         } catch (e: ProviderException) {

@@ -49,6 +49,7 @@ class InternxtUploadSourceReadTest {
                                 respond("""{"uploads":[{"index":0,"uuid":"shard-1","url":"$shardUrl"}]}""", HttpStatusCode.OK, json)
                             url == shardUrl -> {
                                 putBodies += (request.body.contentLength ?: -1L)
+                                readBodyToEnd(request.body)
                                 respond("", HttpStatusCode.OK)
                             }
                             url.contains("/v2/buckets/") && url.contains("/files/finish") ->
