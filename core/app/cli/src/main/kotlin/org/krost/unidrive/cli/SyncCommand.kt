@@ -950,7 +950,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
 
         // Create new subscription
         val expiry = now.plus(3, ChronoUnit.DAYS)
-        val sub = oneDrive.createSubscription(webhookUrl, expiry.toString())
+        val sub = oneDrive.createSubscription(webhookUrl, expiry.toString(), profileName)
         if (sub != null) {
             val subExpiry =
                 sub.expirationDateTime

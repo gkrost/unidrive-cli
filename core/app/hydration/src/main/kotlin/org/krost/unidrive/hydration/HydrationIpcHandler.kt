@@ -2,13 +2,21 @@ package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.serialization.json.Json
 import org.krost.unidrive.hydration.DeleteSweepAuthorizations.DeleteSweepAuth
 import org.krost.unidrive.http.UrlRedaction
-import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.CancelledReply
+import org.krost.unidrive.ipc.ClearedReply
 import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.HandleStatusReply
+import org.krost.unidrive.ipc.LastSyncedReply
 import org.krost.unidrive.ipc.LocateReply
+import org.krost.unidrive.ipc.MatchesLocalReply
 import org.krost.unidrive.ipc.MkdirReply
+import org.krost.unidrive.ipc.NotEmptyReply
 import org.krost.unidrive.ipc.OkReply
+import org.krost.unidrive.ipc.ParentGoneResolvedReply
+import org.krost.unidrive.ipc.SpentReply
 import org.krost.unidrive.ipc.StatReply
 import org.krost.unidrive.sync.PathNormalizer
 import java.nio.file.InvalidPathException
@@ -579,7 +587,7 @@ class HydrationIpcHandler(
             "hydration.last_synced" -> {
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
                 when (val r = hydration.lastSynced(path)) {
-                    is LastSyncedResult.Ok -> """{"ok":true,"mtime_ms":${r.mtimeEpochMillis}}"""
+                    is LastSyncedResult.Ok -> LastSyncedReply(mtimeMs = r.mtimeEpochMillis).encode()
                     is LastSyncedResult.Unknown -> reply(ok = false, error = r.reason)
                 }
             }
@@ -596,9 +604,9 @@ class HydrationIpcHandler(
                         return reply(ok = false, error = "invalid_local_path")
                     }
                 when (val r = hydration.matchesLocal(path, localPath)) {
-                    is MatchesLocalResult.Same -> """{"ok":true,"result":"same","method":${jsonEsc(r.method)}}"""
-                    is MatchesLocalResult.Differs -> """{"ok":true,"result":"differs","method":${jsonEsc(r.method)}}"""
-                    is MatchesLocalResult.Unknown -> """{"ok":true,"result":"unknown","reason":${jsonEsc(r.reason)}}"""
+                    is MatchesLocalResult.Same -> MatchesLocalReply(result = "same", method = r.method).encode()
+                    is MatchesLocalResult.Differs -> MatchesLocalReply(result = "differs", method = r.method).encode()
+                    is MatchesLocalResult.Unknown -> MatchesLocalReply(result = "unknown", reason = r.reason).encode()
                     is MatchesLocalResult.Failed -> reply(ok = false, error = r.error)
                 }
             }
@@ -642,13 +650,7 @@ class HydrationIpcHandler(
                     if (request.bool("create_parents") == true) hydration.createCreatingParents(connectionId, handleId, path) else hydration.create(connectionId, handleId, path)
                 } ?: return nfcWins.clashReply(rawPath(request, "path"))
                 when (r) {
-                    is CreateResult.Ok -> {
-                        if (r.excluded) {
-                            """{"ok":true,"cache_path":${jsonEsc(r.cachePath.toString())},"handle_id":${jsonEsc(r.handleId)},"excluded":true}"""
-                        } else {
-                            """{"ok":true,"cache_path":${jsonEsc(r.cachePath.toString())},"handle_id":${jsonEsc(r.handleId)}}"""
-                        }
-                    }
+                    is CreateResult.Ok -> r.toWire().encode()
                     CreateResult.ParentNotFound -> reply(ok = false, error = "parent_not_found")
                     CreateResult.PathExists -> reply(ok = false, error = "path_exists")
                     is CreateResult.Failed -> reply(ok = false, error = r.error)
@@ -662,7 +664,7 @@ class HydrationIpcHandler(
                 // Not guarded by name_clash: two spellings of one name are exactly what this verb reports.
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
                 if (request.bool("clear") == true) {
-                    return """{"ok":true,"cleared":${hydration.clearNameRefusal(path)}}"""
+                    return ClearedReply(cleared = hydration.clearNameRefusal(path)).encode()
                 }
                 when (val r = hydration.refuseName(path, request.string("sibling")?.takeIf { it.isNotEmpty() })) {
                     RefuseNameResult.Ok -> reply(ok = true)
@@ -712,7 +714,7 @@ class HydrationIpcHandler(
                         val upload = hydration.cancelUpload(path)
                         hydration.cancelDownload(path) || upload
                     }
-                """{"ok":true,"cancelled":${cancelled || async}}"""
+                CancelledReply(cancelled = cancelled || async).encode()
             }
             HANDLE_STATUS -> {
                 val handleId = request.string("handle_id")
@@ -720,9 +722,9 @@ class HydrationIpcHandler(
                 val line = outcomes.lookup(handleId)
                 if (line == null) {
                     // Nothing recorded: still running, never seen by this daemon run, or aged out. The client keeps its own backstop.
-                    """{"ok":true,"state":"unknown"}"""
+                    HandleStatusReply(state = "unknown").encode()
                 } else {
-                    """{"ok":true,"state":"done","completed":$line}"""
+                    HandleStatusReply(state = "done", completed = Json.parseToJsonElement(line)).encode()
                 }
             }
             "hydration.subscribe" -> {
@@ -754,13 +756,12 @@ class HydrationIpcHandler(
         val folder = request.string("folder")?.takeIf { it.isNotEmpty() } ?: return reply(ok = false, error = "missing_folder")
         val action = ParentGoneAction.fromWire(request.string("action")) ?: return reply(ok = false, error = "invalid_action")
         val impl = hydration as? HydrationImpl ?: return reply(ok = false, error = "unsupported")
-        val head = """{"ok":true,"folder":${jsonEsc(folder)},"action":"${action.wire}","""
         return when (val r = ParentGoneResolver(impl).resolve(folder, action)) {
-            is ParentGoneResolution.Offered -> """${head}"offered":${r.rows}}"""
-            is ParentGoneResolution.Acknowledged -> """${head}"acknowledged":${r.rows}}"""
+            is ParentGoneResolution.Offered -> ParentGoneResolvedReply(folder = folder, action = action.wire, offered = r.rows).encode()
+            is ParentGoneResolution.Acknowledged -> ParentGoneResolvedReply(folder = folder, action = action.wire, acknowledged = r.rows).encode()
             ParentGoneResolution.FolderUnknown -> reply(ok = false, error = "folder_unknown")
             ParentGoneResolution.NotParentGone -> reply(ok = false, error = "not_parent_gone")
-            is ParentGoneResolution.CreateFailed -> """{"ok":false,"error":"create_failed","message":${jsonEsc(UrlRedaction.redact(r.reason))}}"""
+            is ParentGoneResolution.CreateFailed -> ErrorReply(error = "create_failed", message = UrlRedaction.redact(r.reason)).encode()
         }
     }
 
@@ -778,21 +779,9 @@ class HydrationIpcHandler(
     // gkrost/unidrive-cli#717: `reason` and `child` ride on the not_empty refusal where the refusal knows them, so a
     // client can tell a child it never saw (never retry the delete) from a provider that still lists just-trashed
     // children (retry is right), and can name the child. daemon.status promises them with "hydration.rmdir_not_empty_reason".
-    private fun notEmptyReply(r: RmdirResult.NotEmpty): String {
-        val reason = r.reason?.let { ""","reason":${jsonEsc(it)}""" } ?: ""
-        val child = r.child?.let { ""","child":${jsonEsc(it)}""" } ?: ""
-        return """{"ok":false,"error":"not_empty"$reason$child}"""
-    }
+    private fun notEmptyReply(r: RmdirResult.NotEmpty): String = NotEmptyReply(reason = r.reason, child = r.child).encode()
 
-    // `excluded` is only serialized when true — an additive wire field: a reply
-    // on the common (non-excluded) path is byte-identical to the pre-field
-    // contract, and existing corpus lines stay valid.
-    // `handle_id` likewise only for an id the daemon issued: a client that named its own gets the reply it always got.
-    // `content_id` (gkrost/unidrive-cli#171) and `etag` (gkrost/unidrive-cli#707) only where open_read names the bytes it served.
-    private fun openOkReply(r: OpenResult.Ok, issuedHandleId: String? = null): String {
-        val handle = issuedHandleId?.let { ""","handle_id":${jsonEsc(it)}""" } ?: ""
-        return """{"ok":true,"cache_path":${jsonEsc(r.cachePath.toString())}$handle${servedTail(r)}}"""
-    }
+    private fun openOkReply(r: OpenResult.Ok, issuedHandleId: String? = null): String = r.toWire(issuedHandleId).encode()
 
     // A client-named handle id with the prefix of the ids the daemon issues: refused, so no client can hold one.
     private fun reservedHandleId(handleId: String?): Boolean = handleId != null && handleId.startsWith(ISSUED_HANDLE_PREFIX)
@@ -826,7 +815,7 @@ class HydrationIpcHandler(
         val permanent = request.bool("permanent") == true
         val sweep = sweepAuth(DeleteSweepAuthorizations.OP_UNLINK, path, request, recursive = false, discardLocal = false, permanent)
         if (sweep is DeleteSweepAuth.Refused) return reply(ok = false, error = sweep.token)
-        if (sweep is DeleteSweepAuth.SpentAlready) return """{"ok":true,"spent":true}"""
+        if (sweep is DeleteSweepAuth.SpentAlready) return SpentReply().encode()
         // gkrost/unidrive-cli#851: the mark is declared before the delete runs, so a failed first op stays owed.
         val sweepTotal = sweepMark(request, request.string("sweep_id"))
         nameClash(rawPath(request, "path"))?.let { return it }
@@ -845,7 +834,7 @@ class HydrationIpcHandler(
         val permanent = request.bool("permanent") == true
         val sweep = sweepAuth(DeleteSweepAuthorizations.OP_RMDIR, path, request, recursive, request.bool("discard_local") == true, permanent)
         if (sweep is DeleteSweepAuth.Refused) return reply(ok = false, error = sweep.token)
-        if (sweep is DeleteSweepAuth.SpentAlready) return """{"ok":true,"spent":true}"""
+        if (sweep is DeleteSweepAuth.SpentAlready) return SpentReply().encode()
         // gkrost/unidrive-cli#851: one rmdir, recursive or not, is one item of the sweep, like the client counts it.
         val sweepTotal = sweepMark(request, request.string("sweep_id"))
         nameClash(rawPath(request, "path"))?.let { return it }
@@ -973,7 +962,7 @@ class HydrationIpcHandler(
         val limit = request.count("limit", VIEW_PAGE_DEFAULT_LIMIT, 1..VIEW_PAGE_MAX_LIMIT)
             ?: return reply(ok = false, error = "invalid_limit")
         return when (val r = hydration.viewPage(kind, offset, limit)) {
-            is ViewPageResult.Ok -> serialiseViewPage(r)
+            is ViewPageResult.Ok -> r.toWire().encode()
             ViewPageResult.UnknownView -> reply(ok = false, error = "unknown_view")
             is ViewPageResult.Failed -> reply(ok = false, error = r.error)
         }
@@ -989,22 +978,3 @@ class HydrationIpcHandler(
         }
     }
 }
-
-// view.page's reply: the page's place in the list, its entries as hydration.list writes them, and how far to trust it.
-private fun serialiseViewPage(r: ViewPageResult.Ok): String {
-    val entries = serialiseListEntries(r.entries)
-    val sb = StringBuilder("""{"ok":true,"kind":""").append(jsonEsc(r.kind))
-        .append(",\"offset\":").append(r.offset)
-        .append(entries.removePrefix("""{"ok":true""").removeSuffix("}"))
-        .append(",\"skipped\":").append(r.skipped)
-    if (r.nextOffset != null) sb.append(",\"next_offset\":").append(r.nextOffset) else sb.append(",\"end\":true")
-    sb.append(",\"state\":").append(jsonEsc(r.state))
-        .append(",\"as_of_ms\":").append(r.asOfMs?.toString() ?: "null")
-        .append('}')
-    return sb.toString()
-}
-
-// JSON string literal for [s]: the NDJSON escaper of the socket protocol. A provider's error message (an HTTP error body, say)
-// routinely carries a newline, and one raw newline (or NEL, U+2028, U+2029) in a reply or event line splits the framing for
-// the reader.
-internal fun jsonEsc(s: String): String = ndjsonString(s)
