@@ -631,10 +631,11 @@ class RemoteGather(
     }
 
     // [readOnly]: a dry-run preview, told to the provider through ScanContext.readOnly so it persists nothing.
-    // [progress]: the tracker an enumeration reports to, fed by the page callbacks and by the provider.
+    // [progress]: the tracker an enumeration reports to, fed by the page callbacks and by the provider. [changes]: the map it admits into and returns (the mount's is on disk, SpilledChanges, #976).
     suspend fun gather(
         readOnly: Boolean = false,
         progress: EnumerationTracker? = null,
+        changes: MutableMap<String, CloudItem> = mutableMapOf(),
     ): Map<String, CloudItem> = withContext(Priority.Background) {
         // archive#268: after any incomplete gather, its promoted cursor cannot prove that
         // absent paths are truly absent. Retry from the provider's full-listing
@@ -654,7 +655,6 @@ class RemoteGather(
         val storedCursor = if (retryIncompleteEnumeration) null else cursorState.deltaCursor
         val cursor = storedCursor?.ifEmpty { null }
         var isFullSync = cursor == null || provider.deltaIsFullListing
-        val changes = mutableMapOf<String, CloudItem>()
         // archive#401: every `changes[path] = item` site goes through admit() so same-named
         // remote items cannot silently drop a twin (see the admit doc).
         val keyToPath = HashMap<String, String>()
@@ -1077,7 +1077,7 @@ class RemoteGather(
             forgetDropped()
             return false
         }
-        val seen = remoteChanges.values.filterNot { it.deleted }.mapTo(HashSet()) { it.id }
+        val seen = remoteChanges.values.asSequence().filterNot { it.deleted }.mapTo(HashSet()) { it.id }
         val dropped = ArrayList<String>()
         db.scanAliveRows { alive ->
             val id = alive.remoteId ?: return@scanAliveRows
@@ -1343,7 +1343,7 @@ class RemoteGather(
     fun expandFolderTombstones(changes: MutableMap<String, CloudItem>) {
         val folders = changes.entries.filter { it.value.deleted && it.value.isFolder }
         if (folders.isEmpty()) return
-        val deliveredAlive = changes.values.filterNot { it.deleted }.mapTo(HashSet()) { it.id }
+        val deliveredAlive = changes.values.asSequence().filterNot { it.deleted }.mapTo(HashSet()) { it.id }
         for ((key, tombstone) in folders) {
             val folder = (db.getEntry(key) ?: db.getEntryByRemotePath(key))?.takeIf { it.isFolder && (tombstone.id.isEmpty() || it.remoteId == tombstone.id) } ?: continue // no id: a delete of the path (an id-less folder tombstone with isFolder=true; Dropbox's carries no kind, so its rows wait for a full listing)
             for (row in db.getEntriesByPrefix(folder.path.trimEnd('/') + "/")) {
