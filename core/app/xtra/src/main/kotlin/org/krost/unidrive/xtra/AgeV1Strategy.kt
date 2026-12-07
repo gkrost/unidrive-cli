@@ -37,6 +37,12 @@ import org.krost.unidrive.ProviderException
  * and the IV empty, so a changed slot byte changes nothing the decrypt reads (a changed length prefix shifts the age
  * file out of its parse), and the age file's own header MAC and ChaCha20-Poly1305 seal still authenticate every
  * content byte.
+ *
+ * Recorded as accepted (gkrost/unidrive-cli#1046 item 9, owner decision of 2026-12-07): the header stays
+ * unauthenticated for this algorithm. A changed header is either refused (magic, version, an algorithm byte naming
+ * another algorithm, a length prefix that moves the age file out of its parse) or changes slot bytes nothing reads, so
+ * no consequence was found; binding it would give up the `age -d` recovery path that is this algorithm's reason to
+ * exist. The same record is beside the algorithm table in README.md.
  */
 class AgeV1Strategy(
     keyStore: Lazy<XtraAgeKeyStore>,

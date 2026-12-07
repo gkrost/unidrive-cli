@@ -224,6 +224,12 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
   shows the recipient. `aes-gcm-sym` and `tink-aes-gcm` are not affected: writing needs the symmetric key.
   `aes-gcm` also refuses an unwrapped file key that is not 32 bytes.
 
+  **`age-v1` does not authenticate its X-tra header** (accepted, #1046 item 9). The stored body is a standard age file,
+  and age has no associated data, so the header in front of it cannot be bound to the seal without breaking `age -d`.
+  The age file's own header MAC and ChaCha20-Poly1305 still authenticate every content byte. A changed header is refused
+  (another algorithm byte, a length that shifts the age file) or changes only the unused key slot, so no consequence was
+  found.
+
   Every profile names its algorithm: `profile set <p> xtra_encryption true` on a new profile and `xtra init` write
   `xtra_algorithm = "aes-gcm-sym"` into it; `xtra init` writes it into the profile `-p` names (a profile name, or a
   provider type that exactly one profile has; anything else is refused before a key is made), else the default

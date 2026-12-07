@@ -79,6 +79,15 @@ enum class PresencePolicy(
  *
  * Honest limit: this proves that a human approved a prompt, not which program asked; and a same-user process that can
  * write the profile folder can replace the anchor file or the config switch, so it is no sandbox.
+ *
+ * No attestation (gkrost/unidrive-cli#1046 item 2, accepted by the owner on 2026-12-07): any RSA key of [MIN_RSA_BITS] or
+ * more whose possession is proved becomes the anchor, so a software key cannot be told from a Windows Hello or TPM key. A
+ * same-user process with the full token and the vault passphrase can enroll its own key before the client does and then
+ * sign every proof without a prompt; the client's own enrollment is then refused with `presence_required`
+ * (`"enrolled":true`), and only deleting [ANCHOR_FILE] with the daemon stopped undoes it. It cannot replace an anchor
+ * already enrolled (a rotation needs the current anchor's signature), enroll without the passphrase, or reuse a proof for
+ * another profile, verb or params. Accepted because such a process can rewrite the anchor file anyway (above); the
+ * reasoning is in docs/dev/specs/presence-destructive-verbs-design.md section 7.
  */
 class PresenceProofs(
     private val anchorFile: Path,
