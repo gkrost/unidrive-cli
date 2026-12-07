@@ -9,12 +9,10 @@ import java.nio.file.Path
 
 data class InternxtConfig(
     val tokenPath: Path = defaultTokenPath("internxt"),
-    val clientName: String = System.getenv("INTERNXT_CLIENT_NAME") ?: CLIENT_NAME,
     // The default is read when the config is built: `main` announces the build's version before the first provider.
-    val clientVersion: String = System.getenv("INTERNXT_CLIENT_VERSION") ?: ClientVersion.current() ?: CLIENT_VERSION,
-    // Optional in Internxt's own SDK and sent only when set. Not sent by default: unidrive
-    // has no such token and does not invent one. INTERNXT_DESKTOP_HEADER overrides for testing.
-    val desktopHeader: String? = System.getenv("INTERNXT_DESKTOP_HEADER")?.takeIf { it.isNotBlank() },
+    // INTERNXT_CLIENT_VERSION is an escape hatch for a gateway that rejects the real version string; the client name
+    // is fixed and no desktop-client header exists (gkrost/unidrive-cli#1241).
+    val clientVersion: String = clientVersionFrom(System.getenv("INTERNXT_CLIENT_VERSION")),
     val notificationsUrl: String = System.getenv("INTERNXT_NOTIFICATIONS_URL") ?: NOTIFICATIONS_URL,
     // Issue #22: INTERNXT_API_URL points the Drive API at a local fault proxy for the live checks.
     // Loopback http only (see [resolveApiBaseUrl]); unset the process runs against the constant as before.
@@ -43,6 +41,8 @@ data class InternxtConfig(
     val credentialProtector: CredentialProtector? = internxtCredentialProtector(),
 ) {
     companion object {
+        internal fun clientVersionFrom(override: String?): String = override?.takeIf { it.isNotBlank() } ?: ClientVersion.current() ?: CLIENT_VERSION
+
         internal fun parseNotificationsEnabled(raw: String?): Boolean = raw?.trim()?.lowercase() !in setOf("off", "0", "false")
 
         /**

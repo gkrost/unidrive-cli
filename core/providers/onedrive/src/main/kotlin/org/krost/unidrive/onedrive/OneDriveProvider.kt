@@ -1224,7 +1224,11 @@ class OneDriveProvider(
     suspend fun createSubscription(
         notificationUrl: String,
         expirationDateTime: String,
-    ): Subscription? = graphApi.createSubscription(notificationUrl, expirationDateTime)
+        profileName: String? = null,
+    ): Subscription? =
+        graphApi.createSubscription(notificationUrl, expirationDateTime).also {
+            if (it == null) warnIfWebhookScopeMissing(config, tokenManager.token?.scope, profileName, log)
+        }
 
     suspend fun renewSubscription(
         subscriptionId: String,

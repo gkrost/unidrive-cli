@@ -13,11 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/**
- * `x-internxt-desktop-header` is an optional token in Internxt's own SDK: it is
- * sent only when the host application configures one. unidrive has no such token,
- * so it must not invent one; the header goes out only when explicitly configured.
- */
+/** The headers every Internxt call carries: a fixed client name, the build's version, and no desktop-client token. */
 class InternxtHeadersTest {
     private suspend fun sentHeaders(config: InternxtConfig): io.ktor.http.Headers {
         var seen: io.ktor.http.Headers? = null
@@ -38,22 +34,32 @@ class InternxtHeadersTest {
     @Test
     fun `desktop header is not sent by default`() =
         runTest {
-            val headers = sentHeaders(InternxtConfig(credentialProtector = null, ))
+            val headers = sentHeaders(InternxtConfig(credentialProtector = null))
             assertNull(headers["x-internxt-desktop-header"])
         }
 
     @Test
-    fun `desktop header is not sent when configured blank`() =
-        runTest {
-            val headers = sentHeaders(InternxtConfig(credentialProtector = null, desktopHeader = ""))
-            assertNull(headers["x-internxt-desktop-header"])
-        }
+    fun `the removed identity overrides are no config properties any more`() {
+        val names = InternxtConfig::class.java.declaredFields.map { it.name }
+        assertEquals(emptyList(), names.filter { it == "clientName" || it == "desktopHeader" })
+    }
 
     @Test
-    fun `desktop header is sent when explicitly configured`() =
+    fun `the client version override is honoured and a blank one is not`() {
+        assertEquals("9.9.9", InternxtConfig.clientVersionFrom("9.9.9"))
+        withAnnounced("0.0.5+abc") {
+            assertEquals("0.0.5+abc", InternxtConfig.clientVersionFrom("  "))
+            assertEquals("0.0.5+abc", InternxtConfig.clientVersionFrom(null))
+        }
+    }
+
+    @Test
+    fun `the client name header is the fixed unidrive name and no desktop header goes out`() =
         runTest {
-            val headers = sentHeaders(InternxtConfig(credentialProtector = null, desktopHeader = "test-token"))
-            assertEquals("test-token", headers["x-internxt-desktop-header"])
+            val headers = sentHeaders(InternxtConfig(credentialProtector = null, clientVersion = "1.2.3"))
+            assertEquals("unidrive", headers["internxt-client"])
+            assertEquals("1.2.3", headers["internxt-version"])
+            assertNull(headers["x-internxt-desktop-header"])
         }
 
     // The announced version is process-wide: each test sets it itself and holds the lock, so none depends on run order.
