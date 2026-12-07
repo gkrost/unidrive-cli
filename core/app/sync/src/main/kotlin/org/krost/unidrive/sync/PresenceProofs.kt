@@ -13,6 +13,13 @@ import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
 import org.krost.unidrive.io.grantProblem
 import org.krost.unidrive.io.string
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.IpcErrorTokens
+import org.krost.unidrive.ipc.IpcWire
+import org.krost.unidrive.ipc.PresenceChallengeReply
+import org.krost.unidrive.ipc.PresenceEnrolledReply
+import org.krost.unidrive.ipc.PresenceRefusalReply
+import org.krost.unidrive.ipc.PresenceStatus
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.Files
@@ -79,6 +86,15 @@ enum class PresencePolicy(
  *
  * Honest limit: this proves that a human approved a prompt, not which program asked; and a same-user process that can
  * write the profile folder can replace the anchor file or the config switch, so it is no sandbox.
+ *
+ * No attestation (gkrost/unidrive-cli#1046 item 2, accepted by the owner on 2026-12-07): any RSA key of [MIN_RSA_BITS] or
+ * more whose possession is proved becomes the anchor, so a software key cannot be told from a Windows Hello or TPM key. A
+ * same-user process with the full token and the vault passphrase can enroll its own key before the client does and then
+ * sign every proof without a prompt; the client's own enrollment is then refused with `presence_required`
+ * (`"enrolled":true`), and only deleting [ANCHOR_FILE] with the daemon stopped undoes it. It cannot replace an anchor
+ * already enrolled (a rotation needs the current anchor's signature), enroll without the passphrase, or reuse a proof for
+ * another profile, verb or params. Accepted because such a process can rewrite the anchor file anyway (above); the
+ * reasoning is in docs/dev/specs/presence-destructive-verbs-design.md, "Recorded limit".
  */
 class PresenceProofs(
     private val anchorFile: Path,
@@ -119,7 +135,7 @@ class PresenceProofs(
     }
 
     /** The `presence` member of `daemon.status`: the policy of this run and whether an anchor is enrolled. */
-    fun statusJson(): String = """{"policy":"${policy.wire}","enrolled":$enrolled}"""
+    fun statusJson(): String = IpcWire.encode(PresenceStatus.serializer(), PresenceStatus(policy.wire, enrolled))
 
     /** `presence.challenge` as the daemon serves it: after what is left of the wrong-passphrase delay ([GuessBackoff.awaitQuiet]). */
     suspend fun challengeVerb(
@@ -151,7 +167,7 @@ class PresenceProofs(
             while (issued.size >= MAX_OUTSTANDING_TOTAL) issued.remove(issued.keys.first())
             issued[nonce] = Issued(caller, target, paramsHash, now + NONCE_TTL_MS * NANOS_PER_MS)
         }
-        return """{"ok":true,"nonce":"$nonce","expires_in_ms":$NONCE_TTL_MS}"""
+        return PresenceChallengeReply(nonce = nonce, expiresInMs = NONCE_TTL_MS).encode()
     }
 
     /**
@@ -231,7 +247,7 @@ class PresenceProofs(
         }
         anchor = newKey
         log.info("presence: anchor {} for profile '{}'", if (current == null) "enrolled" else "rotated", profileName)
-        return """{"ok":true,"rotated":${current != null},"anchor":"${fingerprint(encoded)}"}"""
+        return PresenceEnrolledReply(rotated = current != null, anchor = fingerprint(encoded)).encode()
     }
 
     // The refusal token for a proof that does not hold, or null when it holds.
@@ -302,21 +318,21 @@ class PresenceProofs(
         private const val PRESENCE_REQUIRED = "presence_required"
         private const val PRESENCE_INVALID = "presence_invalid"
         private const val PRESENCE_EXPIRED = "presence_expired"
-        private const val PRESENCE_DISABLED = """{"ok":false,"error":"presence_disabled"}"""
-        private const val INVALID_TARGET = """{"ok":false,"error":"invalid_target"}"""
-        private const val INVALID_PARAMS_HASH = """{"ok":false,"error":"invalid_params_hash"}"""
-        private const val INVALID_PUBLIC_KEY = """{"ok":false,"error":"invalid_public_key"}"""
-        private const val MISSING_PROOF = """{"ok":false,"error":"missing_proof"}"""
-        private const val PASSPHRASE_REQUIRED = """{"ok":false,"error":"passphrase_required"}"""
-        private const val VAULT_ABSENT = """{"ok":false,"error":"vault_absent"}"""
-        private const val BAD_PASSPHRASE = """{"ok":false,"error":"vault_bad_passphrase"}"""
-        private const val ANCHOR_WRITE_FAILED = """{"ok":false,"error":"anchor_write_failed"}"""
+        private val PRESENCE_DISABLED = ErrorReply(error = IpcErrorTokens.PresenceDisabled.token).encode()
+        private val INVALID_TARGET = ErrorReply(error = IpcErrorTokens.InvalidTarget.token).encode()
+        private val INVALID_PARAMS_HASH = ErrorReply(error = IpcErrorTokens.InvalidParamsHash.token).encode()
+        private val INVALID_PUBLIC_KEY = ErrorReply(error = IpcErrorTokens.InvalidPublicKey.token).encode()
+        private val MISSING_PROOF = ErrorReply(error = IpcErrorTokens.MissingProof.token).encode()
+        private val PASSPHRASE_REQUIRED = ErrorReply(error = IpcErrorTokens.PassphraseRequired.token).encode()
+        private val VAULT_ABSENT = ErrorReply(error = IpcErrorTokens.VaultAbsent.token).encode()
+        private val BAD_PASSPHRASE = ErrorReply(error = IpcErrorTokens.VaultBadPassphrase.token).encode()
+        private val ANCHOR_WRITE_FAILED = ErrorReply(error = IpcErrorTokens.AnchorWriteFailed.token).encode()
 
         private fun refusal(
             token: String,
             verb: String,
             enrolled: Boolean? = null,
-        ): String = """{"ok":false,"error":"$token","verb":${JsonPrimitive(verb)}${if (enrolled == null) "" else ""","enrolled":$enrolled"""}}"""
+        ): String = PresenceRefusalReply(error = token, verb = verb, enrolled = enrolled).encode()
 
         /** The bytes a client signs: `unidrive-presence-v1|<utf8-len>:<profile>|<verb>|<params_hash>|<nonce>` in UTF-8. */
         fun message(

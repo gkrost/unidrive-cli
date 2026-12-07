@@ -5,6 +5,11 @@ name: release
 # `^v(\d+\.\d+\.\d+)(-pkg\d+)?$`. On this repo we accept anything starting
 # with `v` so a future pre-release scheme can be opted into without
 # editing CI.
+#
+# Release gate (not enforced by CI, check by hand before pushing a v* tag):
+#   - the 127.0.0.1 redirect URI is registered in the Entra app before tagging
+#     v0.0.5 (#1240). OneDrive browser sign-in and the admin-consent redirect
+#     require this registration. Device-code sign-in uses no redirect URI.
 on:
   push:
     tags:

@@ -151,11 +151,11 @@ daemon only verifies; it never prompts and never talks to a platform API.
 | `admin` | every admin-class verb of section 4 except `presence.enroll` and `presence.challenge` |
 
 Any other value is a configuration error: `daemon run` exits 78 and names the value (a typo is never read as `off`).
-`admin` is an opt-in strict tier. It also refuses the CLI's own guarded requests with `presence_required`, because the CLI cannot sign a proof yet:
+`admin` is an opt-in strict tier. The CLI signs its own guarded requests (gkrost/unidrive-cli#1013): when its config's `require_presence` guards the verb, it asks the daemon for a `presence.challenge` nonce, has the unlock helper sign the message, checks the signature against the profile's anchor and sends the request with the proof. When no proof can be had (no helper or anchor, a declined prompt, a signature that does not verify), the command refuses with `presence_unavailable`, `presence_declined` or `presence_invalid` and sends nothing:
 
-- `profile remove --stop` sends `daemon.shutdown`, so under `admin` it fails until the daemon is stopped another way or the policy is lowered.
-- `unidrive daemon stop` does not turn that refusal into a kill. It prints that the daemon requires a presence proof for `daemon.shutdown` and exits 1; `daemon stop --force` terminates the process without its shutdown hooks.
-- `unidrive auth logout` against a running daemon fails with `presence_required` under `destructive` and `admin`: the sign-out is `auth.logout`. The sign-in steps (`auth login`, `auth begin`, `auth complete`, `auth check`) fail the same way under `admin`. Each says that the daemon needs a presence proof for that verb: do it from the app that can sign, or stop the daemon and run the command on the stopped profile.
+- `profile remove --stop` and `unidrive daemon stop` need a proof for `daemon.shutdown` under `admin`. `daemon stop` does not turn a missing proof or the daemon's refusal into a kill: it exits 1, and `daemon stop --force` terminates the process without its shutdown hooks.
+- `unidrive auth logout` needs one under `destructive` and `admin`; the sign-in steps (`auth login`, `auth begin`, `auth complete`, `auth check`), `refresh` and `vault internxt-password-set`/`-clear` under `admin`. `auth complete --wait` asks at each poll, since a nonce is single-use.
+- A daemon that still refuses with `presence_required` runs a policy the config no longer names: the message says to restart it, or to run the command on the stopped profile.
 The `destructive` row is `IpcAuth.PRESENCE_DESTRUCTIVE_VERBS`: `auth.logout`, the held-delete sweep's
 `deletes.sweep_begin` (gkrost/unidrive-cli#798), whose proof binds the count and the hash of the approved item list
 (design 4a of presence-destructive-verbs-design.md; the sweep's pages and its cancel are not guarded — the begin carried

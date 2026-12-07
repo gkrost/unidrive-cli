@@ -224,19 +224,41 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
   shows the recipient. `aes-gcm-sym` and `tink-aes-gcm` are not affected: writing needs the symmetric key.
   `aes-gcm` also refuses an unwrapped file key that is not 32 bytes.
 
+  **`age-v1` does not authenticate its X-tra header** (accepted, #1046 item 9). The stored body is a standard age file,
+  and age has no associated data, so the header in front of it cannot be bound to the seal without breaking `age -d`.
+  The age file's own header MAC and ChaCha20-Poly1305 still authenticate every content byte. A changed header is refused
+  (another algorithm byte, a length that shifts the age file) or changes only the unused key slot, so no consequence was
+  found.
+
   Every profile names its algorithm: `profile set <p> xtra_encryption true` on a new profile and `xtra init` write
   `xtra_algorithm = "aes-gcm-sym"` into it; `xtra init` writes it into the profile `-p` names (a profile name, or a
   provider type that exactly one profile has; anything else is refused before a key is made), else the default
   profile. A profile that already runs encrypted without `xtra_algorithm`, or has sync state, keeps reading as
   `aes-gcm` and is never rewritten (`xtra init` then prints the guarded `profile set … --force` instead), and no
   key file created later switches a profile. Nothing is
-  re-encrypted, and the guard against enabling it over existing files is local only (it reads the sync state, not
-  the cloud): a cloud that still holds plain files from before lists them and refuses their download as
-  `content_refused` ("not encrypted; upload it again under X-tra or turn X-tra off"). Set `xtra_algorithm = "aes-gcm-sym"` to write a profile's new files with it. See
+  re-encrypted. With no sync state, `profile set <p> xtra_encryption true` lists the remote root using the stored
+  sign-in. It refuses plain data with `remote_not_empty` and an unavailable listing with `remote_unlistable`.
+  Editing config.toml directly bypasses the remote check. Plain remote files then refuse download as `content_refused`. Set `xtra_algorithm = "aes-gcm-sym"` to write a profile's new files with it. See
   [`config.example.toml`](docs/config-schema/config.example.toml).
+  `profile list --json` prints the effective `xtra_algorithm` (`aes-gcm` when unnamed) and, beside it,
+  `xtra_algorithm_stored`: `true` when the profile names an algorithm, `false` when it names none (a blank value
+  counts as none). Additive; a client that does not know it ignores it.
   A profile that ran encrypted remembers it (`xtra-encryption-on` in its folder): when config.toml later says off,
   `daemon run`, `mount` and `sync` refuse until `xtra_encryption = true` is back or
   `profile set <p> xtra_encryption false` turns it off on purpose.
+
+  **For a front-end without a console** (the Windows client), `xtra init --passphrase-stdin --json` creates the key
+  reading the new passphrase only from the first line of standard input (never from an argument or the environment),
+  and `xtra export-key --json --output <dir>` exports it. Front-ends should tell users to back up the key after
+  initialization. Encrypted files cannot be recovered if the key is lost. Each command answers one JSON object on stdout. Success:
+  `{"ok":true,"key_file":"xtra-sym.key","algorithm":"aes-gcm-sym","profile":"<name or null>"}` (plus a `note` where
+  `init` leaves the profile's algorithm alone), and for the export `{"ok":true,"exported":"<path>","key_file":...,"algorithm":...}`.
+  A refusal is `{"ok":false,"error":<token>,"message":...}` with exit 1: `invalid_request` (`--passphrase-stdin`
+  missing, or an `--algorithm` other than `aes-gcm-sym`/`aes-gcm`), `key_exists` (nothing is overwritten),
+  `profile_unknown` (`-p` names no profile), `empty_passphrase` (empty standard input, exit 78), `weak_passphrase`
+  (shorter than `min_length`), and for the export `key_missing`, `exists_at_destination`, `inside_sync_root` and
+  `presence_refused` (`reason` names the `presence_*` token). The passphrase never appears in the output; `export-key`
+  takes no passphrase, the file is the key as stored (it still opens only under its passphrase).
 
 ### Front-ends and `--json`
 A command run with `--json` never prompts and always answers with one JSON object, a refusal included, so a front-end

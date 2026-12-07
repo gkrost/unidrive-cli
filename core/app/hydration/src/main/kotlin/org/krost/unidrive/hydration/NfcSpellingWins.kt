@@ -2,7 +2,7 @@ package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonPrimitive
+import org.krost.unidrive.ipc.NameClashReply
 import org.krost.unidrive.sync.PathNormalizer
 
 /**
@@ -43,9 +43,7 @@ internal class NfcSpellingWins(
         rawPath: String,
         reason: String? = null,
     ): String {
-        val sibling = spellings.siblingOf(rawPath)?.let { ""","sibling":${JsonPrimitive(it)}""" } ?: ""
-        val why = reason?.let { ""","reason":"$it"""" } ?: ""
-        return """{"ok":false,"error":"${HydrationError.NAME_CLASH_TOKEN}"$sibling$why}"""
+        return NameClashReply(error = HydrationError.NAME_CLASH_TOKEN, sibling = spellings.siblingOf(rawPath), reason = reason).encode()
     }
 
     /** Runs [verb] (the dispatch of [verbName], whose request names [rawPath]), settling an earlier decomposed twin around it. */

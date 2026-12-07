@@ -9,6 +9,12 @@ import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
 import org.krost.unidrive.io.grantProblem
 import org.krost.unidrive.io.string
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.ForbiddenReply
+import org.krost.unidrive.ipc.HelloProofReply
+import org.krost.unidrive.ipc.HelloStepReply
+import org.krost.unidrive.ipc.IpcErrorTokens
+import org.krost.unidrive.ipc.MinimalStatusReply
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.Files
@@ -76,7 +82,7 @@ class IpcAuth(
     }
 
     private val minimalStatus =
-        """{"ok":true,"protocol_version":$PROTOCOL_VERSION,"engine_version":${JsonPrimitive(engineVersion)},"auth_required":true}"""
+        MinimalStatusReply(protocolVersion = PROTOCOL_VERSION, engineVersion = engineVersion).encode()
 
     /**
      * gkrost/unidrive-cli#798: the presence check of the guarded verbs, run after the scope check of an authenticated
@@ -146,7 +152,7 @@ class IpcAuth(
             // The dispatcher's verb and a structured reading of the request must name the same verb:
             // a handler that reads the verb itself must never act on another one than was checked.
             if (classOf(verb) == VerbClass.READ && singleTopLevelVerb(line) == verb) return null
-            return Reply("""{"ok":false,"error":"forbidden","scope":"${granted.wire}"}""")
+            return Reply(ForbiddenReply(scope = granted.wire).encode())
         }
 
         private suspend fun hello(line: String): Reply {
@@ -161,7 +167,7 @@ class IpcAuth(
             if (clientNonce == null || decode(clientNonce)?.size != NONCE_BYTES) return fail("hello carries no valid nonce")
             val serverNonce = encode(serverNonces())
             pending = Pending(scope, client, clientNonce, serverNonce)
-            return Reply("""{"ok":true,"step":1,"snonce":"$serverNonce"}""")
+            return Reply(HelloStepReply(snonce = serverNonce).encode())
         }
 
         private suspend fun proof(line: String): Reply {
@@ -177,7 +183,7 @@ class IpcAuth(
             client = hello.client
             log.debug("IPC: client '{}' authenticated, scope {}", hello.client, hello.scope.wire)
             val serverProof = serverProof(key, hello.scope.wire, profileName, hello.clientNonce, hello.serverNonce, expected)
-            return Reply("""{"ok":true,"scope":"${hello.scope.wire}","protocol_version":$PROTOCOL_VERSION,"proof":"$serverProof"}""")
+            return Reply(HelloProofReply(scope = hello.scope.wire, protocolVersion = PROTOCOL_VERSION, proof = serverProof).encode())
         }
 
         private suspend fun fail(reason: String): Reply {
@@ -215,8 +221,8 @@ class IpcAuth(
         const val HELLO: String = "hello"
         const val HELLO_PROOF: String = "hello.proof"
 
-        private const val AUTH_REQUIRED = """{"ok":false,"error":"auth_required"}"""
-        private const val AUTH_FAILED = """{"ok":false,"error":"auth_failed"}"""
+        private val AUTH_REQUIRED = ErrorReply(error = IpcErrorTokens.AuthRequired.token).encode()
+        private val AUTH_FAILED = ErrorReply(error = IpcErrorTokens.AuthFailed.token).encode()
 
         /**
          * The verb class of every verb the daemon registers, keyed by the exact wire string. Scope `read`
@@ -304,8 +310,8 @@ class IpcAuth(
          * listens. The folder is made owner-only first; each token goes into a temporary file in that
          * folder, which is restricted and checked before the token is written into it, then renamed
          * over the target atomically, so a reader never sees half a token or a token with wider
-         * permissions. Throws [StartupRefused] when any step fails; [grantProblem] is the permission
-         * check (a seam for tests).
+         * permissions. Throws [StartupRefused] when any step fails, a folder owned by another user included;
+         * [grantProblem] is the permission check and [ownerProblem] the owner check (seams for tests).
          */
         fun issue(
             profileDir: Path,
@@ -313,8 +319,11 @@ class IpcAuth(
             engineVersion: String,
             random: SecureRandom = secureRandom,
             grantProblem: (Path) -> String? = { OwnerOnly.grantProblem(it) },
+            ownerProblem: (Path) -> String? = { OwnerOnly.ownerProblem(it) },
         ): IpcAuth {
             if (!Files.isDirectory(profileDir)) throw StartupRefused("the profile folder does not exist or is not a folder", profileDir)
+            // A folder another user owns is refused before anything is changed or written; an owner that cannot be read refuses too.
+            requireOwner(profileDir, ownerProblem)
             val folder = OwnerOnly.restrictDirectory(profileDir)
             if (!folder.restricted) throw StartupRefused("the profile folder cannot be restricted to the current user ($folder)", profileDir)
             grantProblem(profileDir)?.let { throw StartupRefused("the profile folder is not owner-only, $it", profileDir) }
@@ -323,6 +332,21 @@ class IpcAuth(
             writeToken(tokenFile(profileDir, Scope.FULL), full, grantProblem)
             writeToken(tokenFile(profileDir, Scope.READ), read, grantProblem)
             return IpcAuth(profileName, full, read, engineVersion)
+        }
+
+        private fun requireOwner(
+            profileDir: Path,
+            ownerProblem: (Path) -> String?,
+        ) {
+            val problem =
+                try {
+                    ownerProblem(profileDir)
+                } catch (e: IOException) {
+                    "its owner cannot be read (${e.message})"
+                } catch (@Suppress("TooGenericExceptionCaught") e: RuntimeException) {
+                    "its owner cannot be read (${e.message})"
+                }
+            if (problem != null) throw StartupRefused("the profile folder is not owned by the current user, $problem", profileDir)
         }
 
         /**

@@ -18,7 +18,7 @@ internal class DeployedProcessStopper(
     private val profileDirs: () -> List<Path>,
     private val lockPid: (Path) -> LockPidReadResult = ::readLockPid,
     private val holderAlive: (pid: Long, pidFile: Path) -> Boolean,
-    private val requestShutdown: (IpcEndpoint) -> Boolean,
+    private val requestShutdown: (IpcEndpoint) -> ShutdownReply,
     private val awaitExit: (pid: Long, timeoutMs: Long) -> Boolean,
     private val destroyForcibly: (pid: Long) -> Unit,
 ) {
@@ -45,19 +45,25 @@ internal class DeployedProcessStopper(
     ): String {
         val pid = holder.pid
         if (holder.modeToken == "daemon") {
+            val endpoint = IpcEndpoint(IpcServer.defaultSocketPath(name), dir, name)
+            var reply: ShutdownReply = ShutdownReply.Unavailable
             val outcome =
                 stopDaemonProcess(
-                    requestShutdown = { requestShutdown(IpcEndpoint(IpcServer.defaultSocketPath(name), dir, name)) },
+                    requestShutdown = { requestShutdown(endpoint).also { reply = it } == ShutdownReply.Accepted },
                     awaitExit = { timeoutMs -> awaitExit(pid, timeoutMs) },
                     destroy = { destroyForcibly(pid) },
                     gracefulDeadlineMs = GRACEFUL_DEADLINE_MS,
                     forcedDeadlineMs = FORCED_DEADLINE_MS,
+                    refused = { reply.isPresenceRefusal() },
                 )
             return when (outcome) {
                 DaemonStopOutcome.GRACEFUL -> "stopped the daemon of '$name' (pid $pid) over IPC"
                 DaemonStopOutcome.FORCED -> "terminated the daemon of '$name' (pid $pid): it did not stop gracefully"
                 DaemonStopOutcome.FAILED -> "could NOT stop the daemon of '$name' (pid $pid); run `unidrive -p $name daemon stop` and re-deploy"
-                DaemonStopOutcome.REFUSED -> "the daemon of '$name' (pid $pid) needs a presence proof to stop; run `unidrive -p $name daemon stop` and re-deploy"
+                DaemonStopOutcome.REFUSED ->
+                    throw DeployStopRefusedException(
+                        "the daemon of '$name' (pid $pid) needs a presence proof to stop. Run `unidrive -p $name daemon stop` and re-deploy.",
+                    )
             }
         }
         val what = holder.modeToken ?: "process"
@@ -102,10 +108,15 @@ internal class DeployedProcessStopper(
                         false
                     }
                 },
-                requestShutdown = { endpoint -> requestDaemonShutdown(endpoint) },
+                requestShutdown = { endpoint -> requestDaemonShutdownReply(endpoint) },
                 awaitExit = { pid, timeoutMs -> holders[pid]?.let { awaitProcessExit(it, timeoutMs) } ?: true },
                 destroyForcibly = { pid -> holders[pid]?.takeIf { it.isAlive }?.destroyForcibly() },
             ).stopAll()
         }
     }
 }
+
+/** A daemon refused `daemon.shutdown` for want of a presence proof; the deploy task fails on this one, by its name. */
+internal class DeployStopRefusedException(
+    message: String,
+) : IllegalStateException(message)

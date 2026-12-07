@@ -37,6 +37,8 @@ import org.krost.unidrive.ProviderException
  * and the IV empty, so a changed slot byte changes nothing the decrypt reads (a changed length prefix shifts the age
  * file out of its parse), and the age file's own header MAC and ChaCha20-Poly1305 seal still authenticate every
  * content byte.
+ *
+ * The accepted format trade-off is recorded beside the algorithm table in README.md.
  */
 class AgeV1Strategy(
     keyStore: Lazy<XtraAgeKeyStore>,

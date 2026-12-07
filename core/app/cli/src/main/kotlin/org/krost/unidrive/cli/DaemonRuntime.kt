@@ -444,7 +444,7 @@ class DaemonRuntime(
                 // through the front-end, the enumeration and the refresh through the handlers below.
                 val pause = mount.pause
                 mount.downloadStall.timeoutMs = downloadStallTimeout.seconds * 1000 // gkrost/unidrive-cli#508
-                val wrongModeReply = """{"ok":false,"error":"wrong_mode"}"""
+                val wrongModeReply = org.krost.unidrive.ipc.ErrorReply(error = org.krost.unidrive.ipc.IpcErrorTokens.WrongMode.token).encode()
                 val mountMode = profileMode == ProfileMode.MOUNT
                 // archive#652: a mount profile records its transfers; a failure to open the history is logged once and the daemon
                 // runs without it. Mirror mode records none (its transfers are the sync pass's).

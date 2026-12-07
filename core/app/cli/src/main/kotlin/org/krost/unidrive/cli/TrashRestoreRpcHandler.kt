@@ -13,9 +13,9 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.TrashRestoreOutcome
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.hydration.HydrationEvent
-import org.krost.unidrive.io.ndjsonString
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.IpcErrorTokens
+import org.krost.unidrive.ipc.TrashRestoredReply
 import org.krost.unidrive.restoreTrashItem
 import org.krost.unidrive.sync.IpcServer
 import org.slf4j.LoggerFactory
@@ -48,7 +48,7 @@ class TrashRestoreRpcHandler(
         val body = jsonRequest.asJsonObjectOrNull()
         val id =
             (body?.get("id") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }
-                ?: return MISSING_ID
+                ?: return ErrorReply(error = "missing_id").encode()
         val outcome =
             try {
                 withContext(io) { restoreTrashItem(provider, id) }
@@ -58,16 +58,14 @@ class TrashRestoreRpcHandler(
                 val reason = e.message?.let(UrlRedaction::redact) ?: e.javaClass.simpleName
                 return ErrorReply(error = IpcErrorTokens.ProviderError.token, message = reason).encode()
             }
-        if (outcome !is TrashRestoreOutcome.Restored) return """{"ok":false,"error":"${outcome.wire}"}"""
+        if (outcome !is TrashRestoreOutcome.Restored) return ErrorReply(error = outcome.wire).encode()
         if (launcher != null) launcher.launch { afterRestore(outcome.path) } else afterRestore(outcome.path)
-        return """{"ok":true,"result":"restored","path":${outcome.path?.let(::ndjsonString) ?: "null"}}"""
+        return TrashRestoredReply(path = outcome.path).encode()
     }
 
     companion object {
         /** The verb, and the `daemon.status` capability that says the daemon's provider can serve it. */
         const val VERB = "trash.restore"
-
-        private const val MISSING_ID = """{"ok":false,"error":"missing_id"}"""
     }
 }
 

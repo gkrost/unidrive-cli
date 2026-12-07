@@ -98,6 +98,97 @@ class CorpusRoundTripTest {
         assertEquals(replyLines("hydration.locate").first(), built.encode())
     }
 
+    // gkrost/unidrive-cli#266 I5: the rest of the hydration replies. Each test reads every line of its shape in the whole corpus
+    // (files and sessions) into the typed reply and writes it back byte for byte; the precondition says how many it covered.
+    private fun allLines(): List<String> =
+        Files.walk(corpus).use { files -> files.filter { it.toString().endsWith(".ndjson") }.sorted().toList() }
+            .flatMap { Files.readAllLines(it) }
+            .filter { it.isNotBlank() && it.startsWith("""{"ok":""") }
+
+    private fun linesOfShape(
+        atLeast: Int,
+        shape: (JsonObject) -> Boolean,
+    ): List<String> =
+        allLines().filter { shape(IpcWire.json.parseToJsonElement(it) as JsonObject) }.distinct()
+            .also { assertTrue(it.size >= atLeast, "the corpus holds at least $atLeast lines of the shape (${it.size})") }
+
+    private fun roundTripShape(
+        atLeast: Int,
+        strategy: DeserializationStrategy<IpcLine>,
+        shape: (JsonObject) -> Boolean,
+    ) = linesOfShape(atLeast, shape).forEach { assertRoundTrip(it, strategy) }
+
+    private fun JsonObject.isOk() = (this["ok"] as JsonPrimitive).boolean
+
+    @Test
+    fun last_synced_replies_round_trip_byte_for_byte() = roundTripShape(1, LastSyncedReply.serializer()) { it.isOk() && "mtime_ms" in it && it.size == 2 }
+
+    @Test
+    fun matches_local_replies_round_trip_byte_for_byte() = roundTripShape(3, MatchesLocalReply.serializer()) { it.isOk() && "result" in it && "method" in it || it.isOk() && "reason" in it && "result" in it }
+
+    @Test
+    fun open_and_create_replies_round_trip_byte_for_byte() = roundTripShape(4, OpenReply.serializer()) { it.isOk() && "cache_path" in it }
+
+    @Test
+    fun cleared_and_cancelled_replies_round_trip_byte_for_byte() {
+        roundTripShape(2, ClearedReply.serializer()) { it.isOk() && "cleared" in it }
+        roundTripShape(2, CancelledReply.serializer()) { it.isOk() && "cancelled" in it }
+    }
+
+    @Test
+    fun handle_status_replies_round_trip_byte_for_byte() = roundTripShape(2, HandleStatusReply.serializer()) { it.isOk() && "state" in it && it.size <= 3 && "done" == (it["state"] as JsonPrimitive).content || it.isOk() && (it["state"] as? JsonPrimitive)?.content == "unknown" }
+
+    // The corpus pins only this verb's refusals; its two successes are built here in the shape ParentGoneResolverTest reads.
+    @Test
+    fun parent_gone_resolve_successes_are_written_byte_for_byte() {
+        assertEquals("""{"ok":true,"folder":"/Photos","action":"recreate","offered":3}""", ParentGoneResolvedReply(folder = "/Photos", action = "recreate", offered = 3).encode())
+        assertEquals("""{"ok":true,"folder":"/Photos","action":"keep_local","acknowledged":0}""", ParentGoneResolvedReply(folder = "/Photos", action = "keep_local", acknowledged = 0).encode())
+    }
+
+    @Test
+    fun spent_not_empty_and_name_clash_refusals_round_trip_byte_for_byte() {
+        roundTripShape(1, SpentReply.serializer()) { "spent" in it }
+        roundTripShape(2, NotEmptyReply.serializer()) { (it["error"] as? JsonPrimitive)?.content == "not_empty" }
+        roundTripShape(2, NameClashReply.serializer()) { (it["error"] as? JsonPrimitive)?.content == "name_clash" }
+    }
+
+    @Test
+    fun queued_and_sweep_replies_round_trip_byte_for_byte() {
+        roundTripShape(3, QueuedReply.serializer()) { "queued" in it }
+        roundTripShape(2, SweepBeganReply.serializer()) { "sweep_id" in it && it.isOk() }
+        roundTripShape(1, SweepAddedReply.serializer()) { "sealed" in it }
+    }
+
+    @Test
+    fun subscribe_replies_round_trip_byte_for_byte() = roundTripShape(3, SubscribedReply.serializer()) { "run_id" in it && "tail_seq" in it && it.isOk() }
+
+    @Test
+    fun list_and_view_page_replies_round_trip_byte_for_byte() {
+        roundTripShape(2, ListReply.serializer()) { it.isOk() && "entries" in it && "complete" in it }
+        roundTripShape(1, UnsaidListReply.serializer()) { it.isOk() && "entries" in it && "complete" !in it && "kind" !in it }
+        roundTripShape(3, ViewPageReply.serializer()) { it.isOk() && "kind" in it && "entries" in it }
+    }
+
+    @Test
+    fun handle_status_preserves_a_completed_line_with_unicode_line_separators() {
+        val path = "/a\u0085b\u2028c\\u0041"
+        val completed = CompletedEvent(path = path, handleId = "h", direction = "read", ok = true).encode()
+        val reply = HandleStatusReply(state = "done", completed = IpcWire.json.parseToJsonElement(completed)).encode()
+        assertEquals("""{"ok":true,"state":"done","completed":$completed}""", reply)
+    }
+
+    @Test
+    fun omission_rules_of_the_hydration_leftovers_hold() {
+        assertEquals("""{"ok":true,"result":"unknown","reason":"r"}""", MatchesLocalReply(result = "unknown", reason = "r").encode())
+        assertEquals("""{"ok":true,"cache_path":"/c","handle_id":"h","excluded":true}""", OpenReply(cachePath = "/c", handleId = "h", excluded = true).encode())
+        assertEquals("""{"ok":true,"cache_path":"/c","handle_id":"h"}""", OpenReply(cachePath = "/c", handleId = "h").encode())
+        assertEquals("""{"ok":true,"cache_path":"/c","size":3}""", OpenReply(cachePath = "/c", size = 3).encode())
+        assertEquals("""{"ok":false,"error":"not_empty"}""", NotEmptyReply().encode())
+        assertEquals("""{"ok":true,"sealed":false,"received":2}""", SweepAddedReply(sealed = false, received = 2).encode())
+        assertEquals("""{"ok":true,"entries":[],"complete":false,"listed_at_ms":null}""", ListReply(entries = emptyList(), complete = false, listedAtMs = null).encode())
+        assertEquals("""{"ok":true,"kind":"k","offset":0,"entries":[],"skipped":0,"end":true,"state":"ok","as_of_ms":null}""", ViewPageReply(kind = "k", offset = 0, entries = emptyList(), skipped = 0, end = true, state = "ok", asOfMs = null).encode())
+    }
+
     private val warningEvent = "warning"
 
     private fun eventSerializer(name: String): DeserializationStrategy<IpcLine> =

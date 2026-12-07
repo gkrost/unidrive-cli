@@ -43,9 +43,10 @@ In the Microsoft Entra admin center:
    `consumers` audience; a fork that targets personal accounts picks *personal Microsoft accounts* or the
    combined audience).
 2. **Authentication**: add a **Mobile and desktop application** platform with redirect URI
-   `http://localhost:<port>/callback` — the engine's loopback callback listens on `127.0.0.1` and registers
-   `localhost` (see the redirect-URI work on issue #1240: the engine is expected to move to the `127.0.0.1`
-   literal; register both spellings so either build signs in). Public clients need no client secret.
+   `http://127.0.0.1:<port>/callback` — the engine's loopback callback listens on `127.0.0.1` and registers the
+   same literal (RFC 8252 section 7.3; #1240). Builds can still use `localhost` for one release through the profile key
+   `oauth_redirect_host = "localhost"`; a registration that must serve those builds also lists
+   `http://localhost:<port>/callback`. Public clients need no client secret.
 3. Enable **Allow public client flows**.
 4. Copy the **Application (client) ID** GUID into `profile set <profile> application_id <guid>`.
 

@@ -131,6 +131,10 @@ enum class IpcErrorTokens(
     PresenceInvalid("presence_invalid", false),
     PresenceExpired("presence_expired", false),
     PresenceDisabled("presence_disabled", false),
+    InvalidPublicKey("invalid_public_key", false),
+    MissingProof("missing_proof", false),
+    VaultAbsent("vault_absent", false),
+    AnchorWriteFailed("anchor_write_failed", false),
     HandlerThrew("handler_threw", false),
 
     // cli-auth-check.md (the `auth check` verdicts and its CLI).
@@ -204,6 +208,10 @@ enum class IpcErrorTokens(
     MissingReason("missing_reason", false),
     MissingRemoteIds("missing_remote_ids", false),
     MissingVersion("missing_version", false),
+
+    // The sign-in verbs' own refusals (auth.begin, auth.complete, auth.login): wire tokens that long predate the registry's scan.
+    SignInUnavailable("sign_in_unavailable", false),
+    InternalError("internal_error", false),
 
     /**
      * A de-facto parameterised token the Windows client's table names: a row whose stored refusal reason the engine

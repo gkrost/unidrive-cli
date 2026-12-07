@@ -21,25 +21,29 @@ import kotlin.system.exitProcess
  * pages through the real [RemoteGather]/[RemoteEnumeration] into a temp `state.db`, in two variants:
  * fresh (one full pass) and resumed (a first pass over N/2 items leaves its rows staged, then the full
  * pass runs over that database, as the 2026-10-14 capture resumed). During each gather, after the same
- * item count, a forced GC reads the retained heap; the task fails when resumed retains more than
- * [RESUMED_RATIO_FAIL] times the fresh one. Not part of `check`: run with `./gradlew :app:engine-core:heapProbe [sizes...]`.
+ * item count, a forced GC reads the retained heap. The resume budget measures the extra heap per staged item,
+ * since spilling the common change set lowers the fresh heap independently of the staging list.
+ * Run with `./gradlew :app:engine-core:heapProbe`.
  */
-private const val RESUMED_RATIO_FAIL = 1.5
+private const val MAX_RESUME_BYTES_PER_STAGED_ITEM = 256L
 
 private const val PAGE_SIZE = 1_000
+private const val BYTES_PER_MIB = 1_048_576L
+
+private fun stagedItems(items: Int): Int = minOf(items, ((items / 2 + PAGE_SIZE - 1) / PAGE_SIZE) * PAGE_SIZE)
 
 // The explicit collections are the probe's whole point: the reading must be the live set, not whatever
 // the last natural collection left. The double call with the sleeps lets finalizers and reference
 // processing settle between passes.
 @Suppress("ExplicitGarbageCollectionCall")
-private fun retainedMib(): Long {
+private fun retainedBytes(): Long {
     // The caller is inside gather's progress callback, while its item map and any resumed staging list
     // are still reachable. A completed scan has already released the latter and hides the resume cost.
     System.gc()
     Thread.sleep(200)
     System.gc()
     Thread.sleep(100)
-    return heap().used / (1024L * 1024L)
+    return heap().used
 }
 
 private fun heap() = java.lang.management.ManagementFactory.getMemoryMXBean().heapMemoryUsage
@@ -52,9 +56,9 @@ private fun runVariant(
     val db = StateDatabase(tmp.resolve("state.db"))
     db.initialize()
     try {
-        val stagedHalf = minOf(items, ((items / 2 + PAGE_SIZE - 1) / PAGE_SIZE) * PAGE_SIZE)
+        val stagedHalf = stagedItems(items)
         val sampleAt = minOf(items, stagedHalf + PAGE_SIZE)
-        var sampledMib: Long? = null
+        var sampledBytes: Long? = null
         val provider = PagedProvider(total = items, pageSize = PAGE_SIZE)
         val enumeration =
             RemoteEnumeration(
@@ -77,7 +81,7 @@ private fun runVariant(
                                 override fun onScanProgress(count: Int) {
                                     // Gather has admitted the same number of items in both variants. The resumed
                                     // pass still holds its loaded staging list here; completion would release it.
-                                    if (count >= sampleAt && sampledMib == null) sampledMib = retainedMib()
+                                    if (count >= sampleAt && sampledBytes == null) sampledBytes = retainedBytes()
                                 }
 
                                 override fun onViewInvalidated(
@@ -111,8 +115,7 @@ private fun runVariant(
                 check(enumeration.enumerate(reset = true).ok)
             }
         }
-        val mib = checkNotNull(sampledMib) { "the gather never reached the sampling point" }
-        return mib
+        return checkNotNull(sampledBytes) { "the gather never reached the sampling point" }
     } finally {
         db.close()
         tmp.toFile().deleteRecursively()
@@ -204,19 +207,19 @@ private class PagedProvider(
 fun main(args: Array<String>) {
     val sizes = args.map { it.toInt() }.ifEmpty { listOf(100_000, 200_000, 400_000) }
     println("# heap probe: a full enumeration through RemoteGather/RemoteEnumeration into a temp state.db")
-    println("# columns: items | fresh MiB | fresh B/item | resumed MiB | resumed B/item | resumed/fresh")
+    println("# columns: items | fresh MiB | fresh B/item | resumed MiB | resumed B/item | extra B/staged item")
     println("# JVM: ${System.getProperty("java.vm.version")} maxHeap=${heap().max / (1024L * 1024L)}MiB")
     var failures = 0
     for (n in sizes) {
         val fresh = runVariant(items = n, resume = false)
         val resumed = runVariant(items = n, resume = true)
-        val ratio = if (fresh == 0L) Double.NaN else resumed.toDouble() / fresh
+        val staged = stagedItems(n).coerceAtLeast(1)
+        val extraPerStagedItem = (resumed - fresh).coerceAtLeast(0) / staged
         println(
-            "$n | $fresh | ${fresh * 1_048_576 / n} | $resumed | ${resumed * 1_048_576 / n} | " +
-                String.format(java.util.Locale.ROOT, "%.2f", ratio),
+            "$n | ${fresh / BYTES_PER_MIB} | ${fresh / n} | ${resumed / BYTES_PER_MIB} | ${resumed / n} | $extraPerStagedItem",
         )
-        if (ratio > RESUMED_RATIO_FAIL) {
-            println("FAIL: the resumed variant retains more than $RESUMED_RATIO_FAIL x the fresh variant at $n items")
+        if (extraPerStagedItem > MAX_RESUME_BYTES_PER_STAGED_ITEM) {
+            println("FAIL: resuming uses more than $MAX_RESUME_BYTES_PER_STAGED_ITEM extra bytes per staged item at $n items")
             failures++
         }
     }

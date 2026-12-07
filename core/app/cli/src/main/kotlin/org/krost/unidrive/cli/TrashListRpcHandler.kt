@@ -7,17 +7,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.TrashItem
 import org.krost.unidrive.http.UrlRedaction
-import org.krost.unidrive.io.ndjsonString
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.IpcErrorTokens
+import org.krost.unidrive.ipc.TrashListItem
+import org.krost.unidrive.ipc.TrashListReply
 import org.krost.unidrive.sync.PathNormalizer
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
@@ -67,23 +64,14 @@ class TrashListRpcHandler(
         val matching = items.filter { prefix == null || matches(it.originalPath, prefix) }.sortedWith(order)
         val rest = if (after == null) matching else matching.filter { order.compare(it, after) > 0 }
         val page = rest.take(limit)
-        return buildJsonObject {
-            put("ok", true)
-            put("items", buildJsonArray { page.forEach { add(wire(it)) } })
-            put("next_cursor", if (rest.size > limit) encodeCursor(prefix, page.last()) else null)
-        }.toString()
+        return TrashListReply(
+            items = page.map(::wire),
+            nextCursor = if (rest.size > limit) encodeCursor(prefix, page.last()) else null,
+        ).encode()
     }
 
     private fun wire(item: TrashItem) =
-        buildJsonObject {
-            put("id", item.id)
-            put("name", item.name)
-            put("is_folder", item.isFolder)
-            put("original_path", item.originalPath)
-            put("deleted_at_ms", item.deletedAtMs)
-            put("size", item.sizeBytes)
-            put("parent_live", item.originalParentLive)
-        }
+        TrashListItem(item.id, item.name, item.isFolder, item.originalPath, item.deletedAtMs, item.sizeBytes, item.originalParentLive)
 
     companion object {
         /** The verb, and the `daemon.status` capability that says the daemon's provider can serve it. */
@@ -93,7 +81,7 @@ class TrashListRpcHandler(
         private const val CURSOR_VERSION = "1"
         private const val SEPARATOR = '\u0000' // a logical path holds no control character
 
-        private fun refusal(error: String) = """{"ok":false,"error":"$error"}"""
+        private fun refusal(error: String) = ErrorReply(error = error).encode()
 
         // A member that is present and not null; an absent member and a null one both mean "not given".
         private fun member(

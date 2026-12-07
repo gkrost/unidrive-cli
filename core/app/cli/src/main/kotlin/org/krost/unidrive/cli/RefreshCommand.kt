@@ -118,11 +118,16 @@ class RefreshCommand : Runnable, CommandLine.IExitCodeGenerator {
         try {
             // refresh.run is an admin verb: a full-scope connection (docs/dev/specs/ipc-authentication.md).
             val endpoint = IpcEndpoint(socketPath, parent.providerConfigDir(), profile.name)
+            // #1013: the proof is had before the connection opens, so the helper's prompt holds no connection.
+            val request = CliPresence.attachIfGuarded(endpoint, refreshRunLine(reset))
             val exit =
                 IpcAuthClient.connect(endpoint, IpcAuth.Scope.FULL).use { channel ->
-                    runRefresh(channel, reset, { println(it) }, { System.err.println(it) })
+                    runRefresh(channel, { println(it) }, { System.err.println(it) }, request)
                 }
             if (exit != 0) System.exit(exit)
+        } catch (e: LifecycleError) {
+            System.err.println("unidrive refresh: ${e.message}")
+            System.exit(1)
         } catch (e: IpcAuthException) {
             System.err.println("unidrive refresh: ${e.message}")
             System.exit(1)
@@ -147,9 +152,9 @@ class RefreshCommand : Runnable, CommandLine.IExitCodeGenerator {
  */
 internal fun runRefresh(
     channel: ByteChannel,
-    reset: Boolean,
     out: (String) -> Unit,
     err: (String) -> Unit,
+    request: String,
 ): Int {
     val lines = IpcLineClient(channel)
 
@@ -159,14 +164,17 @@ internal fun runRefresh(
         val line = (lines.readLine() as? IpcLineRead.Line)?.text ?: return daemonClosed(err)
     } while (line.asJsonObjectOrNull()?.containsKey("event") == true)
 
-    // Issue refresh.run (with optional reset flag — F9 fix).
-    lines.writeLine(if (reset) """{"verb":"refresh.run","reset":true}""" else """{"verb":"refresh.run"}""")
+    // Issue refresh.run (with optional reset flag — F9 fix), with its presence proof where one is needed.
+    lines.writeLine(request)
     val events = RefreshEvents(out, err)
     while (true) {
         val line = (lines.readLine() as? IpcLineRead.Line)?.text ?: return daemonClosed(err)
         events.onLine(line)?.let { return it }
     }
 }
+
+/** The `refresh.run` request line, before any presence proof. */
+internal fun refreshRunLine(reset: Boolean): String = if (reset) """{"verb":"refresh.run","reset":true}""" else """{"verb":"refresh.run"}"""
 
 /** The events of one refresh: those of another job (a refresh a second client started) are not ours. */
 private class RefreshEvents(
