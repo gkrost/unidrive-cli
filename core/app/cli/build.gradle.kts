@@ -559,9 +559,12 @@ fun deployWindows(
                     .invoke(null) as List<*>
             stopped.forEach { println("[deploy] $it") }
         }
-    } catch (e: java.lang.reflect.InvocationTargetException) {
-        val cause = e.targetException
-        throw GradleException(cause.message ?: "Could not stop the running profiles", cause)
+    } catch (e: Exception) {
+        // Only a presence refusal stops the deploy (the kill step must not destroy a guarded daemon); any other
+        // failure falls through to the kill step, as before.
+        val cause = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
+        if (cause.javaClass.simpleName == "DeployStopRefusedException") throw GradleException(cause.message, cause)
+        println("[deploy] could not stop the running profiles by their locks (${cause.javaClass.simpleName}: ${cause.message}); the kill step below is next")
     }
 
     // UD-712 (inline-rewritten 2026-04-29): Kill any running unidrive java

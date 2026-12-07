@@ -112,7 +112,7 @@ class DeployedProcessStopperTest {
                     awaitExit = { _, _ -> false },
                     destroyForcibly = { destroyed += it },
                 )
-            val refusal = assertFailsWith<IllegalStateException> { stopper.stopAll() }
+            val refusal = assertFailsWith<DeployStopRefusedException> { stopper.stopAll() }
             assertEquals(emptyList(), destroyed)
             assertTrue(refusal.message.orEmpty().contains("needs a presence proof"))
         }
