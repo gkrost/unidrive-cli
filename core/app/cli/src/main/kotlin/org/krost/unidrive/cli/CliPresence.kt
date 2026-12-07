@@ -57,6 +57,25 @@ internal object CliPresence {
     }
 
     /**
+     * [line] as the CLI sends it to the daemon on [endpoint] (gkrost/unidrive-cli#1013): with the proof [attachPresence]
+     * gets when `[general] require_presence` guards its verb, else unchanged. A verb no policy guards neither reads the
+     * config nor calls the helper. The config dir is the token dir's parent (a profile dir is `<config dir>/<profile>`).
+     * Throws [LifecycleError] (`presence_*`, `config_invalid`) when no proof can be had: the request is then not sent.
+     */
+    fun attachIfGuarded(
+        endpoint: IpcEndpoint,
+        line: String,
+    ): String {
+        val request = line.asJsonObjectOrNull() ?: return line
+        val verb = (request["verb"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return line
+        // ADMIN guards every verb DESTRUCTIVE does, and more.
+        if (!PresencePolicy.ADMIN.guards(verb)) return line
+        val configDir = endpoint.tokenDir.toAbsolutePath().parent
+        if (!policyOf(configDir).guards(verb)) return line
+        return attachPresence(configDir, endpoint, request).toString()
+    }
+
+    /**
      * [request] with the `presence` member a running daemon's gate needs, over a nonce from its `presence.challenge`;
      * a null [ask] result (the daemon went away) is `presence_unavailable`.
      */

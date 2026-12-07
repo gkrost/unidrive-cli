@@ -547,10 +547,11 @@ class DaemonStopCommand : Runnable {
         )
         when (outcome) {
             DaemonStopOutcome.REFUSED -> {
+                val why = (reply as? ShutdownReply.NoProof)?.error?.message
+                    ?: "it requires a presence proof for daemon.shutdown ([general] require_presence = \"admin\")"
                 System.err.println(
-                    "refusing to stop daemon for profile '${profile.name}': it requires a presence proof for daemon.shutdown " +
-                        "([general] require_presence = \"admin\"). Stop it from the app that can sign, or re-run with --force " +
-                        "(terminates it without its shutdown hooks).",
+                    "refusing to stop daemon for profile '${profile.name}': $why. " +
+                        "Re-run with --force to terminate it without its shutdown hooks.",
                 )
                 System.exit(1)
             }
@@ -649,8 +650,11 @@ internal sealed interface ShutdownReply {
 
     data object Unavailable : ShutdownReply
 
+    /** Not sent: the CLI could not get the presence proof the verb needs (gkrost/unidrive-cli#1013). */
+    data class NoProof(val error: LifecycleError) : ShutdownReply
+
     /** A refusal for want of a presence proof (`require_presence`), as opposed to any other failure. */
-    fun isPresenceRefusal(): Boolean = this is Refused && token.startsWith("presence_")
+    fun isPresenceRefusal(): Boolean = this is NoProof || (this is Refused && token.startsWith("presence_"))
 }
 
 private fun shutdownReplyOf(body: kotlinx.serialization.json.JsonObject?): ShutdownReply {
@@ -669,6 +673,8 @@ internal fun requestDaemonShutdownReply(endpoint: IpcEndpoint, timeoutMs: Long =
         }
     } catch (_: java.io.IOException) {
         ShutdownReply.Unavailable
+    } catch (e: LifecycleError) {
+        ShutdownReply.NoProof(e)
     }
 }
 

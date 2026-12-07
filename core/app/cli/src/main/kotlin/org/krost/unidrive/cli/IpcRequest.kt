@@ -33,22 +33,25 @@ internal sealed interface IpcReply {
  * handshake is done: a daemon that is stuck answers [IpcReply.TimedOut] instead of holding its client forever. The one
  * round trip of the CLI's verb clients (gkrost/unidrive-cli#442); each maps the answers to its own outcome. Throws
  * [org.krost.unidrive.sync.IpcAuthException] and [IOException] only when the connection cannot be made, as
- * [IpcAuthClient.connect] does; an I/O failure after that is [IpcReply.NotWritten] or [IpcReply.Closed].
+ * [IpcAuthClient.connect] does; an I/O failure after that is [IpcReply.NotWritten] or [IpcReply.Closed]. A verb that
+ * `[general] require_presence` guards gets its presence proof first ([CliPresence.attachIfGuarded]); when none can be
+ * had, the [LifecycleError] is thrown before anything is sent.
  */
 internal fun ipcRequest(
     endpoint: IpcEndpoint,
     scope: IpcAuth.Scope,
     line: String,
     timeoutMs: Long,
-): IpcReply =
-    IpcAuthClient.connect(endpoint, scope).use { channel ->
+): IpcReply {
+    val request = CliPresence.attachIfGuarded(endpoint, line)
+    return IpcAuthClient.connect(endpoint, scope).use { channel ->
         // connect leaves the channel blocking; a blocking read cannot give up at a deadline.
         channel.configureBlocking(false)
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         val lines = IpcLineClient(channel)
         val written =
             try {
-                lines.writeLine(line, deadline)
+                lines.writeLine(request, deadline)
             } catch (_: IOException) {
                 false
             }
@@ -64,6 +67,7 @@ internal fun ipcRequest(
             IpcReply.Closed
         }
     }
+}
 
 /** The daemon accepted the connection but did not answer within [timeoutMs]. */
 internal class IpcTimeoutException(

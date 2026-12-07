@@ -7,6 +7,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import org.krost.unidrive.testing.TestScratch
 
@@ -50,7 +51,7 @@ class DeployedProcessStopperTest {
             requestShutdown = { endpoint ->
                 shutdownAsked += endpoint.profileName
                 alivePids -= daemonPids.getValue(endpoint.profileName) // a graceful daemon exits on its own
-                true
+                ShutdownReply.Accepted
             },
             // A pid leaves when it exited on its own (graceful) or was destroyed.
             awaitExit = { pid, _ -> pid !in alivePids || pid in destroyed },
@@ -86,13 +87,35 @@ class DeployedProcessStopperTest {
         val lines = DeployedProcessStopper(
             profileDirs = { listOf(configDir.resolve("ix")) },
             holderAlive = { pid, _ -> pid in alivePids },
-            requestShutdown = { true },
+            requestShutdown = { ShutdownReply.Accepted },
             awaitExit = { _, _ -> false },
             destroyForcibly = { destroyed += it },
         ).stopAll()
 
         assertEquals(listOf(222L), destroyed, "the fallback destroy runs")
         assertTrue(lines.single().contains("could NOT stop the daemon of 'ix'"), lines.single())
+    }
+
+    @Test
+    fun `a presence refusal never destroys the daemon`() {
+        val dir = profile("work", 333)
+        val replies = listOf(
+            ShutdownReply.NoProof(LifecycleError("presence_required", "proof unavailable")),
+            ShutdownReply.Refused("presence_required"),
+        )
+        for (reply in replies) {
+            val stopper =
+                DeployedProcessStopper(
+                    profileDirs = { listOf(dir) },
+                    holderAlive = { _, _ -> true },
+                    requestShutdown = { reply },
+                    awaitExit = { _, _ -> false },
+                    destroyForcibly = { destroyed += it },
+                )
+            val refusal = assertFailsWith<DeployStopRefusedException> { stopper.stopAll() }
+            assertEquals(emptyList(), destroyed)
+            assertTrue(refusal.message.orEmpty().contains("needs a presence proof"))
+        }
     }
 
     @Test
@@ -127,7 +150,7 @@ class DeployedProcessStopperTest {
         val lines = DeployedProcessStopper(
             profileDirs = { listOf(configDir.resolve("ix")) },
             holderAlive = { pid, pidFile -> isLockHolderAlive(pid, pidFile, lookup) },
-            requestShutdown = { shutdownAsked += "ix"; true },
+            requestShutdown = { shutdownAsked += "ix"; ShutdownReply.Accepted },
             awaitExit = { _, _ -> true },
             destroyForcibly = { destroyed += it },
         ).stopAll()
