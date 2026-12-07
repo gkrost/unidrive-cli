@@ -7,11 +7,14 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.auth.CredentialProtectionException
+import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.auth.CredentialProtectors
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
-import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.OkReply
+import org.krost.unidrive.ipc.SweepAddedReply
+import org.krost.unidrive.ipc.SweepBeganReply
 import org.slf4j.LoggerFactory
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -127,7 +130,7 @@ class DeleteSweepAuthorizations(
         val itemsHash = body.stringOf("items_hash")?.takeIf { decodeHash(it) != null } ?: return errorReply(INVALID_ITEMS_HASH)
         return try {
             beginLocked(count, itemsHash)
-            """{"ok":true,"sweep_id":${ndjsonString(sweep?.sweepId.orEmpty())}}"""
+            SweepBeganReply(sweepId = sweep?.sweepId.orEmpty()).encode()
         } catch (_: SweepStoreUnavailable) {
             errorReply(SWEEP_STORE_FAILED)
         }
@@ -155,7 +158,7 @@ class DeleteSweepAuthorizations(
                 log.warn("deletes.sweep: the page of {} cannot be written: {}", current.sweepId, e.cause)
                 return dropAndReply(SWEEP_STORE_FAILED)
             }
-            return """{"ok":true,"sealed":false,"received":${current.items.size}}"""
+            return SweepAddedReply(sealed = false, received = current.items.size).encode()
         }
         // The list is complete: its hash over the items AS SENT must be the one the proof bound, or the sweep is dropped.
         if (itemsHashOf(current.raw) != current.itemsHash) return dropAndReply(SWEEP_MISMATCH)
@@ -168,7 +171,7 @@ class DeleteSweepAuthorizations(
             return dropAndReply(SWEEP_STORE_FAILED)
         }
         deleteSweep?.beginSealed(current.sweepId, current.count)
-        return """{"ok":true,"sealed":true}"""
+        return SweepAddedReply(sealed = true).encode()
     }
 
     /** `deletes.sweep_cancel`: drops the sweep; a sweep that is already gone (never was, expired, a restart) is `sweep_unknown`. */
@@ -178,7 +181,7 @@ class DeleteSweepAuthorizations(
         val sweepId = body.stringOf("sweep_id") ?: return errorReply(MISSING_SWEEP_ID)
         if (live(sweepId) == null) return errorReply(SWEEP_UNKNOWN)
         dropLocked()
-        return """{"ok":true}"""
+        return OkReply().encode()
     }
 
     // ---- the delete gate ----
@@ -371,7 +374,7 @@ class DeleteSweepAuthorizations(
         const val INVALID_ITEMS_HASH: String = "invalid_items_hash"
         const val SWEEP_STORE_FAILED: String = "sweep_store_failed"
 
-        private fun errorReply(token: String): String = """{"ok":false,"error":"$token"}"""
+        private fun errorReply(token: String): String = ErrorReply(error = token).encode()
 
         private val BOOLEAN_FLAGS = listOf("recursive", "discard_local", "permanent")
 
