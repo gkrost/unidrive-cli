@@ -3,6 +3,7 @@ package org.krost.unidrive.cli
 import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.http.Priority
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -330,16 +331,19 @@ class TrashPurgeCommand : Callable<Int> {
     private fun purgeRemote(): RemotePurgeResult =
         withRemoteTrashProvider(parent.parent, resolveFirst = json) { provider ->
             val items = provider.listTrash()
+            val main = parent.parent
             if (purgeAll) {
                 requireConsent("Empty the provider's whole remote trash (${items.size} item(s)) FOR GOOD? This cannot be undone.")
-                val main = parent.parent
                 CliPresence.proofFor(main.configBaseDir(), { main.resolveCurrentProfile().name }, "trash.empty", buildJsonObject { put("expected_count", items.size) })
                 RemotePurgeResult.Emptied(items.size, provider.emptyTrash())
             } else {
                 val selected = select(items)
                 requireConsent("Purge ${selected.size} item(s) FOR GOOD from the provider's remote trash? This cannot be undone.")
-                provider.purgeTrash(selected)
-                RemotePurgeResult.Purged(selected.size)
+                // The selective purge is as destructive as the empty: under `require_presence` it needs the proof too, bound to the ids.
+                val ids = buildJsonObject { putJsonArray("ids") { selected.forEach { add(JsonPrimitive(it.id)) } } }
+                CliPresence.proofFor(main.configBaseDir(), { main.resolveCurrentProfile().name }, "trash.purge", ids)
+                val outcome = provider.purgeTrash(selected)
+                RemotePurgeResult.Purged(outcome.purged.size, outcome.skipped.size)
             }
         }
 
@@ -539,17 +543,24 @@ internal sealed class RemotePurgeResult {
             }
     }
 
-    /** `--id`/`--path`: [count] selected items were purged. */
+    /**
+     * `--id`/`--path`: [count] selected items were purged; [skipped] of them were no longer in the trash when the provider
+     * looked again right before the delete (restored, or purged elsewhere since the listing) and were left alone.
+     */
     class Purged(
         val count: Int,
+        val skipped: Int = 0,
     ) : RemotePurgeResult() {
-        override fun consoleLine(): String = "Purged $count item(s) from the remote trash."
+        override fun consoleLine(): String =
+            "Purged $count item(s) from the remote trash." +
+                if (skipped > 0) " Skipped $skipped item(s) no longer in the trash (restored or purged since the listing)." else ""
 
         override fun json(): JsonObject =
             buildJsonObject {
                 put("ok", true)
                 put("result", "purged")
                 put("count", count)
+                put("skipped", skipped)
             }
     }
 }
