@@ -7,13 +7,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.HistoryListReply
 import org.krost.unidrive.ipc.HistoryLostEvent
+import org.krost.unidrive.ipc.HistoryOrderWire
+import org.krost.unidrive.ipc.HistoryRetryAcceptedReply
+import org.krost.unidrive.ipc.HistoryRowWire
+import org.krost.unidrive.ipc.HistorySubscribedReply
+import org.krost.unidrive.ipc.HistoryUnavailableReply
+import org.krost.unidrive.ipc.IpcWire
+import org.krost.unidrive.ipc.RequestRefusalReply
+import org.krost.unidrive.ipc.toJsonObject
 import org.krost.unidrive.ipc.HistoryRowEvent
 import org.krost.unidrive.sync.IpcServer
 import org.krost.unidrive.telemetry.HistoryCursor
@@ -161,53 +165,41 @@ internal class HistoryRpcHandler(
                 val r = readerFor(h)
                 val page = r.query(request.query)
                 val incomplete = h.stats.incomplete || r.incompleteSince() != null
-                val rows = ArrayList<JsonElement>()
+                val rows = ArrayList<HistoryRowWire>()
                 var bytes = 0
                 var included = 0
                 for (row in page.rows) {
-                    val json = rowJson(row)
-                    bytes += json.toString().length
+                    val json = rowWire(row)
+                    bytes += IpcWire.encode(HistoryRowWire.serializer(), json).length
                     // A reply stays under the byte cap; the first row always goes in, so a page is never empty for size.
                     if (included > 0 && bytes > MAX_REPLY_BYTES) break
                     rows += json
                     included++
                 }
                 val more = page.hasMore || included < page.rows.size
-                buildJsonObject {
-                    put("ok", JsonPrimitive(true))
-                    put("rows", JsonArray(rows))
-                    val applied = request.requestedOrder
-                    if (applied != null) {
-                        // The reply echoes the applied order; a non-default one says its keyset is not live.
-                        put(
-                            "order",
-                            buildJsonObject {
-                                put("field", JsonPrimitive(applied.field.wire))
-                                put("direction", JsonPrimitive(applied.direction.wire))
-                            },
-                        )
-                        put("live_keyset", JsonPrimitive(!applied.isDefault))
-                    }
-                    val last = page.rows.getOrNull(included - 1)
-                    put(
-                        "next_cursor",
-                        if (more && last != null) {
-                            JsonPrimitive(
-                                if (applied != null && !applied.isDefault) {
-                                    HistoryOrderCursor
+                val applied = request.requestedOrder
+                val last = page.rows.getOrNull(included - 1)
+                val nextCursor =
+                    if (more && last != null) {
+                        if (applied != null && !applied.isDefault) {
+                            HistoryOrderCursor
                                 .of(last, applied, HistoryOrderCursor.filterHash(request.query.directions, request.query.results, request.query.pathPrefix, request.query.fromMs, request.query.toMs, request.query.superseded))
                                 .encode()
-                                } else {
-                                    HistoryCursor.of(last).encode()
-                                },
-                            )
                         } else {
-                            JsonNull
-                        },
-                    )
-                    put("tail_seq", JsonPrimitive(tailSeq))
-                    put("incomplete", JsonPrimitive(incomplete))
-                }.toString()
+                            HistoryCursor.of(last).encode()
+                        }
+                    } else {
+                        null
+                    }
+                HistoryListReply(
+                    rows = rows,
+                    // The reply echoes the applied order; a non-default one says its keyset is not live.
+                    order = applied?.let { HistoryOrderWire(it.field.wire, it.direction.wire) },
+                    liveKeyset = applied?.let { !it.isDefault },
+                    nextCursor = nextCursor,
+                    tailSeq = tailSeq,
+                    incomplete = incomplete,
+                ).encode()
             } catch (e: SQLException) {
                 log.warn("history.list: reading history.db failed ({}: {})", e.javaClass.simpleName, e.message)
                 dropReader()
@@ -247,13 +239,7 @@ internal class HistoryRpcHandler(
                 when (val engine = retry?.retryUpload(row.path, row.operationId, parsed.requestId)) {
                     null -> retryRefused(parsed.requestId, RETRY_UNAVAILABLE)
                     is HistoryRetryOutcome.Refused -> retryRefused(parsed.requestId, engine.token)
-                    is HistoryRetryOutcome.Admitted ->
-                        buildJsonObject {
-                            put("ok", JsonPrimitive(true))
-                            put("accepted", JsonPrimitive(true))
-                            put("operation_id", JsonPrimitive(engine.newOperationId))
-                            put("request_id", JsonPrimitive(parsed.requestId))
-                        }.toString()
+                    is HistoryRetryOutcome.Admitted -> HistoryRetryAcceptedReply(operationId = engine.newOperationId, requestId = parsed.requestId).encode()
                 }
             } catch (e: SQLException) {
                 log.warn("history.retry: reading history.db failed ({}: {})", e.javaClass.simpleName, e.message)
@@ -284,12 +270,7 @@ internal class HistoryRpcHandler(
     private fun retryRefused(
         requestId: String,
         token: String,
-    ): String =
-        buildJsonObject {
-            put("ok", JsonPrimitive(false))
-            put("error", JsonPrimitive(token))
-            put("request_id", JsonPrimitive(requestId))
-        }.toString()
+    ): String = RequestRefusalReply(error = token, requestId = requestId).encode()
 
     // The answer a stored record replays: what the first request was told, word for word.
     private fun retryReplyOf(
@@ -297,12 +278,7 @@ internal class HistoryRpcHandler(
         requestId: String,
     ): String =
         if (stored.accepted) {
-            buildJsonObject {
-                put("ok", JsonPrimitive(true))
-                put("accepted", JsonPrimitive(true))
-                put("operation_id", JsonPrimitive(stored.newOperationId ?: ""))
-                put("request_id", JsonPrimitive(requestId))
-            }.toString()
+            HistoryRetryAcceptedReply(operationId = stored.newOperationId ?: "", requestId = requestId).encode()
         } else {
             retryRefused(requestId, stored.errorToken ?: "not_retryable")
         }
@@ -321,10 +297,7 @@ internal class HistoryRpcHandler(
         // Read after the queue is registered: whatever is committed from here on is queued for it.
         val tailSeq = h.tailSeq
         sub.lastSeq = tailSeq
-        return buildJsonObject {
-            put("ok", JsonPrimitive(true))
-            put("tail_seq", JsonPrimitive(tailSeq))
-        }.toString()
+        return HistorySubscribedReply(tailSeq = tailSeq).encode()
     }
 
     fun beginStreaming(connectionId: String) {
@@ -393,9 +366,9 @@ internal class HistoryRpcHandler(
         reader = null
     }
 
-    private fun unavailable(reason: String): String = """{"ok":false,"error":"history_unavailable","reason":"$reason"}"""
+    private fun unavailable(reason: String): String = HistoryUnavailableReply(reason = reason).encode()
 
-    private fun error(token: String): String = """{"ok":false,"error":"$token"}"""
+    private fun error(token: String): String = ErrorReply(error = token).encode()
 
     companion object {
         private val log = LoggerFactory.getLogger(HistoryRpcHandler::class.java)
@@ -418,37 +391,33 @@ internal class HistoryRpcHandler(
         const val RETRY_UNAVAILABLE = "retry_unavailable"
 
         /** A row as the wire has it: the public fields, an unmeasured value `null` (never 0). Hashes and the profile stay in the file. */
-        fun rowJson(row: TransferRow): JsonObject =
-            buildJsonObject {
-                put("operation_id", JsonPrimitive(row.operationId))
-                put("direction", JsonPrimitive(row.direction.wire))
-                put("path", JsonPrimitive(row.path))
-                put("queued_at_ms", JsonPrimitive(row.queuedAt))
-                put("started_at_ms", row.startedAt.orNull())
-                put("finished_at_ms", row.finishedAt.orNull())
-                put("queue_wait_ms", row.queueWaitMs.orNull())
-                put("transfer_ms", row.transferMs.orNull())
-                put("bytes_total", row.bytesTotal.orNull())
-                put("bytes_done", row.bytesDone.orNull())
-                put("result", JsonPrimitive(row.result.wire))
-                put("error_class", row.errorClass?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("error_message", row.errorMessage?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("attempts", row.attempts?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("max_attempts", row.maxAttempts?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("next_try_at_ms", row.nextTryAtMs.orNull())
-                // Only a row a host reported has them (gkrost/unidrive-cli#848): an engine row carries neither member.
-                row.source?.let { put("source", JsonPrimitive(it)) }
-                row.operation?.let { put("operation", JsonPrimitive(it)) }
-                // A coalesced row's count and sample paths (gkrost/unidrive-cli#954): data as reported, present only when reported.
-                row.reportCount?.let { put("count", JsonPrimitive(it)) }
-                // The token of a space refusal (gkrost/unidrive-cli#1091): present only on a row that one ended.
-                row.spaceReason?.let { put("space_reason", JsonPrimitive(it)) }
-                row.reportFirstPaths?.let { paths -> put("first_paths", JsonArray(paths.map { JsonPrimitive(it) })) }
-            }
+        fun rowWire(row: TransferRow): HistoryRowWire =
+            HistoryRowWire(
+                operationId = row.operationId,
+                direction = row.direction.wire,
+                path = row.path,
+                queuedAtMs = row.queuedAt,
+                startedAtMs = row.startedAt,
+                finishedAtMs = row.finishedAt,
+                queueWaitMs = row.queueWaitMs,
+                transferMs = row.transferMs,
+                bytesTotal = row.bytesTotal,
+                bytesDone = row.bytesDone,
+                result = row.result.wire,
+                errorClass = row.errorClass,
+                errorMessage = row.errorMessage,
+                attempts = row.attempts,
+                maxAttempts = row.maxAttempts,
+                nextTryAtMs = row.nextTryAtMs,
+                // Only a row a host reported has these (gkrost/unidrive-cli#848, #954, #1091): an engine row carries none.
+                source = row.source,
+                operation = row.operation,
+                count = row.reportCount,
+                spaceReason = row.spaceReason,
+                firstPaths = row.reportFirstPaths,
+            )
 
-        private fun Long?.orNull(): JsonElement = this?.let { JsonPrimitive(it) } ?: JsonNull
-
-        private fun rowLine(tail: Tail): String = HistoryRowEvent(seq = tail.seq, row = rowJson(tail.row)).encode()
+        private fun rowLine(tail: Tail): String = HistoryRowEvent(seq = tail.seq, row = rowWire(tail.row).toJsonObject()).encode()
 
         private fun lostLine(count: Int): String = HistoryLostEvent(sinceLast = count.toLong()).encode()
     }

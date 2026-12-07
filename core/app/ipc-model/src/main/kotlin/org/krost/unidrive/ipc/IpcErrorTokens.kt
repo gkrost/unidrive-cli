@@ -197,6 +197,10 @@ enum class IpcErrorTokens(
     MissingRemoteIds("missing_remote_ids", false),
     MissingVersion("missing_version", false),
 
+    // The sign-in verbs' own refusals (auth.begin, auth.complete, auth.login): wire tokens that long predate the registry's scan.
+    SignInUnavailable("sign_in_unavailable", false),
+    InternalError("internal_error", false),
+
     /**
      * A de-facto parameterised token the Windows client's table names: a row whose stored refusal reason the engine
      * re-renders as it is, `refused earlier: <reason>` (HydrationImpl's `storedRefusalError`). It keeps its text.

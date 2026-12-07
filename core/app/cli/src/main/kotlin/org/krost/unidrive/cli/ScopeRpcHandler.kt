@@ -6,11 +6,17 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.engine.ScopeSwap
 import org.krost.unidrive.hydration.HydrationEvent
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.ScopeEffectWire
+import org.krost.unidrive.ipc.ScopeGetReply
+import org.krost.unidrive.ipc.ScopeRefusedReply
+import org.krost.unidrive.ipc.ScopeRemoveLocally
+import org.krost.unidrive.ipc.ScopeSetReply
+import org.krost.unidrive.ipc.ScopeUnsynced
+import org.krost.unidrive.ipc.ScopeVersionConflictReply
 import org.krost.unidrive.sync.SyncScope
 import org.slf4j.LoggerFactory
 
@@ -86,19 +92,18 @@ internal class ScopeRpcHandler(
                 else -> element.strictBooleanOrNull() ?: return error("invalid_list_excluded")
             }
         val scope = included()
-        return buildJsonObject {
-            put("ok", true)
-            put("included", strings(scope))
-            put("version", ScopeSwap.versionOf(scope))
+        val excluded =
             if (listExcluded) {
                 val folders = runCatching { rootFolders() }.getOrElse { e ->
                     log.warn("scope.get: the cloud root could not be listed: {}", e.javaClass.simpleName)
                     return error("listing_failed")
                 }
                 val ancestors = SyncScope.ancestors(scope)
-                put("excluded", strings(folders.filter { it !in ancestors && !SyncScope.contains(it, scope) }))
+                folders.filter { it !in ancestors && !SyncScope.contains(it, scope) }
+            } else {
+                null
             }
-        }.toString()
+        return ScopeGetReply(included = scope, version = ScopeSwap.versionOf(scope), excluded = excluded).encode()
     }
 
     suspend fun set(json: String): String {
@@ -117,12 +122,7 @@ internal class ScopeRpcHandler(
             val current = included()
             val currentVersion = ScopeSwap.versionOf(current)
             if (requestedVersion != currentVersion) {
-                return@withLock buildJsonObject {
-                    put("ok", false)
-                    put("error", "version_conflict")
-                    put("included", strings(current))
-                    put("version", currentVersion)
-                }.toString()
+                return@withLock ScopeVersionConflictReply(included = current, version = currentVersion).encode()
             }
             if (dryRun) {
                 val effect = swap.plan(requested)
@@ -176,49 +176,14 @@ internal class ScopeRpcHandler(
         scope: List<String>,
         previousVersion: String,
         effect: ScopeSwap.Effect,
-    ): String =
-        buildJsonObject {
-            put("ok", true)
-            put("applied", applied)
-            put("included", strings(scope))
-            put("version", ScopeSwap.versionOf(scope))
-            put("previous_version", previousVersion)
-            put("effect", effect.toJson())
-        }.toString()
+    ): String = ScopeSetReply(applied = applied, included = scope, version = ScopeSwap.versionOf(scope), previousVersion = previousVersion, effect = effect.toWire()).encode()
 
-    private fun refused(effect: ScopeSwap.Effect): String =
-        buildJsonObject {
-            put("ok", false)
-            put("error", "unsynced_in_removed_scope")
-            put("effect", effect.toJson())
-        }.toString()
+    private fun refused(effect: ScopeSwap.Effect): String = ScopeRefusedReply(effect = effect.toWire()).encode()
 
-    private fun ScopeSwap.Effect.toJson(): JsonObject =
-        buildJsonObject {
-            put("leaving", strings(leaving))
-            put("leaving_more", leavingMore)
-            put("entering", strings(entering))
-            put(
-                "remove_locally",
-                buildJsonObject {
-                    put("folders", folders)
-                    put("placeholders", placeholders)
-                    put("offline_copies", offlineCopies)
-                },
-            )
-            put(
-                "unsynced",
-                buildJsonObject {
-                    put("count", unsyncedCount)
-                    put("paths", strings(unsynced))
-                },
-            )
-            put("re_enumerate", reEnumerate)
-        }
+    private fun ScopeSwap.Effect.toWire() =
+        ScopeEffectWire(leaving, leavingMore, entering, ScopeRemoveLocally(folders, placeholders, offlineCopies), ScopeUnsynced(unsyncedCount, unsynced), reEnumerate)
 
-    private fun strings(list: List<String>) = JsonArray(list.map(::JsonPrimitive))
-
-    private fun error(token: String) = """{"ok":false,"error":"$token"}"""
+    private fun error(token: String) = ErrorReply(error = token).encode()
 
     companion object {
         const val GET = "scope.get"

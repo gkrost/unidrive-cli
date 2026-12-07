@@ -3,8 +3,9 @@ package org.krost.unidrive.cli
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
+import org.krost.unidrive.ipc.HistoryRecordedReply
+import org.krost.unidrive.ipc.RequestRefusalReply
 import org.krost.unidrive.telemetry.HostReport
 import org.krost.unidrive.telemetry.HostReportWrite
 import org.krost.unidrive.telemetry.MAX_REPORT_FIRST_PATHS
@@ -56,23 +57,12 @@ internal object HistoryReportVerb {
         }
     }
 
-    private fun okReply(parsed: Parsed.Ok): String =
-        buildJsonObject {
-            put("ok", JsonPrimitive(true))
-            put("recorded", JsonPrimitive(true))
-            put("operation_id", JsonPrimitive(parsed.report.operationId))
-            put("request_id", JsonPrimitive(parsed.requestId))
-        }.toString()
+    private fun okReply(parsed: Parsed.Ok): String = HistoryRecordedReply(operationId = parsed.report.operationId, requestId = parsed.requestId).encode()
 
     private fun error(
         token: String,
         requestId: String? = null,
-    ): String =
-        buildJsonObject {
-            put("ok", JsonPrimitive(false))
-            put("error", JsonPrimitive(token))
-            requestId?.let { put("request_id", JsonPrimitive(it)) }
-        }.toString()
+    ): String = RequestRefusalReply(error = token, requestId = requestId).encode()
 
     private fun parse(
         jsonRequest: String,
