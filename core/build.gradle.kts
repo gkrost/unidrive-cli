@@ -952,6 +952,8 @@ subprojects {
 subprojects {
     tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
         compilerOptions.allWarningsAsErrors.set(providers.gradleProperty("kotlinWarningsAsErrors").map { it != "false" }.orElse(true))
+        // Preserve the existing compiler checks while the codebase migrates intentional best-effort calls to the return-value checker.
+        compilerOptions.freeCompilerArgs.add("-Xreturn-value-checker=disable")
     }
 }
 

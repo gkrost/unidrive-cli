@@ -137,6 +137,7 @@ class S3Api(
     // The read-idle limit of every call: the only watchdog of a GET while its headers are awaited. A test passes a short one.
     socketTimeoutMs: Long = HttpDefaults.SOCKET_TIMEOUT_MS,
 ) : AutoCloseable {
+
     private val log = org.slf4j.LoggerFactory.getLogger(S3Api::class.java)
     // How far S3's clock is ahead of this host's (negative: behind), learned from a RequestTimeTooSkewed answer. A
     // signature carries its time and S3 refuses one more than 15 minutes off; a VM resumed with a stale clock signed

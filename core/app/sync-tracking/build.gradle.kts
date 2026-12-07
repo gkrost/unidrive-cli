@@ -26,6 +26,9 @@ dependencies {
     // Live-integration test pointing the engine at a real OneDrive profile.
     // Same skip-cleanly gating as the Internxt live test.
     testImplementation(project(":providers:onedrive"))
+    // The providers' constructors expose ktor types in default values; Kotlin 2.5 warns
+    // when such a type is missing from the caller's classpath, and warnings are errors.
+    testImplementation(libs.ktor.client.core)
 }
 
 // Live-test tiering. The tier is selected by the `unidrive.liveTier`
