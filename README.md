@@ -247,6 +247,19 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
   `daemon run`, `mount` and `sync` refuse until `xtra_encryption = true` is back or
   `profile set <p> xtra_encryption false` turns it off on purpose.
 
+  **For a front-end without a console** (the Windows client), `xtra init --passphrase-stdin --json` creates the key
+  reading the new passphrase only from the first line of standard input (never from an argument or the environment),
+  and `xtra export-key --json --output <dir>` exports it. Front-ends should tell users to back up the key after
+  initialization. Encrypted files cannot be recovered if the key is lost. Each command answers one JSON object on stdout. Success:
+  `{"ok":true,"key_file":"xtra-sym.key","algorithm":"aes-gcm-sym","profile":"<name or null>"}` (plus a `note` where
+  `init` leaves the profile's algorithm alone), and for the export `{"ok":true,"exported":"<path>","key_file":...,"algorithm":...}`.
+  A refusal is `{"ok":false,"error":<token>,"message":...}` with exit 1: `invalid_request` (`--passphrase-stdin`
+  missing, or an `--algorithm` other than `aes-gcm-sym`/`aes-gcm`), `key_exists` (nothing is overwritten),
+  `profile_unknown` (`-p` names no profile), `empty_passphrase` (empty standard input, exit 78), `weak_passphrase`
+  (shorter than `min_length`), and for the export `key_missing`, `exists_at_destination`, `inside_sync_root` and
+  `presence_refused` (`reason` names the `presence_*` token). The passphrase never appears in the output; `export-key`
+  takes no passphrase, the file is the key as stored (it still opens only under its passphrase).
+
 ### Front-ends and `--json`
 A command run with `--json` never prompts and always answers with one JSON object, a refusal included, so a front-end
 such as the Windows client can read it. While a daemon runs, `status --pending` and `quota` take their answer from it

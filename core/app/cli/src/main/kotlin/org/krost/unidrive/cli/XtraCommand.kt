@@ -193,7 +193,15 @@ class XtraInitCommand : Callable<Int> {
     @Option(names = ["--algorithm"], description = ["aes-gcm-sym (default) or aes-gcm"])
     var algorithmName: String? = null
 
+    @Option(names = ["--json"], description = ["Answer one JSON object; never prompts (needs --passphrase-stdin)"])
+    var json: Boolean = false
+
+    @Option(names = ["--passphrase-stdin"], description = ["With --json: read the new passphrase from the first line of standard input"])
+    var passphraseStdin: Boolean = false
+
     override fun call(): Int {
+        if (json) return xtraInitJson(xtraCmd.parent, algorithmName, passphraseStdin)
+        if (passphraseStdin) { System.err.println("--passphrase-stdin is only read together with --json."); return 1 }
         val algorithm = keyVerbAlgorithm(algorithmName, XtraAlgorithm.NEW_KEY_DEFAULT) ?: return 1
         val configDir = xtraCmd.parent.configBaseDir()
         val keyPath = configDir.resolve(algorithm.keyFileName)
@@ -259,7 +267,11 @@ class XtraExportCommand : Callable<Int> {
     @Option(names = ["--algorithm"], description = ["aes-gcm-sym or aes-gcm (default: aes-gcm where xtra.key exists, else aes-gcm-sym)"])
     var algorithmName: String? = null
 
+    @Option(names = ["--json"], description = ["Answer one JSON object (the refusals carry a stable error token)"])
+    var json: Boolean = false
+
     override fun call(): Int {
+        if (json) return xtraExportJson(xtraCmd.parent, output, algorithmName)
         val configDir = xtraCmd.parent.configBaseDir()
         val algorithm = keyVerbAlgorithm(algorithmName, XtraAlgorithm.keyVerbDefault(configDir)) ?: return 1
         val keyPath = configDir.resolve(algorithm.keyFileName)
@@ -630,19 +642,29 @@ private fun guardExport(
     algorithm: String,
 ): Boolean =
     try {
-        val configDir = main.configBaseDir()
-        refuseInsideSyncRoot(configDir, directory)
-        val params =
-            buildJsonObject {
-                put("directory", directory.toAbsolutePath().normalize().toString())
-                put("algorithm", algorithm)
-            }
-        CliPresence.proofFor(configDir, { main.resolveCurrentProfile().name }, verb, params)
+        requireExportGuards(main, verb, directory, algorithm)
         true
     } catch (e: LifecycleError) {
         System.err.println("Error: ${e.token}: ${e.message}")
         false
     }
+
+/** The guards of an export: not inside a sync root, and the presence proof where `[general] require_presence` asks for one. */
+internal fun requireExportGuards(
+    main: Main,
+    verb: String,
+    directory: java.nio.file.Path,
+    algorithm: String,
+) {
+    val configDir = main.configBaseDir()
+    refuseInsideSyncRoot(configDir, directory)
+    val params =
+        buildJsonObject {
+            put("directory", directory.toAbsolutePath().normalize().toString())
+            put("algorithm", algorithm)
+        }
+    CliPresence.proofFor(configDir, { main.resolveCurrentProfile().name }, verb, params)
+}
 
 // Real paths on both sides, so a symlink on the way into a root is caught, also where the export or the root is yet to be created.
 private fun refuseInsideSyncRoot(
