@@ -9,6 +9,10 @@ on:
       - "scripts/site/**"
       - "scripts/golden/**"
       - ".github/workflows/pages.yml"
+      # test_docs_claims.py wording-regression tests read these three; they run nowhere else.
+      - "README.md"
+      - "SECURITY.md"
+      - "docs/user/local-data.md"
   workflow_dispatch:
 permissions:
   contents: read
