@@ -242,6 +242,11 @@ class IpcContractLevelTest {
                 // the ids) purges the named items of it and answers purged with count and skipped; both capabilities are listed
                 // where the provider has a trash of its own. The same level adds the `total` member of trash.list's reply.
                 setOf("verb:trash.empty", "capability:trash.empty", "verb:trash.purge", "capability:trash.purge"),
+                // 35 (gkrost/unidrive-cli#1329): a daemon that started locked answers every documented verb outside its locked
+                // phase `vault_locked` (registered in IpcErrorTokens) instead of `unknown_verb`, until its provider tail serves;
+                // vault-locked:v1 is listed with vault-unlock:v1. Other wire changes of the same wave are recorded here too,
+                // "shared with #1329", without a raise of their own.
+                setOf("capability:vault-locked:v1"),
             )
     }
 }

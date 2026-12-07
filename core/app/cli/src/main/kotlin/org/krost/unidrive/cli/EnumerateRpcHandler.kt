@@ -102,8 +102,9 @@ class EnumerateRpcHandler(
                     log.info("sync.enumerate cancelled (shutdown): job_id=$jobId")
                     // The view consumer still needs closure: emit the terminal
                     // event here, then rethrow so the job ends cancelled instead
-                    // of silently completing.
-                    runCatching {
+                    // of silently completing. Catch Exception, not Throwable: the encode-site
+                    // gate (gkrost/unidrive-cli#1332) fails the test run where the token is unregistered.
+                    try {
                         emit(
                             buildJsonObject {
                                 put("event", "enumerate.done")
@@ -112,6 +113,8 @@ class EnumerateRpcHandler(
                                 put("error", "shutdown")
                             }.toString(),
                         )
+                    } catch (emitFailed: Exception) {
+                        log.debug("enumerate.done for the cancelled run reached no subscriber: job_id=$jobId", emitFailed)
                     }
                     throw e
                 } catch (e: Exception) {

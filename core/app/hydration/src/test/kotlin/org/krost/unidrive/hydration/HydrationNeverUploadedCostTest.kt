@@ -91,6 +91,7 @@ class HydrationNeverUploadedCostTest {
     private val base: Path = TestScratch.directory("ud-585-cost")
     private val provider = CountingProvider()
     private val db = StateDatabase(base.resolve("state.db")).also { it.initialize() }
+    private val uploads = TestUploadScope()
     private val engine =
         SyncEngine(
             provider = provider,
@@ -99,12 +100,16 @@ class HydrationNeverUploadedCostTest {
             cacheRoot = base.resolve("cache"),
             cacheKey = "cost",
         )
-    private val hydration = HydrationImpl(engine, db)
+    private val hydration = HydrationImpl(engine, db, recoveryUploadScope = uploads.scope)
 
     @AfterTest
     fun close() {
-        db.close()
-        base.toFile().deleteRecursively()
+        try {
+            uploads.drain()
+        } finally {
+            db.close()
+            base.toFile().deleteRecursively()
+        }
     }
 
     // A never-uploaded row with a cache copy, the way the mount's create/write/close leaves them.
@@ -172,7 +177,7 @@ class HydrationNeverUploadedCostTest {
             cacheRoot = base.resolve("cache"), cacheKey = "cost", excludePatterns = listOf("**/*.deb"),
         )
 
-        assertIs<UnlinkResult.Ok>(HydrationImpl(restarted, db).unlink(path, false))
+        assertIs<UnlinkResult.Ok>(HydrationImpl(restarted, db, recoveryUploadScope = uploads.scope).unlink(path, false))
 
         assertEquals(listOf(path), provider.deleteCalls, "unlink must not acknowledge deletion while its cloud copy survives")
     }
