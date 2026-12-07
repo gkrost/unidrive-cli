@@ -61,3 +61,15 @@ The first pass searched only `ipc-write-protocol.md`; most verbs it called undoc
 | S3 | C | `DaemonRuntime.kt:65-81` (bind last, Phase 3) is false for a locked start. | KDoc |
 | S4 | P | I3 (`unidrive-daemon-design.md:941`) is wrong for a killed daemon; a locked start breaks I5 (`:943`). The `reclaimStaleSocket` citation is now `IpcServer.kt:611`. | Spec edit |
 | S5 | C | `IpcContractLevelTest.kt` skips level 11 (`:158` → `:162`) and still calls 33 provisional (`:232-236`). | Comment fix |
+
+## Filed
+
+| Issue | Items |
+|---|---|
+| #1329 | D1, Q3, S3, S4 (locked start), U1 (locked shape) |
+| #1330 | D5 |
+| #1331 | Q1, Q2 |
+| #1332 | R1, R2, R3 |
+| #1333 | U6, U7, D9, D10 |
+| #1334 | D2, D3, D4, D6, D7, D8, D11, D12, U2, U3, U4, U5, S2, S5 |
+| #1335 | S1 |
