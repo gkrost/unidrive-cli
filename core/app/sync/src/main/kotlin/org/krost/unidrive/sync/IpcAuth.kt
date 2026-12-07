@@ -330,7 +330,7 @@ class IpcAuth(
                     ownerProblem(profileDir)
                 } catch (e: IOException) {
                     "its owner cannot be read (${e.message})"
-                } catch (e: RuntimeException) {
+                } catch (@Suppress("TooGenericExceptionCaught") e: RuntimeException) {
                     "its owner cannot be read (${e.message})"
                 }
             if (problem != null) throw StartupRefused("the profile folder is not owned by the current user, $problem", profileDir)
