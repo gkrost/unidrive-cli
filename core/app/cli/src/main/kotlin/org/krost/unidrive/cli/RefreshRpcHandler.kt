@@ -130,13 +130,10 @@ class RefreshRpcHandler(
                         log.info("refresh.run cancelled (shutdown): job_id=$jobId")
                         // Subscribers still need closure: emit the terminal event
                         // here, then rethrow so the job ends cancelled instead of
-                        // silently completing. Catch Exception, not Throwable: the encode-site gate
-                        // (gkrost/unidrive-cli#1332) fails the test run where the token is unregistered.
-                        try {
-                            emit(RefreshDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.Shutdown.token).encode())
-                        } catch (emitFailed: Exception) {
-                            log.debug("refresh.done for the cancelled run reached no subscriber: job_id=$jobId", emitFailed)
-                        }
+                        // silently completing.
+                        // Encoded outside runCatching, so the encode-site gate (gkrost/unidrive-cli#1332) still fails the test run on an unregistered token; only the emit may fail quietly.
+                        val shutdownLine = RefreshDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.Shutdown.token).encode()
+                        runCatching { emit(shutdownLine) }.onFailure { log.debug("refresh.done for the cancelled run reached no subscriber: job_id=$jobId", it) }
                         throw e
                     } catch (e: Exception) {
                         log.warn("refresh.run failed: job_id=$jobId", e)
