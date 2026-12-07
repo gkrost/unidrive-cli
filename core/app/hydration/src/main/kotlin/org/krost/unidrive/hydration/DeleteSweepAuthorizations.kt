@@ -211,7 +211,7 @@ class DeleteSweepAuthorizations(
         if (item.spent) return DeleteSweepAuth.SpentAlready
         // The spend goes to disk BEFORE the delete runs: a write that fails refuses the delete (nothing runs off an
         // unwritten spend, the client retries), and a delete that then fails at the provider leaves its item spent — the
-        // safe direction; a refusal that deleted nothing gives it back ([refused], gkrost/unidrive-cli#1330).
+        // safe direction; a refusal whose delete did not complete gives it back ([refused], gkrost/unidrive-cli#1330).
         item.spent = true
         if (!tryPersist(current)) {
             // The disk still says owed: so must memory, or the documented retry answers spent:true and deletes nothing.
@@ -222,12 +222,16 @@ class DeleteSweepAuthorizations(
     }
 
     /**
-     * gkrost/unidrive-cli#1330: the approved delete was refused before it deleted anything (`busy`, `not_empty`,
-     * `path_is_folder`, `path_is_file`, `name_clash`; [token]): its item is owed again, and the un-spend goes to disk
-     * before [refusal] is answered, so a retry with the same `sweep_id` runs the delete, after a restart too. A provider
-     * failure never comes here: whether it deleted is unknown, so its item stays spent. An un-spend that cannot be
-     * written keeps the item spent, in memory as on disk (fail safe), and answers `sweep_unspend_failed` naming the
-     * refusal. A sweep dropped or replaced while the delete ran has nothing to give back: the refusal stands.
+     * gkrost/unidrive-cli#1330: the approved delete was refused — the delete did not complete and a retry continues it
+     * (`busy`, `not_empty`, `path_is_folder`, `path_is_file`, `name_clash`; [token]). One path of `busy` has already
+     * deleted: a recursive rmdir whose folder row is gone unlinks its child rows one by one and answers busy at the
+     * first busy one (HydrationImpl.rmdirRowless), so "deleted nothing" does not hold there — the un-spend is the
+     * design's step-4 behaviour all the same, and the retry continues the tree. The item is owed again, and the
+     * un-spend goes to disk before [refusal] is answered, so a retry with the same `sweep_id` runs the delete, after a
+     * restart too. A provider failure never comes here: whether it deleted is unknown, so its item stays spent. An
+     * un-spend that cannot be written keeps the item spent, in memory as on disk (fail safe), and answers
+     * `sweep_unspend_failed` carrying [refusal] itself. A sweep dropped or replaced while the delete ran has nothing to
+     * give back: the refusal stands.
      */
     @Synchronized
     fun refused(
@@ -242,7 +246,7 @@ class DeleteSweepAuthorizations(
         item.spent = true
         // Spent without landing: it can never run again, so the released-hold bar counts it off.
         deleteSweep?.completed(current.count, landed = false)
-        return SweepUnspendFailedReply(refused = token).encode()
+        return SweepUnspendFailedReply(refused = token, reply = refusal).encode()
     }
 
     /**

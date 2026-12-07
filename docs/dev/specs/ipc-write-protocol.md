@@ -724,12 +724,16 @@ deletes.sweep_cancel{sweep_id}                          -> {"ok":true}
   holds an unspent item matching op, path and every flag exactly, and that item is then spent; a spent item answers
   `{"ok":true,"spent":true}` without deleting again; a delete the engine refused (`busy`, `not_empty`,
   `path_is_folder`, `path_is_file`, `name_clash`) leaves the item owed and it may be retried with the same `sweep_id`.
-  Any other failure spends the item, a provider failure (`provider_error`) among them: whether the provider deleted
-  is unknown, so a retry answers `{"ok":true,"spent":true}` and the delete needs a new sweep. Giving a refused item back
-  is written to the stored record before the refusal is answered; if that write fails the item stays spent and the
-  reply is `{"ok":false,"error":"sweep_unspend_failed","refused":"<the refusal's token>"}` (gkrost/unidrive-cli#1330;
-  `contract_level` 35, shared with gkrost/unidrive-cli#1329). `deletes.sweep_cancel` drops the sweep (unguarded: it
-  can only reduce deleting).
+  A refused delete is not one that deleted nothing: a recursive rmdir of a folder whose own row is gone unlinks its
+  child rows one by one and answers `busy` at the first busy one, so a `busy` may follow earlier deleted children —
+  the item did not complete, and the retry continues the tree. Any other failure spends the item, a provider failure
+  (`provider_error`) among them: whether the provider deleted is unknown, so a retry answers `{"ok":true,"spent":true}`
+  and the delete needs a new sweep. Giving a refused item back is written to the stored record before the refusal is
+  answered; if that write fails the item stays spent and the reply is
+  `{"ok":false,"error":"sweep_unspend_failed","refused":"<the refusal's token>","reply":"<the refusal line this reply replaces>"}` —
+  the original refusal's detail (`not_empty`'s `reason` and `child`, `name_clash`'s `sibling`) rides along
+  (gkrost/unidrive-cli#1330; `contract_level` 35, shared with gkrost/unidrive-cli#1329). `deletes.sweep_cancel` drops
+  the sweep (unguarded: it can only reduce deleting).
 - The sweep is an authorisation that outlives the daemon process (owner decision on the issue): the record is stored
   sealed at rest in the profile folder (`deletes.sweep`, owner-only, the credential files' sealing), and a restart
   resumes it without a second prompt. The quiet expiry of the released-hold progress still applies: a sweep whose
@@ -1163,7 +1167,7 @@ The complete token list, with its wire form, is generated from the engine's regi
 | `invalid_count` | `deletes.sweep_begin` | `count` is absent, not a whole number, zero, or past the mark cap; no sweep was opened |
 | `invalid_items_hash` | `deletes.sweep_begin` | `items_hash` is absent or not a base64url SHA-256; no sweep was opened |
 | `sweep_store_failed` | `deletes.sweep_begin` (and an incomplete `deletes.sweep_add`) | the sweep record could not be written to the profile folder: the sweep does not exist (the authorisation never lives in memory alone). Fail closed; retry |
-| `sweep_unspend_failed` | a delete that carries a `sweep_id` | the engine refused the delete before it deleted anything (the reply's `refused` member is the refusal's token: `busy`, `not_empty`, `path_is_folder`, `path_is_file`, `name_clash`), but giving its item back could not be written to the sweep record: the item stays spent (fail safe), so a retry with the same `sweep_id` answers `{"ok":true,"spent":true}` and deletes nothing; the delete needs a new sweep. `contract_level` 35, shared with gkrost/unidrive-cli#1329 (gkrost/unidrive-cli#1330) |
+| `sweep_unspend_failed` | a delete that carries a `sweep_id` | the engine refused the delete — it did not complete, and a retry continues it (the reply's `refused` member is the refusal's token: `busy`, `not_empty`, `path_is_folder`, `path_is_file`, `name_clash`; one `busy` path, the recursive rmdir of a rowless folder, has already unlinked earlier child rows) — but giving its item back could not be written to the sweep record: the item stays spent (fail safe), so a retry with the same `sweep_id` answers `{"ok":true,"spent":true}` and deletes nothing; the delete needs a new sweep. The reply's `reply` member carries the refusal line this reply replaced, so its detail is not lost. `contract_level` 35, shared with gkrost/unidrive-cli#1329 (gkrost/unidrive-cli#1330) |
 | `missing_sweep_id` | `deletes.sweep_add`, `deletes.sweep_cancel` | the member is absent; nothing was touched |
 | `missing_handle_id` / `missing_path` / `missing_cache_path` / `missing_old_path` / `missing_new_path` / `missing_local_path` / `missing_prefix` | the hydration verbs that take the member | the member is absent (or, for `cache_path` and `local_path`, empty); nothing was touched. A path that is present but unusable answers `invalid_path` |
 | `wrong_mode` | every hydration verb, `sync.enumerate`, `ignore.explain` | the daemon serves a mirror profile and has no hydration layer (section 1) |

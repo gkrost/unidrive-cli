@@ -454,11 +454,12 @@ class DeleteSweepAuthorizationsTest {
         }
     }
 
-    // ── a refusal that deleted nothing gives its item back (gkrost/unidrive-cli#1330) ──────────
+    // ── a refusal whose delete did not complete gives its item back (gkrost/unidrive-cli#1330) ──────────
 
     private fun unlinkWith(sweepId: String, path: String = "/a.txt") = """{"verb":"hydration.unlink","path":"$path","sweep_id":"$sweepId"}"""
 
-    private fun rmdirWith(sweepId: String, path: String) = """{"verb":"hydration.rmdir","path":"$path","sweep_id":"$sweepId"}"""
+    private fun rmdirWith(sweepId: String, path: String, recursive: Boolean = false, discardLocal: Boolean = false) =
+        """{"verb":"hydration.rmdir","path":"$path","sweep_id":"$sweepId","recursive":$recursive,"discard_local":$discardLocal}"""
 
     @Test
     fun `a_busy_refusal_unspends_the_item_and_the_retry_runs_the_delete`() = runTest {
@@ -477,6 +478,47 @@ class DeleteSweepAuthorizationsTest {
 
         assertEquals("""{"ok":true}""", h.handle("conn", unlinkWith(sweepId)).trim(), "the retry with the same sweep_id runs, it is not spent:true")
         deleted(env, "/a.txt")
+    }
+
+    @Test
+    fun `a_rowless_rmdir_that_deleted_a_child_then_hit_busy_unspends_and_the_retry_continues_the_tree`() = runTest {
+        // HydrationImpl.rmdirRowless: a recursive rmdir of a folder whose own row is gone unlinks its child rows one
+        // by one, so the busy that ends the walk can follow children already deleted. The wording "refused before it
+        // deleted anything" does not hold here — the item did not complete, and the un-spend stands all the same.
+        val env = HydrationTestEnv(recoveryUploadScope = this)
+        env.stateDb.insertUnhydratedEntry("/sub/x1.txt", remoteSize = 5)
+        env.stateDb.insertUnhydratedEntry("/sub/x2.txt", remoteSize = 5)
+        val gate = CompletableDeferred<Unit>()
+        env.syncEngine.setUploadGate(gate)
+        env.syncEngine.seedCacheContent("/sub/x2.txt", "the bytes")
+        assertTrue(env.hydration.openForWrite("conn1", "h1", "/sub/x2.txt", env.syncEngine.resolveCachePath("/sub/x2.txt")) is OpenResult.Ok)
+        advanceUntilIdle()
+        val h = handler(env, store())
+        // The item declares the flags the delete will carry; a rowless walk needs recursive and discard_local (x2's
+        // upload in flight holds unsynced bytes, which discard_local declares deliberate).
+        val item = """{"op":"rmdir","path":"/sub","recursive":true,"discard_local":true}"""
+        val beginReply = h.handle("conn", """{"verb":"deletes.sweep_begin","count":1,"items_hash":"${hashOf(item)}"}""")
+        assertTrue(beginReply.contains("\"ok\":true"), "begin refused: $beginReply")
+        val sweepId = Json.parseToJsonElement(beginReply).jsonObject.getValue("sweep_id").jsonPrimitive.content
+        assertEquals("""{"ok":true,"sealed":true}""", h.handle("conn", """{"verb":"deletes.sweep_add","sweep_id":"$sweepId","items":[$item]}""").trim())
+
+        assertEquals(
+            "busy",
+            error(h.handle("conn", rmdirWith(sweepId, "/sub", recursive = true, discardLocal = true)).trim()),
+            "the upload in flight for x2 holds the walk off",
+        )
+        // The walk had already deleted this child when the busy came.
+        deleted(env, "/sub/x1.txt")
+        untouched(env, "/sub/x2.txt")
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(
+            """{"ok":true}""",
+            h.handle("conn", rmdirWith(sweepId, "/sub", recursive = true, discardLocal = true)).trim(),
+            "the retry with the same sweep_id continues the tree, it is not spent:true",
+        )
+        deleted(env, "/sub/x2.txt")
     }
 
     @Test
@@ -604,10 +646,13 @@ class DeleteSweepAuthorizationsTest {
         val h = handler(env, storeOver(record, sealer = RefusingProtector(refuseOnCall = 4)))
         val sweepId = beginSealedOne(h, "/a.txt")
 
+        val unspend = Json.parseToJsonElement(h.handle("conn", unlinkWith(sweepId)).trim()).jsonObject
+        assertEquals("sweep_unspend_failed", unspend.getValue("error").jsonPrimitive.content)
+        assertEquals("path_is_folder", unspend.getValue("refused").jsonPrimitive.content)
         assertEquals(
-            """{"ok":false,"error":"sweep_unspend_failed","refused":"path_is_folder"}""",
-            h.handle("conn", unlinkWith(sweepId)).trim(),
-            "nothing was deleted, and the item stays spent: the reply says both",
+            """{"ok":false,"error":"path_is_folder"}""",
+            unspend.getValue("reply").jsonPrimitive.content,
+            "the refusal line this reply replaces rides along, its detail is not lost",
         )
         assertEquals("""{"ok":true,"spent":true}""", h.handle("conn", unlinkWith(sweepId)).trim(), "in memory the item stays spent, as on disk")
         assertTrue(
