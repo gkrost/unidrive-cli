@@ -587,7 +587,7 @@ class ProfileSetCommand : Callable<Int> {
 
     @Option(
         names = ["--force"],
-        description = ["Change xtra_encryption / xtra_algorithm although the profile has sync state (stored files are not re-encrypted)"],
+        description = ["Change xtra_encryption / xtra_algorithm although the profile has sync state, or turn xtra_encryption on although the remote is not empty or cannot be listed (stored files are not re-encrypted)"],
     )
     var force: Boolean = false
 
@@ -659,6 +659,7 @@ class ProfileSetCommand : Callable<Int> {
             } ?: throw ProfileCommandError("invalid_value", "the value for $key does not produce a valid config")
         ProfileSettings.refuseSharedVirtualRoot(key, reread)
         ProfileSettings.checkXtraEdit(key, spec, current, reread, configPath.parent, name, force)
+        XtraEnableProbe.guard(profileCmd.parent, name, key, force, current, reread, configPath.parent)
         try {
             writeConfigAtomically(configPath, edited)
         } catch (e: IOException) {

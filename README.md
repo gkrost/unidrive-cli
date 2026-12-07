@@ -236,9 +236,9 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
   profile. A profile that already runs encrypted without `xtra_algorithm`, or has sync state, keeps reading as
   `aes-gcm` and is never rewritten (`xtra init` then prints the guarded `profile set … --force` instead), and no
   key file created later switches a profile. Nothing is
-  re-encrypted, and the guard against enabling it over existing files is local only (it reads the sync state, not
-  the cloud): a cloud that still holds plain files from before lists them and refuses their download as
-  `content_refused` ("not encrypted; upload it again under X-tra or turn X-tra off"). Set `xtra_algorithm = "aes-gcm-sym"` to write a profile's new files with it. See
+  re-encrypted. With no sync state, `profile set <p> xtra_encryption true` lists the remote root using the stored
+  sign-in. It refuses plain data with `remote_not_empty` and an unavailable listing with `remote_unlistable`.
+  Editing config.toml directly bypasses the remote check. Plain remote files then refuse download as `content_refused`. Set `xtra_algorithm = "aes-gcm-sym"` to write a profile's new files with it. See
   [`config.example.toml`](docs/config-schema/config.example.toml).
   `profile list --json` prints the effective `xtra_algorithm` (`aes-gcm` when unnamed) and, beside it,
   `xtra_algorithm_stored`: `true` when the profile names an algorithm, `false` when it names none (a blank value
