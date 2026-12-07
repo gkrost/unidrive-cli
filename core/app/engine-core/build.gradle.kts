@@ -40,7 +40,7 @@ tasks.test {
 // Sizes via -Psizes=100000,200000,400000 (default 100k/200k/400k inside the probe).
 tasks.register<JavaExec>("heapProbe") {
     group = "verification"
-    description = "Retained heap of a full enumeration, fresh vs resumed; fails past the resumed/fresh ratio."
+    description = "Retained heap of a full enumeration, fresh vs resumed; caps the extra bytes per staged item."
     classpath = sourceSets["test"].runtimeClasspath
     mainClass.set("org.krost.unidrive.engine.HeapProbeKt")
     jvmArgs("-Xmx2g")

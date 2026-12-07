@@ -349,7 +349,7 @@ class RemoteEnumerationBaselineTest {
         }
 
     @Test
-    fun `baseline - a full listing of N items holds all N before the merge writes its first row`() =
+    fun `baseline - a full listing admits all items before the merge writes its first row`() =
         runTest {
             val n = 40
             provider.pageSize = 10
@@ -361,10 +361,9 @@ class RemoteEnumerationBaselineTest {
             assertEquals(n, db.getEntryCount(), "every item is a row after the pass")
             assertEquals(4, provider.pages)
             assertEquals(n, provider.delivered)
-            // TODAY: the gather builds one map of the whole listing and the merge starts after the last page, so every
-            // delivered item is held at once. A merge fed in chunks bounds this by a page plus a merge chunk (#976).
+            // The fake counts admitted items awaiting merge, including items stored on disk.
             assertEquals(n, provider.peakInFlight, "items handed out and not yet merged, at the peak")
-            assertEquals(n, peakHeldByGather, "the gather's own count of what it holds after the last page")
+            assertEquals(n, peakHeldByGather, "the gather's own count of items admitted by the last page")
             assertEquals(0, provider.sample(), "nothing is left unmerged after the pass")
         }
 

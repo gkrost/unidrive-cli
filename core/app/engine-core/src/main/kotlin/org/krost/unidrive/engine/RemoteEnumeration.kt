@@ -340,9 +340,15 @@ class RemoteEnumeration(
         remoteChanges: Map<String, CloudItem>,
         listingMs: Long,
     ) {
-        val live = remoteChanges.values.asSequence().filter { !it.deleted }
-        db.setSyncState(FULL_ENUMERATION_ITEMS_KEY, live.count().toString())
-        db.setSyncState(FULL_ENUMERATION_FOLDERS_KEY, live.count { it.isFolder }.toString())
+        var items = 0
+        var folders = 0
+        for (item in remoteChanges.values) {
+            if (item.deleted) continue
+            items++
+            if (item.isFolder) folders++
+        }
+        db.setSyncState(FULL_ENUMERATION_ITEMS_KEY, items.toString())
+        db.setSyncState(FULL_ENUMERATION_FOLDERS_KEY, folders.toString())
         db.setSyncState(FULL_ENUMERATION_MS_KEY, listingMs.toString())
     }
 
