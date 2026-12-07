@@ -115,15 +115,16 @@ non-upgrade status: 2xx, 3xx, 404, 410), the client logs one WARN and stays off
 for the rest of the process; restart the process to try again. Set this
 variable to `off` to stop even the attempt.
 
-### `INTERNXT_NOTIFICATIONS_URL`, `INTERNXT_CLIENT_NAME`, `INTERNXT_CLIENT_VERSION`, `INTERNXT_DESKTOP_HEADER`, `INTERNXT_CRYPTO_KEY`
+### `INTERNXT_NOTIFICATIONS_URL`, `INTERNXT_CLIENT_VERSION`, `INTERNXT_CRYPTO_KEY`
 
-Overrides for the identity unidrive presents to the Internxt gateway; leave
-them unset. `INTERNXT_NOTIFICATIONS_URL` is the websocket host above.
-`INTERNXT_CLIENT_NAME` / `INTERNXT_CLIENT_VERSION` replace the client name and
-version headers. `INTERNXT_DESKTOP_HEADER` is sent as the desktop-client token
-header only when set (unidrive has no such token and does not invent one; the
-override is for testing). `INTERNXT_CRYPTO_KEY` replaces the application key
-used to wrap the login password.
+Overrides for what unidrive presents to the Internxt gateway; leave them unset.
+`INTERNXT_NOTIFICATIONS_URL` is the websocket host above. `INTERNXT_CLIENT_VERSION`
+replaces the `internxt-version` header (default: the build's own version) and
+exists only for the case that the gateway rejects that string.
+`INTERNXT_CRYPTO_KEY` replaces the application key used to wrap the login
+password. The client name is fixed to `unidrive`, and no desktop-client header
+is sent; the former `INTERNXT_CLIENT_NAME` and `INTERNXT_DESKTOP_HEADER` are
+removed and ignored.
 - **Code:** `core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtConfig.kt`, `InternxtHeaders.kt`.
 
 ### `INTERNXT_API_URL` (tests only)
