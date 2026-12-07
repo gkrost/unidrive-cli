@@ -19,7 +19,7 @@
 5. **Scale envelope.** Proposed defaults (owner-tunable, set once before the first gate): 100k files / 500 GiB profile — steady-state incremental poll ≤ 5 min; no full content re-read per pass; RSS ≤ 2 GiB; mount `ls` responsive during a running sync pass.
 6. **The release decision is the checklist walkthrough** — the owner walks criteria 1–5 for the surface and records the result on the surface's gate issue. Nothing else is required; nothing less suffices.
 
-**Release checklist for the loopback redirect migration.** Before tagging the release that changes the default redirect host, verify the Entra app registers the 127.0.0.1 redirect URI. OneDrive browser sign-in and the admin-consent redirect require this registration. Device-code sign-in uses no redirect URI.
+**Release checklist for the loopback redirect migration.** Before tagging the release that changes the default redirect host (v0.0.5, #1240), verify the Entra app registers the 127.0.0.1 redirect URI. OneDrive browser sign-in and the admin-consent redirect require this registration. Device-code sign-in uses no redirect URI.
 
 ## Soak protocol
 
