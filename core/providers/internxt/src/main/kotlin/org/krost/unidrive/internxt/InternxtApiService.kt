@@ -1503,7 +1503,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         }
     }
 
-    private val bridgeUrl = "https://api.internxt.com"
+    private val bridgeUrl: String = config.bridgeBaseUrl
 
     private suspend fun bridgeGet(
         path: String,

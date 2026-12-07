@@ -150,6 +150,19 @@ the proxy.
 - **Default:** unset (the constant above).
 - **Code:** `core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtConfig.kt` (`resolveApiBaseUrl`), `InternxtEndpoints.kt`, `InternxtApiService.kt`, `AuthService.kt`.
 
+### `INTERNXT_BRIDGE_URL` (tests only)
+
+For test override. The same seam as `INTERNXT_API_URL`, for the bridge
+host: the shard sessions, the file info and the upload finish go to this
+base URL instead of `https://api.internxt.com`. Together the two seams let
+a process run against a self-hosted, Internxt-compatible stack on
+loopback without one request addressing `internxt.com`. The accepted form
+is the same (plain `http` on `127.0.0.1`, `localhost` or `::1`, with or
+without a path); a trailing slash is dropped; anything else fails the
+process fast, naming the variable. Unset, behaviour is unchanged.
+- **Default:** unset (the constant above).
+- **Code:** `core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtConfig.kt` (`resolveBridgeBaseUrl`), `InternxtEndpoints.kt`, `InternxtApiService.kt`.
+
 ## Launchers and the JVM
 
 Read by the launchers (`unidrive`, `unidrive.ps1`) and by `DaemonAutospawn`
