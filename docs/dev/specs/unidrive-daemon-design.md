@@ -901,6 +901,33 @@ READ class, both profile modes (gkrost/unidrive-cli#664; `contract_level` 29). T
 - The provider resolves the paths with one lookup per distinct folder (`CloudProvider.resolveTrashPaths`), so a listing costs more than `trash list --remote`; the daemon lists the whole trash and filters, as the CLI does.
 - Refusal tokens: `unsupported` (the provider declares no `Capability.RemoteTrash`: OneDrive lists no recycle bin; checked first), `invalid_prefix`, `invalid_limit`, `invalid_cursor`, `provider_error` (the provider threw; the message is redacted). `daemon.status` lists the capability `trash.list` only where the provider declares `Capability.RemoteTrash`. A daemon older than contract level 29 answers `unknown_verb`.
 
+### 4.17 `trash.empty`
+
+ADMIN class (full scope), both profile modes, presence-guarded (`IpcAuth.PRESENCE_DESTRUCTIVE_VERBS`; `contract_level` 34; design: presence-destructive-verbs-design.md section 3.2). Empties the provider's own trash for good, what `unidrive trash purge --remote --all` does, served by the daemon's live provider with the credentials it already holds, so a caller needs no CLI process (and no vault unlock) of its own. Selected items are `trash.purge` (section 4.18). On Internxt, the one provider with a trash listing, the whole-trash empty is the safe one: it deletes only the rows still in the trash, while its API deletes selected trash items by uuid with no trashed-status condition, so its selective purge refuses today.
+
+| verb | request body | reply |
+|---|---|---|
+| `trash.empty` | optional `"expected_count"` (whole number >= 0, the number of items the caller saw, e.g. from `trash.list`), and under `require_presence` `destructive` or `admin` the `presence` proof | `{"ok":true,"result":"emptied"\|"queued","count":N}` (the words of `trash purge --remote --all --json`; `count` is the number of items at listing time) or `{"ok":false,"error":token}` |
+
+- The daemon lists the trash first. With `expected_count` and a trash that holds another number of items it answers `{"ok":false,"error":"trash_changed","count":N}` and deletes nothing. The check narrows the race between what was approved and what goes; an item trashed between the listing and the provider call goes too.
+- `queued`: the provider only enqueued the deletion (Internxt above 10,000 items); the quota follows when the provider finishes. An empty trash answers `emptied` with `count` 0.
+- Presence: under `require_presence = "off"` (the default) the full-scope token is enough and nothing prompts. Under `destructive` or `admin` the gate refuses a request without a valid proof (`presence_required`, `presence_invalid`, `presence_expired`) before the handler runs; the proof's `params_hash` covers `expected_count` when sent, so a proof for one count never empties a trash of another, and a proof without it binds "whatever is in the trash now".
+- After a completed empty a daemon whose provider reports a quota refreshes its quota snapshot off the reply, so the next `daemon.status` `quota` shows the freed space (a refresh already in flight is not repeated).
+- Refusal tokens: `unsupported` (the provider declares no `Capability.RemoteTrash`; checked first), `invalid_expected_count` (not a whole number >= 0), `trash_changed`, `provider_error` (the provider threw; the message is redacted). `daemon.status` lists the capability `trash.empty` only where the provider declares `Capability.RemoteTrash`. A daemon older than contract level 34 answers `unknown_verb`.
+
+### 4.18 `trash.purge`
+
+WRITE class (full scope; the read token is refused), both profile modes, not presence-guarded (`contract_level` 34). Deletes the named items of the provider's own trash for good, what `unidrive trash purge --remote --id …` does, served by the daemon's live provider. Like the CLI's by-id purge, which asks only its `--yes` consent, it carries no presence proof; emptying the whole trash is `trash.empty` (section 4.17), and this verb has no "all" form.
+
+| verb | request body | reply |
+|---|---|---|
+| `trash.purge` | `"ids"` (non-empty array of non-empty strings, the ids `trash.list` answers; a repeated id counts once) | `{"ok":true,"result":"purged","count":N}` (the words of `trash purge --remote --id … --json`) or `{"ok":false,"error":token}` |
+
+- The daemon lists the trash first; every id must name exactly one item of the listing. Otherwise the reply is `{"ok":false,"error":"not_in_trash","ids":[…]}` with the ids that do not, and nothing is purged. Only listed items reach the provider (`CloudProvider.purgeTrash`), in one call.
+- A provider whose API cannot delete conditional on the trash status refuses a selective purge (Internxt today: an item restored after the listing would be deleted for good); the daemon answers `provider_error` with the provider's reason.
+- After a purge a daemon whose provider reports a quota refreshes its quota snapshot off the reply.
+- Refusal tokens: `unsupported` (the provider declares no `Capability.RemoteTrash`; checked first), `missing_ids` (absent, not an array, or empty), `invalid_ids` (a member that is not a non-empty string), `not_in_trash`, `provider_error` (redacted). `daemon.status` lists the capability `trash.purge` where the provider declares `Capability.RemoteTrash`. A daemon older than contract level 34 answers `unknown_verb`.
+
 ## 5. Invariants and failure modes
 
 ### 5.1 Invariants

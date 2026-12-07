@@ -5,7 +5,12 @@ policy (PR #944), and, of section 6's answers, the held-delete sweep token of se
 `feat/798-held-delete-sweep-token`, the stored sweep of Q7 included). The CLI-side guards of (B) are implemented too
 (#1013: `profile remove`, `trash purge --remote --all`, `xtra export-key` and `export-age`, the sync-root refusal of both exports, and the
 live-mount refusal of `profile remove --stop`; the refusal tokens are `presence_declined`, `presence_unavailable`,
-`presence_invalid`, `inside_sync_root` and `mount_live`). Client counterpart: gkrost/unidrive-windows#1409.
+`presence_invalid`, `inside_sync_root` and `mount_live`). Section 3.2's `trash.empty` IPC verb is implemented as well
+(owner decision 2026-12-07: a bench empties the Internxt test account's trash through the tray-unlocked daemon, where a
+standalone CLI has no unlock source; contract level 34, `TrashEmptyRpcHandler.kt`); `auth_required` is not a separate
+token there, a sign-in failure answers `provider_error` like the other trash verbs. The owner also chose (same day, against
+question 4's recommendation) to build `trash.purge {ids}` now, WRITE class and unguarded like the CLI's by-id purge; it
+answers `provider_error` on Internxt until that provider can purge selected items safely. Client counterpart: gkrost/unidrive-windows#1409.
 **Verified against:** main `a5124792` (2026-12-01). Every `file:line` below is from that commit.
 **Owner decisions it builds on:** 2026-11-27 (issue #798): this batch guards profile remove, trash empty/purge, send held
 deletes and X-tra export-key; `relocate --delete-source` and vault re-key come later. 2026-12-01: design the IPC verbs first.

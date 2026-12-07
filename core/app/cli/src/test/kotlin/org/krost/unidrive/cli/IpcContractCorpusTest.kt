@@ -117,7 +117,7 @@ class IpcContractCorpusTest {
             // gkrost/unidrive-cli#860: before any enumeration, so the effect of the narrowing is the empty state's.
             "scope.get", "scope.set",
             "metrics.query", "sync.subscribe", "refresh.run", "sync.enumerate",
-            "history.list", "history.subscribe", "history.retry", "history.report", "ignore.explain", "share.create", "trash.restore", "trash.list",
+            "history.list", "history.subscribe", "history.retry", "history.report", "ignore.explain", "share.create", "trash.restore", "trash.list", "trash.empty", "trash.purge",
             // auth.logout deletes the corpus daemon's (absent) credential files and is idempotent; it must
             // run before daemon.shutdown, which stops the daemon the other verbs are replayed against.
             "auth.logout",
@@ -237,7 +237,7 @@ class IpcContractCorpusTest {
                 if (verb == "daemon.status") replies += "${file.fileName}:${i + 2}" to lines[i + 1]
             }
         }
-        assertEquals(30, replies.size, "every daemon.status request in the corpus pins its reply")
+        assertEquals(32, replies.size, "every daemon.status request in the corpus pins its reply")
         val preAuth = replies.filter { "contract_level" !in it.second }
         assertEquals(2, preAuth.size, "the IpcAuth pre-auth minimal replies, a hand-built shape of their own: ${preAuth.map { it.first }}")
         for ((where, line) in replies) {
@@ -868,6 +868,40 @@ class IpcContractCorpusTest {
                 TrashItem("t4", false, "c.txt", 1L, 1_700_000_000_000L, "other", true, "/Other/c.txt"),
             )
         replayOneConnectionSession("trash-list", "ipc-contract-trash-list") { StubProvider(trashItems = trash) }
+    }
+
+    /**
+     * `sessions/trash-empty.ndjson` (presence-destructive-verbs-design.md section 3.2): the `trash.empty` verb on a live mount
+     * daemon (require_presence off, so no proof is asked) whose provider has a trash of its own: `daemon.status` lists the
+     * `trash.empty` capability, a malformed `expected_count` is refused, a count the trash does not hold is `trash_changed`
+     * with the count it holds and deletes nothing, the matching count empties it, and a second empty finds it empty. The
+     * refusal shapes of a provider without a trash are `trash.empty.ndjson`.
+     */
+    @Test
+    fun trash_empty_session_matches_corpus_over_live_socket() = runBlocking {
+        val trash =
+            listOf(
+                TrashItem("t1", false, "a.txt"),
+                TrashItem("t2", true, "Old"),
+            )
+        replayOneConnectionSession("trash-empty", "ipc-contract-trash-empty") { StubProvider(trashItems = trash) }
+    }
+
+    /**
+     * `sessions/trash-purge.ndjson`: the `trash.purge` verb on a live mount daemon whose provider purges selected items of
+     * its trash: `daemon.status` lists the `trash.purge` capability, malformed `ids` are refused, a request naming an id the
+     * trash does not hold is `not_in_trash` with that id and purges nothing (the next purge of the known id still finds it),
+     * a purge answers the count, and a second purge of the same id finds it gone. The refusal shapes of a provider without a
+     * trash are `trash.purge.ndjson`.
+     */
+    @Test
+    fun trash_purge_session_matches_corpus_over_live_socket() = runBlocking {
+        val trash =
+            listOf(
+                TrashItem("t1", false, "a.txt"),
+                TrashItem("t2", true, "Old"),
+            )
+        replayOneConnectionSession("trash-purge", "ipc-contract-trash-purge") { StubProvider(trashItems = trash) }
     }
 
     private suspend fun replayOneConnectionSession(
@@ -2550,7 +2584,24 @@ class IpcContractCorpusTest {
 
         private val restoredTrash = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-        override suspend fun listTrash(): List<TrashItem> = trashItems?.filter { it.id !in restoredTrash } ?: super.listTrash()
+        override suspend fun listTrash(): List<TrashItem> = trashItems?.filter { it.id !in restoredTrash && it.id !in purgedTrash && !trashEmptied } ?: super.listTrash()
+
+        // trash.purge: the selected items leave the stub's listing.
+        private val purgedTrash = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+        override suspend fun purgeTrash(items: List<TrashItem>) {
+            if (trashItems == null) return super.purgeTrash(items)
+            purgedTrash += items.map { it.id }
+        }
+
+        // trash.empty: everything still in the trash goes; the stub's listing is empty afterwards.
+        @Volatile private var trashEmptied = false
+
+        override suspend fun emptyTrash(): org.krost.unidrive.TrashEmptyOutcome {
+            if (trashItems == null) return super.emptyTrash()
+            trashEmptied = true
+            return org.krost.unidrive.TrashEmptyOutcome.Completed
+        }
 
         override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome =
             if (item.name == "taken") TrashRestoreOutcome.NameTaken else TrashRestoreOutcome.Restored("/Old/${item.name}").also { restoredTrash += item.id }

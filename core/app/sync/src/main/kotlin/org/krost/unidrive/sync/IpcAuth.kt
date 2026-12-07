@@ -249,6 +249,9 @@ class IpcAuth(
                     "history.report",
                     // trash.restore (gkrost/unidrive-cli#664): moves an item out of the provider's trash on the caller's say-so.
                     "trash.restore",
+                    // trash.purge: deletes the named items of the provider's trash for good on the caller's say-so; like the
+                    // CLI's by-id purge it carries no presence proof (whole-trash emptying is trash.empty, ADMIN and guarded).
+                    "trash.purge",
                     // uploads.parent_gone.resolve (gkrost/unidrive-cli#1104): creates a cloud folder and re-offers uploads, or records an acknowledgement.
                     "uploads.parent_gone.resolve",
                 ).forEach { put(it, VerbClass.WRITE) }
@@ -270,19 +273,23 @@ class IpcAuth(
                 // and owner-only; the BEGIN is guarded (see PRESENCE_DESTRUCTIVE_VERBS), the pages and the cancel are not.
                 // The wire names are literals here: :app:sync must not depend on the mount front-end (checkModuleEdges).
                 listOf("deletes.sweep_begin", "deletes.sweep_add", "deletes.sweep_cancel").forEach { put(it, VerbClass.ADMIN) }
+                // trash.empty (presence-destructive-verbs-design.md section 3.2): empties the provider's whole trash for good,
+                // owner-only like auth.logout and guarded (see PRESENCE_DESTRUCTIVE_VERBS). A literal for the same reason as above.
+                put("trash.empty", VerbClass.ADMIN)
             }
 
         /**
          * `[general] require_presence = "destructive"` (gkrost/unidrive-cli#798): the IPC verbs that
-         * need a presence proof ([PresencePolicy]). `auth.logout` and the held-delete sweep's `deletes.sweep_begin` are
-         * IPC verbs; the sweep proof binds the count and the hash of the approved item list (design 4a of the presence
-         * note). The rest of the design's destructive list runs without the daemon (`profile remove`, `trash purge
-         * --remote`, `relocate --delete-source`, `xtra export-key`, `vault change-passphrase`) and is guarded CLI-side
-         * (gkrost/unidrive-cli#1013); the sweep's pages (`deletes.sweep_add`) and its cancel are not guarded — the begin
-         * carried the proof and the cancel can only reduce deleting. An ordinary (unmarked) delete stays unguarded: the
-         * design's recorded limit.
+         * need a presence proof ([PresencePolicy]). `auth.logout`, the held-delete sweep's `deletes.sweep_begin` and
+         * `trash.empty` are IPC verbs; the sweep proof binds the count and the hash of the approved item list (design 4a
+         * of the presence note), the trash.empty proof its `expected_count` when sent (design 3.2; the target is the one
+         * the CLI's `trash purge --remote --all` signs). The rest of the design's destructive list runs without the daemon
+         * (`profile remove`, `trash purge --remote`, `relocate --delete-source`, `xtra export-key`, `vault
+         * change-passphrase`) and is guarded CLI-side (gkrost/unidrive-cli#1013); the sweep's pages (`deletes.sweep_add`)
+         * and its cancel are not guarded — the begin carried the proof and the cancel can only reduce deleting. An
+         * ordinary (unmarked) delete stays unguarded: the design's recorded limit.
          */
-        val PRESENCE_DESTRUCTIVE_VERBS: Set<String> = setOf("auth.logout", "deletes.sweep_begin")
+        val PRESENCE_DESTRUCTIVE_VERBS: Set<String> = setOf("auth.logout", "deletes.sweep_begin", "trash.empty")
 
         fun classOf(verb: String): VerbClass = VERB_CLASSES[verb] ?: VerbClass.ADMIN
 

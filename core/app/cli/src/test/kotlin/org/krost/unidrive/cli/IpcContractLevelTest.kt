@@ -235,6 +235,11 @@ class IpcContractLevelTest {
                 // require_presence = "destructive" a marked delete without one is refused sweep_required. The final level
                 // is the next free one at merge time (main's #606 took 32; the next free level at merge time is mine).
                 setOf("verb:deletes.sweep_begin", "verb:deletes.sweep_add", "verb:deletes.sweep_cancel", "capability:deletes.sweep_guard"),
+                // 34 (presence-destructive-verbs-design.md section 3.2): `trash.empty {expected_count}` (admin class,
+                // presence-destructive) empties the provider's own trash through the daemon's live provider and answers
+                // emptied/queued with the count, and `trash.purge {ids}` (write class, unguarded like the CLI's by-id purge)
+                // purges the named items of it; both capabilities are listed where the provider has a trash of its own.
+                setOf("verb:trash.empty", "capability:trash.empty", "verb:trash.purge", "capability:trash.purge"),
             )
     }
 }

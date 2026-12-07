@@ -1,0 +1,163 @@
+package org.krost.unidrive.cli
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.Capability
+import org.krost.unidrive.CloudItem
+import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.DeltaPage
+import org.krost.unidrive.ProviderException
+import org.krost.unidrive.ScanContext
+import org.krost.unidrive.TrashItem
+import org.krost.unidrive.sync.IpcAuth
+import org.krost.unidrive.sync.PresencePolicy
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * The `trash.purge` verb: it purges exactly the named items of the provider's trash, after checking each against a fresh
+ * listing; any id the trash does not hold refuses the whole request and nothing is purged. The words are those of
+ * `trash purge --remote --id ... --json`.
+ */
+class TrashPurgeRpcHandlerTest {
+    private class Provider(
+        val items: List<TrashItem>,
+        val hasTrash: Boolean = true,
+        val refusal: Exception? = null,
+    ) : CloudProvider {
+        override val id = "fake"
+        override val displayName = "Fake"
+        override var isAuthenticated = true
+        val purged = mutableListOf<List<TrashItem>>()
+        var listed = 0
+
+        override fun capabilities(): Set<Capability> = if (hasTrash) setOf(Capability.RemoteTrash) else emptySet()
+
+        override suspend fun listTrash(): List<TrashItem> {
+            listed++
+            return items
+        }
+
+        override suspend fun purgeTrash(items: List<TrashItem>) {
+            refusal?.let { throw it }
+            purged += items
+        }
+
+        override suspend fun emptyTrash(): org.krost.unidrive.TrashEmptyOutcome = error("trash.purge never empties the whole trash")
+
+        override suspend fun authenticate() {}
+        override suspend fun quota(): org.krost.unidrive.QuotaInfo = error("not used")
+        override suspend fun listChildren(path: String): List<CloudItem> = error("not used")
+        override suspend fun getMetadata(path: String): CloudItem = error("not used")
+        override suspend fun download(remotePath: String, destination: Path): Long = error("not used")
+        override suspend fun upload(
+            localPath: Path,
+            remotePath: String,
+            existingRemoteId: String?,
+            ifMatchETag: String?,
+            onProgress: ((Long, Long) -> Unit)?,
+        ): CloudItem = error("not used")
+        override suspend fun delete(remotePath: String, ifMatchETag: String?) = error("not used")
+        override suspend fun createFolder(path: String): CloudItem = error("not used")
+        override suspend fun move(fromPath: String, toPath: String): CloudItem = error("not used")
+        override suspend fun delta(cursor: String?, onPageProgress: ((Int) -> Unit)?, scanContext: ScanContext?): DeltaPage = error("not used")
+    }
+
+    private val a = TrashItem(id = "a", isFolder = false, name = "a.txt")
+    private val b = TrashItem(id = "b", isFolder = true, name = "Old")
+    private val c = TrashItem(id = "c", isFolder = false, name = "c.txt")
+
+    private var followUps = 0
+
+    private fun handler(provider: CloudProvider) = TrashPurgeRpcHandler(provider, afterPurge = { followUps++ }, io = Dispatchers.Unconfined)
+
+    @Test
+    fun `a purge hands the provider exactly the selected items and answers purged with the count`() =
+        runTest {
+            val provider = Provider(listOf(a, b, c))
+            assertEquals("""{"ok":true,"result":"purged","count":2}""", handler(provider).handle("""{"verb":"trash.purge","ids":["c","a"]}"""))
+            assertEquals(listOf(listOf(c, a)), provider.purged, "one provider call with exactly the named items, in request order")
+            assertEquals(1, followUps, "a purge refreshes the quota")
+        }
+
+    @Test
+    fun `a repeated id is purged once`() =
+        runTest {
+            val provider = Provider(listOf(a, b))
+            assertEquals("""{"ok":true,"result":"purged","count":1}""", handler(provider).handle("""{"verb":"trash.purge","ids":["a","a"]}"""))
+            assertEquals(listOf(listOf(a)), provider.purged)
+        }
+
+    @Test
+    fun `an id the trash does not hold refuses the whole request and nothing is purged`() =
+        runTest {
+            val provider = Provider(listOf(a, b))
+            assertEquals(
+                """{"ok":false,"error":"not_in_trash","ids":["nope","gone"]}""",
+                handler(provider).handle("""{"verb":"trash.purge","ids":["a","nope","gone"]}"""),
+            )
+            assertTrue(provider.purged.isEmpty(), "the known id is not purged either")
+            assertEquals(0, followUps)
+        }
+
+    @Test
+    fun `an id the listing reports twice is not_in_trash, as on the CLI`() =
+        runTest {
+            val provider = Provider(listOf(a, a.copy(name = "a again")))
+            assertEquals("""{"ok":false,"error":"not_in_trash","ids":["a"]}""", handler(provider).handle("""{"verb":"trash.purge","ids":["a"]}"""))
+            assertTrue(provider.purged.isEmpty())
+        }
+
+    @Test
+    fun `absent or empty ids are missing_ids before the trash is read`() =
+        runTest {
+            val provider = Provider(listOf(a))
+            for (request in listOf("""{"verb":"trash.purge"}""", """{"verb":"trash.purge","ids":[]}""", """{"verb":"trash.purge","ids":"a"}""", """{"verb":"trash.purge","ids":null}""", "not json")) {
+                assertEquals("""{"ok":false,"error":"missing_ids"}""", handler(provider).handle(request), request)
+            }
+            assertEquals(0, provider.listed)
+            assertTrue(provider.purged.isEmpty())
+        }
+
+    @Test
+    fun `a member that is not a non-empty string is invalid_ids`() =
+        runTest {
+            val provider = Provider(listOf(a))
+            for (bad in listOf("""["a",7]""", """["a",""]""", """[null]""", """[["a"]]""")) {
+                assertEquals("""{"ok":false,"error":"invalid_ids"}""", handler(provider).handle("""{"verb":"trash.purge","ids":$bad}"""), bad)
+            }
+            assertEquals(0, provider.listed)
+            assertTrue(provider.purged.isEmpty())
+        }
+
+    @Test
+    fun `a provider without a trash of its own is unsupported before anything else`() =
+        runTest {
+            val provider = Provider(listOf(a), hasTrash = false)
+            for (request in listOf("""{"verb":"trash.purge","ids":["a"]}""", """{"verb":"trash.purge"}""")) {
+                assertEquals("""{"ok":false,"error":"unsupported"}""", handler(provider).handle(request), request)
+            }
+            assertEquals(0, provider.listed)
+        }
+
+    @Test
+    fun `a provider that refuses the selective purge answers provider_error with its reason and no follow-up`() =
+        runTest {
+            val provider = Provider(listOf(a), refusal = ProviderException("selective purge is refused: see https://example.org/x?token=SECRET"))
+            val reply = handler(provider).handle("""{"verb":"trash.purge","ids":["a"]}""")
+            assertTrue(reply.startsWith("""{"ok":false,"error":"provider_error","message":"selective purge is refused"""), reply)
+            assertFalse("SECRET" in reply, reply)
+            assertEquals(0, followUps)
+        }
+
+    @Test
+    fun `the verb is write class like trash restore and never needs a presence proof`() {
+        assertEquals(IpcAuth.VerbClass.WRITE, IpcAuth.classOf(TrashPurgeRpcHandler.VERB))
+        assertEquals(IpcAuth.classOf(TrashRestoreRpcHandler.VERB), IpcAuth.classOf(TrashPurgeRpcHandler.VERB))
+        assertFalse(TrashPurgeRpcHandler.VERB in IpcAuth.PRESENCE_DESTRUCTIVE_VERBS)
+        for (policy in PresencePolicy.entries) assertFalse(policy.guards(TrashPurgeRpcHandler.VERB), policy.wire)
+    }
+}

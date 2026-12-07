@@ -154,7 +154,7 @@ class PresenceProofsTest {
             IpcAuth.PRESENCE_DESTRUCTIVE_VERBS,
             IpcAuth.VERB_CLASSES.keys.filter { PresencePolicy.DESTRUCTIVE.guards(it) }.toSet(),
         )
-        assertEquals(setOf("auth.logout", "deletes.sweep_begin"), IpcAuth.PRESENCE_DESTRUCTIVE_VERBS)
+        assertEquals(setOf("auth.logout", "deletes.sweep_begin", "trash.empty"), IpcAuth.PRESENCE_DESTRUCTIVE_VERBS)
     }
 
     @Test
@@ -226,6 +226,32 @@ class PresenceProofsTest {
             val forBound =
                 """{"verb":"deletes.sweep_begin","count":2,"items_hash":"$hashTwoItems","presence":${proof(p, key, "deletes.sweep_begin", bound)}}"""
             assertNull(p.gate("deletes.sweep_begin", forBound), "the proof of the exact list lets its begin through")
+        }
+
+    // ── trash.empty (presence-destructive-verbs-design.md section 3.2): the proof binds expected_count when sent ──
+
+    @Test
+    fun trash_empty_without_a_proof_is_refused_presence_required_and_passes_under_policy_off() =
+        runTest {
+            val p = proofs()
+            enrolled(p, keyPair())
+            assertEquals("presence_required", error(p.gate("trash.empty", """{"verb":"trash.empty","expected_count":2}""")))
+            assertNull(proofs(PresencePolicy.OFF).gate("trash.empty", """{"verb":"trash.empty","expected_count":2}"""), "require_presence off asks nothing")
+        }
+
+    @Test
+    fun trash_empty_proof_does_not_cover_other_expected_count() =
+        runTest {
+            val p = proofs()
+            val key = keyPair()
+            enrolled(p, key)
+            val bound = JsonObject(mapOf("expected_count" to JsonPrimitive(2)))
+            val forOther = """{"verb":"trash.empty","expected_count":3,"presence":${proof(p, key, "trash.empty", bound)}}"""
+            assertEquals("presence_invalid", error(p.gate("trash.empty", forOther)), "a proof for another count is worthless")
+            val withoutCount = """{"verb":"trash.empty","presence":${proof(p, key, "trash.empty", bound)}}"""
+            assertEquals("presence_invalid", error(p.gate("trash.empty", withoutCount)), "a proof for a count does not cover emptying whatever is there")
+            val forBound = """{"verb":"trash.empty","expected_count":2,"presence":${proof(p, key, "trash.empty", bound)}}"""
+            assertNull(p.gate("trash.empty", forBound), "the proof of the exact count lets the empty through")
         }
 
     @Test

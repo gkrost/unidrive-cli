@@ -74,9 +74,11 @@ class TrashRestoreRpcHandler(
 private val log = LoggerFactory.getLogger("org.krost.unidrive.cli.TrashRestoreRpcHandler")
 
 /**
- * Registers `trash.restore` and `trash.list` on [server] for every provider (one without the capability answers `unsupported`)
- * and answers the capabilities `daemon.status` lists: `trash.restore` where the provider declares
- * [Capability.RemoteTrashRestore], `trash.list` where it declares [Capability.RemoteTrash]. After a restore a mount daemon ([enumerate] non-null) enumerates until a pass that began
+ * Registers `trash.restore`, `trash.list`, `trash.empty` and `trash.purge` on [server] for every provider (one without the
+ * capability answers `unsupported`) and answers the capabilities `daemon.status` lists: `trash.restore` where the provider
+ * declares [Capability.RemoteTrashRestore], `trash.list`, `trash.empty` and `trash.purge` where it declares
+ * [Capability.RemoteTrash]. After a completed `trash.empty` or a `trash.purge` the daemon runs [afterTrashDeleted] off the
+ * reply (the quota refresh). After a restore a mount daemon ([enumerate] non-null) enumerates until a pass that began
  * after the restore has succeeded, so the restored rows land in the state, then publishes `view.invalidated` for the restored
  * path and its folder (see [trashRestoreFollowUp]); a mirror daemon learns the restore at its next reconcile.
  */
@@ -86,15 +88,22 @@ internal fun registerTrashRestoreVerb(
     serveScope: CoroutineScope,
     publish: (HydrationEvent) -> Unit,
     enumerate: (suspend () -> Boolean)?,
+    afterTrashDeleted: suspend () -> Unit = {},
 ): List<String> {
     val handler = TrashRestoreRpcHandler(provider, afterRestore = trashRestoreFollowUp(publish, enumerate), launcher = serveScope)
     server.registerHandler(TrashRestoreRpcHandler.VERB) { _, json -> handler.handle(json) }
     val lister = TrashListRpcHandler(provider)
     server.registerHandler(TrashListRpcHandler.VERB) { _, json -> lister.handle(json) }
+    val emptier = TrashEmptyRpcHandler(provider, afterEmpty = afterTrashDeleted, launcher = serveScope)
+    server.registerHandler(TrashEmptyRpcHandler.VERB) { _, json -> emptier.handle(json) }
+    val purger = TrashPurgeRpcHandler(provider, afterPurge = afterTrashDeleted, launcher = serveScope)
+    server.registerHandler(TrashPurgeRpcHandler.VERB) { _, json -> purger.handle(json) }
     val capabilities = provider.capabilities()
     return listOfNotNull(
         TrashRestoreRpcHandler.VERB.takeIf { Capability.RemoteTrashRestore in capabilities },
         TrashListRpcHandler.VERB.takeIf { Capability.RemoteTrash in capabilities },
+        TrashEmptyRpcHandler.VERB.takeIf { Capability.RemoteTrash in capabilities },
+        TrashPurgeRpcHandler.VERB.takeIf { Capability.RemoteTrash in capabilities },
     )
 }
 
