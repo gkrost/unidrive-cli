@@ -52,6 +52,24 @@ data class RefreshDoneEvent(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
+/**
+ * The end of a `sync.enumerate` job: on success [upserted], [reaped] and [complete] and no [error]; else [error] is `busy`,
+ * `provider_error` or `shutdown` (no [message] for `shutdown`) and the counts are absent.
+ */
+@Serializable
+data class EnumerateDoneEvent(
+    @EncodeDefault val event: String = "enumerate.done",
+    @SerialName("job_id") val jobId: String,
+    val ok: Boolean,
+    val error: String? = null,
+    val message: String? = null,
+    val upserted: Int? = null,
+    val reaped: Int? = null,
+    val complete: Boolean? = null,
+) : IpcLine {
+    override fun encode(): String = IpcWire.encode(serializer(), this)
+}
+
 /** What a new `sync.subscribe` subscriber is told of a sync that is already running: one line per fact the server holds. */
 sealed interface SyncStateEvent : IpcLine
 
