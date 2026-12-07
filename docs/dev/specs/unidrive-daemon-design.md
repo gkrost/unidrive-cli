@@ -634,11 +634,11 @@ A client knows *when* data should stop moving (a metered connection, power saver
 
 | member | meaning |
 |---|---|
-| `reason` | a short machine word the client turns into text (`metered`, `power_saver`, `user`; `quota` is the daemon's own, see "The quota hold" below): 1 to 32 characters of `a-z`, `0-9` and `_`. Required |
+| `reason` | a short machine word the client turns into text (`metered`, `power_saver`, `user`; `quota` is the daemon's own, see "The quota hold" below, and `vault_locked` likewise, see "The vault lock"): 1 to 32 characters of `a-z`, `0-9` and `_`. The daemon's own two are not a client's to take — a pause under such a name would be ended by the vault unlock or the quota hold's release — and are refused. Required |
 | `auto` | true when a rule of the client paused, false when a person did. Optional, default false; anything but a JSON boolean is refused |
 | `until_ms` | a timed pause: the epoch ms (the unit of `since_ms`) at which the daemon resumes by itself. Optional; absent means the pause lasts until `daemon.resume`. A JSON integer later than the daemon's clock now, else refused. An absolute instant, never a duration: the client turns "for one hour" into `now + 1 h` and the reply echoes the instant it was given |
 
-A refused request answers `{"ok":false,"error":"<token>"}` and changes nothing: `missing_reason` (no `reason` member), `invalid_reason` (not a string, empty, longer than 32 or outside that character set), `invalid_auto`, `invalid_until` (not a JSON integer: a string, a fraction, `null`, a boolean), `until_in_past` (not later than the daemon's clock now). Unknown members are ignored. A refusal while paused leaves the pause in force, its timer included.
+A refused request answers `{"ok":false,"error":"<token>"}` and changes nothing: `missing_reason` (no `reason` member), `invalid_reason` (not a string, empty, longer than 32, outside that character set, or one of the daemon's own words `quota` and `vault_locked`), `invalid_auto`, `invalid_until` (not a JSON integer: a string, a fraction, `null`, a boolean), `until_in_past` (not later than the daemon's clock now). Unknown members are ignored. A refusal while paused leaves the pause in force, its timer included.
 
 **Idempotence.** `daemon.pause` while paused keeps the first `since_ms` (the pause began then) and takes the new `reason`, `auto` and `until_ms`; the reply carries the resulting object. `daemon.resume` while running is a no-op success. Neither a repeated identical pause nor a resume of a running daemon is announced as an event.
 

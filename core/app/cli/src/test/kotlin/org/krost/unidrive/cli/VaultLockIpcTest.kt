@@ -5,6 +5,7 @@ import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -61,6 +62,7 @@ class VaultLockIpcTest {
         tempDir: Path,
         socketPath: Path,
         dropData: () -> Unit = {},
+        provider: () -> CloudProvider = { StubProvider() },
     ): DaemonRuntime {
         val runtime =
             DaemonRuntime(
@@ -70,7 +72,7 @@ class VaultLockIpcTest {
                 dbPath = tempDir.resolve("state.db"),
                 syncRoot = tempDir,
                 socketPath = socketPath,
-                providerFactory = { StubProvider() },
+                providerFactory = provider,
                 providerHasQuota = false,
             )
         runtime.vault =
@@ -84,14 +86,19 @@ class VaultLockIpcTest {
         return runtime
     }
 
-    private class StubProvider : CloudProvider {
+    /** [signIn], when given, holds the provider's authentication (the unlocked tail) until it completes. */
+    private class StubProvider(
+        private val signIn: CompletableDeferred<Unit>? = null,
+    ) : CloudProvider {
         override val id: String = "stub"
         override val displayName: String = "Stub"
         override var isAuthenticated: Boolean = true
 
         override fun capabilities(): Set<Capability> = emptySet()
 
-        override suspend fun authenticate() {}
+        override suspend fun authenticate() {
+            signIn?.await()
+        }
 
         override suspend fun listChildren(path: String): List<CloudItem> = emptyList()
 
@@ -226,6 +233,43 @@ class VaultLockIpcTest {
             assertEquals("""{"ok":true}""".trim(), ask(endpoint, IpcAuth.Scope.FULL, """{"verb":"vault.unlock","passphrase":"$passphrase"}""").toString())
             val resumed = statusUntil(endpoint) { !it.containsKey("locked") }
             assertNull(resumed["paused"], "the vault_locked pause ended with the unlock")
+        } finally {
+            runtime.close()
+            daemonJob.join()
+            runCatching { tempDir.toFile().deleteRecursively() }
+        }
+    }
+
+    @Test
+    fun `a lock sent while the provider tail is still building pauses the daemon`() = runBlocking {
+        val signIn = CompletableDeferred<Unit>()
+        val tempDir = TestScratch.directory("vault-lock-tail-race")
+        val socketPath = tempDir.resolve("daemon.sock")
+        val dropped = AtomicBoolean(false)
+        val runtime = runtimeAt(tempDir, socketPath, dropData = { dropped.set(true) }, provider = { StubProvider(signIn) })
+        val daemonJob = launch { runtime.start() }
+        try {
+            awaitDaemonSocket(socketPath)
+            val endpoint = IpcEndpoint(socketPath, tempDir, "locked_profile")
+            try {
+                // The unlock starts the tail and stops it inside the stub's authenticate.
+                assertEquals("""{"ok":true}""".trim(), ask(endpoint, IpcAuth.Scope.FULL, """{"verb":"vault.unlock","passphrase":"$passphrase"}""").toString())
+                // The lock arrives mid-flight, before the tail has wired the pause: the gate flips and the data is dropped.
+                assertEquals("""{"ok":true}""".trim(), ask(endpoint, IpcAuth.Scope.FULL, """{"verb":"vault.lock"}""").toString())
+                assertTrue(dropped.get(), "vault.lock dropped the in-memory vault data while the tail was building")
+            } finally {
+                signIn.complete(Unit) // a failed assertion must not leave the tail waiting: the stop joins it
+            }
+            // Once the tail serves, the pause the mid-flight lock owes is in force.
+            val status = statusUntil(endpoint) {
+                (it["paused"] as? JsonObject)?.get("reason") == JsonPrimitive("vault_locked")
+            }
+            assertEquals(JsonPrimitive(true), status["locked"], "the lock itself is held")
+            assertEquals(
+                "vault_locked",
+                (ask(endpoint, IpcAuth.Scope.FULL, """{"verb":"daemon.resume"}""").getValue("error") as JsonPrimitive).content,
+                "daemon.resume is refused while the lock from the mid-flight vault.lock stands",
+            )
         } finally {
             runtime.close()
             daemonJob.join()
