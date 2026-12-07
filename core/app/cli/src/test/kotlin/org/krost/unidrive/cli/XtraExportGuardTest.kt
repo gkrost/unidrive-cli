@@ -212,7 +212,7 @@ class XtraExportGuardTest {
     @Test
     fun export_refuses_a_directory_inside_a_live_unidrive_mount() {
         val mountpoint = Files.createDirectories(dir.resolve("mnt"))
-        XtraExportHooks.liveMounts = { listOf(mountpoint) }
+        XtraExportHooks.liveMounts = { listOf(mountpoint.toRealPath()) }
         presence.mustNotBeCalled()
         for (verb in listOf("export-key", "export-age")) {
             assertEquals(1, run("xtra", verb, "--output", mountpoint.resolve("keys").toString()), verb)
