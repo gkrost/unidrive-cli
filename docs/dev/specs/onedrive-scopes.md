@@ -67,9 +67,10 @@ stay held until the successor lands; whoever builds the successor settles its ro
 - **Enabling a feature that needs more.** Turning the webhook on for a work or school profile after a narrow
   sign-in leaves the token without `Files.Read.All`; the subscription creation then fails (the engine logs a
   warning and falls back to polling — `SyncCommand`). When the stored token's `scope` lacks `Files.Read.All`
-  (and `Files.ReadWrite.All`), the provider adds one WARN naming the scope and the re-consent command
-  `unidrive -p <profile> auth` (`warnIfWebhookScopeMissing`); never on a personal authority, never when the
-  grant covers it, never on success. The consent path is the next sign-in: it asks the wider
+  (and `Files.ReadWrite.All`), the provider adds one WARN naming the scope and the re-consent commands
+  `unidrive -p <profile> logout`, then `unidrive -p <profile> auth` (`warnIfWebhookScopeMissing`; `auth` alone
+  keeps a still-valid narrow token and never opens the browser); never on a personal authority, never when the
+  grant covers it, never on success. The consent path is the next fresh sign-in: it asks the wider
   set, Microsoft shows the incremental consent, and the refreshed grant covers the feature.
 - **Revocation.** The user revokes in their Microsoft account (apps that can access your data). After that the
   next refresh fails (`invalid_grant`) and the profile is not authenticated: the user signs in again, which

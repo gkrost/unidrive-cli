@@ -11,8 +11,8 @@ internal fun grantCoversWebhook(scope: String): Boolean =
 
 /**
  * After a failed subscription creation: say why when the cause is the grant. A work or school webhook needs
- * Files.Read.All; a profile signed in before the webhook was switched on holds a narrower grant, and only a new
- * sign-in asks for the wider one. A personal account, a grant that covers it, or a token without a recorded scope
+ * Files.Read.All; a profile signed in before the webhook was switched on holds a narrower grant, and only a fresh
+ * sign-in (after `logout`; `auth` alone keeps a valid token) asks for the wider one. A personal account, a grant that covers it, or a token without a recorded scope
  * (nothing to compare) stay silent, so the caller's own failure message is the only one.
  */
 internal fun warnIfWebhookScopeMissing(
@@ -24,7 +24,8 @@ internal fun warnIfWebhookScopeMissing(
     if (!config.isWorkOrSchoolAuthority() || grantedScope == null || grantCoversWebhook(grantedScope)) return
     log.warn(
         "Webhook subscription needs the Graph scope Files.Read.All, which this sign-in did not grant; " +
-            "sync falls back to polling. Sign in again to consent to it: `unidrive -p {} auth`",
+            "sync falls back to polling. Drop the stored grant and sign in again to consent to it: `unidrive -p {} logout`, then `unidrive -p {} auth`",
+        profileName ?: "<profile>",
         profileName ?: "<profile>",
     )
 }

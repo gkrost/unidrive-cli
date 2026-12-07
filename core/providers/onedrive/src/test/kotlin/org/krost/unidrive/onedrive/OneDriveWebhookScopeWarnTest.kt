@@ -29,6 +29,7 @@ class OneDriveWebhookScopeWarnTest {
         authEndpoint: String,
         grantedScope: String?,
         succeed: Boolean,
+        profile: String? = "work",
     ): Pair<Any?, List<String>> {
         val engine =
             MockEngine {
@@ -48,7 +49,7 @@ class OneDriveWebhookScopeWarnTest {
         root.addAppender(appender)
         val sub =
             try {
-                runBlocking { provider.createSubscription("https://hook.example/n", "2030-01-01T00:00:00Z", "work") }
+                runBlocking { provider.createSubscription("https://hook.example/n", "2030-01-01T00:00:00Z", profile) }
             } finally {
                 root.detachAppender(appender)
             }
@@ -62,8 +63,15 @@ class OneDriveWebhookScopeWarnTest {
         val (sub, warns) = create(work, "Files.ReadWrite openid offline_access", succeed = false)
         assertNull(sub)
         val w = scopeWarns(warns).single()
-        assertTrue("`unidrive -p work auth`" in w, w)
+        assertTrue("`unidrive -p work logout`, then `unidrive -p work auth`" in w, w)
         assertTrue("polling" in w, w)
+    }
+
+    @Test
+    fun `narrow work token without a profile name falls back to the profile placeholder in both commands`() {
+        val (_, warns) = create(work, "Files.ReadWrite", succeed = false, profile = null)
+        val w = scopeWarns(warns).single()
+        assertTrue("`unidrive -p <profile> logout`, then `unidrive -p <profile> auth`" in w, w)
     }
 
     @Test
