@@ -75,9 +75,9 @@ class ProfileListXtraAlgorithmStoredTest {
 
     @Test
     fun `a mixed case algorithm is stored and reported by its canonical name`() {
-        val p = listedWork("xtra_algorithm = \"AES-GCM\"\n")
+        val p = listedWork("xtra_algorithm = \"AGE-V1\"\n")
         assertEquals(true, p.getValue("xtra_algorithm_stored").jsonPrimitive.boolean)
-        assertEquals("aes-gcm", p.getValue("xtra_algorithm").jsonPrimitive.content)
+        assertEquals("age-v1", p.getValue("xtra_algorithm").jsonPrimitive.content)
     }
 
     @Test
