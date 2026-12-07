@@ -17,21 +17,46 @@ import kotlin.test.assertTrue
  * [allowlist] holds what stays hand-built, each with its reason: the CLI's client request lines (a request is one fixed
  * verb; the client has no model for it), the keyring helper's own pipe protocol, the `quota` command's stdout shape and
  * one reply matcher. The count per file is exact: a second hand-built line in an allowlisted file fails, and so does an
- * entry whose line was removed.
+ * entry whose line was removed. The scan recognizes templates on one line. JSON assembled across lines
+ * or assembled by string manipulation may require code review.
  */
 class IpcHandBuiltJsonGuardTest {
     private class Allowed(val lines: Int, val reason: String)
 
     private val allowlist: Map<String, Allowed> =
         mapOf(
-            "IpcAuthClient.kt" to Allowed(2, "client request lines hello and hello.proof of the handshake"),
-            "DaemonAutospawn.kt" to Allowed(1, "client request line daemon.status"),
-            "DaemonCommand.kt" to Allowed(2, "client request lines daemon.status and daemon.shutdown"),
-            "RefreshCommand.kt" to Allowed(2, "client request lines sync.subscribe and refresh.run"),
-            "LogoutCommand.kt" to Allowed(1, "client request line auth.logout"),
-            "UnlockHelper.kt" to Allowed(2, "request lines of the keyring unlock helper's own stdin pipe, not the daemon wire"),
-            "QuotaCommand.kt" to Allowed(2, "stdout of `unidrive quota` (a CLI output shape, not a wire reply)"),
-            "NfcSpellingWins.kt" to Allowed(1, "a matcher on a reply the typed model rendered, not a reply builder"),
+            "sync/src/main/kotlin/org/krost/unidrive/sync/IpcAuthClient.kt" to Allowed(
+                2,
+                "client request lines hello and hello.proof of the handshake",
+            ),
+            "cli/src/main/kotlin/org/krost/unidrive/cli/DaemonAutospawn.kt" to Allowed(
+                1,
+                "client request line daemon.status",
+            ),
+            "cli/src/main/kotlin/org/krost/unidrive/cli/DaemonCommand.kt" to Allowed(
+                2,
+                "client request lines daemon.status and daemon.shutdown",
+            ),
+            "cli/src/main/kotlin/org/krost/unidrive/cli/RefreshCommand.kt" to Allowed(
+                2,
+                "client request lines sync.subscribe and refresh.run",
+            ),
+            "cli/src/main/kotlin/org/krost/unidrive/cli/LogoutCommand.kt" to Allowed(
+                1,
+                "client request line auth.logout",
+            ),
+            "cli/src/main/kotlin/org/krost/unidrive/cli/UnlockHelper.kt" to Allowed(
+                2,
+                "request lines of the keyring unlock helper's own stdin pipe, not the daemon wire",
+            ),
+            "cli/src/main/kotlin/org/krost/unidrive/cli/QuotaCommand.kt" to Allowed(
+                2,
+                "stdout of `unidrive quota` (a CLI output shape, not a wire reply)",
+            ),
+            "hydration/src/main/kotlin/org/krost/unidrive/hydration/NfcSpellingWins.kt" to Allowed(
+                1,
+                "a matcher on a reply the typed model rendered, not a reply builder",
+            ),
         )
 
     private val templates =
@@ -42,13 +67,15 @@ class IpcHandBuiltJsonGuardTest {
         )
 
     private val core = File("../..").canonicalFile
+    private val app = File(core, "app")
+    private fun sourcePath(file: File): String = file.relativeTo(app).invariantSeparatorsPath
 
     private fun isComment(trimmed: String) = trimmed.startsWith("*") || trimmed.startsWith("//") || trimmed.startsWith("/*")
 
     private fun hits(text: String): Int = text.lines().count { line -> !isComment(line.trim()) && templates.any { it.containsMatchIn(line) } }
 
     private fun mainSources(): List<File> =
-        File(core, "app").listFiles().orEmpty()
+        app.listFiles().orEmpty()
             .map { File(it, "src/main") }
             .filter { it.isDirectory }
             .flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
@@ -58,7 +85,7 @@ class IpcHandBuiltJsonGuardTest {
         val sources = mainSources()
         val names = sources.map { it.name }.toSet()
         assertTrue("DaemonRuntime.kt" in names && "IpcAuthClient.kt" in names && "HydrationIpcHandler.kt" in names, "walked $core")
-        val found = sources.associate { it.name to hits(it.readText()) }.filterValues { it > 0 }
+        val found = sources.associate { sourcePath(it) to hits(it.readText()) }.filterValues { it > 0 }
         val offenders = found.filter { (name, n) -> n != (allowlist[name]?.lines ?: 0) }
         assertEquals(
             emptyMap(),
@@ -69,7 +96,7 @@ class IpcHandBuiltJsonGuardTest {
 
     @Test
     fun every_allowlist_entry_still_matches_a_hand_built_line() {
-        val found = mainSources().associate { it.name to hits(it.readText()) }
+        val found = mainSources().associate { sourcePath(it) to hits(it.readText()) }
         val stale = allowlist.filter { (name, allowed) -> found[name] != allowed.lines }.keys
         assertEquals(emptySet(), stale, "allowlist entries whose count no longer holds: remove or fix them")
     }

@@ -48,7 +48,7 @@ class IpcErrorTokenDocTest {
             section.lines()
                 .filter { it.startsWith("| `") }
                 .flatMap { Regex("`([^`]+)`").findAll(it.split("|")[1]).map { m -> m.groupValues[1] }.toList() }
-                .map { Regex("^[a-z_]+").find(it)?.value ?: it }
+                .map { Regex("^[a-z0-9_]+").find(it)?.value ?: it }
         assertTrue(named.size > 60, "the table was read (${named.size} tokens)")
         assertEquals(emptyList(), named.filter { IpcErrorTokens.of(it) == null }, "section 7 names only registry tokens")
     }

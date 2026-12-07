@@ -96,6 +96,10 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `presence_invalid` | bare |
 | `presence_expired` | bare |
 | `presence_disabled` | bare |
+| `invalid_public_key` | bare |
+| `missing_proof` | bare |
+| `vault_absent` | bare |
+| `anchor_write_failed` | bare |
 | `handler_threw` | bare |
 | `not_signed_in` | bare |
 | `credentials_rejected` | bare |
