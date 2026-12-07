@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
 import org.krost.unidrive.auth.CredentialProtectionException
 import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.auth.CredentialProtectors
@@ -53,6 +54,7 @@ import java.util.UUID
  * Honest limit, as the design records: an unmarked recursive `rmdir` has no ceiling under `destructive` — this
  * guards the approved release, not a stolen token.
  */
+@Suppress("TooManyFunctions") // the sweep's whole life (begin, pages, seal, gate, give-back, bar) in one place, #1330
 class DeleteSweepAuthorizations(
     private val file: Path,
     // The released-hold progress the status reports: a sealed sweep starts it with the begin's sweep_id and count.
@@ -246,7 +248,7 @@ class DeleteSweepAuthorizations(
         item.spent = true
         // Spent without landing: it can never run again, so the released-hold bar counts it off.
         deleteSweep?.completed(current.count, landed = false)
-        return SweepUnspendFailedReply(refused = token, reply = refusal).encode()
+        return SweepUnspendFailedReply(refused = token, reply = Json.parseToJsonElement(refusal).jsonObject).encode()
     }
 
     /**

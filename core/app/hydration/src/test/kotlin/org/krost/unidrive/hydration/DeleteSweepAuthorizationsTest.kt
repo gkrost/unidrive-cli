@@ -650,8 +650,8 @@ class DeleteSweepAuthorizationsTest {
         assertEquals("sweep_unspend_failed", unspend.getValue("error").jsonPrimitive.content)
         assertEquals("path_is_folder", unspend.getValue("refused").jsonPrimitive.content)
         assertEquals(
-            """{"ok":false,"error":"path_is_folder"}""",
-            unspend.getValue("reply").jsonPrimitive.content,
+            Json.parseToJsonElement("""{"ok":false,"error":"path_is_folder"}"""),
+            unspend.getValue("reply"),
             "the refusal line this reply replaces rides along, its detail is not lost",
         )
         assertEquals("""{"ok":true,"spent":true}""", h.handle("conn", unlinkWith(sweepId)).trim(), "in memory the item stays spent, as on disk")

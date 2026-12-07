@@ -864,6 +864,7 @@ class HydrationIpcHandler(
 
     // gkrost/unidrive-cli#1330 review: a delete that throws or is cancelled (its client went away) has the unknown outcome
     // of a provider failure: its spent item is counted off the bar, as Failed is, and the throw goes on.
+    @Suppress("TooGenericExceptionCaught") // deliberate: any throw, cancellation included, counts off and goes on
     private inline fun <T> countedOffOnThrow(sweep: DeleteSweepAuth, delete: () -> T): T =
         try {
             delete()
