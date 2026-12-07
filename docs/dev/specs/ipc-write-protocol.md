@@ -1104,6 +1104,8 @@ the cancel came keeps no handle and still ends `cancelled`.
 
 ## 7. Error tokens (stable cross-repo contract)
 
+The complete token list, with its wire form, is generated from the engine's registry in [ipc-error-tokens.md](ipc-error-tokens.md) and checked by `IpcErrorTokenDocTest` (gkrost/unidrive-cli#266); a token named below that the registry lacks fails that test.
+
 | Token | Raised by | Meaning |
 |---|---|---|
 | `unknown_path` | row-lookup verbs | no such row (ENOENT) |

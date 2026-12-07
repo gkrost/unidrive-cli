@@ -77,7 +77,7 @@ class RefreshRpcHandler(
      * If accepted (ok:true), launches the refresh body as a child of [scope].
      */
     fun handle(@Suppress("UNUSED_PARAMETER") connectionId: String, jsonRequest: String): String {
-        if (paused()) return """{"ok":false,"error":"paused"}"""
+        if (paused()) return ErrorReply(error = IpcErrorTokens.Paused.token).encode()
         val jobId = UUID.randomUUID().toString()
         // Reserve the in-flight slot BEFORE launching: a placeholder job is swapped
         // in atomically, so a second concurrent request can never slip through the
