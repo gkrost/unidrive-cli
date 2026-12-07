@@ -67,6 +67,21 @@ class IpcSyncStreamLossTest {
         }
 
     @Test
+    fun a_line_the_shared_stage_refuses_is_reported_as_lost_without_a_following_line() =
+        runTest {
+            val rec = Recorder()
+            val stream = IpcSyncStream(capacity = 2)
+            stream.start(backgroundScope, rec::write)
+            stream.subscribeNow("a")
+            stream.emit("1")
+            stream.emit("2")
+            assertFalse(stream.emit("3"), "the stage holds two lines and refuses the third")
+            runCurrent() // nothing follows the refusal: the lost line must be flushed on its own
+
+            assertEquals(listOf("1", "2", lost1), rec.of("a"))
+        }
+
+    @Test
     fun a_lost_line_stands_where_its_gap_is_not_ahead_of_older_queued_lines() =
         runTest {
             val rec = Recorder().apply { holdOn = "0" }
