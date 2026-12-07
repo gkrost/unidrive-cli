@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.hydration.HydrationEvent
 import org.krost.unidrive.hydration.PauseGate
 import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.IpcErrorTokens
 import org.krost.unidrive.ipc.OkReply
 import org.krost.unidrive.ipc.PauseReply
 import org.krost.unidrive.ipc.PausedState
@@ -19,13 +20,17 @@ import org.krost.unidrive.ipc.PausedState
  *
  * - `daemon.pause {reason, auto, until_ms}`: `reason` is a short machine word the client words itself (`metered`,
  *   `power_saver`, `user`): 1 to [REASON_MAX_LENGTH] characters of `a-z`, `0-9` and `_`. A missing reason answers
- *   `missing_reason`, any other that is not such a word `invalid_reason`; `auto` (default false: a person
+ *   `missing_reason`, any other that is not such a word `invalid_reason` — the daemon's own reasons
+ *   [VAULT_LOCKED_REASON] and [PauseGate.QUOTA_HOLD_REASON] included (gkrost/unidrive-cli#1331: a client pause under
+ *   such a name would stand in for the programmatic one, and the unlock or the hold's release would end it);
+ *   `auto` (default false: a person
  *   paused) must be a JSON boolean or the answer is `invalid_auto`. `until_ms` (optional) is the epoch ms at which
  *   the daemon resumes by itself: it must be a JSON integer (`invalid_until`) after the daemon's clock now
  *   (`until_in_past`). A refusal changes nothing. The reply is `{"ok":true,"paused":{reason,since_ms,auto[,until_ms]}}`.
  *   Pausing while paused keeps the first `since_ms` and takes the new reason, `auto` and `until_ms`: a request names the
  *   whole pause, so one without `until_ms` makes a timed pause untimed, and one with a new `until_ms` replaces the timer.
- * - `daemon.resume`: `{"ok":true}`, also when the daemon was running (a no-op). It cancels the timer.
+ * - `daemon.resume`: `{"ok":true}`, also when the daemon was running (a no-op). It cancels the timer. While the vault is
+ *   locked it answers `vault_locked` and changes nothing, the timer included (gkrost/unidrive-cli#1331).
  *
  * The timer lives in [scope] and is as volatile as the pause: a restarted daemon runs. It checks the wall clock
  * ([PauseGate.clockMs]) at least every [CLOCK_RECHECK_MS], so a clock that was set or a machine that slept through
@@ -44,11 +49,22 @@ class PauseRpcHandler(
     // Guarded by synchronized(gate), like the state it belongs to.
     private var timer: Job? = null
 
+    // Guarded by synchronized(gate). gkrost/unidrive-cli#1331: true from vault.lock to vault.unlock. While it is set the
+    // gate is always paused: the lock's own `vault_locked` pause, or a person's or a timed pause the lock kept in its
+    // place. Nothing that ends a pause runs the daemon meanwhile: daemon.resume is refused, a timer that runs out hands
+    // over to `vault_locked`, and the quota hold is not taken (its release would end it). vault.unlock clears it and
+    // ends only a `vault_locked` pause, so a person's pause outlives the lock.
+    private var vaultLocked = false
+
     fun pause(jsonRequest: String): String {
         val body = jsonRequest.asJsonObjectOrNull()
         val reasonElement = body?.get("reason") ?: return MISSING_REASON
         val reason = (reasonElement as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (reason == null || !REASON.matches(reason)) return INVALID_REASON
+        // gkrost/unidrive-cli#1331: the daemon's own reasons are not a client's to take — a pause named
+        // vault_locked would let vault.unlock end it and one named quota would let the hold's release end
+        // it while locked, so neither may stand in for the programmatic pause that owns the word.
+        if (reason == VAULT_LOCKED_REASON || reason == PauseGate.QUOTA_HOLD_REASON) return INVALID_REASON
         val auto =
             when (val element = body["auto"]) {
                 null -> false
@@ -75,6 +91,7 @@ class PauseRpcHandler(
 
     fun resume(): String {
         synchronized(gate) {
+            if (vaultLocked) return VAULT_LOCKED
             cancelTimer()
             if (gate.resume()) publish(HydrationEvent.Resumed())
         }
@@ -89,14 +106,17 @@ class PauseRpcHandler(
     /**
      * The programmatic pause behind `vault.lock` (issue#796): the same gate, in-flight rule and
      * event as `daemon.pause`, with the fixed reason [VAULT_LOCKED_REASON] (`auto`, untimed). A
-     * no-op when the daemon is already paused with exactly that state (no event, no change). The
-     * timer of a pause this replaces is cancelled with the transition — a timed pause's deadline
-     * must not resume the untimed vault lock (issue#796 review).
+     * no-op when the daemon is already paused with exactly that state (no event, no change).
+     * gkrost/unidrive-cli#1331, the quota hold's rules: a person's pause (`auto=false`) or a timed
+     * pause stands, its timer too, and [vaultLocked] keeps sync stopped behind it; a client's
+     * untimed automatic pause and the quota hold are replaced.
      */
     fun pauseForVaultLock() {
         synchronized(gate) {
+            vaultLocked = true
+            val current = gate.current
+            if (current != null && (!current.auto || current.untilMs != null)) return
             val change = gate.pause(VAULT_LOCKED_REASON, auto = true, untilMs = null)
-            cancelTimer()
             if (change == PauseGate.Change.UNCHANGED) return
             gate.abortSlowTransfers()
             val state = checkNotNull(gate.current) { "paused just now" }
@@ -104,10 +124,14 @@ class PauseRpcHandler(
         }
     }
 
-    /** The resume behind `vault.unlock` after a `vault.lock`: true when a pause of this daemon actually ended. */
+    /**
+     * The resume behind `vault.unlock` after a `vault.lock`: ends only a [VAULT_LOCKED_REASON] pause, a person's or a
+     * timed one stands with its timer (gkrost/unidrive-cli#1331). True when a pause of this daemon actually ended.
+     */
     fun resumeForVaultUnlock(): Boolean =
         synchronized(gate) {
-            cancelTimer()
+            vaultLocked = false
+            if (gate.current?.reason != VAULT_LOCKED_REASON) return@synchronized false
             gate.resume().also { if (it) publish(HydrationEvent.Resumed()) }
         }
 
@@ -125,7 +149,7 @@ class PauseRpcHandler(
             val current = gate.current
             when {
                 current?.reason == PauseGate.QUOTA_HOLD_REASON -> return@synchronized true
-                current != null && (!current.auto || current.reason == VAULT_LOCKED_REASON) -> return@synchronized false
+                vaultLocked || current != null && (!current.auto || current.reason == VAULT_LOCKED_REASON) -> return@synchronized false
             }
             val change = gate.pause(PauseGate.QUOTA_HOLD_REASON, auto = true, untilMs = null)
             if (change == PauseGate.Change.UNCHANGED) return@synchronized true
@@ -162,7 +186,14 @@ class PauseRpcHandler(
                     // A resume or a newer pause that raced this wake-up has already replaced the timer.
                     if (timer !== self) return@launch
                     timer = null
-                    if (gate.resume()) publish(HydrationEvent.Resumed(HydrationEvent.Resumed.TIMEOUT))
+                    // #1331: the pause ran out but the vault is still locked: sync stays stopped, now by the lock.
+                    if (vaultLocked) {
+                        gate.pause(VAULT_LOCKED_REASON, auto = true, untilMs = null)
+                        val state = checkNotNull(gate.current) { "paused just now" }
+                        publish(HydrationEvent.Paused(state.reason, state.sinceMs, state.auto, state.untilMs))
+                    } else if (gate.resume()) {
+                        publish(HydrationEvent.Resumed(HydrationEvent.Resumed.TIMEOUT))
+                    }
                 }
             }
     }
@@ -183,6 +214,7 @@ class PauseRpcHandler(
         private val INVALID_AUTO = refusal("invalid_auto")
         private val INVALID_UNTIL = refusal("invalid_until")
         private val UNTIL_IN_PAST = refusal("until_in_past")
+        private val VAULT_LOCKED = refusal(IpcErrorTokens.VaultLocked.token)
 
         private fun refusal(error: String): String = ErrorReply(error = error).encode()
     }

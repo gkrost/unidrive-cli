@@ -946,6 +946,12 @@ class DaemonRuntime(
                 // vault_locked, an event to the same subscribers), vault.unlock resumes them.
                 pre.vaultRpc.onLocked = { pauseHandler.pauseForVaultLock() }
                 pre.vaultRpc.onResumed = { pauseHandler.resumeForVaultUnlock() }
+                // gkrost/unidrive-cli#1331: a vault.lock sent after a locked start's vault.unlock, while
+                // this tail was still building, flipped the gate to LOCKED_RUNNING with onLocked still
+                // null — dropData ran, but no one paused the dependents. Reconcile now that the wiring
+                // stands: pauseForVaultLock is idempotent, so a lock that raced it is caught here or by
+                // its own invoke, never twice.
+                if (vault?.gate?.phase == VaultGate.Phase.LOCKED_RUNNING) pauseHandler.pauseForVaultLock()
                 // #1073: the account-level hold of a full remote drive. The mount's typed remote-space refusal
                 // (its Failed event with the remote_space token) arms the hold once per crossing: the snapshot
                 // is reconciled full, the gate pauses with reason quota, and a release watcher refreshes the
@@ -1197,7 +1203,7 @@ class DaemonRuntime(
         // contract_level (gkrost/unidrive-cli#445): an integer raised by one with every additive IPC change (a new
         // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
-        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798; 34: trash.empty and trash.purge; 35: #1329's vault_locked).
+        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798; 34: trash.empty and trash.purge; 35: #1329's vault_locked, #1331's daemon.resume refused while locked).
         const val IPC_CONTRACT_LEVEL: Int = 35
 
         /**
