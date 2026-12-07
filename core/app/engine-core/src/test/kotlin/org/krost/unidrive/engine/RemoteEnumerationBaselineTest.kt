@@ -212,6 +212,22 @@ class RemoteEnumerationBaselineTest {
         }
 
     @Test
+    fun `baseline - a child listed in a later chunk cannot revive a deleted parent`() =
+        runTest {
+            listTree()
+            val parent = folder("s", "/A/sub", "A").copy(deleted = true)
+            val lateChild = file("late", "/A/sub/late.txt", "s")
+
+            val result = pass(listOf(folder("A", "/A"), parent, lateChild))
+
+            assertEquals(true, result.ok)
+            val unaffected = { row: String -> !row.startsWith("/A/sub ") && !row.startsWith("/A/sub/b.txt ") }
+            assertEquals(treeRows.filter(unaffected), rows().filter(unaffected))
+            assertEquals(null, db.getEntry(lateChild.path))
+            assertEquals("DELETED", db.recovery.allEntriesAnyStatus().single { it.path == parent.path }.status.name)
+        }
+
+    @Test
     fun `baseline - a folder tombstone in a delta reaps the folder and every row below it`() =
         runTest {
             listTree()
