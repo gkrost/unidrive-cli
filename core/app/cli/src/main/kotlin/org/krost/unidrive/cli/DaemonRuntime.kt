@@ -938,6 +938,12 @@ class DaemonRuntime(
                 // vault_locked, an event to the same subscribers), vault.unlock resumes them.
                 pre.vaultRpc.onLocked = { pauseHandler.pauseForVaultLock() }
                 pre.vaultRpc.onResumed = { pauseHandler.resumeForVaultUnlock() }
+                // gkrost/unidrive-cli#1331: a vault.lock sent after a locked start's vault.unlock, while
+                // this tail was still building, flipped the gate to LOCKED_RUNNING with onLocked still
+                // null — dropData ran, but no one paused the dependents. Reconcile now that the wiring
+                // stands: pauseForVaultLock is idempotent, so a lock that raced it is caught here or by
+                // its own invoke, never twice.
+                if (vault?.gate?.phase == VaultGate.Phase.LOCKED_RUNNING) pauseHandler.pauseForVaultLock()
                 // #1073: the account-level hold of a full remote drive. The mount's typed remote-space refusal
                 // (its Failed event with the remote_space token) arms the hold once per crossing: the snapshot
                 // is reconciled full, the gate pauses with reason quota, and a release watcher refreshes the
