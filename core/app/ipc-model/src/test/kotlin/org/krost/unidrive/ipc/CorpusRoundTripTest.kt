@@ -170,9 +170,18 @@ class CorpusRoundTripTest {
     }
 
     @Test
+    fun handle_status_preserves_a_completed_line_with_unicode_line_separators() {
+        val path = "/a\u0085b\u2028c\\u0041"
+        val completed = CompletedEvent(path = path, handleId = "h", direction = "read", ok = true).encode()
+        val reply = HandleStatusReply(state = "done", completed = IpcWire.json.parseToJsonElement(completed)).encode()
+        assertEquals("""{"ok":true,"state":"done","completed":$completed}""", reply)
+    }
+
+    @Test
     fun omission_rules_of_the_hydration_leftovers_hold() {
         assertEquals("""{"ok":true,"result":"unknown","reason":"r"}""", MatchesLocalReply(result = "unknown", reason = "r").encode())
         assertEquals("""{"ok":true,"cache_path":"/c","handle_id":"h","excluded":true}""", OpenReply(cachePath = "/c", handleId = "h", excluded = true).encode())
+        assertEquals("""{"ok":true,"cache_path":"/c","handle_id":"h"}""", OpenReply(cachePath = "/c", handleId = "h").encode())
         assertEquals("""{"ok":true,"cache_path":"/c","size":3}""", OpenReply(cachePath = "/c", size = 3).encode())
         assertEquals("""{"ok":false,"error":"not_empty"}""", NotEmptyReply().encode())
         assertEquals("""{"ok":true,"sealed":false,"received":2}""", SweepAddedReply(sealed = false, received = 2).encode())
