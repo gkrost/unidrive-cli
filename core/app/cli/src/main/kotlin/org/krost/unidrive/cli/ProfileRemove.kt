@@ -31,8 +31,13 @@ internal object ProfileRemoveHooks {
     /** Whether a FUSE mount is live for the daemon on this socket. */
     var liveMount: (Path) -> Boolean = { StaleMountDetector.hasLiveMountForSocket(it.toString()) }
 
-    /** Asks the daemon on the endpoint to shut down over IPC; true once it accepted the request. */
-    var requestShutdown: (IpcEndpoint) -> Boolean = { requestDaemonShutdown(it) }
+    /** Asks the daemon on the endpoint to shut down over IPC; true once it accepted the request. Throws a missing presence proof. */
+    var requestShutdown: (IpcEndpoint) -> Boolean = { endpoint ->
+        when (val reply = requestDaemonShutdownReply(endpoint)) {
+            is ShutdownReply.NoProof -> throw reply.error
+            else -> reply == ShutdownReply.Accepted
+        }
+    }
 
     /** How long `--stop` waits for the daemon to let go of the profile. */
     var stopWaitMs: Long = 15_000

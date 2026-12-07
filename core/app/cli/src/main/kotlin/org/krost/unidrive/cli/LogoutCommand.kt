@@ -465,8 +465,8 @@ internal fun sendAuthLogout(
 /**
  * Sends one [request] line to the daemon listening on [endpoint] over a full-scope (owner-only) connection and reads
  * its one reply line. Null when the socket is absent or unreachable, the IPC handshake fails or no reply arrives in
- * time; never throws. The request may carry a secret (a sign-in step): it is written to the socket only, never printed
- * or logged.
+ * time; throws only the [LifecycleError] of a presence proof the CLI could not get (then nothing was sent). The request
+ * may carry a secret (a sign-in step): it is written to the socket only, never printed or logged.
  */
 internal fun sendDaemonRequest(
     endpoint: IpcEndpoint,
@@ -476,6 +476,8 @@ internal fun sendDaemonRequest(
     if (!Files.exists(endpoint.socketPath)) return null
     return try {
         (ipcRequest(endpoint, IpcAuth.Scope.FULL, request, timeoutMs) as? IpcReply.Line)?.text?.asJsonObjectOrNull()
+    } catch (e: LifecycleError) {
+        throw e
     } catch (_: Exception) {
         null
     }
@@ -483,7 +485,7 @@ internal fun sendDaemonRequest(
 
 /**
  * A daemon's `presence_*` refusal (gkrost/unidrive-cli#798, `[general] require_presence`), worded for the command: the CLI
- * cannot sign a presence proof, so the real alternatives are the app that can, or the stopped profile.
+ * signs what its own config guards (#1013), so a refusal means the daemon runs a policy the config no longer names.
  */
 internal fun presenceRefusal(
     profile: String,
@@ -493,8 +495,8 @@ internal fun presenceRefusal(
     val verb = (reply["verb"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "this step"
     return LifecycleError(
         token,
-        "the daemon of profile '$profile' needs a presence proof for $verb ([general] require_presence), and this command cannot sign one; " +
-            "do it from the app that can, or stop the daemon (`unidrive -p $profile daemon stop`) and run the command on the stopped profile",
+        "the daemon of profile '$profile' needs a presence proof for $verb ([general] require_presence) that this command did not send; " +
+            "if require_presence changed since the daemon started, restart it (`unidrive -p $profile daemon stop`), or run the command on the stopped profile",
     )
 }
 
