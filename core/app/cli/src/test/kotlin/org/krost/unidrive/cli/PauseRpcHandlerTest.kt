@@ -105,6 +105,37 @@ class PauseRpcHandlerTest {
         }
     }
 
+    // ── gkrost/unidrive-cli#1331: the daemon's own reasons are not a client's to take ───────────────
+
+    @Test
+    fun `a client pause named vault_locked is refused with invalid_reason`() {
+        assertEquals(
+            """{"ok":false,"error":"invalid_reason"}""",
+            handler.pause("""{"verb":"daemon.pause","reason":"${PauseRpcHandler.VAULT_LOCKED_REASON}","auto":true}"""),
+        )
+        assertFalse(gate.isPaused, "the reserved reason pauses nothing")
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun `a client pause named quota is refused with invalid_reason`() {
+        assertEquals(
+            """{"ok":false,"error":"invalid_reason"}""",
+            handler.pause("""{"verb":"daemon.pause","reason":"${PauseGate.QUOTA_HOLD_REASON}","auto":true}"""),
+        )
+        assertFalse(gate.isPaused, "the reserved reason pauses nothing")
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun `a normal reason still pauses after the daemon's own words are reserved`() {
+        assertEquals(
+            "true",
+            reply(handler.pause("""{"verb":"daemon.pause","reason":"power_saver","auto":true}""")).getValue("ok").jsonPrimitive.content,
+        )
+        assertEquals(PauseGate.State("power_saver", 1_000L, true), gate.current)
+    }
+
     @Test
     fun `an auto that is not a boolean is refused`() {
         for (auto in listOf(""""yes"""", "1", "null", "[]")) {

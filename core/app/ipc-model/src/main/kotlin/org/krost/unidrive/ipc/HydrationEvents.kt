@@ -121,7 +121,7 @@ data class CompletedEvent(
     val entry: ListEntry? = null,
     val error: String? = null,
 ) : HydrationEventLine {
-    override fun encode(): String = IpcWire.encode(serializer(), this)
+    override fun encode(): String = IpcWire.encodeWithFreeTextError(serializer(), this)
 }
 
 /** [untilMs] only for a timed pause. */

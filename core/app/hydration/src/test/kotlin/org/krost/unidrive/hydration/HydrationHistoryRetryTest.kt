@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.ipc.RequestRefusalReply
 import org.krost.unidrive.telemetry.HistoryQuery
 import org.krost.unidrive.testing.TestScratch
 import org.krost.unidrive.telemetry.TransferDirection
@@ -47,6 +48,61 @@ class HydrationHistoryRetryTest {
 
     private fun HydrationTestEnv.submit() = kotlinx.coroutines.runBlocking {
         hydration.openForWrite("conn1", "h1", path, syncEngine.resolveCachePath(path))
+    }
+
+    // gkrost/unidrive-cli#1332: the refusal as history.retry answers it (HistoryRpcHandler's RequestRefusalReply), through the
+    // encode-site registry check: the engine's token reaches the wire by a pass-through no literal scan sees.
+    private fun assertRefusedOnTheWire(
+        outcome: HistoryRetryOutcome,
+        token: String,
+    ) {
+        assertIs<HistoryRetryOutcome.Refused>(outcome)
+        assertEquals("""{"ok":false,"error":"$token","request_id":"r1"}""", RequestRefusalReply(error = outcome.token, requestId = "r1").encode())
+    }
+
+    // A failed upload of [path] the history holds, its cache copy in place: what a retry is asked for.
+    private suspend fun kotlinx.coroutines.test.TestScope.envWithFailedUpload(history: TransferHistory?): Pair<HydrationTestEnv, String> {
+        val env = HydrationTestEnv(
+            recoveryUploadScope = this,
+            maxUploadAttempts = 1,
+            exhaustedRetryDelaysMs = emptyList(),
+            history = history,
+        )
+        env.pendingFile("outage")
+        env.syncEngine.failUploads(1)
+        assertIs<OpenResult.Ok>(env.submit())
+        advanceUntilIdle()
+        // Without a history there is no row: the request names an id the engine has nowhere to look up.
+        val failedId = history?.let { h -> rowsOf(h, path).single { it.result == TransferResult.FAILED }.operationId } ?: "no-history-row"
+        return env to failedId
+    }
+
+    @Test
+    fun `a retry whose cache copy is gone is source_changed`() = runTest {
+        val (env, failedId) = envWithFailedUpload(openHistory())
+        Files.delete(env.syncEngine.resolveCachePath(path))
+
+        assertRefusedOnTheWire(env.hydration.retryUpload(path, failedId, UUID.randomUUID().toString()), "source_changed")
+        advanceUntilIdle()
+        assertEquals(1, env.syncEngine.uploadAttempts(), "nothing was sent")
+    }
+
+    @Test
+    fun `a retry on a mount without a history is retry_unavailable`() = runTest {
+        val (env, failedId) = envWithFailedUpload(history = null)
+
+        assertRefusedOnTheWire(env.hydration.retryUpload(path, failedId, UUID.randomUUID().toString()), "retry_unavailable")
+    }
+
+    @Test
+    fun `a retry whose answer cannot be put on file is queue_unavailable and submits nothing`() = runTest {
+        val history = openHistory()
+        val (env, failedId) = envWithFailedUpload(history)
+        history.close()
+
+        assertRefusedOnTheWire(env.hydration.retryUpload(path, failedId, UUID.randomUUID().toString()), "queue_unavailable")
+        advanceUntilIdle()
+        assertEquals(1, env.syncEngine.uploadAttempts(), "nothing was sent")
     }
 
     @Test
@@ -165,6 +221,7 @@ class HydrationHistoryRetryTest {
         val outcome = env.hydration.retryUpload(path, failedRow.operationId, UUID.randomUUID().toString())
         assertIs<HistoryRetryOutcome.Refused>(outcome)
         assertEquals("destination_changed", outcome.token, "a conflict is resolved by the user, not by a retry")
+        assertRefusedOnTheWire(outcome, "destination_changed")
         advanceUntilIdle()
         assertEquals(0, env.syncEngine.uploadAttempts(), "nothing was sent")
     }
@@ -188,6 +245,7 @@ class HydrationHistoryRetryTest {
         val outcome = env.hydration.retryUpload(path, failedRow.operationId, UUID.randomUUID().toString())
         assertIs<HistoryRetryOutcome.Refused>(outcome)
         assertEquals("refused_bytes", outcome.token)
+        assertRefusedOnTheWire(outcome, "refused_bytes")
         advanceUntilIdle()
         assertEquals(1, env.syncEngine.uploadAttempts(), "the same bytes are not offered again")
     }
@@ -220,6 +278,7 @@ class HydrationHistoryRetryTest {
 
         assertIs<HistoryRetryOutcome.Refused>(outcome)
         assertEquals("quota_hold", outcome.token, "the 6-h deferral expires into a hold that is still on: the retry would meet the same refusal")
+        assertRefusedOnTheWire(outcome, "quota_hold")
         advanceUntilIdle()
         assertEquals(1, env.syncEngine.uploadAttempts(), "nothing was sent into the refusal")
     }

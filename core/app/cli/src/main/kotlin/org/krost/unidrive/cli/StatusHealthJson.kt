@@ -511,7 +511,7 @@ internal fun daemonCapabilities(
         (if (shareCapable) listOf(SHARE_CREATE_CAPABILITY) else emptyList()) +
         trashVerbs +
         listOf(ScopeRpcHandler.GET) + (if (scopeSettable) listOf(ScopeRpcHandler.SET) else emptyList()) +
-        (if (vaultUnlockable) listOf(VAULT_UNLOCK_CAPABILITY, VAULT_XTRA_CAPABILITY) else emptyList()) +
+        (if (vaultUnlockable) listOf(VAULT_UNLOCK_CAPABILITY, VAULT_XTRA_CAPABILITY, VAULT_LOCKED_CAPABILITY) else emptyList()) +
         (if (vaultUnlockable && internxtPassword) listOf(VAULT_INTERNXT_PASSWORD_CAPABILITY) else emptyList())
 
 /** The `daemon.status` capability that says `history.list` takes an `order` member (gkrost/unidrive-cli#848). */
@@ -542,4 +542,11 @@ internal const val VAULT_UNLOCK_CAPABILITY = "vault-unlock:v1"
  * the chain falls through to the unlock helper or the console.
  */
 internal const val VAULT_XTRA_CAPABILITY = "vault-xtra:v1"
+
+/**
+ * The `daemon.status` capability that says a locked start of this engine answers `vault_locked` (not `unknown_verb`) to
+ * the documented verbs outside its locked phase (gkrost/unidrive-cli#1329, contract level 35) — present with
+ * [VAULT_UNLOCK_CAPABILITY].
+ */
+internal const val VAULT_LOCKED_CAPABILITY = "vault-locked:v1"
 
