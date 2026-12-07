@@ -43,6 +43,19 @@ class EventLinesTest {
     }
 
     @Test
+    fun the_enumerate_done_shapes_are_the_lines_clients_read() {
+        assertEquals(
+            """{"event":"enumerate.done","job_id":"j","ok":true,"upserted":0,"reaped":0,"complete":false}""",
+            EnumerateDoneEvent(jobId = "j", ok = true, upserted = 0, reaped = 0, complete = false).encode(),
+        )
+        assertEquals("""{"event":"enumerate.done","job_id":"j","ok":false,"error":"shutdown"}""", EnumerateDoneEvent(jobId = "j", ok = false, error = "shutdown").encode())
+        assertEquals(
+            """{"event":"enumerate.done","job_id":"j","ok":false,"error":"provider_error","message":""}""",
+            EnumerateDoneEvent(jobId = "j", ok = false, error = "provider_error", message = "").encode(),
+        )
+    }
+
+    @Test
     fun lost_sentinels_carry_the_dropped_count() {
         assertEquals("""{"event":"lost","since_last":3}""", LostEvent(sinceLast = 3).encode())
         assertEquals("""{"event":"history.lost","since_last":3}""", HistoryLostEvent(sinceLast = 3).encode())

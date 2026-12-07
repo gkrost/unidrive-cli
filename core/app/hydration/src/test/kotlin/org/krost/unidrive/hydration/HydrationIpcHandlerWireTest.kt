@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 /**
  * The wire of the hydration IPC handler, pinned as the Windows client sees it: what each verb's request line hands to
  * [Hydration], and the bytes of every reply and event line. Request and reply lines are lines of the client's contract corpus
- * (`tests/Unidrive.TestDaemon/Corpus/ipc-contract/` in gkrost/unidrive-windows) wherever the corpus has one.
+ * (`tests/Unidrive.TestDaemon/Corpus/ipc-contract/` in the Windows client's repository) wherever the corpus has one.
  *
  * These tests do not care how the handler reads a request or writes a reply; they exist so that changing that cannot move a byte.
  * Where a request is malformed, or the handler's reader is more lenient than a JSON parser, that is pinned in

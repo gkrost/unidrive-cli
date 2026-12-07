@@ -844,8 +844,8 @@ class HydrationImpl(
         // and a synchronous upload of a large file (e.g. 650 MB) would block the
         // co-daemon indefinitely — the mountpoint would never appear.
         //
-        // For recovery handles, launch the upload on recoveryUploadScope and return Ok
-        // immediately so the co-daemon can proceed to mount(). The upload still runs;
+        // For recovery handles, launch the upload on recoveryUploadScope and return Ok once it holds
+        // its place in the waiting queue, so the co-daemon can proceed to mount(). The upload still runs;
         // on failure, markUploadFailed stamps the row so `unidrive doctor` can surface
         // the gap. The connection is already registered in openSets so closeHandle
         // from the co-daemon's paired close_handle call cleans it up normally.
@@ -859,8 +859,9 @@ class HydrationImpl(
         // user's close() already returned 0. Uploading synchronously here blocks the
         // FUSE release for the entire cloud upload — freezing the file manager (Dolphin,
         // Nautilus) for minutes on large files. Background the upload the same way the
-        // recovery- path does: register the handle immediately, return Ok, and let the
-        // upload run on recoveryUploadScope. Durability across crashes is provided by the
+        // recovery- path does: register the handle immediately, return Ok once the upload holds its place in
+        // the waiting queue (that wait is the back-pressure of ipc-write-protocol.md section 6: it lasts only
+        // while uploadQueueDepth uploads wait), and let the upload run on recoveryUploadScope. Durability across crashes is provided by the
         // co-daemon's cache_scanner replay (which fires recovery- handles on next mount).
         // On failure: stamp the row so `unidrive doctor` can surface the unsynced gap.
         handles.register(connectionId, handleId, path)

@@ -118,7 +118,7 @@ fun close() {
 }
 ```
 
-Thread factory names threads `ipc-io-1`..`ipc-io-4` so grep'ing the daemon log can attribute stacks. `awaitTermination(5s)` is best-effort; if it expires we don't `shutdownNow()` — outstanding writes finishing late is fine, leaked threads in tests are a separate problem we'd notice via JVM thread-count metrics. (Open question: do we need `shutdownNow()` after the await? Decision: no — `close()` already closes the server channel and client sockets, so any thread still in `writeNonBlocking` will exit via `IOException` on the closed channel within one `Thread.sleep(10)` iteration.)
+Thread factory names threads `ipc-io-1`..`ipc-io-4` so grep'ing the daemon log can attribute stacks. `awaitTermination(5s)` is best-effort; if it expires we don't `shutdownNow()` — outstanding writes finishing late is fine, leaked threads in tests are a separate problem we'd notice via JVM thread-count metrics. (Open question: do we need `shutdownNow()` after the await? Decision: no — `close()` already closes the server channel and client sockets, so any thread still in `writeNonBlocking` will exit via `IOException` on the closed channel within one `Thread.sleep(10)` iteration.) **Superseded in the code:** `close()` now calls `shutdownNow()` when the 5 s wait expires, interrupting a wedged task (a refusal drain, a blocked write) so the pool's threads do not outlive the daemon's stop (`IpcServer.close()`, `TRANSPORT_SHUTDOWN_WAIT_MS`).
 
 #### 3.2.3 Handler offload
 

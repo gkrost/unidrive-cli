@@ -64,7 +64,7 @@ class ResumeSessionStoreTest {
     }
     @Test
     fun `a read that fails is an error, not an empty store, and the file is not quarantined`() {
-        // windows#454 item 2: an I/O failure (here: the store name is a DIRECTORY, so readString throws) must
+        // Client-side review: an I/O failure (here: the store name is a DIRECTORY, so readString throws) must
         // propagate — the sessions in the file are still resumable, and quarantining on it would restart every
         // one of them from byte 0. Only a file that was read and cannot be PARSED is torn.
         val target = dir.resolve(ResumeSessionStore.FILE_NAME)

@@ -208,7 +208,7 @@ class IpcIdleWakeupTest {
         runBlocking(Dispatchers.IO) {
             val srv = newServer()
             val id = armedConnectionWhoseWritesFail(srv)
-            srv.updateState(IpcServer.SyncState(profile = "p"))
+            srv.setStateForTest(IpcServer.SyncState(profile = "p"))
 
             srv.flushStateDumpTo(id)
 

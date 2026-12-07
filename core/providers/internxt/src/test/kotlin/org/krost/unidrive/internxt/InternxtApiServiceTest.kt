@@ -1253,7 +1253,8 @@ class InternxtApiServiceTest {
             // Tombstone-isolated tempDir so this test can't trip over a
             // sidecar from a prior failed run (or leak one to the next).
             val tmpRoot = TestScratch.directory("ud-iv-pin-")
-            val provider = newProviderRooted(tmpRoot, engine)
+            // The staged path pins; the small path redraws per PUT (InternxtSmallUploadTest).
+            val provider = newProviderRooted(tmpRoot, engine, smallUploadMaxBytes = 0)
             val tempLocal =
                 java.nio.file.Files
                     .createTempFile(tmpRoot, "iv-pin-test-", ".bin")
@@ -1343,6 +1344,7 @@ class InternxtApiServiceTest {
     private fun newProviderRooted(
         tokenPath: java.nio.file.Path,
         engine: io.ktor.client.engine.mock.MockEngine? = null,
+        smallUploadMaxBytes: Long = SMALL_UPLOAD_MAX_BYTES,
     ): InternxtProvider {
         val payload = """{"exp":9999999999}"""
         val payloadB64 =
@@ -1366,6 +1368,7 @@ class InternxtApiServiceTest {
                     bucket = "6928426c1a2316b856c9ab81",
                 ),
             httpClient = engine?.let { io.ktor.client.HttpClient(it) },
+            smallUploadMaxBytes = smallUploadMaxBytes,
         )
     }
 
@@ -1403,6 +1406,7 @@ class InternxtApiServiceTest {
                 }
                 url == shardUrl -> {
                     counters.putCalls.incrementAndGet()
+                    readBodyToEnd(request.body)
                     respond("", io.ktor.http.HttpStatusCode.OK)
                 }
                 url.startsWith("https://api.internxt.com/v2/buckets/") && url.contains("/files/finish") -> {
@@ -2689,6 +2693,65 @@ class InternxtApiServiceTest {
             }
         }
 
+    @Test
+    fun `a source whose size read finds the file gone takes its record with it`() =
+        kotlinx.coroutines.test.runTest {
+            val tmp = TestScratch.directory("ud-tomb-vanished-")
+            val local = TestScratch.file(tmp, "src-", ".bin").also { p ->
+                java.nio.file.Files.write(p, ByteArray(32) { it.toByte() })
+            }
+            try {
+                val store = UploadTombstoneStore(tmp.resolve("upload-tombstones"))
+                val pathHash = UploadTombstoneStore.pathHash(local.toAbsolutePath().toString())
+                val mtimeMillis = java.nio.file.Files.getLastModifiedTime(local).toMillis()
+                store.write(
+                    pathHash,
+                    UploadTombstone(
+                        localPath = local.toAbsolutePath().toString(),
+                        localMtimeMillis = mtimeMillis,
+                        localSize = 32L,
+                        bucket = tombstoneBucket,
+                        folderUuid = "root-folder-uuid",
+                        plainName = local.fileName.toString().substringBeforeLast('.'),
+                        ext = "bin",
+                        indexBytesHex = "aa".repeat(32),
+                        encryptedSize = 48L,
+                        hashHex = "cc".repeat(32),
+                        stage = UploadTombstone.Stage.PUT_PENDING,
+                        startedAtMillis = System.currentTimeMillis(),
+                        tombstoneWrittenAtMillis = System.currentTimeMillis(),
+                    ),
+                )
+                seedEnc(store, pathHash, 48L)
+                kotlin.test.assertNotNull(store.read(pathHash))
+
+                // A source that stats lazily (a derived source can): the size read itself finds the file gone.
+                // PathUploadSource caches its attributes at construction, so only such a source reaches the read.
+                val vanished =
+                    object : org.krost.unidrive.UploadSource by org.krost.unidrive.PathUploadSource(local) {
+                        override val length: Long
+                            get() = throw java.nio.file.NoSuchFileException(local.toString())
+                    }
+                val counters = TombMockCounters()
+                val provider = newProviderRooted(tmp, tombMockEngine(counters))
+                try {
+                    provider.upload(vanished, "/${local.fileName}", existingRemoteId = null, onProgress = null)
+                    kotlin.test.fail("expected NoSuchFileException — the source's size read found the file gone")
+                } catch (_: java.nio.file.NoSuchFileException) {
+                    // expected
+                }
+                kotlin.test.assertNull(store.read(pathHash), "the vanished file took its record with it")
+                kotlin.test.assertFalse(
+                    java.nio.file.Files.exists(store.ciphertextPath(pathHash)),
+                    "and its staged ciphertext with it",
+                )
+                assertEquals(0, counters.startCalls.get(), "nothing was sent")
+            } finally {
+                java.nio.file.Files.deleteIfExists(local)
+                tmp.toFile().deleteRecursively()
+            }
+        }
+
     // #412: the inline tombstone GC at the top of every upload used to read ANY failure to
     // read a sidecar as "malformed garbage" and delete the pair — including the sidecar of
     // another upload that is still running against the same profile. A sidecar mid-rewrite
@@ -2810,6 +2873,7 @@ class InternxtApiServiceTest {
                     }
                     url == "https://shard-b.invalid/put" -> {
                         putCallsB.incrementAndGet()
+                        readBodyToEnd(request.body)
                         respond("", io.ktor.http.HttpStatusCode.OK)
                     }
                     url.startsWith("https://api.internxt.com/v2/buckets/") && url.contains("/files/start") -> {
@@ -2914,7 +2978,7 @@ class InternxtApiServiceTest {
                                     headers = io.ktor.http.headersOf("Content-Type", "application/json"),
                                 )
                             url == "https://shard-host.invalid/put" ->
-                                respond("", io.ktor.http.HttpStatusCode.OK)
+                                readBodyToEnd(request.body).let { respond("", io.ktor.http.HttpStatusCode.OK) }
                             url.startsWith("https://api.internxt.com/v2/buckets/") && url.contains("/files/finish") ->
                                 respond(
                                     content = """{"id":"bridge-fileId-new","index":"00","bucket":"test-bucket","name":"enc-name"}""",
@@ -2990,7 +3054,7 @@ class InternxtApiServiceTest {
                                     headers = io.ktor.http.headersOf("Content-Type", "application/json"),
                                 )
                             url == "https://shard-host.invalid/put" ->
-                                respond("", io.ktor.http.HttpStatusCode.OK)
+                                readBodyToEnd(request.body).let { respond("", io.ktor.http.HttpStatusCode.OK) }
                             url.startsWith("https://api.internxt.com/v2/buckets/") && url.contains("/files/finish") ->
                                 respond(
                                     content = """{"id":"bridge-fileId-new","index":"00","bucket":"test-bucket","name":"enc-name"}""",
@@ -3089,7 +3153,7 @@ class InternxtApiServiceTest {
                                     headers = io.ktor.http.headersOf("Content-Type", "application/json"),
                                 )
                             url == "https://shard-host.invalid/put" ->
-                                respond("", io.ktor.http.HttpStatusCode.OK)
+                                readBodyToEnd(request.body).let { respond("", io.ktor.http.HttpStatusCode.OK) }
                             url.startsWith("https://api.internxt.com/v2/buckets/") && url.contains("/files/finish") ->
                                 respond(
                                     content = """{"id":"bridge-fileId-new","index":"00","bucket":"test-bucket","name":"enc-name"}""",
@@ -3181,7 +3245,7 @@ class InternxtApiServiceTest {
                                     headers = io.ktor.http.headersOf("Content-Type", "application/json"),
                                 )
                             url == "https://shard-host.invalid/put" ->
-                                respond("", io.ktor.http.HttpStatusCode.OK)
+                                readBodyToEnd(request.body).let { respond("", io.ktor.http.HttpStatusCode.OK) }
                             url.startsWith("https://api.internxt.com/v2/buckets/") && url.contains("/files/finish") ->
                                 respond(
                                     content = """{"id":"bridge-fileId-new","index":"00","bucket":"test-bucket","name":"enc-name"}""",

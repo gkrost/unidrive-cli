@@ -118,11 +118,14 @@ class InternxtStaleModifiedAfterWriteTest {
     ) = respond(body, status, headersOf("Content-Type", "application/json"))
 
     // Upload pre-amble shared by the replace tests: start -> shard PUT -> finish.
-    private fun io.ktor.client.engine.mock.MockRequestHandleScope.uploadPreamble(url: String) =
+    private suspend fun io.ktor.client.engine.mock.MockRequestHandleScope.uploadPreamble(
+        url: String,
+        request: io.ktor.client.request.HttpRequestData,
+    ) =
         when {
             url.contains("/v2/buckets/") && url.contains("/files/start") ->
                 json("""{"uploads":[{"index":0,"uuid":"shard-u","url":"$shardUrl"}]}""")
-            url == shardUrl -> respond("", HttpStatusCode.OK)
+            url == shardUrl -> readBodyToEnd(request.body).let { respond("", HttpStatusCode.OK) }
             url.contains("/v2/buckets/") && url.contains("/files/finish") ->
                 json("""{"id":"$bridgeFileId","index":"${"ab".repeat(32)}","bucket":"$bucket","name":"enc"}""")
             else -> null
@@ -151,7 +154,7 @@ class InternxtStaleModifiedAfterWriteTest {
     ) = MockEngine { request ->
         val url = request.url.toString()
         val path = request.url.encodedPath
-        uploadPreamble(url)
+        uploadPreamble(url, request)
             ?: when {
                 path == "/drive/files/file-uuid" && request.method == HttpMethod.Put -> {
                     clock.wrote()
@@ -223,7 +226,7 @@ class InternxtStaleModifiedAfterWriteTest {
             val engine = MockEngine { request ->
                 val url = request.url.toString()
                 val path = request.url.encodedPath
-                uploadPreamble(url)
+                uploadPreamble(url, request)
                     ?: when {
                         path == "/drive/files/file-uuid" && request.method == HttpMethod.Put -> {
                             clock.wrote()
@@ -313,7 +316,7 @@ class InternxtStaleModifiedAfterWriteTest {
                 MockEngine { request ->
                     val url = request.url.toString()
                     val path = request.url.encodedPath
-                    uploadPreamble(url)
+                    uploadPreamble(url, request)
                         ?: when {
                             path == "/drive/files/file-uuid" && request.method == HttpMethod.Put ->
                                 json(fileJson("file-uuid", "a", 510, pre, fileId = bridgeFileId))
@@ -347,7 +350,7 @@ class InternxtStaleModifiedAfterWriteTest {
                     MockEngine { request ->
                         val url = request.url.toString()
                         val path = request.url.encodedPath
-                        uploadPreamble(url)
+                        uploadPreamble(url, request)
                             ?: when {
                                 path == "/drive/files" && request.method == HttpMethod.Post ->
                                     json("""{"message":"File already exists"}""", HttpStatusCode.Conflict)

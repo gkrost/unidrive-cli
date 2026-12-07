@@ -1,8 +1,8 @@
 # Review: `windows-hello-credential-protection.md`
 
-Reviewed 2026-11-16 against `unidrive-cli` working tree (audit file untracked) and `unidrive-windows` @ `eae85fe8`.
+Reviewed 2026-11-16 against `unidrive-cli` working tree (audit file untracked) and the Windows client's repository @ `eae85fe8`.
 
-> **Status (later on 2026-11-16).** This review was written against the audit's first version. Since then, the spikes and the gaps review on gkrost/unidrive-windows#1402 have settled several points, and the audit now has its §8 spike results:
+> **Status (later on 2026-11-16).** This review was written against the audit's first version. Since then, the spikes and the gaps review in the Windows client's tracker have settled several points, and the audit now has its §8 spike results:
 > - **M2 is resolved.** Signatures are PKCS#1 v1.5 (deterministic by spec), not PSS, so sign-as-KDF is sound.
 > - **S1 is partly resolved.** `RequestDeriveSharedSecretAsync` is not viable on real hardware (`NTE_NOT_SUPPORTED`). Whether the 22621 projection exposes the overloads the design needs is still open.
 > - **S6 (witness test) is resolved.** The witness and determinism checks are now required parts of Option A.
@@ -45,7 +45,7 @@ Reviewed 2026-11-16 against `unidrive-cli` working tree (audit file untracked) a
 ## MUST (fix before this becomes an issue or a design)
 
 **M1. Put the Hello prompt in the right process.** Option A says the client unlocks "at daemon spawn (`EngineHost`/`EngineLaunch`)". But:
-- `EngineHost`/`EngineSupervisor` run in `unidrive-win run` (`Unidrive.Cli`, console Exe). The packaged tray starts that host *without a console* (`Program.cs` windows#607). A windowless background process is a bad place for a Hello prompt: `RequestSignForWindowAsync` needs an HWND, and a prompt that is not in the foreground gets missed or blocked by focus rules.
+- `EngineHost`/`EngineSupervisor` run in `unidrive-win run` (`Unidrive.Cli`, console Exe). The packaged tray starts that host *without a console* (`Program.cs`). A windowless background process is a bad place for a Hello prompt: `RequestSignForWindowAsync` needs an HWND, and a prompt that is not in the foreground gets missed or blocked by focus rules.
 - `EngineLaunch.cs` is in `Unidrive.Ipc` (`net10.0`, no Windows TFM), so it cannot call `Windows.Security.Credentials` at all.
 - So the design has to say which process prompts (the tray, `unidrive-tray`), how the unwrapped secret gets to `unidrive-win run` (env of the host? a pipe?), and that it then sits in the host's memory and environment too, not only the daemon's.
 
@@ -63,7 +63,7 @@ Reviewed 2026-11-16 against `unidrive-cli` working tree (audit file untracked) a
 
 **S1. Check API availability against the TFM.** The client targets SDK `10.0.22621.0`. I believe `RequestDeriveSharedSecretAsync`, `RequestSignForWindowAsync` and `KeyCredentialCacheConfiguration` are newer than 22621. If so, they need a TFM bump, a runtime `ApiInformation.IsMethodPresent` gate, and a minimum-OS statement. "Directly callable … no extra package" (§3) may not hold for the APIs the design depends on.
 
-**S2. Multi-account prompt cadence.** One `vault.enc` per config base dir, but the tray starts one host and one daemon per account at sign-in (windows#511), and `EngineSupervisor` restarts each one. Spell out whether N accounts mean N prompts, or one unlock cached in the tray, and what the cached copy's lifetime and storage are. This is the deciding factor for owner question 4.
+**S2. Multi-account prompt cadence.** One `vault.enc` per config base dir, but the tray starts one host and one daemon per account at sign-in, and `EngineSupervisor` restarts each one. Spell out whether N accounts mean N prompts, or one unlock cached in the tray, and what the cached copy's lifetime and storage are. This is the deciding factor for owner question 4.
 
 **S3. Name the environments where Hello is unavailable:** RDP sessions (Hello is usually not offered remotely), Windows Sandbox/VMs without a vTPM, and Hello for Business policy that turns off convenience PINs. Each should map to the fallback path in §6.
 

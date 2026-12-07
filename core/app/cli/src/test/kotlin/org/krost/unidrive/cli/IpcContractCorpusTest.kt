@@ -1,6 +1,7 @@
 package org.krost.unidrive.cli
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
@@ -53,6 +55,9 @@ import org.krost.unidrive.hydration.ViewPageResult
 import org.krost.unidrive.hydration.serialiseHydrationEvent
 import org.krost.unidrive.ipc.DaemonStatusReply
 import org.krost.unidrive.ipc.IpcWire
+import org.krost.unidrive.ipc.LostEvent
+import org.krost.unidrive.ipc.RefreshDoneEvent
+import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
@@ -561,7 +566,9 @@ class IpcContractCorpusTest {
      * delete runs unguarded; a delete marked `sweep_total` without a `sweep_id` is refused `sweep_required`; the
      * guarded `deletes.sweep_begin` is refused without a proof, enrolls (the passphrase co-factor), then runs with one;
      * the sealed list makes a marked delete with the begin's `sweep_id` run (the redundant mark ignored), a spent item
-     * answer `spent:true` without deleting again, and a delete with other flags or an unlisted path refuse; after a
+     * answer `spent:true` without deleting again, and a delete with other flags or an unlisted path refuse; a delete the
+     * engine refused (`/sweep/b.txt` is a folder, `path_is_folder`) leaves its item owed, so the retry with the same
+     * `sweep_id` runs it again instead of answering `spent:true` (gkrost/unidrive-cli#1330); after a
      * `deletes.sweep_cancel` the sweep's deletes are `sweep_unknown`. The begin's `sweep_id` is the run's: the
      * transcript's `SWEEP-ID` stands in for it from the begin's reply on.
      */
@@ -570,7 +577,7 @@ class IpcContractCorpusTest {
         val pairs = loadSession("presence-delete-sweep")
         val tempDir = TestScratch.directory("ipc-contract-delete-sweep-token")
         val socketPath = tempDir.resolve("daemon.sock")
-        seedSweepRows(tempDir.resolve("state.db"))
+        seedSweepRows(tempDir.resolve("state.db"), folderAtB = true)
         val runtime = DaemonRuntime(
             profileMode = ProfileMode.MOUNT,
             profileName = "contract_profile",
@@ -901,19 +908,22 @@ class IpcContractCorpusTest {
         }
     }
 
-    /** The three rows the delete-sweep session is written against; remote rows whose delete the stub lets land. */
-    private fun seedSweepRows(dbPath: Path) {
-        fun row(path: String, id: String) =
+    /**
+     * The three rows the delete-sweep session is written against; remote rows whose delete the stub lets land.
+     * [folderAtB] makes `/sweep/b.txt` a folder, so the presence session's approved unlink of it is refused (gkrost/unidrive-cli#1330).
+     */
+    private fun seedSweepRows(dbPath: Path, folderAtB: Boolean = false) {
+        fun row(path: String, id: String, isFolder: Boolean = false) =
             SyncEntry(
                 path = path, remoteId = id, remoteHash = "etag-$id", remoteSize = 5,
                 remoteModified = Instant.ofEpochMilli(FIXED_REMOTE_MS), localMtime = null, localSize = null,
-                isFolder = false, isPinned = false, isHydrated = false, lastSynced = Instant.ofEpochMilli(FIXED_MTIME_MS),
+                isFolder = isFolder, isPinned = false, isHydrated = false, lastSynced = Instant.ofEpochMilli(FIXED_MTIME_MS),
             )
         val db = StateDatabase(dbPath)
         db.initialize()
         try {
             db.upsertEntry(row("/sweep/a.txt", "rid-sweep-a"))
-            db.upsertEntry(row("/sweep/b.txt", "rid-sweep-b"))
+            db.upsertEntry(row("/sweep/b.txt", "rid-sweep-b", isFolder = folderAtB))
             db.upsertEntry(row("/sweep/c.txt", "rid-sweep-c"))
         } finally {
             db.close()
@@ -1532,6 +1542,30 @@ class IpcContractCorpusTest {
             serveJob.cancel()
             runCatching { dir.toFile().deleteRecursively() }
         }
+    }
+
+    /**
+     * gkrost/unidrive-cli#1333: `events/refresh.done.ndjson`, `events/enumerate.done.ndjson` and `events/sync-lost.ndjson`, three
+     * lines of the `sync.subscribe` stream: the end of a `refresh.run` job, the end of a `sync.enumerate` job (as the handler emits
+     * it, its random job id set to the fixture's) and the `lost` line a subscriber gets where lines were dropped. Byte for byte.
+     */
+    @Test
+    fun sync_stream_done_and_lost_lines_match_corpus() = runBlocking {
+        val zero = "00000000-0000-0000-0000-000000000000"
+        assertEquals(loadEventLine("refresh.done"), RefreshDoneEvent(jobId = zero, ok = true).encode(), "events/refresh.done")
+        assertEquals(loadEventLine("sync-lost"), LostEvent(sinceLast = 3).encode(), "events/sync-lost")
+
+        val engine =
+            object : org.krost.unidrive.engine.EnumerationEntryPoint {
+                override suspend fun enumerateRemoteIntoState(reset: Boolean) = EnumerateResult(ok = true, upserted = 3, reaped = 1, complete = true)
+            }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlin.coroutines.coroutineContext + kotlinx.coroutines.SupervisorJob())
+        val emitted = mutableListOf<String>()
+        val handler = EnumerateRpcHandler(engine, scope, emit = { emitted.add(it) })
+        val jobId = (Json.parseToJsonElement(handler.handle("c", """{"verb":"sync.enumerate"}""")) as JsonObject).getValue("job_id").jsonPrimitive.content
+        handler.awaitInFlight()
+        scope.cancel()
+        assertEquals(loadEventLine("enumerate.done"), emitted.single().replace(jobId, zero), "events/enumerate.done")
     }
 
     /**

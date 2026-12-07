@@ -80,6 +80,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `sweep_item_unknown` | bare |
 | `sweep_mismatch` | bare |
 | `sweep_store_failed` | bare |
+| `sweep_unspend_failed` | bare |
 | `invalid_items` | bare |
 | `invalid_count` | bare |
 | `invalid_items_hash` | bare |
@@ -136,6 +137,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `invalid_dry_run` | bare |
 | `invalid_endpoint_class` | bare |
 | `invalid_filters` | bare |
+| `invalid_force_delete` | bare |
 | `invalid_included` | bare |
 | `invalid_is_dir` | bare |
 | `invalid_list_excluded` | bare |
@@ -146,6 +148,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `invalid_prefix` | bare |
 | `invalid_range` | bare |
 | `invalid_reason` | bare |
+| `invalid_reset` | bare |
 | `invalid_result` | bare |
 | `invalid_superseded` | bare |
 | `invalid_target` | bare |

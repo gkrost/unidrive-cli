@@ -189,7 +189,7 @@ What was measured is the S0 delete (1.6). A separate finding about this profile'
 `auto-poll: enumerate failed (Not authenticated)` with the back-off growing to 600 s, then `quota refresh failed ... no OneDrive token
 is stored for this profile`; a restarted daemon later polled every 60 s and reported authenticated. Whether a token was written in
 between or a provider instance never re-read one is not decidable from here; the log lines and their timestamps are the evidence.
-That episode belongs to gkrost/unidrive-windows#1596 and is not tracked here. Nothing was restarted or repaired by this spike.
+That episode belongs to the Windows client's tracker and is not tracked here. Nothing was restarted or repaired by this spike.
 
 ### 1.6 Results: S0, `rm -r` of a 622-entry tree through each daemon
 
@@ -504,7 +504,7 @@ Open questions found while writing (unverified here, none filed from this report
   is not its only caller: any one-shot verb that starts in a burst gets the same closed handshake, and the message sends the user to
   `daemon status` for a daemon that is well. It deserves its own issue; none is filed from this report.
 - **B.** What does the provider's purge of a trashed folder do with the children's rows (still `EXISTS` under a trashed parent)?
-- **C.** The OneDrive daemon's "no token stored" episode (1.5) is part of gkrost/unidrive-windows#1596.
+- **C.** The OneDrive daemon's "no token stored" episode (1.5) is tracked in the Windows client's tracker.
 - **D.** After a daemon-routed delete of 622 rows the mounted folder still showed 227 entries while the daemon's view no longer listed the
   root. Whether the invalidation for a bulk subtree tombstone names every path is the first thing to check; the numbers are in 1.6 and 1.7.
 

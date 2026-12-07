@@ -11,21 +11,32 @@ import java.util.concurrent.ConcurrentHashMap
  * gkrost/unidrive-cli#926 S3: the `sync.subscribe` stream, shaped like the hydration event stream. Every subscriber gets its own
  * bounded queue ([capacity] lines) and its own writer coroutine. [offer] never waits on a socket, so a subscriber that reads
  * nothing delays nobody else. When a queue is full, its oldest line is dropped and counted, and the writer sends one
- * `{"event":"lost","since_last":N}` line ahead of the next line it delivers. [write] answers false for a connection that is gone;
- * its writer then ends.
+ * `{"event":"lost","since_last":N}` line ahead of the line that followed the gap; a gap the shared stage left before a line
+ * ([offer]'s `lostBefore`, gkrost/unidrive-cli#1333) is reported the same way. A gap with no line after it reaches the
+ * subscriber as a marker ([offer]'s `line` of null, gkrost/unidrive-cli#1333): a `lost` line alone. [write] answers false
+ * for a connection that is gone; its writer then ends.
  *
- * A subscriber that [remove] or a repeat [add] stops delivers nothing after the line it is writing: what it still held is dropped,
- * not written. The stream starts with a state dump, and a line from before that dump would move a client's state back.
+ * A subscriber is handed the lines from its `startSeq` on, and a held one ([add]) writes nothing until [release]: its state dump
+ * goes first. A repeat [add] keeps the queue and the writer it has. A subscriber that [remove] stops delivers nothing after the
+ * line it is writing: what it still held is dropped, not written.
  */
 internal class IpcSyncFanOut(
     private val scope: CoroutineScope,
     private val write: suspend (connectionId: String, line: String) -> Boolean,
     private val capacity: Int = QUEUE_CAPACITY,
 ) {
-    // `lines`, `dropped` and `stopped` are read and written under the subscriber's monitor.
-    private class Subscriber {
-        val lines = ArrayDeque<String>()
-        var dropped = 0L
+    // A queued line (null for a marker that stands for its lost lines alone) and the lines lost right before it.
+    private class Entry(
+        val line: String?,
+        var lostBefore: Long,
+    )
+
+    // `lines`, `held` and `stopped` are read and written under the subscriber's monitor.
+    private class Subscriber(
+        val startSeq: Long,
+        var held: Boolean,
+    ) {
+        val lines = ArrayDeque<Entry>()
         val wake = Channel<Unit>(Channel.CONFLATED)
         var stopped = false
 
@@ -36,9 +47,14 @@ internal class IpcSyncFanOut(
 
     private val subscribers = ConcurrentHashMap<String, Subscriber>()
 
-    fun add(connectionId: String) {
-        val sub = Subscriber()
-        subscribers.put(connectionId, sub)?.let { stop(it) } // a repeat subscribe: one writer per connection
+    /** Subscribes [connectionId] to the lines from [startSeq] on; false, and nothing changed, when it is subscribed already. */
+    fun add(
+        connectionId: String,
+        startSeq: Long = 0,
+        held: Boolean = false,
+    ): Boolean {
+        val sub = Subscriber(startSeq, held)
+        if (subscribers.putIfAbsent(connectionId, sub) != null) return false
         sub.job =
             scope.launch {
                 try {
@@ -48,6 +64,14 @@ internal class IpcSyncFanOut(
                     sub.wake.close()
                 }
             }
+        return true
+    }
+
+    /** Lets a held subscriber's writer start. */
+    fun release(connectionId: String) {
+        val sub = subscribers[connectionId] ?: return
+        synchronized(sub) { sub.held = false }
+        sub.wake.trySend(Unit)
     }
 
     fun remove(connectionId: String) {
@@ -62,16 +86,30 @@ internal class IpcSyncFanOut(
     /** True while [connectionId] has a subscriber that has not been stopped or ended. */
     internal fun isSubscribed(connectionId: String): Boolean = subscribers.containsKey(connectionId)
 
-    fun offer(line: String) {
+    /**
+     * Deals [line], the stream's line [seq], to every subscriber from [seq] on; [lostBefore] lines right before it were lost.
+     * A marker ([line] null) is no line of its own: a subscriber gets only the `lost` line for the losses from its start on,
+     * and where none of them are its own it gets nothing at all.
+     */
+    fun offer(
+        line: String?,
+        seq: Long = 0,
+        lostBefore: Long = 0,
+    ) {
         for (sub in subscribers.values) {
+            if (line != null && seq < sub.startSeq) continue // its state dump shows this line already
             synchronized(sub) {
                 // It is out of the map by now; this iteration may still hold it.
                 if (sub.stopped) return@synchronized
+                // Only the lost lines from its start on are its own.
+                val lost = minOf(lostBefore, seq - sub.startSeq)
+                if (line == null && lost <= 0) return@synchronized // the marker holds no loss of its own for this subscriber
+                val entry = Entry(line, lost)
                 if (sub.lines.size >= capacity) {
-                    sub.lines.removeFirst()
-                    sub.dropped++
+                    val gone = sub.lines.removeFirst()
+                    (sub.lines.firstOrNull() ?: entry).lostBefore += gone.lostBefore + 1
                 }
-                sub.lines.addLast(line)
+                sub.lines.addLast(entry)
             }
             sub.wake.trySend(Unit)
         }
@@ -82,19 +120,17 @@ internal class IpcSyncFanOut(
         sub: Subscriber,
     ) {
         while (true) {
-            val (line, lost) =
+            val next =
                 synchronized(sub) {
                     if (sub.stopped) return
-                    val next = sub.lines.removeFirstOrNull()
-                    val lost = if (next != null) sub.dropped.also { sub.dropped = 0 } else 0L
-                    next to lost
+                    if (sub.held) null else sub.lines.removeFirstOrNull()
                 }
-            if (line == null) {
+            if (next == null) {
                 if (sub.wake.receiveCatching().isClosed) return
                 continue
             }
-            if (lost > 0 && !write(connectionId, LostEvent(sinceLast = lost).encode())) return
-            if (!write(connectionId, line)) return
+            if (next.lostBefore > 0 && !write(connectionId, LostEvent(sinceLast = next.lostBefore).encode())) return
+            if (next.line != null && !write(connectionId, next.line)) return
         }
     }
 
@@ -103,7 +139,6 @@ internal class IpcSyncFanOut(
         synchronized(sub) {
             sub.stopped = true
             sub.lines.clear()
-            sub.dropped = 0
         }
         sub.job?.cancel()
         sub.wake.close()

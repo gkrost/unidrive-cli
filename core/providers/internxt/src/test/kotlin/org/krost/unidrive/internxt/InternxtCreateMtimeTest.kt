@@ -49,7 +49,7 @@ class InternxtCreateMtimeTest {
                     when {
                         url.contains("/v2/buckets/") && url.contains("/files/start") ->
                             respond("""{"uploads":[{"index":0,"uuid":"shard-1","url":"$shardUrl"}]}""", HttpStatusCode.OK, json)
-                        url == shardUrl -> respond("", HttpStatusCode.OK)
+                        url == shardUrl -> readBodyToEnd(request.body).let { respond("", HttpStatusCode.OK) }
                         url.contains("/v2/buckets/") && url.contains("/files/finish") ->
                             respond("""{"id":"bucket-entry-1","index":"${"aa".repeat(32)}","bucket":"$bucket","name":"enc"}""", HttpStatusCode.OK, json)
                         request.url.encodedPath == "/drive/files" && request.method == HttpMethod.Post -> {

@@ -99,7 +99,7 @@ class IpcServerJsonTest {
                 """{"ok":true}"""
             }
             val profile = "pro\"file\\" + awkward
-            srv.updateState(
+            srv.setStateForTest(
                 IpcServer.SyncState(
                     profile = profile,
                     phase = awkward,

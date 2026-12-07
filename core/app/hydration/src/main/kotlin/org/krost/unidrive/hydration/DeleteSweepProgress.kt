@@ -11,12 +11,15 @@ import java.util.UUID
  * the count the mount publishes only goes down, so a client that joins late cannot show "remaining of total", an ETA,
  * or whether a bar from an earlier sweep is still the same one. The daemon tracks what the marks tell it and answers
  * from [snapshot]: the size the sweep started with, what is still owed, when the first delete landed, and a sweep id
- * that changes with every new sweep. Counts only, no paths — the held record is counts-only by design (windows#1310),
+ * that changes with every new sweep. Counts only, no paths — the held record is counts-only by design,
  * and this status sits where other programs read it.
  *
  * The tracker counts the ops the client counts: one marked `hydration.unlink` or `hydration.rmdir` (recursive or not)
  * is one item. A marked delete that answers an error stays owed; the client retries it, and its later completion
- * decrements. A sweep whose deletes stop landing is cleared after [SWEEP_QUIET_MS] (a big subtree rmdir can occupy the
+ * decrements. A sealed sweep (gkrost/unidrive-cli#798, deletes under a `sweep_id`) follows its items instead
+ * (gkrost/unidrive-cli#1330): a refusal that gave its item back stays owed, an item that stays spent without landing
+ * (a provider failure) is counted off at once ([completed] with `landed = false`), and a sweep that is dropped
+ * (cancelled, replaced, mismatched, expired) takes its bar with it ([dropped]). A sweep whose deletes stop landing is cleared after [SWEEP_QUIET_MS] (a big subtree rmdir can occupy the
  * engine for minutes, gkrost/unidrive-cli#634, so the window is generous like the outcome table's TTL) — the fields
  * then read as absent, the same as after the last item landed. Thread-safe: the IPC handlers and the status reply run
  * on different pools.
@@ -89,12 +92,22 @@ class DeleteSweepProgress(private val nowMs: () -> Long = System::currentTimeMil
      * different total belongs to an earlier sweep (it was in flight when the next hold was declared) and counts nothing.
      */
     @Synchronized
-    fun completed(total: Int) {
+    fun completed(
+        total: Int,
+        // gkrost/unidrive-cli#1330: false for a sealed sweep's item that stays spent without landing; it restarts no window.
+        landed: Boolean = true,
+    ) {
         val now = nowMs()
         val current = live(now)?.takeIf { it.total == total } ?: return
-        current.lastActivityAtMs = now
+        if (landed) current.lastActivityAtMs = now
         current.remaining -= 1
         if (current.remaining <= 0) active = null
+    }
+
+    /** gkrost/unidrive-cli#1330: the sealed sweep [sweepId] was dropped; its bar goes, the bar of any other sweep stays. */
+    @Synchronized
+    fun dropped(sweepId: String) {
+        if (active?.sweepId == sweepId) active = null
     }
 
     /**

@@ -63,7 +63,7 @@ class GoneFolderTombstone internal constructor(
         val id = folder.remoteId ?: return 0
         val cacheEvictions = mutableListOf<Triple<String, Path, Long?>>()
         val changed = mutableSetOf<String>()
-        // windows#454 item 9: the row lookups and the file-stat guards run before the write, and the flips go through
+        // Client-side review: the row lookups and the file-stat guards run before the write, and the flips go through
         // markDeletedChunked — a folder with tens of thousands of rows no longer holds the monitor and every writer
         // behind it for one unbounded transaction.
         val current = db.getEntry(folder.path)?.takeIf { it.isFolder && it.remoteId == id } ?: return 0

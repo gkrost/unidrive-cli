@@ -1,13 +1,38 @@
 # Sync progress events (`sync.subscribe` stream) - Spec
 
-**Status:** Implemented. Source of truth: `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcProgressReporter.kt`
-(the only producer; every line goes through its private `emit`). Pinned by `IpcProgressReporterSpecTest`, which drives every
+**Status:** Implemented. The tables below are the lines of `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcProgressReporter.kt`
+(every line of it goes through its private `emit`). Pinned by `IpcProgressReporterSpecTest`, which drives every
 emission and fails when an event, a field, or a warning variant is missing from the tables below, or is listed here and no
-longer emitted. gkrost/unidrive-cli#1067.
+longer emitted. gkrost/unidrive-cli#1067. The reporter is one producer of the stream among several; see [Producers](#producers).
 
-This is the stream a `sync --watch` run (and a daemon sync loop) sends to a connection that issued `sync.subscribe`
-([sync-progress-subscriber-set-design.md](sync-progress-subscriber-set-design.md)). The hydration events of the same socket
-(`queued`, `hydrated`, ...) are a different stream, listed in [ipc-write-protocol.md](ipc-write-protocol.md) section 4.
+This is the stream a `sync --watch` run (and a daemon sync loop) sends to a connection that issued `sync.subscribe`. The
+hydration events of the same socket (`queued`, `hydrated`, ...) are a different stream, listed in
+[ipc-write-protocol.md](ipc-write-protocol.md) section 4.
+
+## Producers
+
+Every line of the stream goes through `IpcServer.emit` (gkrost/unidrive-cli#1333 lists them all):
+
+- The events of the tables below: `IpcProgressReporter`, wired by `unidrive sync` (`SyncCommand`); the daemon does not use it.
+- `refresh.done`: `RefreshRpcHandler`, the end of a `refresh.run` job (corpus `events/refresh.done.ndjson`).
+- `enumerate.done`: `EnumerateRpcHandler`, the end of a `sync.enumerate` job (corpus `events/enumerate.done.ndjson`).
+- `paused` and `resumed`: `PauseRpcHandler`, for `daemon.pause`, `daemon.resume`, a timed pause that runs out, and
+  `vault.lock`/`vault.unlock` (`paused` with `reason` `vault_locked`) (corpus `events/paused*.ndjson`,
+  `events/resumed*.ndjson`, `events/vault-locked.ndjson`).
+- `scope.changed`: `scope.set` when it applied a change (corpus `events/scope-changed.ndjson`).
+- `view.invalidated`: `trash.restore`, once the restored rows are in the state.
+- `lost`: the stream itself, see Delivery below (corpus `events/sync-lost.ndjson`).
+
+No other code emits on this stream. The `paused`, `resumed`, `scope.changed` and `view.invalidated` lines also go to the
+hydration stream.
+
+**Delivery.** A new subscriber reads `{"ok":true}`, then the state dump (at most one each of `sync_started`, `scan_progress`,
+`action_count`, `action_progress`, made from the state the server holds), then every line emitted after the dump's state,
+in the order emitted. A line emitted while the dump is written waits behind it; a line the dump already shows is not sent
+again. When a line is dropped, either because the server's shared stage (256 lines) is full or because the subscriber's own
+queue (256 lines) is, the subscriber gets `{"event":"lost","since_last":N}` ahead of the next line it is sent. N is the
+number of lines dropped there. A repeat `sync.subscribe` on the same connection keeps that connection's queue and order and
+sends no second dump.
 
 ## Wire shape
 

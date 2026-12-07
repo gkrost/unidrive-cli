@@ -85,7 +85,7 @@ class CredentialStoreTest {
 
     @Test
     fun `a load whose read fails propagates instead of reading as signed out`() {
-        // windows#454 item 3: a locked credential file is an I/O failure, not "not signed in" — the daemon used to
+        // Client-side review: a locked credential file is an I/O failure, not "not signed in" — the daemon used to
         // go into a needless re-sign-in. Here the store name is a directory, so the read throws.
         val locked = store() // the credential file's name is a directory: the read throws
         Files.createDirectory(dir.resolve("creds.json"))

@@ -3,12 +3,12 @@ package org.krost.unidrive.cli
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.krost.unidrive.engine.EnumerationEntryPoint
 import org.krost.unidrive.http.UrlRedaction
+import org.krost.unidrive.ipc.EnumerateDoneEvent
 import org.krost.unidrive.ipc.EnumerateStartedReply
 import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.IpcErrorTokens
 import org.krost.unidrive.sync.EnumerateResult
 import org.slf4j.LoggerFactory
 import java.util.UUID
@@ -73,30 +73,11 @@ class EnumerateRpcHandler(
                     val result = engine.enumerateRemoteIntoState(reset)
                     if (result.ok && result.skipped && reset) {
                         // archive#1037: another pass held the single-flight flag, so the cursor reset never ran (see RefreshRpcHandler).
-                        buildJsonObject {
-                            put("event", "enumerate.done")
-                            put("job_id", jobId)
-                            put("ok", false)
-                            put("error", "busy")
-                            put("message", RESET_BUSY_MESSAGE)
-                        }.toString()
+                        EnumerateDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.Busy.token, message = RESET_BUSY_MESSAGE).encode()
                     } else if (result.ok) {
-                        buildJsonObject {
-                            put("event", "enumerate.done")
-                            put("job_id", jobId)
-                            put("ok", true)
-                            put("upserted", result.upserted)
-                            put("reaped", result.reaped)
-                            put("complete", result.complete)
-                        }.toString()
+                        EnumerateDoneEvent(jobId = jobId, ok = true, upserted = result.upserted, reaped = result.reaped, complete = result.complete).encode()
                     } else {
-                        buildJsonObject {
-                            put("event", "enumerate.done")
-                            put("job_id", jobId)
-                            put("ok", false)
-                            put("error", "provider_error")
-                            put("message", UrlRedaction.redact(result.error ?: ""))
-                        }.toString()
+                        EnumerateDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.ProviderError.token, message = UrlRedaction.redact(result.error ?: "")).encode()
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     log.info("sync.enumerate cancelled (shutdown): job_id=$jobId")
@@ -105,27 +86,14 @@ class EnumerateRpcHandler(
                     // of silently completing. Catch Exception, not Throwable: the encode-site
                     // gate (gkrost/unidrive-cli#1332) fails the test run where the token is unregistered.
                     try {
-                        emit(
-                            buildJsonObject {
-                                put("event", "enumerate.done")
-                                put("job_id", jobId)
-                                put("ok", false)
-                                put("error", "shutdown")
-                            }.toString(),
-                        )
+                        emit(EnumerateDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.Shutdown.token).encode())
                     } catch (emitFailed: Exception) {
                         log.debug("enumerate.done for the cancelled run reached no subscriber: job_id=$jobId", emitFailed)
                     }
                     throw e
                 } catch (e: Exception) {
                     log.warn("sync.enumerate failed: job_id=$jobId", e)
-                    buildJsonObject {
-                        put("event", "enumerate.done")
-                        put("job_id", jobId)
-                        put("ok", false)
-                        put("error", "provider_error")
-                        put("message", UrlRedaction.redact(e.message ?: ""))
-                    }.toString()
+                    EnumerateDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.ProviderError.token, message = UrlRedaction.redact(e.message ?: "")).encode()
                 }
             runCatching { emit(terminalEvent) }
             // The slot is freed after the terminal event, not before (gkrost/unidrive-cli#442).

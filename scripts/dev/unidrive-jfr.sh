@@ -66,7 +66,7 @@ APP_ARGS=("$@")
 # ── Resolve jar ────────────────────────────────────────────────────────────
 # UD-718: glob the newest matching jar (by mtime) instead of pinning a
 # version. The pre-fix form hard-coded 'unidrive-0.0.1.jar' /
-# 'unidrive-mcp-0.0.1.jar' which silently rots every version bump.
+# the MCP jar's 0.0.1 name, which silently rots every version bump.
 if [[ "$MCP" -eq 1 ]]; then
   JAR_GLOB="unidrive-mcp-*.jar"
   KIND="mcp"
@@ -85,7 +85,7 @@ if [[ -n "$JAR_OVERRIDE" ]]; then
   JAR="$JAR_OVERRIDE"
 else
   # ls -t is newest-first by mtime; filter out the MCP sibling so the CLI
-  # glob 'unidrive-*.jar' doesn't accidentally match 'unidrive-mcp-*.jar'.
+  # glob 'unidrive-*.jar' doesn't accidentally match the MCP jar.
   if [[ "$MCP" -eq 1 ]]; then
     # shellcheck disable=SC2012  # filenames are project-controlled
     JAR=$(ls -t "$LIB_DIR"/$JAR_GLOB 2>/dev/null | head -n 1)

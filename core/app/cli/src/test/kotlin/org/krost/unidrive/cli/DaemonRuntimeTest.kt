@@ -426,7 +426,7 @@ class DaemonRuntimeTest {
     }
 
     // gkrost/unidrive-cli#267: OneDrive and Dropbox refuse with NotSignedInException when nothing is stored. The Windows client
-    // offers its sign-in only for an exit 78 whose error log names auth_required (unidrive-windows DaemonAuthRefusal), so the
+    // offers its sign-in only for an exit 78 whose error log names auth_required (the client's DaemonAuthRefusal), so the
     // start's line says it, as Internxt's AuthRequiredException and the offline credential gate do.
     @Test
     fun `a start with nothing stored to sign in with says auth_required and the remedy on stderr`() =

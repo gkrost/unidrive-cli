@@ -26,6 +26,10 @@
 {"ok":false,"error":"sweep_item_unknown"}
 {"verb":"hydration.unlink","path":"/sweep/c.txt","sweep_id":"SWEEP-ID"}
 {"ok":false,"error":"sweep_item_unknown"}
+{"verb":"hydration.unlink","path":"/sweep/b.txt","sweep_id":"SWEEP-ID"}
+{"ok":false,"error":"path_is_folder"}
+{"verb":"hydration.unlink","path":"/sweep/b.txt","sweep_id":"SWEEP-ID"}
+{"ok":false,"error":"path_is_folder"}
 {"verb":"deletes.sweep_cancel","sweep_id":"SWEEP-ID"}
 {"ok":true}
 {"verb":"hydration.unlink","path":"/sweep/b.txt","sweep_id":"SWEEP-ID"}
