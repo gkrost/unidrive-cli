@@ -1,5 +1,7 @@
 package org.krost.unidrive.hydration
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -450,5 +452,167 @@ class DeleteSweepAuthorizationsTest {
                 "a count the stored record could never hold is refused before it is opened",
             )
         }
+    }
+
+    // ── a refusal that deleted nothing gives its item back (gkrost/unidrive-cli#1330) ──────────
+
+    private fun unlinkWith(sweepId: String, path: String = "/a.txt") = """{"verb":"hydration.unlink","path":"$path","sweep_id":"$sweepId"}"""
+
+    private fun rmdirWith(sweepId: String, path: String) = """{"verb":"hydration.rmdir","path":"$path","sweep_id":"$sweepId"}"""
+
+    @Test
+    fun `a_busy_refusal_unspends_the_item_and_the_retry_runs_the_delete`() = runTest {
+        val env = HydrationTestEnv(recoveryUploadScope = this)
+        val gate = CompletableDeferred<Unit>()
+        env.syncEngine.setUploadGate(gate)
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        env.syncEngine.seedCacheContent("/a.txt", "the bytes")
+        assertTrue(env.hydration.openForWrite("conn1", "h1", "/a.txt", env.syncEngine.resolveCachePath("/a.txt")) is OpenResult.Ok)
+        val h = handler(env, store())
+        val sweepId = beginSealedOne(h, "/a.txt")
+
+        assertEquals("busy", error(h.handle("conn", unlinkWith(sweepId)).trim()), "the upload in flight holds the delete off")
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("""{"ok":true}""", h.handle("conn", unlinkWith(sweepId)).trim(), "the retry with the same sweep_id runs, it is not spent:true")
+        deleted(env, "/a.txt")
+    }
+
+    @Test
+    fun `a_not_empty_refusal_unspends_the_item_and_the_retry_runs_the_delete`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/sub", remoteSize = 0, isFolder = true)
+        env.stateDb.insertUnhydratedEntry("/sub/x.txt", remoteSize = 5)
+        val h = handler(env, store())
+        val sweepId = beginSealedOne(h, "/sub", op = "rmdir")
+
+        assertEquals("not_empty", error(h.handle("conn", rmdirWith(sweepId, "/sub")).trim()))
+        untouched(env, "/sub")
+        assertEquals("""{"ok":true}""", h.handle("conn", """{"verb":"hydration.unlink","path":"/sub/x.txt"}""").trim(), "the folder is emptied by an ordinary delete")
+
+        assertEquals("""{"ok":true}""", h.handle("conn", rmdirWith(sweepId, "/sub")).trim(), "the retry with the same sweep_id runs, it is not spent:true")
+        deleted(env, "/sub")
+    }
+
+    @Test
+    fun `a_path_is_folder_refusal_unspends_the_item_and_the_retry_runs_the_delete`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 0, isFolder = true)
+        val h = handler(env, store())
+        val sweepId = beginSealedOne(h, "/a.txt")
+
+        assertEquals("path_is_folder", error(h.handle("conn", unlinkWith(sweepId)).trim()))
+        untouched(env, "/a.txt")
+        // The folder goes by an ordinary delete and a file takes the name: the approved unlink now has its file.
+        assertEquals("""{"ok":true}""", h.handle("conn", """{"verb":"hydration.rmdir","path":"/a.txt"}""").trim())
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+
+        assertEquals("""{"ok":true}""", h.handle("conn", unlinkWith(sweepId)).trim(), "the retry with the same sweep_id runs, it is not spent:true")
+        deleted(env, "/a.txt")
+    }
+
+    @Test
+    fun `a_path_is_file_refusal_unspends_the_item_and_the_retry_runs_the_delete`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/sub", remoteSize = 5)
+        val h = handler(env, store())
+        val sweepId = beginSealedOne(h, "/sub", op = "rmdir")
+
+        assertEquals("path_is_file", error(h.handle("conn", rmdirWith(sweepId, "/sub")).trim()))
+        untouched(env, "/sub")
+        // The file goes by an ordinary delete and a folder takes the name: the approved rmdir now has its folder.
+        assertEquals("""{"ok":true}""", h.handle("conn", """{"verb":"hydration.unlink","path":"/sub"}""").trim())
+        env.stateDb.insertUnhydratedEntry("/sub", remoteSize = 0, isFolder = true)
+
+        assertEquals("""{"ok":true}""", h.handle("conn", rmdirWith(sweepId, "/sub")).trim(), "the retry with the same sweep_id runs, it is not spent:true")
+        deleted(env, "/sub")
+    }
+
+    @Test
+    fun `a_name_clash_refusal_unspends_the_item_and_the_retry_runs_the_delete`() = runTest {
+        // Built from code points so the source stays ASCII: the composed and the decomposed spelling of one name.
+        val nfc = "/caf" + String(intArrayOf(0xE9), 0, 1) + ".txt"
+        val nfd = "/cafe" + String(intArrayOf(0x301), 0, 1) + ".txt"
+        val env = HydrationTestEnv()
+        val h = handler(env, store())
+        // A create records the composed spelling as the first one a client used for the name.
+        assertTrue(h.handle("conn", """{"verb":"hydration.create","path":"$nfc"}""").contains("\"ok\":true"))
+        val sweepId = beginSealedOne(h, nfc)
+
+        assertEquals("name_clash", error(h.handle("conn", unlinkWith(sweepId, nfd)).trim()), "the twin spelling is refused before anything is deleted")
+        assertEquals(EntryStatus.EXISTS, env.stateDb.statusOf(nfc), "nothing was deleted")
+
+        assertEquals("""{"ok":true}""", h.handle("conn", unlinkWith(sweepId, nfc)).trim(), "the retry by the first spelling, same sweep_id, runs")
+        assertEquals(null, env.stateDb.statusOf(nfc), "the never-uploaded file's row is gone")
+    }
+
+    @Test
+    fun `a_provider_failure_leaves_the_item_spent`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        env.providerForTest.deleteFailure = java.io.IOException("the provider answered 500 (test stand-in)")
+        val h = handler(env, store())
+        val sweepId = beginSealedOne(h, "/a.txt")
+
+        assertEquals("provider_error", error(h.handle("conn", unlinkWith(sweepId)).trim()))
+        env.providerForTest.deleteFailure = null
+
+        assertEquals(
+            """{"ok":true,"spent":true}""",
+            h.handle("conn", unlinkWith(sweepId)).trim(),
+            "whether the failed provider call deleted anything is unknown: the item stays spent",
+        )
+        untouched(env, "/a.txt")
+    }
+
+    @Test
+    fun `a_crash_between_the_spend_and_the_delete_leaves_the_item_spent`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val record = scratch().resolve("deletes.sweep")
+        val first = DeleteSweepAuthorizations(record)
+        val sweepId = beginSealedOne(handler(env, first), "/a.txt")
+        // The spend lands on disk, then the process dies before the delete ran or its refusal could give the item back.
+        assertTrue(first.authoriseDelete(facts(), sweepId, marked = false, needsSweep = true) is DeleteSweepAuthorizations.DeleteSweepAuth.Approved)
+        val restarted = handler(env, DeleteSweepAuthorizations(record))
+
+        assertEquals("""{"ok":true,"spent":true}""", restarted.handle("conn", unlinkWith(sweepId)).trim(), "no delete runs twice off one approval")
+        untouched(env, "/a.txt")
+    }
+
+    @Test
+    fun `an_unspent_item_is_owed_again_after_a_restart`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 0, isFolder = true)
+        val record = scratch().resolve("deletes.sweep")
+        val h = handler(env, DeleteSweepAuthorizations(record))
+        val sweepId = beginSealedOne(h, "/a.txt")
+
+        assertEquals("path_is_folder", error(h.handle("conn", unlinkWith(sweepId)).trim()))
+
+        val replay = DeleteSweepAuthorizations(record).authoriseDelete(facts(), sweepId, marked = false, needsSweep = true)
+        assertTrue(replay is DeleteSweepAuthorizations.DeleteSweepAuth.Approved, "the un-spend is on disk, not only in memory: $replay")
+    }
+
+    @Test
+    fun `an_unspend_that_cannot_be_written_keeps_the_item_spent_and_says_so`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 0, isFolder = true)
+        val record = scratch().resolve("deletes.sweep")
+        // The fourth seal is the un-spend (the begin, the sealing page and the spend were the first three): it refuses.
+        val h = handler(env, storeOver(record, sealer = RefusingProtector(refuseOnCall = 4)))
+        val sweepId = beginSealedOne(h, "/a.txt")
+
+        assertEquals(
+            """{"ok":false,"error":"sweep_unspend_failed","refused":"path_is_folder"}""",
+            h.handle("conn", unlinkWith(sweepId)).trim(),
+            "nothing was deleted, and the item stays spent: the reply says both",
+        )
+        assertEquals("""{"ok":true,"spent":true}""", h.handle("conn", unlinkWith(sweepId)).trim(), "in memory the item stays spent, as on disk")
+        assertTrue(
+            storeOver(record).authoriseDelete(facts(), sweepId, marked = false, needsSweep = true) is DeleteSweepAuthorizations.DeleteSweepAuth.SpentAlready,
+            "on disk the item stays spent (fail safe)",
+        )
     }
 }

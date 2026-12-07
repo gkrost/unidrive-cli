@@ -80,6 +80,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `sweep_item_unknown` | bare |
 | `sweep_mismatch` | bare |
 | `sweep_store_failed` | bare |
+| `sweep_unspend_failed` | bare |
 | `invalid_items` | bare |
 | `invalid_count` | bare |
 | `invalid_items_hash` | bare |

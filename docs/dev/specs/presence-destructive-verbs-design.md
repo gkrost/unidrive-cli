@@ -231,7 +231,7 @@ against a stolen token, and the engine has no mass-delete ceiling of its own (`m
    matches `op`, `path` and every flag exactly; otherwise `sweep_item_unknown` (nothing deleted). The flags are part of the
    item, so a proof for trashing cannot authorise `permanent` or `discard_local`.
 4. Ok: the item is spent and counted. Error (`busy`, `not_empty`, ...): the item stays owed and may be retried with the
-   same `sweep_id`. A spent item sent again answers `{"ok":true,"spent":true}` without running the delete (the ok reply
+   same `sweep_id`. A provider failure spends the item: whether it deleted is unknown (gkrost/unidrive-cli#1330). A spent item sent again answers `{"ok":true,"spent":true}` without running the delete (the ok reply
    was lost; a new file at that path must not be deleted).
 5. `daemon.status` `delete_sweep`: the sealed sweep starts `DeleteSweepProgress` with `total = count` and reports the
    begin's `sweep_id` instead of a fresh UUID (`DeleteSweepProgress.kt:69`); remaining and the quiet expiry are unchanged.
@@ -335,7 +335,7 @@ One named test per invariant (engine side; `PresenceProofsTest`, the handler tes
 | a sweep is unusable until sealed and hash-checked | implemented: `DeleteSweepAuthorizationsTest.a_delete_before_the_seal_is_refused_sweep_not_sealed`, `.a_page_that_fails_the_items_hash_is_sweep_mismatch_and_drops_the_sweep` |
 | only listed items with identical flags run | implemented: `.a_delete_of_an_unlisted_path_is_refused_sweep_item_unknown`, `.a_delete_with_mismatched_flags_is_refused_sweep_item_unknown`, `.an_rmdir_approval_covers_its_recursive_and_discard_local_flags_exactly` |
 | a spent item is not deleted twice | implemented: `.a_spent_item_answers_ok_without_running_the_delete_again`, `.a_spent_item_survives_a_restart_as_spent` |
-| a failed item stays owed and retries | design 4a step 4; the item is only spent on the ok path (`confirmDelete`), a refusal leaves it unspent |
+| a failed item stays owed and retries | implemented (gkrost/unidrive-cli#1330): the spend is written before the delete runs and a refusal that deleted nothing gives it back on disk: `.a_busy_refusal_unspends_the_item_and_the_retry_runs_the_delete`, `.a_not_empty_refusal_unspends_the_item_and_the_retry_runs_the_delete`, `.a_path_is_folder_refusal_unspends_the_item_and_the_retry_runs_the_delete`, `.a_path_is_file_refusal_unspends_the_item_and_the_retry_runs_the_delete`, `.a_name_clash_refusal_unspends_the_item_and_the_retry_runs_the_delete`, `.an_unspent_item_is_owed_again_after_a_restart`; a provider failure and a crash between spend and delete stay spent: `.a_provider_failure_leaves_the_item_spent`, `.a_crash_between_the_spend_and_the_delete_leaves_the_item_spent`; an un-spend that cannot be written stays spent and answers `sweep_unspend_failed`: `.an_unspend_that_cannot_be_written_keeps_the_item_spent_and_says_so` |
 | `delete_sweep` reports the begin's id and counts | implemented: `.the_delete_sweep_status_reports_the_begin_s_sweep_id_and_count` |
 | ordinary deletes stay unguarded under `destructive` | implemented: `.an_ordinary_delete_stays_unguarded_under_destructive`, `.a_marked_delete_under_the_off_policy_behaves_as_before` |
 | a marked delete without `sweep_id` fails closed under `destructive` | implemented: `.a_marked_delete_without_a_sweep_id_is_refused_sweep_required_under_destructive` |

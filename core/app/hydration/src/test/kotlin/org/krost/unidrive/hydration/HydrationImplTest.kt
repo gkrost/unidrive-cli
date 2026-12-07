@@ -505,7 +505,11 @@ internal class MinimalFakeProvider(
         remoteFiles.remove(remotePath)
     }
 
+    // gkrost/unidrive-cli#1330: delete fails with this (null: it deletes).
+    @Volatile var deleteFailure: Exception? = null
+
     override suspend fun delete(remotePath: String, ifMatchETag: String?) {
+        deleteFailure?.let { throw it }
         deletedPaths.add(remotePath)
         remoteFiles.remove(remotePath)
     }

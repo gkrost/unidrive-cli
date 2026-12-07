@@ -94,6 +94,20 @@ data class SpentReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
+/**
+ * gkrost/unidrive-cli#1330: a delete under a `sweep_id` was refused before it deleted anything, but giving its item back
+ * could not be written: the item stays spent (a retry with the same `sweep_id` answers spent:true and deletes nothing).
+ * [refused] is the refusal's own token (`busy`, `not_empty`, `path_is_folder`, `path_is_file`, `name_clash`).
+ */
+@Serializable
+data class SweepUnspendFailedReply(
+    @EncodeDefault val ok: Boolean = false,
+    @EncodeDefault val error: String = "sweep_unspend_failed",
+    val refused: String,
+) : IpcLine {
+    override fun encode(): String = IpcWire.encode(serializer(), this)
+}
+
 /** hydration.rmdir's `not_empty` refusal; `reason` and `child` ride on it where the refusal knows them. */
 @Serializable
 data class NotEmptyReply(

@@ -505,7 +505,9 @@ class IpcContractCorpusTest {
      * delete runs unguarded; a delete marked `sweep_total` without a `sweep_id` is refused `sweep_required`; the
      * guarded `deletes.sweep_begin` is refused without a proof, enrolls (the passphrase co-factor), then runs with one;
      * the sealed list makes a marked delete with the begin's `sweep_id` run (the redundant mark ignored), a spent item
-     * answer `spent:true` without deleting again, and a delete with other flags or an unlisted path refuse; after a
+     * answer `spent:true` without deleting again, and a delete with other flags or an unlisted path refuse; a delete the
+     * engine refused (`/sweep/b.txt` is a folder, `path_is_folder`) leaves its item owed, so the retry with the same
+     * `sweep_id` runs it again instead of answering `spent:true` (gkrost/unidrive-cli#1330); after a
      * `deletes.sweep_cancel` the sweep's deletes are `sweep_unknown`. The begin's `sweep_id` is the run's: the
      * transcript's `SWEEP-ID` stands in for it from the begin's reply on.
      */
@@ -514,7 +516,7 @@ class IpcContractCorpusTest {
         val pairs = loadSession("presence-delete-sweep")
         val tempDir = TestScratch.directory("ipc-contract-delete-sweep-token")
         val socketPath = tempDir.resolve("daemon.sock")
-        seedSweepRows(tempDir.resolve("state.db"))
+        seedSweepRows(tempDir.resolve("state.db"), folderAtB = true)
         val runtime = DaemonRuntime(
             profileMode = ProfileMode.MOUNT,
             profileName = "contract_profile",
@@ -845,19 +847,22 @@ class IpcContractCorpusTest {
         }
     }
 
-    /** The three rows the delete-sweep session is written against; remote rows whose delete the stub lets land. */
-    private fun seedSweepRows(dbPath: Path) {
-        fun row(path: String, id: String) =
+    /**
+     * The three rows the delete-sweep session is written against; remote rows whose delete the stub lets land.
+     * [folderAtB] makes `/sweep/b.txt` a folder, so the presence session's approved unlink of it is refused (gkrost/unidrive-cli#1330).
+     */
+    private fun seedSweepRows(dbPath: Path, folderAtB: Boolean = false) {
+        fun row(path: String, id: String, isFolder: Boolean = false) =
             SyncEntry(
                 path = path, remoteId = id, remoteHash = "etag-$id", remoteSize = 5,
                 remoteModified = Instant.ofEpochMilli(FIXED_REMOTE_MS), localMtime = null, localSize = null,
-                isFolder = false, isPinned = false, isHydrated = false, lastSynced = Instant.ofEpochMilli(FIXED_MTIME_MS),
+                isFolder = isFolder, isPinned = false, isHydrated = false, lastSynced = Instant.ofEpochMilli(FIXED_MTIME_MS),
             )
         val db = StateDatabase(dbPath)
         db.initialize()
         try {
             db.upsertEntry(row("/sweep/a.txt", "rid-sweep-a"))
-            db.upsertEntry(row("/sweep/b.txt", "rid-sweep-b"))
+            db.upsertEntry(row("/sweep/b.txt", "rid-sweep-b", isFolder = folderAtB))
             db.upsertEntry(row("/sweep/c.txt", "rid-sweep-c"))
         } finally {
             db.close()

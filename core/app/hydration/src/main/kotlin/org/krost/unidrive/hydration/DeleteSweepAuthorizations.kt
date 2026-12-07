@@ -15,6 +15,7 @@ import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.OkReply
 import org.krost.unidrive.ipc.SweepAddedReply
 import org.krost.unidrive.ipc.SweepBeganReply
+import org.krost.unidrive.ipc.SweepUnspendFailedReply
 import org.slf4j.LoggerFactory
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -209,10 +210,33 @@ class DeleteSweepAuthorizations(
                 ?: return DeleteSweepAuth.Refused(SWEEP_ITEM_UNKNOWN)
         if (item.spent) return DeleteSweepAuth.SpentAlready
         // The spend goes to disk BEFORE the delete runs: a write that fails refuses the delete (nothing runs off an
-        // unwritten spend, the client retries), and a delete that then fails leaves its item spent — the safe direction.
+        // unwritten spend, the client retries), and a delete that then fails at the provider leaves its item spent — the
+        // safe direction; a refusal that deleted nothing gives it back ([refused], gkrost/unidrive-cli#1330).
         item.spent = true
         if (!tryPersist(current)) return DeleteSweepAuth.Refused(SWEEP_STORE_FAILED)
         return DeleteSweepAuth.Approved(item)
+    }
+
+    /**
+     * gkrost/unidrive-cli#1330: the approved delete was refused before it deleted anything (`busy`, `not_empty`,
+     * `path_is_folder`, `path_is_file`, `name_clash`; [token]): its item is owed again, and the un-spend goes to disk
+     * before [refusal] is answered, so a retry with the same `sweep_id` runs the delete, after a restart too. A provider
+     * failure never comes here: whether it deleted is unknown, so its item stays spent. An un-spend that cannot be
+     * written keeps the item spent, in memory as on disk (fail safe), and answers `sweep_unspend_failed` naming the
+     * refusal. A sweep dropped or replaced while the delete ran has nothing to give back: the refusal stands.
+     */
+    @Synchronized
+    fun refused(
+        auth: DeleteSweepAuth,
+        token: String,
+        refusal: String,
+    ): String {
+        val item = (auth as? DeleteSweepAuth.Approved)?.item ?: return refusal
+        val current = sweep?.takeIf { s -> s.items.any { it === item } } ?: return refusal
+        item.spent = false
+        if (tryPersist(current)) return refusal
+        item.spent = true
+        return SweepUnspendFailedReply(refused = token).encode()
     }
 
     /**

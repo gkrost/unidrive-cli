@@ -111,6 +111,8 @@ enum class IpcErrorTokens(
     SweepItemUnknown("sweep_item_unknown", false),
     SweepMismatch("sweep_mismatch", false),
     SweepStoreFailed("sweep_store_failed", false),
+    // gkrost/unidrive-cli#1330: a refused delete whose item could not be given back; the item stays spent.
+    SweepUnspendFailed("sweep_unspend_failed", false),
     InvalidItems("invalid_items", false),
     InvalidCount("invalid_count", false),
     InvalidItemsHash("invalid_items_hash", false),
