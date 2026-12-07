@@ -7,7 +7,7 @@ package org.krost.unidrive.ipc
  * ipc-authentication.md section 6 and the `auth check` verb (cli-auth-check.md) name them; the golden corpus and the
  * daemon's own error literals are pinned against this registry by the invariant tests (`every_corpus_error_is_a_registry_token`,
  * `every_error_literal_in_the_daemon_code_is_a_registry_token` in :app:cli, `the_bare_tokens_the_linux_mount_matches_exactly_stay_bare`
- * in :app:hydration).
+ * in :app:hydration), and every line [IpcWire] encodes is checked against it in every test run (gkrost/unidrive-cli#1332).
  *
  * [parameterised] marks a token whose wire form carries a payload after `": "` (`parent_gone: /Trashed folder`,
  * `remote_incomplete: got 298844160 of 360951317 bytes`); the text before `": "` is the token a client matches, exactly
@@ -111,6 +111,8 @@ enum class IpcErrorTokens(
     SweepItemUnknown("sweep_item_unknown", false),
     SweepMismatch("sweep_mismatch", false),
     SweepStoreFailed("sweep_store_failed", false),
+    // gkrost/unidrive-cli#1330: a refused delete whose item could not be given back; the item stays spent.
+    SweepUnspendFailed("sweep_unspend_failed", false),
     InvalidItems("invalid_items", false),
     InvalidCount("invalid_count", false),
     InvalidItemsHash("invalid_items_hash", false),
@@ -148,6 +150,12 @@ enum class IpcErrorTokens(
 
     // The vault verbs.
     VaultBadPassphrase("vault_bad_passphrase", false),
+
+    /**
+     * The vault is locked: the Internxt sign-in verbs while it is, and (contract level 35, gkrost/unidrive-cli#1329) every
+     * documented verb outside the locked set on a daemon that started locked, until its provider tail serves.
+     */
+    VaultLocked("vault_locked", false),
     AlreadyUnlocked("already_unlocked", false),
     MissingPassphrase("missing_passphrase", false),
     InvalidPassphrase("invalid_passphrase", false),
@@ -186,6 +194,7 @@ enum class IpcErrorTokens(
     InvalidDryRun("invalid_dry_run", false),
     InvalidEndpointClass("invalid_endpoint_class", false),
     InvalidFilters("invalid_filters", false),
+    InvalidForceDelete("invalid_force_delete", false),
     InvalidIncluded("invalid_included", false),
     InvalidIsDir("invalid_is_dir", false),
     InvalidListExcluded("invalid_list_excluded", false),
@@ -196,6 +205,7 @@ enum class IpcErrorTokens(
     InvalidPrefix("invalid_prefix", false),
     InvalidRange("invalid_range", false),
     InvalidReason("invalid_reason", false),
+    InvalidReset("invalid_reset", false),
     InvalidResult("invalid_result", false),
     InvalidSuperseded("invalid_superseded", false),
     InvalidTarget("invalid_target", false),
@@ -212,6 +222,59 @@ enum class IpcErrorTokens(
     // The sign-in verbs' own refusals (auth.begin, auth.complete, auth.login): wire tokens that long predate the registry's scan.
     SignInUnavailable("sign_in_unavailable", false),
     InternalError("internal_error", false),
+
+    // gkrost/unidrive-cli#1332: wire tokens the literal scan never saw, because they reach the wire through a typed reply's
+    // default, a constant, a helper or another module's error type. The encode-site check (IpcWire) now sees them.
+    // ignore.explain: a batch over the cap (the reply carries `max`).
+    TooManyPaths("too_many_paths", false),
+
+    // auth.logout: uploads still on their way (the reply carries the counts and the first paths); a `force` that is not a flag.
+    UploadsPending("uploads_pending", false),
+    InvalidForce("invalid_force", false),
+
+    // The vault verbs: an unlock that failed for another reason than the passphrase, a vault write that failed (the vault is
+    // kept as it was), and the Internxt sign-in verbs on a daemon whose profile is no Internxt one (also auth.login).
+    VaultUnlockFailed("vault_unlock_failed", false),
+    VaultWriteFailed("vault_write_failed", false),
+    LoginNotSupported("login_not_supported", false),
+
+    // history.retry (unidrive-daemon-design.md section 4.8): no history or mount to retry from, the answer could not be put on
+    // file, and the admission checks of the mount (the cache copy is gone, the quota hold stands, the provider refused these
+    // bytes, the cloud version moved since the edit began).
+    RetryUnavailable("retry_unavailable", false),
+    QueueUnavailable("queue_unavailable", false),
+    SourceChanged("source_changed", false),
+    QuotaHold("quota_hold", false),
+    RefusedBytes("refused_bytes", false),
+    DestinationChanged("destination_changed", false),
+
+    // scope.get (the cloud root could not be listed) and scope.set (a `version` that is not a string; config.toml could not
+    // take the new set: not written, sync_path over several lines, unparsable, the profile gone from it, or an edit that
+    // does not read back as written).
+    InvalidVersion("invalid_version", false),
+    ListingFailed("listing_failed", false),
+    WriteFailed("write_failed", false),
+    UnsupportedLayout("unsupported_layout", false),
+    ConfigInvalid("config_invalid", false),
+    ProfileNotFound("profile_not_found", false),
+    InvalidValue("invalid_value", false),
+
+    // metrics.query: the metrics file cannot be read.
+    Unavailable("unavailable", false),
+
+    // The sign-in verbs' pass-throughs (auth.begin, auth.complete, auth.login): the provider's sign-in step refused or failed.
+    FlowExpired("flow_expired", false),
+    UnknownHandle("unknown_handle", false),
+    AccessDenied("access_denied", false),
+    TfaRequired("tfa_required", false),
+    AccountUnverified("account_unverified", false),
+    BeginFailed("begin_failed", false),
+    CompleteFailed("complete_failed", false),
+    LoginFailed("login_failed", false),
+    ReloadFailed("reload_failed", false),
+
+    // hydration.last_synced: the row holds no local time.
+    NoMtime("no_mtime", false),
 
     /**
      * A de-facto parameterised token the Windows client's table names: a row whose stored refusal reason the engine

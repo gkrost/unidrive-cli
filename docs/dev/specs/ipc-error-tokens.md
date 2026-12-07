@@ -80,6 +80,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `sweep_item_unknown` | bare |
 | `sweep_mismatch` | bare |
 | `sweep_store_failed` | bare |
+| `sweep_unspend_failed` | bare |
 | `invalid_items` | bare |
 | `invalid_count` | bare |
 | `invalid_items_hash` | bare |
@@ -109,6 +110,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `credential_protection_unavailable` | bare |
 | `invalid_timeout` | bare |
 | `vault_bad_passphrase` | bare |
+| `vault_locked` | bare |
 | `already_unlocked` | bare |
 | `missing_passphrase` | bare |
 | `invalid_passphrase` | bare |
@@ -135,6 +137,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `invalid_dry_run` | bare |
 | `invalid_endpoint_class` | bare |
 | `invalid_filters` | bare |
+| `invalid_force_delete` | bare |
 | `invalid_included` | bare |
 | `invalid_is_dir` | bare |
 | `invalid_list_excluded` | bare |
@@ -145,6 +148,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `invalid_prefix` | bare |
 | `invalid_range` | bare |
 | `invalid_reason` | bare |
+| `invalid_reset` | bare |
 | `invalid_result` | bare |
 | `invalid_superseded` | bare |
 | `invalid_target` | bare |
@@ -159,4 +163,34 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `missing_version` | bare |
 | `sign_in_unavailable` | bare |
 | `internal_error` | bare |
+| `too_many_paths` | bare |
+| `uploads_pending` | bare |
+| `invalid_force` | bare |
+| `vault_unlock_failed` | bare |
+| `vault_write_failed` | bare |
+| `login_not_supported` | bare |
+| `retry_unavailable` | bare |
+| `queue_unavailable` | bare |
+| `source_changed` | bare |
+| `quota_hold` | bare |
+| `refused_bytes` | bare |
+| `destination_changed` | bare |
+| `invalid_version` | bare |
+| `listing_failed` | bare |
+| `write_failed` | bare |
+| `unsupported_layout` | bare |
+| `config_invalid` | bare |
+| `profile_not_found` | bare |
+| `invalid_value` | bare |
+| `unavailable` | bare |
+| `flow_expired` | bare |
+| `unknown_handle` | bare |
+| `access_denied` | bare |
+| `tfa_required` | bare |
+| `account_unverified` | bare |
+| `begin_failed` | bare |
+| `complete_failed` | bare |
+| `login_failed` | bare |
+| `reload_failed` | bare |
+| `no_mtime` | bare |
 | `refused earlier` | `refused earlier: <payload>` (parameterised) |

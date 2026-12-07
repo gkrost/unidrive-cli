@@ -303,7 +303,7 @@ class RemoteEnumerationTest {
     @Test
     fun `a failure that is not a provider error counts the streak too`() =
         runTest {
-            // windows#454 item 15: a gather failure that is not a ProviderException (a client bug surfacing as a
+            // Client-side review: a gather failure that is not a ProviderException (a client bug surfacing as a
             // RuntimeException) used to skip the failure streak, and the poller after a restart did not back off.
             provider.items = listOf(file("1", "/a.txt"))
             val enumeration = enumeration()
@@ -2288,7 +2288,7 @@ class RemoteEnumerationTest {
         var items: List<CloudItem> = emptyList()
         var failure: ProviderException? = null
 
-        // windows#454 item 15: a failure that is NOT a provider error (a client bug surfacing as a RuntimeException).
+        // Client-side review: a failure that is NOT a provider error (a client bug surfacing as a RuntimeException).
         var rawFailure: RuntimeException? = null
 
         // The completeness the provider reports, the ids it could not place (DeltaPage.unreachableIds),

@@ -41,6 +41,7 @@ class HydrationUnlinkListBenchmarkTest {
     private val provider = BenchProvider()
     private val base: Path = TestScratch.directory("ud-585-bench")
     private val db = StateDatabase(base.resolve("state.db")).also { it.initialize() }
+    private val uploads = TestUploadScope()
     private val engine =
         SyncEngine(
             provider = provider,
@@ -49,15 +50,19 @@ class HydrationUnlinkListBenchmarkTest {
             cacheRoot = base.resolve("cache"),
             cacheKey = "bench",
         )
-    private val hydration = HydrationImpl(engine, db)
+    private val hydration = HydrationImpl(engine, db, recoveryUploadScope = uploads.scope)
     private val mount = MountEngine.over(engine)
 
     private var seeded = 0
 
     @AfterTest
     fun close() {
-        db.close()
-        base.toFile().deleteRecursively()
+        try {
+            uploads.drain()
+        } finally {
+            db.close()
+            base.toFile().deleteRecursively()
+        }
     }
 
     /** A file row the mount created and nobody uploaded (`~$` name, one cache byte), as the issue's repro leaves them. */

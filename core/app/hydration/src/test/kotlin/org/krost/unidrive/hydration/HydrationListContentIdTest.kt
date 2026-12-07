@@ -42,11 +42,16 @@ import org.krost.unidrive.testing.TestScratch
 class HydrationListContentIdTest {
     private val base: Path = TestScratch.directory("ud-list-content-id")
     private val db = StateDatabase(base.resolve("state.db")).also { it.initialize() }
+    private val uploads = TestUploadScope()
 
     @AfterTest
     fun close() {
-        db.close()
-        base.toFile().deleteRecursively()
+        try {
+            uploads.drain()
+        } finally {
+            db.close()
+            base.toFile().deleteRecursively()
+        }
     }
 
     /**
@@ -264,7 +269,7 @@ class HydrationListContentIdTest {
                 cacheKey = "profile",
                 viewInvalidationSink = { paths, _, _ -> invalidated += paths },
             )
-        private val hydration = HydrationImpl(engine, db)
+        private val hydration = HydrationImpl(engine, db, recoveryUploadScope = uploads.scope)
         private val ipc = HydrationIpcHandler(hydration)
 
         /** A scan: the first one, or the refresh a later one is. */
@@ -312,7 +317,7 @@ class HydrationListContentIdTest {
             }
 
         /** The next start of the daemon over the same state: what it replays as edits the cloud has not seen. */
-        suspend fun replayAtStart(): Int = HydrationImpl(engine, db).replayPendingUploads()
+        suspend fun replayAtStart(): Int = HydrationImpl(engine, db, recoveryUploadScope = uploads.scope).replayPendingUploads()
 
         fun cacheCopy(path: String): Path = engine.resolveCachePath(path)
     }

@@ -95,17 +95,17 @@ class IpcSyncFanOutQueueTest {
         }
 
     @Test
-    fun a_repeat_subscribe_leaves_one_writer_and_the_first_writes_nothing_more() =
+    fun a_repeat_subscribe_keeps_its_queue_and_its_one_writer() =
         runTest {
             val writes = Recorder()
             val fanOut = IpcSyncFanOut(this, writes::write, capacity = 4)
             fanOut.add("c")
             val gate = CompletableDeferred<Unit>()
             writes.holdFirstWriteOn = gate
-            fanOut.offer("first") // the first writer's line in flight
+            fanOut.offer("first") // the writer's line in flight
             runCurrent()
             fanOut.offer("from before the repeat subscribe")
-            fanOut.add("c") // a fresh queue and writer for the same connection
+            assertFalse(fanOut.add("c"), "a repeat subscribe changes nothing") // gkrost/unidrive-cli#1333: it used to drop the queue
             fanOut.offer("after")
             runCurrent()
             gate.complete(Unit)
@@ -113,9 +113,8 @@ class IpcSyncFanOutQueueTest {
             fanOut.offer("later")
             runCurrent()
 
-            assertEquals(setOf("c:first", "c:after", "c:later"), writes.lines.toSet())
-            assertEquals(3, writes.lines.size, "no line reaches the connection twice")
-            assertTrue(fanOut.isSubscribed("c"), "the new writer stays")
+            assertEquals(listOf("c:first", "c:from before the repeat subscribe", "c:after", "c:later"), writes.lines)
+            assertTrue(fanOut.isSubscribed("c"))
             fanOut.clear()
             runCurrent()
         }

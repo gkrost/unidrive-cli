@@ -123,7 +123,7 @@ class IpcSyncSubscriberSetTest {
                 val s = IpcServer(socketPath)
                 server = s
                 s.start(serverScope)
-                s.updateState(
+                s.setStateForTest(
                     IpcServer.SyncState(
                         profile = "p",
                         phase = "reconcile",
@@ -213,7 +213,7 @@ class IpcSyncSubscriberSetTest {
                 val s = IpcServer(socketPath)
                 server = s
                 s.start(serverScope)
-                s.updateState(
+                s.setStateForTest(
                     IpcServer.SyncState(
                         profile = "p",
                         actionTotal = 1,

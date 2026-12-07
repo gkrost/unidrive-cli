@@ -46,16 +46,23 @@ Time spent waiting for a reply does not count.
 - **Negative or unparseable values fall back to the default.**
 - **Code:** `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt`, `parseIdleTimeoutMs`, `idleExpired`.
 
-A client that pools connections should resend a request once on a new
-connection when a pooled connection reaches end of stream before any byte
-of the reply: the daemon closes an idle connection only between requests,
-so the request was not processed.
+The daemon closes an idle connection only between requests, so a request
+that meets that close was not processed. End of stream before any reply byte
+does not prove that by itself: a reply that could not be written and a
+daemon stop while the handler runs end the stream after the handler ran. A
+client that pools connections resends such a request once on a new
+connection only when the verb is idempotent (ipc-write-protocol.md section 1).
 
 ### `UNIDRIVE_IPC_MAX_CLIENTS`
 
-How many IPC connections `IpcServer` serves at once. One more connection
-reads `{"ok":false,"error":"too_many_clients"}` and is closed; it is never
-served.
+How many authenticated IPC connections `IpcServer` serves at once. One more
+connection reads `{"ok":false,"error":"too_many_clients"}` and is closed; it
+is never served. Connections still in their handshake do not count: up to 4
+of them may wait beside the served ones (a fifth closes the one that has
+waited longest). Read-scope connections may take all but cap/8 of the slots
+(at least 1, at most 4 kept for full scope; 28 at the default); a read-scope
+handshake over that limit gets `too_many_clients` as its `hello.proof` reply
+(ipc-write-protocol.md section 1).
 
 - **Default:** `32`
 - **Accepted range:** `4..256`; a value outside it is clamped to the nearer

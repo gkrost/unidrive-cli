@@ -210,6 +210,7 @@ class CorpusRoundTripTest {
             "history.lost" -> HistoryLostEvent.serializer()
             "history.row" -> HistoryRowEvent.serializer()
             "refresh.done" -> RefreshDoneEvent.serializer()
+            "enumerate.done" -> EnumerateDoneEvent.serializer()
             else -> error("no typed event for $name")
         }
 

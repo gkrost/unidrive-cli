@@ -6,7 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** windows#454 item 7: the extended-length namespace never resolves "..", so the path is normalised first. */
+/** Client-side review: the extended-length namespace never resolves "..", so the path is normalised first. */
 class WindowsSecurityPathTest {
     @Test
     fun `a dot-dot segment is resolved before the prefix is added`() {

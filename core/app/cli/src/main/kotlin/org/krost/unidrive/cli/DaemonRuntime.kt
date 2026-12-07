@@ -66,19 +66,22 @@ import java.nio.file.Path
  *   1. Acquire ProcessLock(DAEMON). On contention: render holder info, exit 1.
  *   2. Warn on stale FUSE mounts (best-effort). Never abort.
  *   3. Open StateDatabase. On failure: release lock (in cleanup), rethrow.
- *   4. Call provider.authenticateAndLog(). On failure: release lock, rethrow.
- *      NO socket is bound until this succeeds.
- *   5. Register handlers, then bind IpcServer LAST — a client that can
+ *   4. Issue the IPC tokens and register the pre-provider verbs (servePreProviderIpc). A start whose vault
+ *      has no answering source (issue#796) binds the socket here and serves the locked phase: daemon.status
+ *      in its locked shape, the vault and presence verbs, daemon.shutdown; every other documented verb
+ *      answers vault_locked (gkrost/unidrive-cli#1329) until step 6. vault.unlock goes on to step 5,
+ *      daemon.shutdown to cleanup.
+ *   5. Call provider.authenticateAndLog(). On failure: release lock, rethrow.
+ *      Except after a locked start, NO socket is bound until this succeeds.
+ *   6. Register handlers, then bind IpcServer LAST — a client that can
  *      connect is guaranteed a reply for every documented verb; binding
  *      earlier accepted requests into the unregistered window and hung
- *      their senders. On bind failure: release lock, rethrow.
- *   6. SERVE until close() is called.
- *   7. On close: graceful shutdown bounded by SHUTDOWN_DEADLINE_MS (spec I7): the IPC server closes, the
+ *      their senders. On bind failure: release lock, rethrow. (A locked start is
+ *      already bound: its vault_locked answers end here.)
+ *   7. SERVE until close() is called.
+ *   8. On close: graceful shutdown bounded by SHUTDOWN_DEADLINE_MS (spec I7): the IPC server closes, the
  *      uploads that are transferring get up to HydrationImpl.UPLOAD_DRAIN_MS to finish (gkrost/unidrive-cli#72),
  *      the rest is cancelled, then state.db, the socket and the lock are released.
- *
- * Phase 2 scope: hydration.* verbs + sync.subscribe wired. refresh.run and
- * daemon.status come in Phase 3.
  */
 // The constructor lists the daemon's seams one by one (tests build it with named arguments); its baseline entry
 // quoted the whole parameter list, so it is suppressed here instead.
@@ -764,8 +767,8 @@ class DaemonRuntime(
                 // hosting contract before it sends a verb the profile refuses (additive, read-only). Fixed for the run, so
                 // rendered once here, not at every status request (gkrost/unidrive-cli#442).
                 // gkrost/unidrive-cli#860: scope.get / scope.set; a mount daemon swaps its scope live, a mirror's stays as started.
-                val scopeRpc = registerScopeVerbs(server, engine.mountWiring.takeIf { mountMode }, scopeWriteGate, syncPaths, scopeConfig, cloud, { trash.contains(it) || backups.contains(it) || viewNamespaces.contains(it) }, { event -> runCatching { server.emit(serialiseHydrationEvent(event)) }; hydrationIpc?.dispatchEvent(event) }, serveScope, if (mountMode) ({ enumerateHandler.runGuarded(reset = false) }) else null)
-                val trashVerbs = registerTrashRestoreVerb(server, provider, serveScope, { event -> runCatching { server.emit(serialiseHydrationEvent(event)) }; hydrationIpc?.dispatchEvent(event) }, if (mountMode) ({ enumerateHandler.runGuarded(reset = false)?.let { it.ok && !it.skipped } == true }) else null, afterTrashDeleted = { if (providerHasQuota && quotaRefreshMs > 0) quotaMonitor.refreshForQuotaHold(servingProvider) }) // #664; trash.empty/trash.purge refresh the quota (facility on)
+                val scopeRpc = registerScopeVerbs(server, engine.mountWiring.takeIf { mountMode }, scopeWriteGate, syncPaths, scopeConfig, cloud, { trash.contains(it) || backups.contains(it) || viewNamespaces.contains(it) }, { event -> try { server.emit(serialiseHydrationEvent(event)) } catch (_: Exception) { /* subscriber gone; the in-process dispatch below still runs (an Error must propagate: the encode-site gate, gkrost/unidrive-cli#1332) */ } ; hydrationIpc?.dispatchEvent(event) }, serveScope, if (mountMode) ({ enumerateHandler.runGuarded(reset = false) }) else null)
+                val trashVerbs = registerTrashRestoreVerb(server, provider, serveScope, { event -> try { server.emit(serialiseHydrationEvent(event)) } catch (_: Exception) { /* subscriber gone; the in-process dispatch below still runs (an Error must propagate: the encode-site gate, gkrost/unidrive-cli#1332) */ } ; hydrationIpc?.dispatchEvent(event) }, if (mountMode) ({ enumerateHandler.runGuarded(reset = false)?.let { it.ok && !it.skipped } == true }) else null, afterTrashDeleted = { if (providerHasQuota && quotaRefreshMs > 0) quotaMonitor.refreshForQuotaHold(servingProvider) }) // #664; trash.empty/trash.purge refresh the quota (facility on)
                 // The history verbs' capabilities (gkrost/unidrive-cli#848) serve only where a history is open.
                 val capabilities =
                     daemonCapabilities(profileMode, hydration != null, engine.uploadIgnore != null, viewNamespaces, shareCapable, historyOpen = transferHistory != null, vaultUnlockable = vault != null, scopeSettable = scopeRpc.isSettable, internxtPassword = vault?.internxtProfile != null, trashVerbs = trashVerbs)
@@ -929,7 +932,12 @@ class DaemonRuntime(
                 // A pause with until_ms resumes by itself on serveScope (the timer dies with the daemon, like the pause).
                 val pauseHandler =
                     PauseRpcHandler(pause, serveScope) { event ->
-                        runCatching { server.emit(serialiseHydrationEvent(event)) }
+                        try {
+                            server.emit(serialiseHydrationEvent(event))
+                        } catch (_: Exception) {
+                            // subscriber gone; the in-process dispatch below still runs (an Error must
+                            // propagate: the encode-site gate, gkrost/unidrive-cli#1332)
+                        }
                         hydrationIpc?.dispatchEvent(event)
                     }
                 server.registerHandler("daemon.pause") { _, json -> pauseHandler.pause(json) }
@@ -938,6 +946,12 @@ class DaemonRuntime(
                 // vault_locked, an event to the same subscribers), vault.unlock resumes them.
                 pre.vaultRpc.onLocked = { pauseHandler.pauseForVaultLock() }
                 pre.vaultRpc.onResumed = { pauseHandler.resumeForVaultUnlock() }
+                // gkrost/unidrive-cli#1331: a vault.lock sent after a locked start's vault.unlock, while
+                // this tail was still building, flipped the gate to LOCKED_RUNNING with onLocked still
+                // null — dropData ran, but no one paused the dependents. Reconcile now that the wiring
+                // stands: pauseForVaultLock is idempotent, so a lock that raced it is caught here or by
+                // its own invoke, never twice.
+                if (vault?.gate?.phase == VaultGate.Phase.LOCKED_RUNNING) pauseHandler.pauseForVaultLock()
                 // #1073: the account-level hold of a full remote drive. The mount's typed remote-space refusal
                 // (its Failed event with the remote_space token) arms the hold once per crossing: the snapshot
                 // is reconciled full, the gate pauses with reason quota, and a release watcher refreshes the
@@ -1016,9 +1030,9 @@ class DaemonRuntime(
                 // a connect that succeeds is guaranteed a reply for every
                 // documented verb; authentication, engine construction and handler
                 // registration all complete before the socket exists. (A locked
-                // start bound earlier to take vault.unlock — issue#796; the verbs
-                // it serves while waiting are the pre-registered set.)
-                if (!pre.socketBoundEarly) server.start(serveScope)
+                // start bound earlier to take vault.unlock — issue#796; until here its
+                // other documented verbs answered vault_locked, gkrost/unidrive-cli#1329.)
+                if (!pre.socketBoundEarly) server.start(serveScope) else server.unregisteredVerbReply = { null }
                 startedAtMs = System.currentTimeMillis()
 
                 System.err.println(
@@ -1189,8 +1203,8 @@ class DaemonRuntime(
         // contract_level (gkrost/unidrive-cli#445): an integer raised by one with every additive IPC change (a new
         // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
-        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798; 34: trash.empty and trash.purge).
-        const val IPC_CONTRACT_LEVEL: Int = 34
+        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798; 34: trash.empty and trash.purge; 35: #1329's vault_locked, #1331's daemon.resume refused while locked).
+        const val IPC_CONTRACT_LEVEL: Int = 35
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

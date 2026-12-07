@@ -69,7 +69,7 @@ class OmissionRulesTest {
     fun strings_are_escaped_exactly_as_the_hand_built_lines_escape_them() {
         val values = listOf("q\"b\\s/", "ctl\u0000\u0001\u001f\t\n\r", "nel\u0085ls ps ", "Grüße 😀 \u007f", "")
         for (v in values) {
-            assertEquals("""{"ok":false,"error":${ndjsonString(v)}}""", ErrorReply(error = v).encode(), "escaping of $v")
+            assertEquals("""{"ok":false,"error":"busy","message":${ndjsonString(v)}}""", ErrorReply(error = "busy", message = v).encode(), "escaping of $v")
         }
     }
 

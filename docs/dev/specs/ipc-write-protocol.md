@@ -24,10 +24,17 @@ code. Request/reply byte shapes are pinned by the golden corpus under
 - The daemon binds the socket only after every handler is registered: **a
   connect that succeeds is guaranteed a reply for every documented verb.**
   Clients poll for the socket file's existence, connect, and send; there is no
-  window in which an accepted request is silently dropped. A verb the daemon
+  window in which an accepted request is silently dropped. A daemon that started
+  with its vault locked binds before its provider exists (unidrive-daemon-design.md
+  G7): until `vault.unlock` has let it finish starting, `daemon.status` answers its
+  locked shape (`locked: true`) and every other documented verb outside the locked
+  phase's eight answers `{"ok":false,"error":"vault_locked"}` (contract level 35,
+  gkrost/unidrive-cli#1329) — never `unknown_verb`, which a client reads as "too old". A verb the daemon
   does not know is answered with `{"ok":false,"error":"unknown_verb"}`; a
-  request without a `verb` field gets `{"ok":false,"error":"missing_verb"}` —
-  never silence — with one exception: a request longer than 64 KiB (`MAX_REQUEST_BYTES`, counted before the
+  request without a `verb` field gets `{"ok":false,"error":"missing_verb"}`. Both apply once the connection has
+  authenticated: before that, every request but `hello`, `hello.proof` and `daemon.status`, a verbless one included, is
+  answered `{"ok":false,"error":"auth_required"}` (ipc-authentication.md section 3). Never
+  silence, with one exception: a request longer than 64 KiB (`MAX_REQUEST_BYTES`, counted before the
   newline) is not answered; the daemon logs a warning and closes the connection, so the client sees end of stream.
   A mirror profile's daemon has no hydration layer: it answers every hydration verb and `sync.enumerate` with
   `{"ok":false,"error":"wrong_mode"}`, and so `ignore.explain` when the engine has no upload-ignore layer. A
@@ -36,7 +43,20 @@ code. Request/reply byte shapes are pinned by the golden corpus under
   to the verbs of its scope: see [ipc-authentication.md](ipc-authentication.md).
 - The verb is the top-level string member `verb` of the request object. A line
   that is not one JSON object, a `verb` that is not a string or appears twice,
-  and nesting deeper than 64 levels are all answered with `missing_verb`.
+  and nesting deeper than 64 levels are all answered with `missing_verb` (after authentication; before it,
+  `auth_required`).
+- A flag (a boolean member) of a hydration verb is `true`, `false`, or one of
+  those words quoted, in any case; only `async` refuses any other value
+  (`invalid_async`), the others read it as their default. The other verbs take
+  only the JSON literals and refuse anything else, a quoted word included, with
+  `invalid_<flag>`: `daemon.pause` `auto`, `auth.logout` `force`, `scope.get`
+  `list_excluded`, `scope.set` `dry_run`, `ignore.explain` `is_dir`,
+  `history.list` `filters.superseded`, and `refresh.run` `reset` and
+  `force_delete` (`invalid_reset`, `invalid_force_delete`; from contract level 35,
+  shared with gkrost/unidrive-cli#1329, before which a value other than `true` was
+  read as false without a word). `ignore.explain` and `history.list` take a `null`
+  as absent. `sync.enumerate` still reads only a JSON `true` as `reset`, any other
+  value as no reset.
 - Replies are `{"ok":true,...}` or `{"ok":false,"error":"<token>"}`. Error
   tokens are the stable cross-repo contract listed in §7.
 - Events flow only on connections that have issued `hydration.subscribe`.
@@ -57,19 +77,38 @@ code. Request/reply byte shapes are pinned by the golden corpus under
   and `view.invalidated` events can still be lost. A client must treat `lost` as
   "resync your per-file state from `hydration.list`", or catch up with a
   `since_seq` subscribe (section 4, "Sequence numbers and replay").
-- The daemon serves at most 32 connections at a time by default
-  (`UNIDRIVE_IPC_MAX_CLIENTS`, `docs/env-vars.md`). A connection over that
-  cap reads one line, `{"ok":false,"error":"too_many_clients"}`, and then end
+- The daemon serves at most 32 authenticated connections at a time by default
+  (`UNIDRIVE_IPC_MAX_CLIENTS`, `docs/env-vars.md`). Connections that have not
+  finished their handshake do not take one of these slots; they have 4 places of
+  their own, and when those are full a new connection closes the one that has
+  waited longest. In all, at most 32 + 4 connections are open. A connection over
+  the cap of 32 reads one line, `{"ok":false,"error":"too_many_clients"}`, and then end
   of stream; it is never served. The line is best effort (a reset can still
   lose it), and a client that sent a request at once reads it in place of the
   reply. Such a client should close that connection, not pool it, and back off
   before it connects again.
+- Read scope may hold fewer of the slots: the daemon keeps a cap/8 of them, at least 1
+  and at most 4, for full-scope clients, so 28 read-scope connections at the default
+  cap of 32. A read-scope handshake that would go over that
+  limit learns it only at its last step: a valid `hello.proof` is answered
+  `{"ok":false,"error":"too_many_clients"}` in place of the proof reply, and the
+  connection is closed. A client treats that reply like the one above.
 - A connection that sent no request for `UNIDRIVE_IPC_IDLE_TIMEOUT_MS` (30 min
   by default, `docs/env-vars.md`) is closed between requests, without a line.
-  A `sync.subscribe` subscriber and a connection that has used any
-  `hydration.*` verb are never closed for being idle. A pooled request that
-  meets end of stream before any reply byte was not processed and can be sent
-  again on a new connection.
+  A `sync.subscribe` subscriber is never closed for being idle. A full-scope
+  connection that has used a verb of the hydration family (the `hydration.*` verbs,
+  `deletes.sweep_*`, `view.page`, `uploads.parent_gone.resolve`) or
+  `history.subscribe` is exempt for good.
+  A read-scope connection is exempt only while it holds something: a `hydration.subscribe`
+  or `history.subscribe` subscription, an open handle or an async read; once it
+  holds nothing, the timeout applies again.
+- End of stream before any reply byte means "not processed" only when the idle
+  timeout closed the connection, which it does between requests. A reply that
+  could not be written and a daemon stop while the handler runs also end the
+  stream without a reply byte, after the handler ran in part or in full. So a
+  pooled client sends such a request again on a new connection only when the
+  verb is idempotent; for any other it reads end of stream as "may have acted"
+  and checks the state before it repeats anything.
 
 ## 2. Handle model
 
@@ -577,8 +616,8 @@ the provider's name for the bytes of the version the row records:
 
   `path` is the one the request named (a read through a view alias names the alias). Only a request the engine cannot start
   is refused in the reply: `missing_handle_id`, `invalid_handle_id`, `missing_path`, `invalid_path`, `invalid_async` (the member
-  is there but is not a flag: `true`, `false`, or those words quoted, as every flag of the protocol reads; it is never read
-  as a synchronous request), and `busy` when an async read under that
+  is there but is not a flag: `true`, `false`, or those words quoted, as every flag of the hydration verbs reads; it is
+  never read as a synchronous request), and `busy` when an async read under that
   handle id is still pending on the same connection. A read is known by its connection and its handle id: another
   connection's read under the same id is not affected, but its `completed` names the same `handle_id`, so a client keeps its
   ids unique among its connections when it reads the events of more than one. Without `async`, or with `"async":false`,
@@ -644,6 +683,65 @@ is listed.
 {"ok":false,"error":"<msg>"}          EIO
 ```
 
+**When the row was last synced (`hydration.last_synced`, read class).** The local mtime state.db recorded for the path
+at its last sync, in epoch ms: a client compares its own copy's mtime with it to tell an edit made since. A path in a view
+is read as the real item it refers to. Answered from the row; nothing is fetched.
+
+```
+{"verb":"hydration.last_synced","path":"/docs/report.txt"}
+{"ok":true,"mtime_ms":1234567890123}
+{"ok":false,"error":"unknown_path"}   no row for the path
+{"ok":false,"error":"no_mtime"}       the row records no local mtime
+{"ok":false,"error":"missing_path"}   / "invalid_path", as for every path verb
+```
+
+**Releasing a read handle (`hydration.close_read`, read class, contract level 11).** Releases the read handle
+`handle_id` that `open_read` registered on this connection, and ends an async read still pending under that id on this
+connection (`completed` with `cancelled`). Unlike `close_handle` it never looks on another connection and never closes
+a write handle; an id it does not find is no error. Always `{"ok":true}` once `handle_id` is there.
+
+```
+{"verb":"hydration.close_read","handle_id":"h-1"}
+{"ok":true}
+{"ok":false,"error":"missing_handle_id"}
+```
+
+**Freeing the cache copy (`hydration.dehydrate`, write class).** Deletes the cache copy of a file whose bytes the cloud
+holds and marks the row not hydrated, then sends `dehydrated` (a failure sends `failed`). A path in a view is read as
+the real item. It refuses with `busy`, and deletes nothing, while the copy is the only one or is in use: a handle open on
+any connection, an upload queued or in flight, a download in flight, a row still waiting for its first upload, an edit
+not yet uploaded (or a copy newer than the last sync), a rename the copy has not followed yet. A copy already gone
+answers ok.
+
+```
+{"verb":"hydration.dehydrate","path":"/docs/report.txt"}
+{"ok":true}
+{"ok":false,"error":"busy"}            retry after the path's upload or handle is done
+{"ok":false,"error":"unknown_path"}    no row for the path
+{"ok":false,"error":"invalid_path"}    / "missing_path"
+{"ok":false,"error":"provider_error","message":"..."}   the delete failed; the copy stays
+```
+
+**Where an item is now (`hydration.locate`, read class, gkrost/unidrive-cli#632).** One answer per remote id, in request
+order. The state is what the provider answers by the id (an item another client moved is still `listed`); the `path` is
+what this daemon's rows hold, which can lag such a move until the next listing, and is `null` when no row names the id.
+`is_folder` is there where the provider or the rows say. A provider that cannot answer by id falls back to the rows: a
+live row is `listed`, no row `unknown`. Members other than `remote_ids` are ignored. A client whose connection goes away
+mid-request cancels it.
+
+```
+{"verb":"hydration.locate","remote_ids":["rid-live","rid-trashed","rid-gone"]}
+{"ok":true,"items":[{"remote_id":"rid-live","state":"listed","path":"/docs/report.txt","is_folder":false},
+                    {"remote_id":"rid-trashed","state":"trashed"},{"remote_id":"rid-gone","state":"unknown"}]}
+{"ok":false,"error":"missing_remote_ids"}   absent, or not an array of strings
+{"ok":false,"error":"too_many_ids"}         more than 5000 ids
+{"ok":false,"error":"<token>"}              the provider could not be asked (`provider_error` with `message`, or
+                                            another hydration token)
+```
+
+The `auth.*` verbs are specified in unidrive-daemon-design.md sections 4.10 to 4.12, and
+`uploads.parent_gone.resolve` in section 4.15 of the same document.
+
 ### 3.10 The synced folders (`scope.get`, `scope.set`)
 
 gkrost/unidrive-cli#860, `contract_level` 12. A profile's scope is its `sync_path` set: the remote folders it tracks, the whole drive when
@@ -683,7 +781,7 @@ scope.set {included:[...], version[, dry_run]}  -> {"ok":true,"applied":true|fal
   cloud, `offline_copies` for files with a clean copy here, which go from this computer and stay in the cloud), `unsynced` (`count`
   and the first 10 `paths` of files only this computer holds) and `re_enumerate`. A client removes the placeholders and copies of the
   folders that left (they are no longer in `hydration.list`) **without journalling any delete**.
-- **Refusal for local-only files** (owner decision 2026-11-24, windows#1277 Q10): when what would leave holds a file only this
+- **Refusal for local-only files** (owner decision 2026-11-24): when what would leave holds a file only this
   computer has (never uploaded, an edit not uploaded yet, an upload in flight), `scope.set` answers
   `{"ok":false,"error":"unsynced_in_removed_scope","effect":{...}}` with `effect.unsynced` naming the count and the first paths, and
   changes nothing, also for a `dry_run`. The client asks the user to wait for the uploads or to tick the folders again.
@@ -722,9 +820,18 @@ deletes.sweep_cancel{sweep_id}                          -> {"ok":true}
   restart that found none) answers `sweep_unknown`.
 - Every `hydration.unlink` / `hydration.rmdir` may carry `sweep_id` (section 3.7). It runs only when a sealed sweep
   holds an unspent item matching op, path and every flag exactly, and that item is then spent; a spent item answers
-  `{"ok":true,"spent":true}` without deleting again; a delete the engine refused (`busy`, `not_empty`, ...) leaves the
-  item owed and it may be retried with the same `sweep_id`. `deletes.sweep_cancel` drops the sweep (unguarded: it can
-  only reduce deleting).
+  `{"ok":true,"spent":true}` without deleting again; a delete the engine refused (`busy`, `not_empty`,
+  `path_is_folder`, `path_is_file`, `name_clash`) leaves the item owed and it may be retried with the same `sweep_id`.
+  A refused delete is not one that deleted nothing: a recursive rmdir of a folder whose own row is gone unlinks its
+  child rows one by one and answers `busy` at the first busy one, so a `busy` may follow earlier deleted children —
+  the item did not complete, and the retry continues the tree. Any other failure spends the item, a provider failure
+  (`provider_error`) among them: whether the provider deleted is unknown, so a retry answers `{"ok":true,"spent":true}`
+  and the delete needs a new sweep. Giving a refused item back is written to the stored record before the refusal is
+  answered; if that write fails the item stays spent and the reply is
+  `{"ok":false,"error":"sweep_unspend_failed","refused":"<the refusal's token>","reply":{<the refusal this reply replaces>}}` —
+  the original refusal's detail (`not_empty`'s `reason` and `child`, `name_clash`'s `sibling`) rides along
+  (gkrost/unidrive-cli#1330; `contract_level` 35, shared with gkrost/unidrive-cli#1329). `deletes.sweep_cancel` drops
+  the sweep (unguarded: it can only reduce deleting).
 - The sweep is an authorisation that outlives the daemon process (owner decision on the issue): the record is stored
   sealed at rest in the profile folder (`deletes.sweep`, owner-only, the credential files' sealing), and a restart
   resumes it without a second prompt. The quiet expiry of the released-hold progress still applies: a sweep whose
@@ -1104,7 +1211,7 @@ the cancel came keeps no handle and still ends `cancelled`.
 
 ## 7. Error tokens (stable cross-repo contract)
 
-The complete token list, with its wire form, is generated from the engine's registry in [ipc-error-tokens.md](ipc-error-tokens.md) and checked by `IpcErrorTokenDocTest` (gkrost/unidrive-cli#266); a token named below that the registry lacks fails that test.
+The token list, with each token's wire form, is generated from the engine's registry (`IpcErrorTokens`) in [ipc-error-tokens.md](ipc-error-tokens.md). `IpcErrorTokenDocTest` (gkrost/unidrive-cli#266) fails when that file differs from the registry and when the table below names a token the registry lacks. The table below gives meanings and is not the full list: [ipc-authentication.md](ipc-authentication.md) section 6 and [cli-auth-check.md](cli-auth-check.md) name more, and some verbs name their own refusals only in their sections. Two checks hold the wire to the registry: every `error` the golden corpus pins is a registry token (`IpcErrorTokenRegistryTest`), and every reply or event line the daemon's tests encode must carry a registry token in a string `error`, or the test fails where the line is encoded (`IpcWire`, gkrost/unidrive-cli#1332). A token can therefore reach a client unregistered only on a path no test drives. The one exception is the failure `error` of the `completed` event, which still carries the engine's own text (section 4).
 
 | Token | Raised by | Meaning |
 |---|---|---|
@@ -1148,6 +1255,7 @@ The complete token list, with its wire form, is generated from the engine's regi
 | `missing_kind` / `invalid_offset` / `invalid_limit` | view.page | no `kind`, or an `offset` or `limit` that is not a whole number in its range (section 4.2); the provider was not asked |
 | `invalid_cursor` / `invalid_limit` | hydration.list | a paged listing's `cursor` is not one the engine handed out for that folder, or its `limit` is not a whole number in `1..10000` (section 3.9, `hydration.list_paging`); nothing was listed |
 | `unknown_verb` / `missing_verb` | any | request-level refusal (startup-safe) |
+| `vault_locked` | any documented verb outside the locked phase's eight, on a daemon that started locked (section 1); `vault.internxt_password.set` / `.clear` while the vault is locked | the daemon waits for `vault.unlock`; nothing was done. Since contract level 35 (capability `vault-locked:v1`, gkrost/unidrive-cli#1329); an older locked daemon answered `unknown_verb`. A client says the daemon is locked and offers the unlock; it never reads this as "too old" |
 | `provider_error` | refresh.run and sync.enumerate's `done` event, trash.list, trash.restore, trash.empty, trash.purge, share.create | the provider's own code failed or answered unusably; since contract level 31 (capability `error.tokens:v1`, gkrost/unidrive-cli#266) the redacted text rides in the reply's `message` member and never in `error` — a client that does not know the token retry-bounds it, as it did the free text. The engine log keeps the text |
 | `sweep_required` | `hydration.unlink`, `hydration.rmdir` (section 3.7, 3.11) | under `[general] require_presence = "destructive"`, a delete marked `sweep_total` without a `sweep_id`: the release of a held delete needs the sweep token (`deletes.sweep_begin` under a presence proof). Nothing was deleted. An unmarked delete is never refused this way |
 | `sweep_unknown` | `deletes.sweep_add`, `deletes.sweep_cancel`, and a delete that carries a `sweep_id` | no live sweep with that id (never was, already cancelled or dropped, expired after its quiet window, or not resumed after a restart). Nothing was deleted. Pinned by `sessions/presence-delete-sweep.ndjson` |
@@ -1158,10 +1266,12 @@ The complete token list, with its wire form, is generated from the engine's regi
 | `invalid_count` | `deletes.sweep_begin` | `count` is absent, not a whole number, zero, or past the mark cap; no sweep was opened |
 | `invalid_items_hash` | `deletes.sweep_begin` | `items_hash` is absent or not a base64url SHA-256; no sweep was opened |
 | `sweep_store_failed` | `deletes.sweep_begin` (and an incomplete `deletes.sweep_add`) | the sweep record could not be written to the profile folder: the sweep does not exist (the authorisation never lives in memory alone). Fail closed; retry |
+| `sweep_unspend_failed` | a delete that carries a `sweep_id` | the engine refused the delete — it did not complete, and a retry continues it (the reply's `refused` member is the refusal's token: `busy`, `not_empty`, `path_is_folder`, `path_is_file`, `name_clash`; one `busy` path, the recursive rmdir of a rowless folder, has already unlinked earlier child rows) — but giving its item back could not be written to the sweep record: the item stays spent (fail safe), so a retry with the same `sweep_id` answers `{"ok":true,"spent":true}` and deletes nothing; the delete needs a new sweep. The reply's `reply` member is the refusal this reply replaced, as an object, so its detail is not lost. `contract_level` 35, shared with gkrost/unidrive-cli#1329 (gkrost/unidrive-cli#1330) |
 | `missing_sweep_id` | `deletes.sweep_add`, `deletes.sweep_cancel` | the member is absent; nothing was touched |
 | `missing_handle_id` / `missing_path` / `missing_cache_path` / `missing_old_path` / `missing_new_path` / `missing_local_path` / `missing_prefix` | the hydration verbs that take the member | the member is absent (or, for `cache_path` and `local_path`, empty); nothing was touched. A path that is present but unusable answers `invalid_path` |
 | `wrong_mode` | every hydration verb, `sync.enumerate`, `ignore.explain` | the daemon serves a mirror profile and has no hydration layer (section 1) |
 | `auth_required` / `auth_failed` / `forbidden` | any | not authenticated yet, a refused handshake step, a verb outside the connection's scope ([ipc-authentication.md](ipc-authentication.md)) |
+| `auth_failed` | auth.complete, auth.login | its second meaning: a refused sign-in step. The provider refused the sign-in without a more specific reason (no `flow_expired`, `access_denied`, `bad_credentials`, ...); nothing was stored and the connection stays authenticated ([ipc-authentication.md](ipc-authentication.md) section 6) |
 | `version_conflict` / `unsynced_in_removed_scope` / `busy` | scope.set | the set changed since it was read, what would leave holds a file only this computer has, or an enumeration did not end in time; nothing changed (section 3.10) |
 | `too_many_clients` | connection (no request) | the daemon's connection cap is reached; the line is written once and the connection closed (§1) |
 

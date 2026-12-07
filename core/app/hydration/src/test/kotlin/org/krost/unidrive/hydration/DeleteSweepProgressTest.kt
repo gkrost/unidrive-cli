@@ -11,8 +11,8 @@ import kotlin.test.assertTrue
  * The whole-sweep progress of a released delete hold (gkrost/unidrive-cli#851): the client marks the deletes it sends
  * for a released hold with the hold's size, and the engine reports the sweep's total, its decreasing remaining and its
  * start time beside a stable sweep id, so a client's removal card can show "remaining of total" with an ETA from the
- * rate and keeps two consecutive sweeps apart. Counts only, no paths — the held record is counts-only by design
- * (windows#1310), and this status sits where other programs read it.
+ * rate and keeps two consecutive sweeps apart. Counts only, no paths — the held record is counts-only by design,
+ * and this status sits where other programs read it.
  */
 class DeleteSweepProgressTest {
     private var now = 1_000_000L

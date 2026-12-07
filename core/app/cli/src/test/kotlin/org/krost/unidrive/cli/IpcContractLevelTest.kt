@@ -158,6 +158,8 @@ class IpcContractLevelTest {
                 // 10 (gkrost/unidrive-cli#508): daemon.status reports the cold downloads' no-progress limit (`seconds`) and
                 // where it came from (`source`: default or config).
                 setOf("field:daemon.status.download_stall_timeout"),
+                // 11 (gkrost/unidrive-cli#927): hydration.close_read (read class) releases a read handle of the caller's own
+                // connection, and a connection holds at most 1,024 handle ids (too_many_handles).
                 setOf("verb:hydration.close_read"),
                 // 12 (gkrost/unidrive-cli#860): scope.get (read) and scope.set (admin, a mount daemon swaps its scope live), the
                 // capabilities that name them, and the scope.changed event.
@@ -229,11 +231,10 @@ class IpcContractLevelTest {
                 // 32 (gkrost/unidrive-cli#606): daemon.status `cache.stats` {paths, placements, first_at_ms, last_access_at_ms} reports
                 // the hydration_stats satellite table's aggregate; the member is absent while the table has no rows, so the capability names it.
                 setOf("capability:hydration.cache_stats"),
-                // 33 (PROVISIONAL, gkrost/unidrive-cli#798): the held-delete sweep token — deletes.sweep_begin (presence-guarded,
+                // 33 (gkrost/unidrive-cli#798): the held-delete sweep token — deletes.sweep_begin (presence-guarded,
                 // the proof binds count and items_hash), deletes.sweep_add, deletes.sweep_cancel, and a `sweep_id` on
                 // hydration.unlink / hydration.rmdir that must match an approved item exactly, flags included; under
-                // require_presence = "destructive" a marked delete without one is refused sweep_required. The final level
-                // is the next free one at merge time (main's #606 took 32; the next free level at merge time is mine).
+                // require_presence = "destructive" a marked delete without one is refused sweep_required.
                 setOf("verb:deletes.sweep_begin", "verb:deletes.sweep_add", "verb:deletes.sweep_cancel", "capability:deletes.sweep_guard"),
                 // 34 (presence-destructive-verbs-design.md section 3.2): `trash.empty {expected_count}` (admin class,
                 // presence-destructive) empties the provider's own trash through the daemon's live provider and answers
@@ -241,6 +242,11 @@ class IpcContractLevelTest {
                 // the ids) purges the named items of it and answers purged with count and skipped; both capabilities are listed
                 // where the provider has a trash of its own. The same level adds the `total` member of trash.list's reply.
                 setOf("verb:trash.empty", "capability:trash.empty", "verb:trash.purge", "capability:trash.purge"),
+                // 35 (gkrost/unidrive-cli#1329): a daemon that started locked answers every documented verb outside its locked
+                // phase `vault_locked` (registered in IpcErrorTokens) instead of `unknown_verb`, until its provider tail serves;
+                // vault-locked:v1 is listed with vault-unlock:v1. Other wire changes of the same wave are recorded here too,
+                // "shared with #1329", without a raise of their own.
+                setOf("capability:vault-locked:v1"),
             )
     }
 }

@@ -9,11 +9,20 @@ import org.krost.unidrive.sync.ProfileMode
  */
 
 /**
+ * gkrost/unidrive-cli#1329: what a client says when the profile's daemon is locked (it answered `vault_locked`, or its
+ * `daemon.status` carries `locked: true`). The CLI has no unlock command of its own: the way in is the daemon's
+ * `vault.unlock` verb (a front-end), or a restart where the daemon can ask for the passphrase.
+ */
+internal fun lockedDaemonMessage(profile: String): String =
+    "the daemon of profile '$profile' is locked: its vault is not unlocked. Unlock it over vault.unlock (your front-end), " +
+        "or restart it where it can ask for the passphrase: `unidrive -p $profile daemon stop`, then `unidrive -p $profile daemon run` in a terminal"
+
+/**
  * The `capabilities` array of the locked daemon.status shape (issue#796): the mode's own
  * capabilities and the vault verbs — the provider-dependent set is not known before the tail runs.
  */
 internal fun lockedCapabilitiesJson(profileMode: ProfileMode): String =
-    (profileMode.capabilities + VAULT_UNLOCK_CAPABILITY).joinToString(",", "[", "]") { ndjsonString(it) }
+    (profileMode.capabilities + VAULT_UNLOCK_CAPABILITY + VAULT_LOCKED_CAPABILITY).joinToString(",", "[", "]") { ndjsonString(it) }
 
 /**
  * The `daemon.status` shape of a daemon that started locked (issue#796): the handshake, mode and

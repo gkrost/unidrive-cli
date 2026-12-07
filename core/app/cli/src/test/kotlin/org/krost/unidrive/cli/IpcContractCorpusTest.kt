@@ -1,6 +1,7 @@
 package org.krost.unidrive.cli
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
@@ -53,6 +55,9 @@ import org.krost.unidrive.hydration.ViewPageResult
 import org.krost.unidrive.hydration.serialiseHydrationEvent
 import org.krost.unidrive.ipc.DaemonStatusReply
 import org.krost.unidrive.ipc.IpcWire
+import org.krost.unidrive.ipc.LostEvent
+import org.krost.unidrive.ipc.RefreshDoneEvent
+import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
@@ -234,10 +239,14 @@ class IpcContractCorpusTest {
                 if (verb == "daemon.status") replies += "${file.fileName}:${i + 2}" to lines[i + 1]
             }
         }
-        assertEquals(32, replies.size, "every daemon.status request in the corpus pins its reply")
+        assertEquals(34, replies.size, "every daemon.status request in the corpus pins its reply")
         val preAuth = replies.filter { "contract_level" !in it.second }
         assertEquals(2, preAuth.size, "the IpcAuth pre-auth minimal replies, a hand-built shape of their own: ${preAuth.map { it.first }}")
-        for ((where, line) in replies) {
+        // gkrost/unidrive-cli#1329: the locked start's shape (lockedDaemonStatusJson, no provider members) is hand-built too,
+        // pinned by sessions/vault-locked-start.ndjson; it is no DaemonStatusReply.
+        val lockedStart = replies.filter { "contract_level" in it.second && "\"provider\"" !in it.second }
+        assertEquals(2, lockedStart.size, "the locked start's replies: ${lockedStart.map { it.first }}")
+        for ((where, line) in replies - lockedStart.toSet()) {
             if ("contract_level" !in line) continue
             assertEquals(line, IpcWire.json.decodeFromString(DaemonStatusReply.serializer(), line).encode(), "round trip of $where")
         }
@@ -401,6 +410,58 @@ class IpcContractCorpusTest {
     }
 
     /**
+     * `sessions/vault-locked-start.ndjson` (gkrost/unidrive-cli#1329): request/reply pairs on ONE full-scope connection against a
+     * mount daemon that started locked. The locked daemon.status shape; `vault_locked` for a hydration, a sync, an auth and the
+     * refresh verb (every documented verb outside the locked phase answers it); `unknown_verb` for a name that is no documented
+     * verb; a wrong passphrase refused, after which the daemon is still locked and its status counts only the locked verbs.
+     */
+    @Test
+    fun vault_locked_start_session_matches_corpus_over_live_socket() = runBlocking {
+        val pairs = loadSession("vault-locked-start")
+        val tempDir = TestScratch.directory("ipc-contract-vault-locked-start")
+        val socketPath = tempDir.resolve("daemon.sock")
+        val runtime = DaemonRuntime(
+            profileMode = ProfileMode.MOUNT,
+            profileName = "contract_profile",
+            lockFile = tempDir.resolve(".lock"),
+            dbPath = tempDir.resolve("state.db"),
+            syncRoot = tempDir,
+            socketPath = socketPath,
+            providerFactory = { StubProvider() },
+            providerHasQuota = false,
+        )
+        runtime.vault = DaemonVault(
+            gate = VaultGate.lockedStart("no answering source"),
+            unlockAttempt = { pass ->
+                if (pass.contentEquals(CORPUS_VAULT_PASSPHRASE.toCharArray())) VaultUnlockOutcome.Ok(emptyMap()) else VaultUnlockOutcome.BadPassphrase
+            },
+            dropData = {},
+        )
+        val daemonJob = launch { runtime.start() }
+        try {
+            awaitDaemonSocket(socketPath)
+            val channel = IpcAuthClient.connect(IpcEndpoint(socketPath, tempDir, "contract_profile"), IpcAuth.Scope.FULL)
+            try {
+                channel.configureBlocking(false)
+                for ((request, expectedReply) in pairs) {
+                    channel.write(ByteBuffer.wrap((request + "\n").toByteArray()))
+                    assertJsonMatches(
+                        expected = Json.parseToJsonElement(expectedReply),
+                        actual = Json.parseToJsonElement(readFirstLine(channel, timeoutMs = 5_000)),
+                        at = "vault-locked-start: reply to $request",
+                    )
+                }
+            } finally {
+                channel.close()
+            }
+        } finally {
+            runtime.close()
+            daemonJob.join()
+            runCatching { tempDir.toFile().deleteRecursively() }
+        }
+    }
+
+    /**
      * `sessions/presence-destructive.ndjson` (gkrost/unidrive-cli#798): request/reply pairs replayed in order on ONE
      * connection against a live mount daemon with `require_presence = "destructive"` and a vault. The refused first
      * enrollments (no passphrase, a wrong one), the enrollment, the status that lists `user-presence:v1`, the guarded
@@ -505,7 +566,9 @@ class IpcContractCorpusTest {
      * delete runs unguarded; a delete marked `sweep_total` without a `sweep_id` is refused `sweep_required`; the
      * guarded `deletes.sweep_begin` is refused without a proof, enrolls (the passphrase co-factor), then runs with one;
      * the sealed list makes a marked delete with the begin's `sweep_id` run (the redundant mark ignored), a spent item
-     * answer `spent:true` without deleting again, and a delete with other flags or an unlisted path refuse; after a
+     * answer `spent:true` without deleting again, and a delete with other flags or an unlisted path refuse; a delete the
+     * engine refused (`/sweep/b.txt` is a folder, `path_is_folder`) leaves its item owed, so the retry with the same
+     * `sweep_id` runs it again instead of answering `spent:true` (gkrost/unidrive-cli#1330); after a
      * `deletes.sweep_cancel` the sweep's deletes are `sweep_unknown`. The begin's `sweep_id` is the run's: the
      * transcript's `SWEEP-ID` stands in for it from the begin's reply on.
      */
@@ -514,7 +577,7 @@ class IpcContractCorpusTest {
         val pairs = loadSession("presence-delete-sweep")
         val tempDir = TestScratch.directory("ipc-contract-delete-sweep-token")
         val socketPath = tempDir.resolve("daemon.sock")
-        seedSweepRows(tempDir.resolve("state.db"))
+        seedSweepRows(tempDir.resolve("state.db"), folderAtB = true)
         val runtime = DaemonRuntime(
             profileMode = ProfileMode.MOUNT,
             profileName = "contract_profile",
@@ -845,19 +908,22 @@ class IpcContractCorpusTest {
         }
     }
 
-    /** The three rows the delete-sweep session is written against; remote rows whose delete the stub lets land. */
-    private fun seedSweepRows(dbPath: Path) {
-        fun row(path: String, id: String) =
+    /**
+     * The three rows the delete-sweep session is written against; remote rows whose delete the stub lets land.
+     * [folderAtB] makes `/sweep/b.txt` a folder, so the presence session's approved unlink of it is refused (gkrost/unidrive-cli#1330).
+     */
+    private fun seedSweepRows(dbPath: Path, folderAtB: Boolean = false) {
+        fun row(path: String, id: String, isFolder: Boolean = false) =
             SyncEntry(
                 path = path, remoteId = id, remoteHash = "etag-$id", remoteSize = 5,
                 remoteModified = Instant.ofEpochMilli(FIXED_REMOTE_MS), localMtime = null, localSize = null,
-                isFolder = false, isPinned = false, isHydrated = false, lastSynced = Instant.ofEpochMilli(FIXED_MTIME_MS),
+                isFolder = isFolder, isPinned = false, isHydrated = false, lastSynced = Instant.ofEpochMilli(FIXED_MTIME_MS),
             )
         val db = StateDatabase(dbPath)
         db.initialize()
         try {
             db.upsertEntry(row("/sweep/a.txt", "rid-sweep-a"))
-            db.upsertEntry(row("/sweep/b.txt", "rid-sweep-b"))
+            db.upsertEntry(row("/sweep/b.txt", "rid-sweep-b", isFolder = folderAtB))
             db.upsertEntry(row("/sweep/c.txt", "rid-sweep-c"))
         } finally {
             db.close()
@@ -868,7 +934,8 @@ class IpcContractCorpusTest {
      * `sessions/trash-restore.ndjson` (gkrost/unidrive-cli#664): the `trash.restore` verb on a live mount daemon whose provider
      * restores from its trash: `daemon.status` lists the `trash.restore` capability, a restore answers the path, a second one
      * of the same id finds it no longer in the trash, an item whose folder is trashed is refused parent_gone and a taken name
-     * name_taken. The refusal shapes of a provider without the capability are `trash.restore.ndjson`.
+     * name_taken, and a restore the provider's own code fails answers provider_error with its text in `message`
+     * (gkrost/unidrive-cli#1332). The refusal shapes of a provider without the capability are `trash.restore.ndjson`.
      */
     @Test
     fun trash_restore_session_matches_corpus_over_live_socket() = runBlocking {
@@ -877,6 +944,7 @@ class IpcContractCorpusTest {
                 TrashItem("t1", false, "a.txt", originalParentId = "old", originalParentLive = true),
                 TrashItem("t2", false, "b.txt", originalParentId = "gone", originalParentLive = false),
                 TrashItem("t3", false, "taken", originalParentId = "old", originalParentLive = true),
+                TrashItem("t4", false, "broken", originalParentId = "old", originalParentLive = true),
             )
         replayOneConnectionSession("trash-restore", "ipc-contract-trash-restore") { StubProvider(trashItems = trash) }
     }
@@ -933,6 +1001,35 @@ class IpcContractCorpusTest {
                 TrashItem("t3", false, "restored"),
             )
         replayOneConnectionSession("trash-purge", "ipc-contract-trash-purge") { StubProvider(trashItems = trash) }
+    }
+
+    /**
+     * `sessions/request-refusals.ndjson` (gkrost/unidrive-cli#1332): the request-level refusals on a live mount daemon, on one
+     * authenticated connection that stays open after each: `unknown_verb` for a name the daemon does not register,
+     * `missing_verb` for a request without one.
+     */
+    @Test
+    fun request_refusal_session_matches_corpus_over_live_socket() = runBlocking {
+        replayOneConnectionSession("request-refusals", "ipc-contract-request-refusals") { StubProvider() }
+    }
+
+    /**
+     * `sessions/delete-sweep-refusals.ndjson` and `sessions/delete-sweep-store-failed.ndjson` (gkrost/unidrive-cli#1332): the
+     * held-delete sweep's refusals the verb fixtures cannot reach. A delete that names a sweep whose list has not fully
+     * arrived is `sweep_not_sealed`; a page that completes the count with a list whose hash is not the begin's is
+     * `sweep_mismatch` and drops the sweep (its id is then `sweep_unknown`); a begin whose record cannot be written is
+     * `sweep_store_failed` (the record's place is taken by a folder).
+     */
+    @Test
+    fun delete_sweep_refusal_sessions_match_corpus() = runBlocking {
+        val dir = TestScratch.directory("ipc-contract-sweep-refusals")
+        val blocked = dir.resolve("blocked.sweep").also { Files.createDirectories(it.resolve("in-the-way")) }
+        for ((session, store) in listOf("delete-sweep-refusals" to dir.resolve("deletes.sweep"), "delete-sweep-store-failed" to blocked)) {
+            val handler = HydrationIpcHandler(ScriptedHydration(), handleIdRun = "0123456789ab", sweeps = DeleteSweepAuthorizations(store, newSweepId = counterSweepIds()))
+            for ((request, expectedReply) in loadSession(session)) {
+                assertEquals(expectedReply, handler.handle(connectionId = "conn-contract", jsonRequest = request), "$session: reply to $request")
+            }
+        }
     }
 
     private suspend fun replayOneConnectionSession(
@@ -1448,6 +1545,30 @@ class IpcContractCorpusTest {
     }
 
     /**
+     * gkrost/unidrive-cli#1333: `events/refresh.done.ndjson`, `events/enumerate.done.ndjson` and `events/sync-lost.ndjson`, three
+     * lines of the `sync.subscribe` stream: the end of a `refresh.run` job, the end of a `sync.enumerate` job (as the handler emits
+     * it, its random job id set to the fixture's) and the `lost` line a subscriber gets where lines were dropped. Byte for byte.
+     */
+    @Test
+    fun sync_stream_done_and_lost_lines_match_corpus() = runBlocking {
+        val zero = "00000000-0000-0000-0000-000000000000"
+        assertEquals(loadEventLine("refresh.done"), RefreshDoneEvent(jobId = zero, ok = true).encode(), "events/refresh.done")
+        assertEquals(loadEventLine("sync-lost"), LostEvent(sinceLast = 3).encode(), "events/sync-lost")
+
+        val engine =
+            object : org.krost.unidrive.engine.EnumerationEntryPoint {
+                override suspend fun enumerateRemoteIntoState(reset: Boolean) = EnumerateResult(ok = true, upserted = 3, reaped = 1, complete = true)
+            }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlin.coroutines.coroutineContext + kotlinx.coroutines.SupervisorJob())
+        val emitted = mutableListOf<String>()
+        val handler = EnumerateRpcHandler(engine, scope, emit = { emitted.add(it) })
+        val jobId = (Json.parseToJsonElement(handler.handle("c", """{"verb":"sync.enumerate"}""")) as JsonObject).getValue("job_id").jsonPrimitive.content
+        handler.awaitInFlight()
+        scope.cancel()
+        assertEquals(loadEventLine("enumerate.done"), emitted.single().replace(jobId, zero), "events/enumerate.done")
+    }
+
+    /**
      * gkrost/unidrive-cli#23: `events/downloading.ndjson` (an open_read's download, correlated by its handle) and
      * `events/downloading-hydrate.ndjson` (a hydrate's, without handle_id): the progress lines a subscriber is pushed while a
      * download runs.
@@ -1726,9 +1847,18 @@ class IpcContractCorpusTest {
      * `history_unavailable` (never an empty list that reads as "no transfers").
      */
     @Test
-    fun history_verbs_on_a_mirror_daemon_match_corpus_over_live_socket() = runBlocking {
-        val pairs = loadSession("history-unavailable")
-        val tempDir = TestScratch.directory("ipc-contract-history-mirror")
+    fun history_verbs_on_a_mirror_daemon_match_corpus_over_live_socket() = replayMirrorSession("history-unavailable")
+
+    /**
+     * `sessions/mirror-wrong-mode.ndjson` (gkrost/unidrive-cli#1332): a mirror daemon has no hydration layer, so a hydration
+     * verb, `sync.enumerate` and `scope.set` answer `wrong_mode`.
+     */
+    @Test
+    fun mount_verbs_on_a_mirror_daemon_match_corpus_over_live_socket() = replayMirrorSession("mirror-wrong-mode")
+
+    private fun replayMirrorSession(session: String) = runBlocking {
+        val pairs = loadSession(session)
+        val tempDir = TestScratch.directory("ipc-contract-mirror-$session")
         val socketPath = tempDir.resolve("daemon.sock")
         val runtime = DaemonRuntime(
             profileMode = ProfileMode.MIRROR,
@@ -1751,7 +1881,7 @@ class IpcContractCorpusTest {
                     assertJsonMatches(
                         expected = Json.parseToJsonElement(expectedReply),
                         actual = Json.parseToJsonElement(readFirstLine(channel, timeoutMs = 5_000)),
-                        at = "history-unavailable: reply to $request",
+                        at = "$session: reply to $request",
                     )
                 } finally {
                     channel.close()
@@ -2637,8 +2767,13 @@ class IpcContractCorpusTest {
             return org.krost.unidrive.TrashEmptyOutcome.Completed
         }
 
+        // An item named `broken` fails in the provider's own code (provider_error).
         override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome =
-            if (item.name == "taken") TrashRestoreOutcome.NameTaken else TrashRestoreOutcome.Restored("/Old/${item.name}").also { restoredTrash += item.id }
+            when (item.name) {
+                "taken" -> TrashRestoreOutcome.NameTaken
+                "broken" -> error("the stub's restore failed")
+                else -> TrashRestoreOutcome.Restored("/Old/${item.name}").also { restoredTrash += item.id }
+            }
 
         override suspend fun share(
             path: String,

@@ -603,7 +603,7 @@ fun deployWindows(
     if (killed.isEmpty()) println("[deploy] no running CLI process to kill -- proceeding to copy")
 
     // Sweep legacy / stale jars before the copy. Pre-slim builds shipped
-    // `unidrive-mcp-*.jar` alongside the CLI jar; the MCP module was deleted
+    // the MCP module's jar alongside the CLI jar; the MCP module was deleted
     // but old artifacts linger in %LOCALAPPDATA% from prior deploys and confuse
     // users about which jar is current. Delete anything matching `unidrive*.jar`
     // that isn't the one we're about to write.
@@ -712,7 +712,7 @@ fun deployLinux(
     if (activeUnits.isNotEmpty()) run("systemctl", "--user", "stop", *activeUnits.toTypedArray(), ignoreExit = true)
 
     // Sweep legacy / stale jars before the copy (mirrors deployWindows).
-    // Pre-slim builds shipped `unidrive-mcp-*.jar`; the MCP module was
+    // Pre-slim builds shipped the MCP module's jar; the MCP module was
     // deleted but old artifacts linger from prior deploys.
     libDir
         .listFiles { f -> f.isFile && f.name.startsWith("unidrive") && f.name.endsWith(".jar") && f.name != jarFile.name }

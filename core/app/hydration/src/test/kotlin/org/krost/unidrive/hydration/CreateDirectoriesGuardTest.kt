@@ -26,6 +26,7 @@ import kotlin.test.assertTrue
  */
 class CreateDirectoriesGuardTest {
     private lateinit var db: StateDatabase
+    private val uploads = TestUploadScope()
     private lateinit var provider: FakeCloudProvider
     private lateinit var engine: SyncEngine
 
@@ -39,7 +40,11 @@ class CreateDirectoriesGuardTest {
 
     @AfterTest
     fun tearDown() {
-        db.close()
+        try {
+            uploads.drain()
+        } finally {
+            db.close()
+        }
     }
 
     private fun host(p: CloudProvider) =
@@ -183,7 +188,7 @@ class CreateDirectoriesGuardTest {
 
     @Test
     fun a_rename_within_an_existing_cache_folder_throws_no_file_exception() {
-        val impl = HydrationImpl(syncEngine = engine, stateDb = db)
+        val impl = HydrationImpl(syncEngine = engine, stateDb = db, recoveryUploadScope = uploads.scope)
         db.upsertEntry(row("/a.txt"))
         provider.files["/a.txt"] = "cached".toByteArray()
         val old = engine.mount.resolveCachePath("/a.txt")
@@ -198,7 +203,7 @@ class CreateDirectoriesGuardTest {
 
     @Test
     fun a_rename_into_a_missing_cache_folder_still_creates_it() {
-        val impl = HydrationImpl(syncEngine = engine, stateDb = db)
+        val impl = HydrationImpl(syncEngine = engine, stateDb = db, recoveryUploadScope = uploads.scope)
         db.upsertEntry(row("/a.txt"))
         provider.files["/a.txt"] = "cached".toByteArray()
         db.upsertEntry(row("/sub", isFolder = true))

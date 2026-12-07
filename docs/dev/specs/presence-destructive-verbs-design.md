@@ -14,7 +14,7 @@ token there, a sign-in failure answers `provider_error` like the other trash ver
 question 4's recommendation) to build `trash.purge {ids}` now, and (same day, for parity with the CLI's by-id purge of
 #1320) made it ADMIN class and presence-guarded like `trash.empty`, its proof bound to the `ids` array (section 3.2). On
 Internxt it purges behind a fresh listing of the trash (#1320): what is no longer there is skipped, not deleted.
-Client counterpart: gkrost/unidrive-windows#1409.
+Client counterpart: in the Windows client's tracker.
 **Verified against:** main `a5124792` (2026-12-01). Every `file:line` below is from that commit.
 **Owner decisions it builds on:** 2026-11-27 (issue #798): this batch guards profile remove, trash empty/purge, send held
 deletes and X-tra export-key; `relocate --delete-source` and vault re-key come later. 2026-12-01: design the IPC verbs first.
@@ -54,7 +54,7 @@ deletes and X-tra export-key; `relocate --delete-source` and vault re-key come l
     total starts a new sweep with a fresh UUID, and a sweep with no landing for 10 min is forgotten
     (`DeleteSweepProgress.kt:60-70`, `:76-83`, `:112`). The hold itself is the client's (`mount-delete-queue-design.md:55`).
 - The Windows client reaches the three non-delete actions by spawning the CLI: `trash purge --remote --all --yes --json`
-  (`AccountRowViewModel.EmptyTrash.cs:10`, `AccountProfileRowViewModel.EmptyTrash.cs:9` in unidrive-windows), and
+  (`AccountRowViewModel.EmptyTrash.cs:10`, `AccountProfileRowViewModel.EmptyTrash.cs:9` in the Windows client), and
   `profile remove` and `xtra export-key` likewise. No IPC call is involved.
 - Contract level on main: 29 (`DaemonRuntime.kt:1217`). A request is at most 64 KiB (`IpcServer.kt:969`).
 
@@ -74,7 +74,7 @@ is useless to it. A CLI proof cannot be replayed into a daemon either: its nonce
 | Works without a running daemon | no. Removing a stopped profile, or exporting with no daemon up, still needs the CLI | yes |
 | Covers CLI users | no (needs #1013 anyway) | yes |
 | Engine work | four handlers, a self-removing daemon (3.1), a file-writing daemon (3.3) | one proof step in three commands, the `sign` op client in the CLI |
-| Client work (unidrive-windows) | replace the three shell-outs with challenge, sign and verb (the `auth.logout` flow it has), and keep the CLI path as a fallback for a stopped daemon | keep the shell-outs; make sure an unlock helper is configured; map the new refusal tokens (`presence_declined`, `presence_unavailable`, ...) from the CLI's JSON |
+| Client work (Windows client) | replace the three shell-outs with challenge, sign and verb (the `auth.logout` flow it has), and keep the CLI path as a fallback for a stopped daemon | keep the shell-outs; make sure an unlock helper is configured; map the new refusal tokens (`presence_declined`, `presence_unavailable`, ...) from the CLI's JSON |
 | Prompt | the client's own Hello prompt, worded by the client | the helper's prompt, worded from the message the CLI hands it |
 | Internxt trash | the daemon's live provider, no second session | a second provider instance, as today |
 
@@ -231,7 +231,7 @@ against a stolen token, and the engine has no mass-delete ceiling of its own (`m
    matches `op`, `path` and every flag exactly; otherwise `sweep_item_unknown` (nothing deleted). The flags are part of the
    item, so a proof for trashing cannot authorise `permanent` or `discard_local`.
 4. Ok: the item is spent and counted. Error (`busy`, `not_empty`, ...): the item stays owed and may be retried with the
-   same `sweep_id`. A spent item sent again answers `{"ok":true,"spent":true}` without running the delete (the ok reply
+   same `sweep_id`. A provider failure spends the item: whether it deleted is unknown (gkrost/unidrive-cli#1330). A spent item sent again answers `{"ok":true,"spent":true}` without running the delete (the ok reply
    was lost; a new file at that path must not be deleted).
 5. `daemon.status` `delete_sweep`: the sealed sweep starts `DeleteSweepProgress` with `total = count` and reports the
    begin's `sweep_id` instead of a fresh UUID (`DeleteSweepProgress.kt:69`); remaining and the quiet expiry are unchanged.
@@ -270,7 +270,7 @@ The UI signs the decision record, and the mount host verifies it against `presen
 changes nothing. Cheapest, but the verifier is the client checking itself, and the deletes sent are not bound to the
 approval. Acceptable only if the owner rules engine changes for the drain out.
 
-**Client changes (unidrive-windows#1409).** 4a: the UI does challenge, prompt and `sweep_begin` when the user releases
+**Client changes (Windows client).** 4a: the UI does challenge, prompt and `sweep_begin` when the user releases
 the hold and writes `sweep_id` into the decision record; the host sends `sweep_add` pages, then the journal's deletes with
 `sweep_id`; on `sweep_unknown` it begins again over what is owed (one more prompt). 4c: the UI signs the record, the
 host verifies.
@@ -335,8 +335,8 @@ One named test per invariant (engine side; `PresenceProofsTest`, the handler tes
 | a sweep is unusable until sealed and hash-checked | implemented: `DeleteSweepAuthorizationsTest.a_delete_before_the_seal_is_refused_sweep_not_sealed`, `.a_page_that_fails_the_items_hash_is_sweep_mismatch_and_drops_the_sweep` |
 | only listed items with identical flags run | implemented: `.a_delete_of_an_unlisted_path_is_refused_sweep_item_unknown`, `.a_delete_with_mismatched_flags_is_refused_sweep_item_unknown`, `.an_rmdir_approval_covers_its_recursive_and_discard_local_flags_exactly` |
 | a spent item is not deleted twice | implemented: `.a_spent_item_answers_ok_without_running_the_delete_again`, `.a_spent_item_survives_a_restart_as_spent` |
-| a failed item stays owed and retries | design 4a step 4; the item is only spent on the ok path (`confirmDelete`), a refusal leaves it unspent |
-| `delete_sweep` reports the begin's id and counts | implemented: `.the_delete_sweep_status_reports_the_begin_s_sweep_id_and_count` |
+| a failed item stays owed and retries | implemented (gkrost/unidrive-cli#1330): the spend is written before the delete runs and a refusal whose delete did not complete gives it back on disk — the item did not complete, and a retry continues it (one `busy` path, the recursive rmdir of a rowless folder, has already unlinked earlier child rows; `.a_rowless_rmdir_that_deleted_a_child_then_hit_busy_unspends_and_the_retry_continues_the_tree` pins it): `.a_busy_refusal_unspends_the_item_and_the_retry_runs_the_delete`, `.a_not_empty_refusal_unspends_the_item_and_the_retry_runs_the_delete`, `.a_path_is_folder_refusal_unspends_the_item_and_the_retry_runs_the_delete`, `.a_path_is_file_refusal_unspends_the_item_and_the_retry_runs_the_delete`, `.a_name_clash_refusal_unspends_the_item_and_the_retry_runs_the_delete`, `.an_unspent_item_is_owed_again_after_a_restart`; a provider failure and a crash between spend and delete stay spent: `.a_provider_failure_leaves_the_item_spent`, `.a_crash_between_the_spend_and_the_delete_leaves_the_item_spent`; an un-spend that cannot be written stays spent and answers `sweep_unspend_failed` carrying the refusal line it replaced: `.an_unspend_that_cannot_be_written_keeps_the_item_spent_and_says_so` |
+| `delete_sweep` reports the begin's id and counts | implemented: `.the_delete_sweep_status_reports_the_begin_s_sweep_id_and_count`; the bar counts what the sealed sweep can still run and goes with a dropped sweep (gkrost/unidrive-cli#1330): `.a_provider_failure_counts_its_item_off_the_released_hold_bar`, `.a_provider_failure_of_an_rmdir_counts_its_item_off_the_released_hold_bar`, `.an_unspend_that_cannot_be_written_counts_its_item_off_the_released_hold_bar`, `.a_refusal_that_gave_its_item_back_keeps_it_on_the_released_hold_bar`, `.a_cancelled_sweep_takes_its_released_hold_bar_with_it`, `.a_replacing_begin_takes_the_old_sweep_s_released_hold_bar_with_it`, `.a_page_after_the_seal_takes_the_released_hold_bar_with_it`, `.a_quiet_expired_sweep_takes_its_released_hold_bar_with_it`, `.a_dropped_sweep_never_clears_another_sweep_s_bar`, `DeleteSweepBarModelTest.every_event_sequence_of_a_two_item_sweep_keeps_the_bar_equal_to_what_the_sweep_can_still_run` |
 | ordinary deletes stay unguarded under `destructive` | implemented: `.an_ordinary_delete_stays_unguarded_under_destructive`, `.a_marked_delete_under_the_off_policy_behaves_as_before` |
 | a marked delete without `sweep_id` fails closed under `destructive` | implemented: `.a_marked_delete_without_a_sweep_id_is_refused_sweep_required_under_destructive` |
 | the sweep outlives the process; the quiet expiry still applies (Q7) | implemented: `.the_sealed_sweep_survives_a_daemon_restart_and_quiet_expiry_does_not_reset`, `.a_quiet_expired_sweep_is_refused_sweep_unknown`, `.the_stored_sweep_record_is_owner_only_and_sealed_before_it_is_written` |

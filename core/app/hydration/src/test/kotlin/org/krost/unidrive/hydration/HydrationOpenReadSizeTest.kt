@@ -25,6 +25,7 @@ import kotlin.test.assertTrue
 class HydrationOpenReadSizeTest {
     private val base: Path = TestScratch.directory("ud-open-read-size")
     private val db = StateDatabase(base.resolve("state.db")).also { it.initialize() }
+    private val uploads = TestUploadScope()
     private val drive = MemProvider()
     private val engine =
         SyncEngine(
@@ -34,13 +35,17 @@ class HydrationOpenReadSizeTest {
             cacheRoot = base.resolve("cache"),
             cacheKey = "profile",
         )
-    private val hydration = HydrationImpl(engine, db)
+    private val hydration = HydrationImpl(engine, db, recoveryUploadScope = uploads.scope)
     private val ipc = HydrationIpcHandler(hydration)
 
     @AfterTest
     fun close() {
-        db.close()
-        base.toFile().deleteRecursively()
+        try {
+            uploads.drain()
+        } finally {
+            db.close()
+            base.toFile().deleteRecursively()
+        }
     }
 
     private suspend fun scan() = MountEngine.over(engine).enumerateRemoteIntoState(false)

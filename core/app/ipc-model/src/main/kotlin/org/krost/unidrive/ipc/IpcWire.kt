@@ -2,6 +2,8 @@ package org.krost.unidrive.ipc
 
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.io.ndjsonLine
 
 /**
@@ -28,11 +30,51 @@ object IpcWire {
             prettyPrint = false
         }
 
+    /**
+     * gkrost/unidrive-cli#1332: the registry check of the encode site. With JVM assertions on (every Gradle test task;
+     * never the shipped daemon, whose start scripts do not pass `-ea`), every line [encode] writes whose `error` is a
+     * string carries a token of [IpcErrorTokens], or the encode throws an [AssertionError] and the test that produced the
+     * line fails. The check sees the value, not the source: a token passed through a constant, a helper or another
+     * module's error type is checked as well as a literal.
+     */
+    private val checkErrorTokens: Boolean = IpcWire::class.java.desiredAssertionStatus()
+
     /** [value] as one wire line, without the line break. */
     fun <T> encode(
         serializer: KSerializer<T>,
         value: T,
+    ): String = checked(ndjsonLine(json.encodeToString(serializer, value)))
+
+    /**
+     * [encode] without the registry check, for [CompletedEvent] alone: its failure `error` still carries the engine's own
+     * text (the redacted provider text, or `unknown`), not a token; making it one is the open events slice of
+     * gkrost/unidrive-cli#266. Every other line goes through [encode].
+     */
+    fun <T> encodeWithFreeTextError(
+        serializer: KSerializer<T>,
+        value: T,
     ): String = ndjsonLine(json.encodeToString(serializer, value))
+
+    /** [line], after the registry check of [encode]: for a line a typed model rendered but [encode] did not write. */
+    fun checked(line: String): String {
+        if (checkErrorTokens) {
+            unregisteredError(line)?.let { throw AssertionError("wire error \"$it\" is not a token of IpcErrorTokens: $line") }
+        }
+        return line
+    }
+
+    /**
+     * The top-level `error` of [line] when it is a string whose token [registered] does not know, otherwise null. A
+     * boolean `error` (a hydration.list entry's flag) is no token.
+     */
+    fun unregisteredError(
+        line: String,
+        registered: (String) -> Boolean = { IpcErrorTokens.ofWireError(it) != null },
+    ): String? {
+        if ("\"error\"" !in line) return null
+        val error = (runCatching { json.parseToJsonElement(line) }.getOrNull() as? JsonObject)?.get("error") as? JsonPrimitive ?: return null
+        return error.content.takeIf { error.isString && !registered(it) }
+    }
 }
 
 /** A typed reply: [encode] is its wire line. */

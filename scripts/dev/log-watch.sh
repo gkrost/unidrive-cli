@@ -53,7 +53,7 @@ fi
 # set so summary/anomalies don't miss WARNs that already rolled out of
 # the live tail. The glob deliberately matches `unidrive.log` plus any
 # `unidrive.YYYY-MM-DD.N.log` rotated siblings; the MCP server's separate
-# `unidrive-mcp.log` is included if it exists in the same dir.
+# log is included if it exists in the same dir.
 LOG_GLOB="${UNIDRIVE_LOG_GLOB:-$(dirname "$LOG")/unidrive*.log}"
 
 if [[ ! -f "$LOG" ]]; then
