@@ -615,4 +615,19 @@ class DeleteSweepAuthorizationsTest {
             "on disk the item stays spent (fail safe)",
         )
     }
+
+    @Test
+    fun `a_spend_that_cannot_be_written_leaves_the_item_owed_in_memory`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        // The third seal is the spend's persist (the begin and the sealing page were the first two): it refuses once.
+        val h = handler(env, storeOver(scratch().resolve("deletes.sweep"), sealer = RefusingProtector(refuseOnCall = 3)))
+        val sweepId = beginSealedOne(h, "/a.txt")
+
+        assertEquals("sweep_store_failed", error(h.handle("conn", unlinkWith(sweepId)).trim()), "nothing runs off an unwritten spend")
+        untouched(env, "/a.txt")
+
+        assertEquals("""{"ok":true}""", h.handle("conn", unlinkWith(sweepId)).trim(), "the retry in the same process runs, memory matches the disk")
+        deleted(env, "/a.txt")
+    }
 }

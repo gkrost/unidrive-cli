@@ -213,7 +213,11 @@ class DeleteSweepAuthorizations(
         // unwritten spend, the client retries), and a delete that then fails at the provider leaves its item spent — the
         // safe direction; a refusal that deleted nothing gives it back ([refused], gkrost/unidrive-cli#1330).
         item.spent = true
-        if (!tryPersist(current)) return DeleteSweepAuth.Refused(SWEEP_STORE_FAILED)
+        if (!tryPersist(current)) {
+            // The disk still says owed: so must memory, or the documented retry answers spent:true and deletes nothing.
+            item.spent = false
+            return DeleteSweepAuth.Refused(SWEEP_STORE_FAILED)
+        }
         return DeleteSweepAuth.Approved(item)
     }
 
