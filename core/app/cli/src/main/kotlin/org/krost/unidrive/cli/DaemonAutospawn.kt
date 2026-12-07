@@ -132,19 +132,24 @@ object DaemonAutospawn {
      * `ok:true` and carries a `protocol_version`: a host that answers `unknown_verb` (a `sync --watch` serves only
      * `sync.subscribe`) is not a daemon. `daemon.status` is a read verb, so the probe asks with read scope. Anything
      * that fails to connect, authenticate or reply in time reads as "not serving"; the caller then looks at the
-     * profile lock before it believes the daemon is absent.
+     * profile lock before it believes the daemon is absent. A locked daemon (`locked: true`) is serving; [err] gets the
+     * line that says it is locked and how to unlock it (gkrost/unidrive-cli#1329).
      */
     fun daemonAnswers(
         profileName: String,
         socketPath: Path,
         configDir: Path,
         replyTimeoutMs: Long = IpcAuthClient.HANDSHAKE_TIMEOUT_MS,
+        err: (String) -> Unit = { System.err.println(it) },
     ): Boolean {
         if (!Files.exists(socketPath)) return false
         return try {
             val endpoint = IpcEndpoint(socketPath, configDir, profileName)
             val line = ipcRequest(endpoint, IpcAuth.Scope.READ, """{"verb":"daemon.status"}""", replyTimeoutMs) as? IpcReply.Line
             val reply = line?.text?.asJsonObjectOrNull()
+            // gkrost/unidrive-cli#1329: a locked daemon serves (a second one would only lose the lock), but its verbs answer
+            // vault_locked until it is unlocked: say so here, where every client that starts the daemon passes.
+            if (reply?.isOkReply() == true && reply["locked"] == kotlinx.serialization.json.JsonPrimitive(true)) err("unidrive: ${lockedDaemonMessage(profileName)}")
             reply?.isOkReply() == true && reply.containsKey("protocol_version")
         } catch (_: IOException) {
             false

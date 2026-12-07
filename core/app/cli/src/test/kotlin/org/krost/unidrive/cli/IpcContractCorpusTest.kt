@@ -234,10 +234,14 @@ class IpcContractCorpusTest {
                 if (verb == "daemon.status") replies += "${file.fileName}:${i + 2}" to lines[i + 1]
             }
         }
-        assertEquals(32, replies.size, "every daemon.status request in the corpus pins its reply")
+        assertEquals(34, replies.size, "every daemon.status request in the corpus pins its reply")
         val preAuth = replies.filter { "contract_level" !in it.second }
         assertEquals(2, preAuth.size, "the IpcAuth pre-auth minimal replies, a hand-built shape of their own: ${preAuth.map { it.first }}")
-        for ((where, line) in replies) {
+        // gkrost/unidrive-cli#1329: the locked start's shape (lockedDaemonStatusJson, no provider members) is hand-built too,
+        // pinned by sessions/vault-locked-start.ndjson; it is no DaemonStatusReply.
+        val lockedStart = replies.filter { "contract_level" in it.second && "\"provider\"" !in it.second }
+        assertEquals(2, lockedStart.size, "the locked start's replies: ${lockedStart.map { it.first }}")
+        for ((where, line) in replies - lockedStart.toSet()) {
             if ("contract_level" !in line) continue
             assertEquals(line, IpcWire.json.decodeFromString(DaemonStatusReply.serializer(), line).encode(), "round trip of $where")
         }
@@ -392,6 +396,58 @@ class IpcContractCorpusTest {
             } finally {
                 subscriber.close()
                 session.close()
+            }
+        } finally {
+            runtime.close()
+            daemonJob.join()
+            runCatching { tempDir.toFile().deleteRecursively() }
+        }
+    }
+
+    /**
+     * `sessions/vault-locked-start.ndjson` (gkrost/unidrive-cli#1329): request/reply pairs on ONE full-scope connection against a
+     * mount daemon that started locked. The locked daemon.status shape; `vault_locked` for a hydration, a sync, an auth and the
+     * refresh verb (every documented verb outside the locked phase answers it); `unknown_verb` for a name that is no documented
+     * verb; a wrong passphrase refused, after which the daemon is still locked and its status counts only the locked verbs.
+     */
+    @Test
+    fun vault_locked_start_session_matches_corpus_over_live_socket() = runBlocking {
+        val pairs = loadSession("vault-locked-start")
+        val tempDir = TestScratch.directory("ipc-contract-vault-locked-start")
+        val socketPath = tempDir.resolve("daemon.sock")
+        val runtime = DaemonRuntime(
+            profileMode = ProfileMode.MOUNT,
+            profileName = "contract_profile",
+            lockFile = tempDir.resolve(".lock"),
+            dbPath = tempDir.resolve("state.db"),
+            syncRoot = tempDir,
+            socketPath = socketPath,
+            providerFactory = { StubProvider() },
+            providerHasQuota = false,
+        )
+        runtime.vault = DaemonVault(
+            gate = VaultGate.lockedStart("no answering source"),
+            unlockAttempt = { pass ->
+                if (pass.contentEquals(CORPUS_VAULT_PASSPHRASE.toCharArray())) VaultUnlockOutcome.Ok(emptyMap()) else VaultUnlockOutcome.BadPassphrase
+            },
+            dropData = {},
+        )
+        val daemonJob = launch { runtime.start() }
+        try {
+            awaitDaemonSocket(socketPath)
+            val channel = IpcAuthClient.connect(IpcEndpoint(socketPath, tempDir, "contract_profile"), IpcAuth.Scope.FULL)
+            try {
+                channel.configureBlocking(false)
+                for ((request, expectedReply) in pairs) {
+                    channel.write(ByteBuffer.wrap((request + "\n").toByteArray()))
+                    assertJsonMatches(
+                        expected = Json.parseToJsonElement(expectedReply),
+                        actual = Json.parseToJsonElement(readFirstLine(channel, timeoutMs = 5_000)),
+                        at = "vault-locked-start: reply to $request",
+                    )
+                }
+            } finally {
+                channel.close()
             }
         } finally {
             runtime.close()

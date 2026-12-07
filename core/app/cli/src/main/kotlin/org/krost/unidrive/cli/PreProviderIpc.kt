@@ -188,6 +188,9 @@ internal suspend fun servePreProviderIpc(
         // in the start log a front-end reads. The wait also ends on the daemon's shutdown — a
         // still-locked daemon must honor daemon.shutdown (issue#796 review): it holds the profile
         // lock, the state database and the socket, and none of those may outlive the ack.
+        // gkrost/unidrive-cli#1329: until the unlocked tail serves, a documented verb (the class table) this phase has not
+        // registered answers vault_locked; any other name stays unknown_verb. The scope and presence gate still runs first.
+        server.unregisteredVerbReply = { verb -> if (verb in IpcAuth.VERB_CLASSES) VaultRpcHandler.VAULT_LOCKED else null }
         server.start(serveScope)
         socketBoundEarly = true
         hooks.setStartedAtMs(System.currentTimeMillis())

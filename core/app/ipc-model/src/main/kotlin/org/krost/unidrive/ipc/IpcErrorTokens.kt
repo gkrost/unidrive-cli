@@ -148,6 +148,12 @@ enum class IpcErrorTokens(
 
     // The vault verbs.
     VaultBadPassphrase("vault_bad_passphrase", false),
+
+    /**
+     * The vault is locked: the Internxt sign-in verbs while it is, and (contract level 35, gkrost/unidrive-cli#1329) every
+     * documented verb outside the locked set on a daemon that started locked, until its provider tail serves.
+     */
+    VaultLocked("vault_locked", false),
     AlreadyUnlocked("already_unlocked", false),
     MissingPassphrase("missing_passphrase", false),
     InvalidPassphrase("invalid_passphrase", false),

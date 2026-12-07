@@ -6,6 +6,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.InternxtPasswordClearReply
+import org.krost.unidrive.ipc.IpcErrorTokens
 import org.krost.unidrive.ipc.OkReply
 import org.krost.unidrive.sync.GuessBackoff
 
@@ -188,7 +189,8 @@ internal class VaultRpcHandler(
 
         const val INTERNXT_PASSWORD_SET: String = "vault.internxt_password.set"
         const val INTERNXT_PASSWORD_CLEAR: String = "vault.internxt_password.clear"
-        private val VAULT_LOCKED = refusal("vault_locked", "the vault is locked; unlock it first")
+        /** Also the answer of a locked start to the documented verbs it has not registered (gkrost/unidrive-cli#1329). */
+        internal val VAULT_LOCKED = refusal(IpcErrorTokens.VaultLocked.token, "the vault is locked; unlock it first")
         private val NOT_INTERNXT = refusal("login_not_supported", "this daemon's profile is no Internxt profile")
         private val MISSING_EMAIL = refusal("missing_email", "the request names no e-mail")
         private val MISSING_PASSWORD = refusal("missing_password", "the request carries no password")
