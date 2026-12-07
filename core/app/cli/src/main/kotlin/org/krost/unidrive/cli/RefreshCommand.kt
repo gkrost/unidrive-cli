@@ -86,9 +86,12 @@ class RefreshCommand : Runnable, CommandLine.IExitCodeGenerator {
         // archive#142: the first client connection starts the profile's daemon — `unidrive refresh` works on a
         // fresh machine without the operator starting a daemon by hand. A stale socket file (a killed
         // daemon left it behind) also lands here: the probe connects before it believes.
+        // The probe's locked line stays silent: a locked daemon refuses refresh.run below, and `daemonLocked`
+        // says it once with this command's prefix (gkrost/unidrive-cli#1329 review: it printed twice).
         DaemonAutospawn.ensureDaemonRunning(
             profileName = profile.name,
             configDir = parent.providerConfigDir(),
+            probe = { name, socket -> DaemonAutospawn.daemonAnswers(name, socket, parent.providerConfigDir(), err = {}) },
         )
         if (!Files.exists(socketPath)) {
             System.err.println(

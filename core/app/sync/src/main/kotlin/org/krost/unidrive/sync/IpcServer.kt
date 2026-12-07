@@ -210,6 +210,20 @@ class IpcServer(
     /** gkrost/unidrive-cli#1329: the reply to a verb without a handler, asked after the gate; null answers `unknown_verb`. */
     @Volatile var unregisteredVerbReply: (verb: String) -> String? = { null }
 
+    private val refusedByVerb = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.LongAdder>()
+
+    /**
+     * gkrost/unidrive-cli#1329 review: a phase reply ([unregisteredVerbReply] — a locked daemon's `vault_locked`) was
+     * neither counted nor logged, so a front-end retrying against a locked daemon left no trace. One INFO line per
+     * verb on its first refusal; repeats of that verb stay unlogged (a polling front-end must not flood the log).
+     */
+    private fun noteRefusedVerb(verb: String) {
+        val adder = refusedByVerb.computeIfAbsent(verb) { java.util.concurrent.atomic.LongAdder() }
+        val first = adder.sum() == 0L
+        adder.increment()
+        if (first) log.info("IPC: verb '{}' refused by the phase gate (repeats of this verb are not logged)", jsonString(verb.take(80)))
+    }
+
     /**
      * Register a listener invoked when a client disconnects (EOF or IOException).
      * Called with the same connectionId that was passed to registered handlers.
@@ -746,7 +760,7 @@ class IpcServer(
                 log.warn("IPC: request without a usable 'verb' (missing, not a string, repeated, or not one JSON object): {}", requestShape(line))
                 ErrorReply(error = IpcErrorTokens.MissingVerb.token).encode()
             }
-            handler == null -> unregisteredVerbReply(verb) ?: run {
+            handler == null -> unregisteredVerbReply(verb)?.also { noteRefusedVerb(verb) } ?: run {
                 log.warn("IPC: no handler for verb {}", jsonString(verb.take(80)))
                 ErrorReply(error = IpcErrorTokens.UnknownVerb.token).encode()
             }

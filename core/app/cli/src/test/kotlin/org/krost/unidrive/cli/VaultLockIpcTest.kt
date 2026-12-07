@@ -331,10 +331,46 @@ class VaultLockIpcTest {
         }
 
     @Test
+    fun `the locked-phase verbs are registered — none of them answers vault_locked or unknown_verb`() =
+        withLockedDaemon("locked-registered") { endpoint ->
+            // lockedPhaseVerbs is hand-written, so a verb that PreProviderIpc stops registering would drop out of the
+            // loop above unnoticed: unregistered while locked, it answers vault_locked like the rest. This asks each
+            // of the eight and pins that it reaches its handler (any reply but the two phase answers).
+            // daemon.shutdown runs last: it is the one verb whose real answer ends the daemon.
+            for (verb in (lockedPhaseVerbs - "daemon.shutdown").sorted()) {
+                val served = errorOf(endpoint, IpcAuth.Scope.FULL, """{"verb":"$verb"}""")
+                assertFalse(served == "vault_locked" || served == "unknown_verb", "$verb reached its handler: $served")
+            }
+            assertEquals("""{"ok":true}""", ask(endpoint, IpcAuth.Scope.FULL, """{"verb":"daemon.shutdown"}""").toString())
+        }
+
+    @Test
     fun `a locked daemon still answers unknown_verb for a name that is no documented verb`() =
         withLockedDaemon("locked-unknown") { endpoint ->
             assertEquals("unknown_verb", errorOf(endpoint, IpcAuth.Scope.FULL, """{"verb":"no.such.verb"}"""))
             assertEquals("unknown_verb", errorOf(endpoint, IpcAuth.Scope.FULL, """{"verb":"hydration.stat2"}"""))
+        }
+
+    @Test
+    fun `a locked daemon logs one refused-verb line while a front-end retries`() =
+        withLockedDaemon("locked-refused-log") { endpoint ->
+            val root = org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME) as ch.qos.logback.classic.Logger
+            val capture = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>()
+            root.addAppender(capture)
+            capture.start()
+            try {
+                // A front-end polling a locked daemon: three refusals of one verb, one log line, not three.
+                repeat(3) {
+                    assertEquals("vault_locked", errorOf(endpoint, IpcAuth.Scope.FULL, """{"verb":"hydration.stat","path":"/a"}"""))
+                }
+            } finally {
+                // AppenderBase.doAppend is synchronized on the appender; snapshot under the same lock.
+                val seen = synchronized(capture) { capture.list.toList() }.filter { "refused by the phase gate" in it.formattedMessage }
+                capture.stop()
+                root.detachAppender(capture)
+                assertEquals(1, seen.size, seen.map { it.formattedMessage }.toString())
+                assertTrue("hydration.stat" in seen.single().formattedMessage, seen.single().formattedMessage)
+            }
         }
 
     @Test
