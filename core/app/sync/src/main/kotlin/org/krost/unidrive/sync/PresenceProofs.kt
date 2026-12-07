@@ -87,7 +87,7 @@ enum class PresencePolicy(
  * (`"enrolled":true`), and only deleting [ANCHOR_FILE] with the daemon stopped undoes it. It cannot replace an anchor
  * already enrolled (a rotation needs the current anchor's signature), enroll without the passphrase, or reuse a proof for
  * another profile, verb or params. Accepted because such a process can rewrite the anchor file anyway (above); the
- * reasoning is in docs/dev/specs/presence-destructive-verbs-design.md section 7.
+ * reasoning is in docs/dev/specs/presence-destructive-verbs-design.md, "Recorded limit".
  */
 class PresenceProofs(
     private val anchorFile: Path,
