@@ -37,7 +37,9 @@ enum class TrashEmptyOutcome {
 /**
  * What [CloudProvider.purgeTrash] did with the items it was given: [purged] are the ones it deleted for good, [skipped]
  * the ones that were no longer in the provider's trash when it looked again right before the delete (restored, or
- * purged elsewhere since the caller's listing) and were left alone. An item that was skipped was not deleted.
+ * purged elsewhere since the caller's listing) and were left alone. An item that was skipped was not deleted. Where a
+ * delete answer was ambiguous (Internxt's 500/502/504) and the item was gone from the trash at the next look, it is
+ * counted as purged, though it may also have been restored during the wait before that look.
  */
 data class TrashPurgeOutcome(
     val purged: List<TrashItem>,

@@ -2869,10 +2869,10 @@ class InternxtProvider(
     // `file.repository.deleteFilesByUser` updates by user and uuid alone), so an item restored after the caller's listing
     // (while the CLI waits for the confirmation, or before a resend after a 5xx) would be deleted for good. The purge
     // therefore lists the trash afresh right before each delete request, sends only what is still there, and never resends
-    // a delete without listing again (InternxtTrashPurge.kt). What remains is the window between that fresh listing and the
-    // delete request: milliseconds (the rest of the listing walk plus one round trip; a trash of many pages adds one page
-    // request per 50 items). It is accepted by owner decision (2026-12-07, reversing part of the #506 review's fail-closed
-    // refusal): the Internxt web app itself deletes single trash items, and the bench must purge only its own folders.
+    // a delete without listing again (InternxtTrashPurge.kt). What remains is the window between an item's page of that
+    // listing and the delete: the rest of the walk (one page request per 50 trash items, plus its throttle waits) and one
+    // round trip; milliseconds only on a small, quiet trash. Owner decision 2026-12-07 (partly reversing the #506 review's
+    // fail-closed refusal) accepts it: Internxt's web app deletes single trash items, the bench must purge only its own.
     // `emptyTrash` stays as it is: its server-side batch (deleteUserTrashedFilesBatch) selects TRASHED rows only.
     override suspend fun purgeTrash(items: List<TrashItem>): TrashPurgeOutcome = purgeInternxtTrashItems(api, items, ::listTrash)
 
