@@ -782,6 +782,9 @@ dependencies {
     implementation(project(":app:hydration"))
     // The typed IPC wire model: ErrorReply and IpcErrorTokens at the render boundary (#266 slice I1).
     implementation(project(":app:ipc-model"))
+    // S3Api's public constructor exposes a ktor type in a default value; Kotlin 2.5 warns
+    // when that type is missing from the caller's classpath, and warnings are errors.
+    implementation(libs.ktor.client.core)
 
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.slf4j) // UD-212: MDCContext for profile MDC propagation
