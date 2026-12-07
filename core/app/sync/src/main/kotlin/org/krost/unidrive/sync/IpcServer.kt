@@ -690,14 +690,14 @@ class IpcServer(
         }
     }
 
-    // The exception text can hold local paths and provider error excerpts; only a full-scope connection (or the bare
-    // server of the unit tests) gets it, URL-redacted. A read-scope connection gets the fixed reply, the log the detail.
+    // Exception text can hold local paths and provider errors, so read-scope connections get only the fixed reply.
     private fun handlerThrewReply(
         connId: String,
         verb: String,
         e: Exception,
     ): String {
-        return HandlerThrewReply(verb = verb, message = if (auth == null || authSessions[connId]?.scope == IpcAuth.Scope.FULL) UrlRedaction.redact(e.message ?: "") else null).encode()
+        val full = auth == null || authSessions[connId]?.scope == IpcAuth.Scope.FULL
+        return HandlerThrewReply(verb = verb, message = if (full) UrlRedaction.redact(e.message ?: "") else null).encode()
     }
 
     private suspend fun dispatchRequest(
