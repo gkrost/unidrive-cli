@@ -1,13 +1,12 @@
 package org.krost.unidrive.cli
 
-import org.krost.unidrive.io.ndjsonLine
-
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
+import org.krost.unidrive.io.ndjsonLine
 import org.krost.unidrive.io.string
-import org.slf4j.LoggerFactory
 import org.krost.unidrive.ipc.ErrorReply
+import org.slf4j.LoggerFactory
 
 /**
  * The sign-in verbs (docs/dev/specs/unidrive-daemon-design.md §4.11): a front-end signs an account in again while its

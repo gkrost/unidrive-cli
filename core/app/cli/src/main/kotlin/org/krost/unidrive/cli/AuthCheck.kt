@@ -1,8 +1,8 @@
 package org.krost.unidrive.cli
 
+import java.util.concurrent.Callable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
-import org.krost.unidrive.http.Priority
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -17,15 +17,15 @@ import org.krost.unidrive.NotSignedInException
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.auth.CredentialLockedException
 import org.krost.unidrive.auth.CredentialProtectionException
+import org.krost.unidrive.http.Priority
+import org.krost.unidrive.io.ndjsonLine
+import org.krost.unidrive.ipc.ErrorReply
+import org.krost.unidrive.ipc.SignedInReply
+import org.krost.unidrive.ipc.toJsonObject
 import org.slf4j.LoggerFactory
 import picocli.CommandLine.Command
 import picocli.CommandLine.Option
 import picocli.CommandLine.ParentCommand
-import java.util.concurrent.Callable
-import org.krost.unidrive.ipc.ErrorReply
-import org.krost.unidrive.ipc.SignedInReply
-import org.krost.unidrive.ipc.toJsonObject
-import org.krost.unidrive.io.ndjsonLine
 
 /*
  * `auth check` (archive#1240): proves the stored sign-in of a profile against the provider with ONE authenticated call

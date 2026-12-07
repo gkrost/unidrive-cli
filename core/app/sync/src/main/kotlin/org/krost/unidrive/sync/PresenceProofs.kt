@@ -312,12 +312,12 @@ class PresenceProofs(
         private val PRESENCE_DISABLED = ErrorReply(error = IpcErrorTokens.PresenceDisabled.token).encode()
         private val INVALID_TARGET = ErrorReply(error = IpcErrorTokens.InvalidTarget.token).encode()
         private val INVALID_PARAMS_HASH = ErrorReply(error = IpcErrorTokens.InvalidParamsHash.token).encode()
-        private val INVALID_PUBLIC_KEY = bare("invalid_public_key")
-        private val MISSING_PROOF = bare("missing_proof")
+        private val INVALID_PUBLIC_KEY = ErrorReply(error = IpcErrorTokens.InvalidPublicKey.token).encode()
+        private val MISSING_PROOF = ErrorReply(error = IpcErrorTokens.MissingProof.token).encode()
         private val PASSPHRASE_REQUIRED = ErrorReply(error = IpcErrorTokens.PassphraseRequired.token).encode()
-        private val VAULT_ABSENT = bare("vault_absent")
+        private val VAULT_ABSENT = ErrorReply(error = IpcErrorTokens.VaultAbsent.token).encode()
         private val BAD_PASSPHRASE = ErrorReply(error = IpcErrorTokens.VaultBadPassphrase.token).encode()
-        private val ANCHOR_WRITE_FAILED = bare("anchor_write_failed")
+        private val ANCHOR_WRITE_FAILED = ErrorReply(error = IpcErrorTokens.AnchorWriteFailed.token).encode()
 
         private fun refusal(
             token: String,
@@ -390,5 +390,3 @@ class PresenceProofs(
         private fun parseObject(line: String): JsonObject? = runCatching { Json.parseToJsonElement(line) as? JsonObject }.getOrNull()
     }
 }
-
-private fun bare(token: String): String = ErrorReply(error = token).encode()

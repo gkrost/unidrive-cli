@@ -14,13 +14,13 @@ import org.krost.unidrive.auth.CredentialLockedException
 import org.krost.unidrive.auth.CredentialProtectionException
 import org.krost.unidrive.internxt.BadCredentialsException
 import org.krost.unidrive.internxt.InternxtConfig
-import org.krost.unidrive.internxt.internxtCredentialProtector
 import org.krost.unidrive.internxt.TfaInvalidException
 import org.krost.unidrive.internxt.TfaRequiredException
-import org.krost.unidrive.sync.IpcEndpoint
+import org.krost.unidrive.internxt.internxtCredentialProtector
 import org.krost.unidrive.ipc.SignInPendingReply
 import org.krost.unidrive.ipc.SignedInReply
 import org.krost.unidrive.ipc.toJsonObject
+import org.krost.unidrive.sync.IpcEndpoint
 
 /*
  * The steps of a console-free sign-in (`auth begin`, `auth complete`, `auth login`), shared by the two callers that run
