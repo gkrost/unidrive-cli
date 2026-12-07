@@ -15,15 +15,23 @@ internal object InternxtEndpoints {
             "backup", "deviceAsFolder",
         )
 
-    val classifier = classifierFor(seamHost = InternxtConfig.seamLoopbackHost(System.getenv("INTERNXT_API_URL")))
+    val classifier =
+        classifierFor(
+            seamHost = InternxtConfig.seamLoopbackHost(System.getenv("INTERNXT_API_URL")),
+            bridgeSeamHost = InternxtConfig.bridgeSeamLoopbackHost(System.getenv("INTERNXT_BRIDGE_URL")),
+        )
 
     /**
      * [seamHost] is the loopback host the `INTERNXT_API_URL` test seam points the requests at (issue #22), or null.
      * The seam's requests then carry that host and must still be classified by path, so it joins the API hosts.
+     * [bridgeSeamHost] is the same for the `INTERNXT_BRIDGE_URL` seam.
      */
-    internal fun classifierFor(seamHost: String?): EndpointClassifier =
+    internal fun classifierFor(
+        seamHost: String?,
+        bridgeSeamHost: String? = null,
+    ): EndpointClassifier =
         EndpointClassifier(
-            apiHosts = setOf(java.net.URI(InternxtConfig.API_BASE_URL).host, "api.internxt.com") + setOfNotNull(seamHost),
+            apiHosts = setOf(java.net.URI(InternxtConfig.API_BASE_URL).host, "api.internxt.com") + setOfNotNull(seamHost, bridgeSeamHost),
             literals = literals,
         )
 }
