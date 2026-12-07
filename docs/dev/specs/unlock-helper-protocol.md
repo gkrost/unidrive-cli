@@ -314,9 +314,10 @@ logged. A daemon that started locked then runs the rest of its start (the profil
 daemon that `vault.lock` locked while it ran resumes what the lock paused.
 
 **`vault.lock`** drops the in-memory vault data and pauses the profiles that depend on it, with the pause `daemon.pause`
-uses (reason `vault_locked`, `auto`); `daemon.status` then shows that pause and `"locked":true`. It is idempotent:
-locking a daemon that waits or is locked already answers ok and changes nothing. A lock and an unlock never interleave:
-each verb's whole transition runs under one lock.
+uses (reason `vault_locked`, `auto`). What the lock pauses, replaces and keeps, and what `daemon.status` reports then,
+follow the daemon's pause rules — see `unidrive-daemon-design.md` §4.7, "The vault lock" — so this text does not
+restate them. It is idempotent: locking a daemon that waits or is locked already answers ok and changes nothing.
+A lock and an unlock never interleave: each verb's whole transition runs under one lock.
 
 ## Out of scope here
 
