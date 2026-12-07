@@ -15,31 +15,40 @@ import java.util.concurrent.atomic.AtomicLong
  * bounded channel, [capacity] lines) without waiting, and one loop deals each line to the [IpcSyncFanOut]'s queues.
  *
  * gkrost/unidrive-cli#1333: every emitted line gets the next number, refused or not, under [lock]. A line the full stage
- * refuses is counted onto the next line it takes, and every subscriber is told with a `lost` line where that gap is. A
- * subscriber starts at a number taken under the same lock as the state its dump shows ([subscribe]): what was emitted before
- * is in the dump and is not handed to it, what comes after waits in its queue until the dump is written.
+ * refuses is counted onto the next line it takes, and every subscriber is told with a `lost` line where that gap is. The
+ * refused line is the last of a burst, so there may be no successor: the first refusal starts one flusher that puts a marker
+ * without a line on the stage once it has room, and the marker is dealt as a `lost` line alone. A refusal while a flusher
+ * waits is carried by that marker, for it takes the refused count at its turn; a successor takes the count first, so nothing
+ * is reported twice. A subscriber starts at a number taken under the same lock as the state its dump shows ([subscribe]):
+ * what was emitted before is in the dump and is not handed to it, what comes after waits in its queue until the dump is
+ * written.
  */
 internal class IpcSyncStream(
     private val capacity: Int = SHARED_CAPACITY,
 ) {
     private class Line(
         val seq: Long,
-        val json: String,
+        val json: String?,
         val lostBefore: Long,
     )
 
     private val channel = Channel<Line>(capacity)
     private val lock = Any()
 
-    // Under [lock]: the number of the next line, and the lines refused since the stage last took one.
+    // Under [lock]: the number of the next line, the lines refused since the stage last took one, and whether a flusher
+    // still waits to put a refused-only marker on the stage.
     private var nextSeq = 0L
     private var refusedSinceLast = 0L
+    private var markerWaiting = false
 
     @Volatile
     var state: IpcServer.SyncState? = null
 
     @Volatile
     private var fanOut: IpcSyncFanOut? = null
+
+    // Where the flusher of a refused line runs; null before [start], when a refusal can only wait for a successor.
+    private var scope: CoroutineScope? = null
 
     /** Lines the shared stage refused because it was full. */
     val refused = AtomicLong(0)
@@ -50,10 +59,12 @@ internal class IpcSyncStream(
     ): Job {
         val f = IpcSyncFanOut(scope, write)
         fanOut = f
+        this.scope = scope
         return scope.launch { for (line in channel) f.offer(line.json, line.seq, line.lostBefore) }
     }
 
-    /** Puts [json] on the shared stage, [newState] first when given. False when the stage was full and refused it. */
+    /** Puts [json] on the shared stage, [newState] first when given. False when the stage was full and refused it; a
+     *  refusal is then flushed as a `lost` line of its own when no successor carries its count. */
     fun emit(
         json: String,
         newState: IpcServer.SyncState? = null,
@@ -65,6 +76,20 @@ internal class IpcSyncStream(
             if (r.isSuccess) refusedSinceLast = 0
             if (r.isSuccess || r.isClosed) return true
             refusedSinceLast++
+            val s = scope
+            if (s != null && !markerWaiting) {
+                markerWaiting = true
+                s.launch {
+                    val marker =
+                        synchronized(lock) {
+                            markerWaiting = false
+                            Line(nextSeq++, json = null, lostBefore = refusedSinceLast.also { refusedSinceLast = 0 })
+                        }
+                    // The stage may have closed on the server's stop while the marker waited for room: then it is neither
+                    // sent nor counted, like any line refused at the same moment.
+                    runCatching { channel.send(marker) }
+                }
+            }
         }
         refused.incrementAndGet()
         return false

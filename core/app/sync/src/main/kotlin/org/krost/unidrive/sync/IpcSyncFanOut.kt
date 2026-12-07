@@ -12,8 +12,9 @@ import java.util.concurrent.ConcurrentHashMap
  * bounded queue ([capacity] lines) and its own writer coroutine. [offer] never waits on a socket, so a subscriber that reads
  * nothing delays nobody else. When a queue is full, its oldest line is dropped and counted, and the writer sends one
  * `{"event":"lost","since_last":N}` line ahead of the line that followed the gap; a gap the shared stage left before a line
- * ([offer]'s `lostBefore`, gkrost/unidrive-cli#1333) is reported the same way. [write] answers false for a connection that is
- * gone; its writer then ends.
+ * ([offer]'s `lostBefore`, gkrost/unidrive-cli#1333) is reported the same way. A gap with no line after it reaches the
+ * subscriber as a marker ([offer]'s `line` of null, gkrost/unidrive-cli#1333): a `lost` line alone. [write] answers false
+ * for a connection that is gone; its writer then ends.
  *
  * A subscriber is handed the lines from its `startSeq` on, and a held one ([add]) writes nothing until [release]: its state dump
  * goes first. A repeat [add] keeps the queue and the writer it has. A subscriber that [remove] stops delivers nothing after the
@@ -24,9 +25,9 @@ internal class IpcSyncFanOut(
     private val write: suspend (connectionId: String, line: String) -> Boolean,
     private val capacity: Int = QUEUE_CAPACITY,
 ) {
-    // A queued line and the lines lost right before it.
+    // A queued line (null for a marker that stands for its lost lines alone) and the lines lost right before it.
     private class Entry(
-        val line: String,
+        val line: String?,
         var lostBefore: Long,
     )
 
@@ -85,19 +86,25 @@ internal class IpcSyncFanOut(
     /** True while [connectionId] has a subscriber that has not been stopped or ended. */
     internal fun isSubscribed(connectionId: String): Boolean = subscribers.containsKey(connectionId)
 
-    /** Deals [line], the stream's line [seq], to every subscriber from [seq] on; [lostBefore] lines right before it were lost. */
+    /**
+     * Deals [line], the stream's line [seq], to every subscriber from [seq] on; [lostBefore] lines right before it were lost.
+     * A marker ([line] null) is no line of its own: a subscriber gets only the `lost` line for the losses from its start on,
+     * and where none of them are its own it gets nothing at all.
+     */
     fun offer(
-        line: String,
+        line: String?,
         seq: Long = 0,
         lostBefore: Long = 0,
     ) {
         for (sub in subscribers.values) {
-            if (seq < sub.startSeq) continue // its state dump shows this line already
+            if (line != null && seq < sub.startSeq) continue // its state dump shows this line already
             synchronized(sub) {
                 // It is out of the map by now; this iteration may still hold it.
                 if (sub.stopped) return@synchronized
                 // Only the lost lines from its start on are its own.
-                val entry = Entry(line, minOf(lostBefore, seq - sub.startSeq))
+                val lost = minOf(lostBefore, seq - sub.startSeq)
+                if (line == null && lost <= 0) return@synchronized // the marker holds no loss of its own for this subscriber
+                val entry = Entry(line, lost)
                 if (sub.lines.size >= capacity) {
                     val gone = sub.lines.removeFirst()
                     (sub.lines.firstOrNull() ?: entry).lostBefore += gone.lostBefore + 1
@@ -123,7 +130,7 @@ internal class IpcSyncFanOut(
                 continue
             }
             if (next.lostBefore > 0 && !write(connectionId, LostEvent(sinceLast = next.lostBefore).encode())) return
-            if (!write(connectionId, next.line)) return
+            if (next.line != null && !write(connectionId, next.line)) return
         }
     }
 
