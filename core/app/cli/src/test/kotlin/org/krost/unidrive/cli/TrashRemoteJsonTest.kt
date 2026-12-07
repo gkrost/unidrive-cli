@@ -114,8 +114,11 @@ class TrashRemoteJsonTest {
         var stillTrashed: Set<String>? = null
         val purgeCalls = mutableListOf<List<TrashItem>>()
 
+        var purgeFailure: Exception? = null
+
         override suspend fun purgeTrash(items: List<TrashItem>): TrashPurgeOutcome {
             purgeCalls += items
+            purgeFailure?.let { throw it }
             val (present, gone) = items.partition { stillTrashed?.contains(it.id) ?: true }
             return TrashPurgeOutcome(present, gone)
         }
@@ -369,6 +372,16 @@ class TrashRemoteJsonTest {
         assertEquals("purged", reply.str("result"))
         assertEquals("1", reply.str("count"))
         assertEquals("1", reply.str("skipped"))
+    }
+
+    @Test
+    fun `purge --remote --id --yes --json that fails part-way says in remote_trash_failed how many were purged before`() {
+        val partial = ProviderException("50 of 60 item(s) were purged before the failure: API error: 400", httpStatus = 400)
+        val provider = TrashProvider(sample).apply { purgeFailure = partial }
+        assertEquals(1, run(provider, "purge", "--remote", "--id", "uuid-a", "--yes", "--json"))
+        val reply = reply()
+        assertEquals("remote_trash_failed", reply.str("error"))
+        assertTrue("50 of 60 item(s) were purged before the failure" in reply.str("message")!!, reply.toString())
     }
 
     @Test

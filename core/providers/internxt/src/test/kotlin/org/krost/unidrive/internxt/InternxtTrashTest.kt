@@ -220,15 +220,19 @@ class InternxtTrashTest {
 
     /**
      * A trash the selective purge runs against: the listing pages what [files]/[folders] hold at the moment it is asked,
-     * `DELETE /storage/trash` answers the next of [deleteStatuses] (200 when they run out) and removes the items it names
-     * on a 200, or on a status in [commitsOn] (an origin that committed behind a gateway error). [onDelete] runs before the
-     * answer, with the number of the delete: the seam for an item restored while a request is in flight.
+     * `DELETE /storage/trash` answers the next of [deleteStatuses] (202, the server's answer, when they run out) and removes
+     * the items it names on a 2xx, or on a status in [commitsOn] (an origin that committed behind a gateway error). Like the
+     * server (drive-server-wip `TrashUseCases.deleteItems`), it deletes a request in chunks of 10, not atomically: on any
+     * other failure it first removes the next of [chunksBeforeFailure] chunks (none when they run out), in body order.
+     * [onDelete] runs before the answer, with the number of the delete: the seam for an item restored while a request is in
+     * flight.
      */
     private inner class PurgeTrash(
         val files: MutableSet<String> = mutableSetOf("file-1", "file-2", "file-3"),
         val folders: MutableSet<String> = mutableSetOf("folder-1"),
         val deleteStatuses: ArrayDeque<Int> = ArrayDeque(),
         val commitsOn: Set<Int> = emptySet(),
+        val chunksBeforeFailure: ArrayDeque<Int> = ArrayDeque(),
         val onDelete: PurgeTrash.(Int) -> Unit = {},
     ) {
         val deletes = mutableListOf<String>()
@@ -248,10 +252,11 @@ class InternxtTrashTest {
                                 200 to page(*folders.sorted().drop(offset).take(50).map { folderRow(it, it) }.toTypedArray())
                             request.method == HttpMethod.Delete && path == "/drive/storage/trash" -> {
                                 deletes.add(body)
-                                val status = deleteStatuses.removeFirstOrNull() ?: 200
+                                val status = deleteStatuses.removeFirstOrNull() ?: 202
                                 onDelete(this@PurgeTrash, deletes.size)
-                                if (status == 200 || status in commitsOn) removeNamedIn(body)
-                                status to if (status == 200) "{}" else """{"statusCode":$status,"message":"x"}"""
+                                val committed = status in 200..299 || status in commitsOn
+                                removeNamedIn(body, if (committed) Int.MAX_VALUE else 10 * (chunksBeforeFailure.removeFirstOrNull() ?: 0))
+                                status to if (status in 200..299) "" else """{"statusCode":$status,"message":"x"}"""
                             }
                             else -> fail("unexpected request: ${request.method.value} $path")
                         }
@@ -259,8 +264,8 @@ class InternxtTrashTest {
                 },
             )
 
-        private fun removeNamedIn(body: String) {
-            for (item in Json.parseToJsonElement(body).jsonObject["items"]!!.jsonArray) {
+        private fun removeNamedIn(body: String, limit: Int) {
+            for (item in Json.parseToJsonElement(body).jsonObject["items"]!!.jsonArray.take(limit)) {
                 val uuid = item.jsonObject["uuid"]!!.jsonPrimitive.content
                 if (item.jsonObject["type"]!!.jsonPrimitive.content == "folder") folders.remove(uuid) else files.remove(uuid)
             }
@@ -381,7 +386,76 @@ class InternxtTrashTest {
             trashRequests.clear()
             val e = assertFailsWith<InternxtApiException> { provider.purgeTrash(requested) }
             assertEquals(504, e.statusCode)
-            assertEquals(listOf("list", "delete", "list", "delete", "list", "delete"), trash.sequence())
+            assertEquals(
+                listOf("list", "delete", "list", "delete", "list", "delete", "list"),
+                trash.sequence(),
+                "the last ambiguous answer is followed by one more listing, never by a fourth delete",
+            )
+        }
+
+    @Test
+    fun `a last ambiguous attempt whose origin committed is a success, the closing listing shows the items gone`() =
+        runTest {
+            val trash = PurgeTrash(deleteStatuses = ArrayDeque(listOf(500, 502, 504)), commitsOn = setOf(504))
+            val provider = trash.provider()
+            val requested = provider.listTrash()
+            trashRequests.clear()
+            val outcome = provider.purgeTrash(requested)
+            assertEquals(listOf("list", "delete", "list", "delete", "list", "delete", "list"), trash.sequence())
+            assertEquals(4, outcome.purged.size, "gone after our own last ambiguous attempt: counted as purged")
+            assertTrue(outcome.skipped.isEmpty())
+        }
+
+    @Test
+    fun `a 5xx after some chunks of 10 committed re-sends only the items still in the trash`() =
+        runTest {
+            // The server deletes the 25 items in chunks of 10; two chunks commit, then the origin fails.
+            val names = (1..25).map { "f-%02d".format(it) }
+            val trash = PurgeTrash(files = names.toMutableSet(), folders = mutableSetOf(), deleteStatuses = ArrayDeque(listOf(500)), chunksBeforeFailure = ArrayDeque(listOf(2)))
+            val provider = trash.provider()
+            val requested = provider.listTrash()
+            trashRequests.clear()
+            val outcome = provider.purgeTrash(requested)
+            assertEquals(listOf("list", "delete", "list", "delete"), trash.sequence())
+            assertEquals(itemsBody(*names.drop(20).map { it to "file" }.toTypedArray()), trash.deletes[1], "only the 5 left are sent again")
+            assertEquals(names.toSet(), outcome.purged.map { it.id }.toSet(), "the 20 gone after our ambiguous attempt count as purged")
+            assertTrue(outcome.skipped.isEmpty())
+            assertTrue(trash.files.isEmpty())
+        }
+
+    @Test
+    fun `a call that fails after the last ambiguous attempt names the items its chunks did purge`() =
+        runTest {
+            val names = (1..25).map { "f-%02d".format(it) }
+            val trash =
+                PurgeTrash(
+                    files = names.toMutableSet(),
+                    folders = mutableSetOf(),
+                    deleteStatuses = ArrayDeque(listOf(500, 500, 500)),
+                    chunksBeforeFailure = ArrayDeque(listOf(1, 1, 0)),
+                )
+            val provider = trash.provider()
+            val requested = provider.listTrash()
+            trashRequests.clear()
+            val e = assertFailsWith<ProviderException> { provider.purgeTrash(requested) }
+            assertEquals(listOf("list", "delete", "list", "delete", "list", "delete", "list"), trash.sequence())
+            assertTrue(e.message!!.startsWith("20 of 25 item(s) were purged before the failure: "), e.message)
+            assertEquals(500, e.httpStatus)
+            assertEquals(names.drop(20).toSet(), trash.files)
+        }
+
+    @Test
+    fun `a failure after a successful call of 50 says how many were purged before it`() =
+        runTest {
+            val trash = PurgeTrash(files = (1..60).map { "f-%02d".format(it) }.toMutableSet(), folders = mutableSetOf(), deleteStatuses = ArrayDeque(listOf(202, 400)))
+            val provider = trash.provider()
+            val requested = provider.listTrash()
+            trashRequests.clear()
+            val e = assertFailsWith<ProviderException> { provider.purgeTrash(requested) }
+            assertEquals(listOf("list", "delete", "list", "delete"), trash.sequence())
+            assertTrue(e.message!!.startsWith("50 of 60 item(s) were purged before the failure: API error: 400"), e.message)
+            assertEquals(400, e.httpStatus, "the failure's status stays readable")
+            assertEquals(10, trash.files.size)
         }
 
     @Test

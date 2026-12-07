@@ -5,9 +5,11 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import org.krost.unidrive.ProviderException
 import org.krost.unidrive.TrashItem
 import org.krost.unidrive.TrashPurgeOutcome
 import org.krost.unidrive.http.throttleWaitMs
+import java.io.IOException
 
 private val log = org.slf4j.LoggerFactory.getLogger("org.krost.unidrive.internxt.TrashPurge")
 
@@ -38,24 +40,53 @@ internal fun trashItemsBody(items: List<Pair<String, String>>): String =
  *
  * A refused delete is never sent again as it was: a 429/5xx answer is followed by a new listing, and only what is still in
  * the trash is sent again (at most [PURGE_MAX_ATTEMPTS] attempts per call). An item gone from the trash after a 500/502/504
- * of our own delete is counted as purged: that attempt most likely committed. Any other failure reaches the caller.
+ * of our own delete is counted as purged: that attempt most likely committed (the server deletes a request in chunks of
+ * 10, so part of it may have). After the last attempt failed so, the trash is listed once more and only what is still
+ * there makes the purge fail. Any other failure reaches the caller; once items were purged, it says how many.
  */
 internal suspend fun purgeInternxtTrashItems(
     api: InternxtApiService,
     items: List<TrashItem>,
     listTrash: suspend () -> List<TrashItem>,
 ): TrashPurgeOutcome {
+    val requested = items.distinctBy { it.purgeKey() }
     val purged = ArrayList<TrashItem>()
     val skipped = ArrayList<TrashItem>()
-    for (call in items.distinctBy { it.purgeKey() }.chunked(TRASH_BATCH_MAX)) {
-        purgeOneCall(api, call, listTrash, purged, skipped)
+    for (call in requested.chunked(TRASH_BATCH_MAX)) {
+        try {
+            purgeOneCall(api, call, listTrash, purged, skipped)
+        } catch (e: ProviderException) {
+            throw afterPartialPurge(e, e.message, purged.size, requested.size)
+        } catch (e: IOException) {
+            throw afterPartialPurge(e, e.javaClass.simpleName, purged.size, requested.size)
+        }
     }
     return TrashPurgeOutcome(purged, skipped)
 }
 
+// A failure once items are gone for good names how many: the same command run again refuses those as not in the trash, so
+// the caller must learn it here. An I/O failure is worded by its type only (its message could quote a response).
+private fun afterPartialPurge(
+    e: Exception,
+    reason: String?,
+    purgedCount: Int,
+    requestedCount: Int,
+): Exception =
+    if (purgedCount == 0) {
+        e
+    } else {
+        ProviderException(
+            "$purgedCount of $requestedCount item(s) were purged before the failure: $reason",
+            cause = e,
+            requestId = (e as? ProviderException)?.requestId,
+            httpStatus = (e as? ProviderException)?.httpStatus,
+        )
+    }
+
 private fun TrashItem.purgeKey(): Pair<String, Boolean> = id to isFolder
 
 // One delete call's items: list, send what is still trashed, and on a retried refusal list again before the next send.
+// After the last attempt's 500/502/504 the trash is listed once more without a send: what is gone counts as purged.
 private suspend fun purgeOneCall(
     api: InternxtApiService,
     call: List<TrashItem>,
@@ -66,7 +97,8 @@ private suspend fun purgeOneCall(
     var pending = call
     var ambiguous = false
     var attempt = 0
-    while (pending.isNotEmpty()) {
+    var lastFailure: InternxtApiException? = null
+    while (true) {
         val trashed = listTrash().mapTo(HashSet()) { it.purgeKey() }
         val (present, gone) = pending.partition { it.purgeKey() in trashed }
         if (gone.isNotEmpty()) {
@@ -75,6 +107,7 @@ private suspend fun purgeOneCall(
         (if (ambiguous) purged else skipped).addAll(gone)
         pending = present
         if (present.isEmpty()) return
+        lastFailure?.let { throw it }
         val failure =
             try {
                 api.deleteTrashedItems(present.map { it.id to if (it.isFolder) "folder" else "file" })
@@ -87,7 +120,10 @@ private suspend fun purgeOneCall(
             return
         }
         attempt++
-        if (failure.statusCode !in PURGE_RETRIED_STATUSES || attempt >= PURGE_MAX_ATTEMPTS) throw failure
+        val last = attempt >= PURGE_MAX_ATTEMPTS
+        // Only the last attempt's ambiguous failure waits for one more listing; every other end of the ladder throws here.
+        if (failure.statusCode !in PURGE_RETRIED_STATUSES || (last && failure.statusCode !in PURGE_AMBIGUOUS_STATUSES)) throw failure
+        if (last) lastFailure = failure
         ambiguous = ambiguous || failure.statusCode in PURGE_AMBIGUOUS_STATUSES
         val waitMs =
             throttleWaitMs(
