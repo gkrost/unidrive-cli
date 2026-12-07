@@ -584,7 +584,7 @@ To check a client change, read `daemon.status` before and after the action and c
 
 ### 4.4 `sync.subscribe` (existing, unchanged semantics)
 
-The verb stays registered on the daemon's `IpcServer` with the same `scheduleAfterReply` post-reply hook mechanism (β) the `SyncCommand` uses today. On the daemon side, the only events emitted are refresh-progress events (the daemon has no reconcile loop). On the `SyncCommand` side today, the same verb emits sync-progress events. Both implementations honor the same subscriber-set contract; the event source differs by which IPC server the client connects to.
+The verb stays registered on the daemon's `IpcServer` with the same `scheduleAfterReply` post-reply hook mechanism (β) the `SyncCommand` uses today. The stream carries the sync-progress events of `IpcProgressReporter`, `refresh.done`, `enumerate.done`, `paused`/`resumed` (a `vault_locked` pause included), `scope.changed`, `view.invalidated` and the stream's own `lost`; [sync-progress-events.md](sync-progress-events.md#producers) lists each producer and how the lines are delivered (gkrost/unidrive-cli#1333). Both implementations honor the same subscriber-set contract; the event source differs by which IPC server the client connects to.
 
 This is intentional: a single subscription mechanism, multiple event sources. When phase-2 (sync-as-daemon-client) lands, the daemon will emit both refresh AND sync events on the same subscriber stream; `sync.subscribe` semantics don't need to change again.
 

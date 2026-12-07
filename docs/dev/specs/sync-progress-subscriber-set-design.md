@@ -1,6 +1,6 @@
 # Sync-Progress Subscriber Set — Design
 
-**Status:** Implemented (`IpcServer.syncSubscribers`, the `sync.subscribe` verb registered in `DaemonRuntime`, `IpcSyncSubscriberSetTest`). Revised after deep-review pass surfaced eight findings against the first draft (`479d5d0` + `3944481`); this revision is end-to-end consistent against all eight.
+**Status:** Superseded by the per-subscriber fan-out (`IpcSyncFanOut`, gkrost/unidrive-cli#926 S3; `IpcSyncStream`, gkrost/unidrive-cli#1333). Kept as history; the stream's contract is [sync-progress-events.md](sync-progress-events.md#producers). Was: implemented (`IpcServer.syncSubscribers`, the `sync.subscribe` verb registered in `DaemonRuntime`, `IpcSyncSubscriberSetTest`). Revised after deep-review pass surfaced eight findings against the first draft (`479d5d0` + `3944481`); this revision is end-to-end consistent against all eight.
 **Origin:** Phase 2 mount smoke-test finding, BACKLOG entry committed in `1de0cb3`, refined in `013da46`.
 **Touches:**
 - `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt` (broadcast filter, new public methods, dispatchRequest extension for post-reply hook).
@@ -106,6 +106,8 @@ The **hydration event surface** is already subscriber-set-gated correctly: `Hydr
 **No event interleaving with the reply.** The implementation (§3.2.3, mechanism β) guarantees the reply is written to the socket before either the state dump or any live event reaches the subscriber.
 
 **State-dump line count is bounded:** at most one of each of `sync_started`, `scan_progress`, `action_count`, `action_progress` — synthesised from the current `SyncState`. The existing `flushStateDump` body (`IpcServer.kt:257-308`) is the basis — see §3.2.4 for the JSON-escaping fix.
+
+> Superseded (gkrost/unidrive-cli#1333): a repeat subscribe now keeps the connection's queue and sends no second dump.
 
 **Idempotent double-subscribe:** if a client sends `sync.subscribe` twice on the same connection, the second invocation re-runs the state dump (the subscriber gets a fresh snapshot) and is a no-op on the subscriber-set membership (it's a `Set.add`). Harmless. Documented but not gated.
 
@@ -424,6 +426,8 @@ Same shape as the IPC-transport fix's §3.5 smoke (per the corrected plan in `91
 **R2 — Other broadcast-listening consumers.** `grep -rn "server\.emit\|ipcServer\.emit" core/ --include="*.kt"` (production code, excluding tests) returns exactly one caller: `IpcProgressReporter.kt:23`. No other internal callers exist, so the JVM-side surface is fully accounted for. The grep was performed during the deep-review stage and is the substantive evidence behind G1.
 
 **R3 — Race: event delivery vs reply ordering.** Naive ordering (subscriber set updated before reply written) admits a window where the broadcast loop delivers a fresh event before the reply. **Addressed by §3.2.3 mechanism β:** `dispatchRequest` writes the reply BEFORE invoking the post-reply hook; the post-reply hook does the state-dump-then-register sequence. Broadcast loop sees an empty `syncSubscribers` membership for this connId throughout the reply write and the state-dump write; only after the register step can it deliver. No locking required between the broadcast loop and the post-reply hook — the set predicate is the only gate.
+
+> Superseded (gkrost/unidrive-cli#1333): a repeat subscribe keeps its queue and gets no second dump; see sync-progress-events.md.
 
 **R4 — Double-subscribe on the same connection.** A second `sync.subscribe` produces a second state dump (subscriber gets a fresh snapshot) and is a no-op on subscriber-set membership. Mildly noisy but harmless. Documented in §3.1.
 
