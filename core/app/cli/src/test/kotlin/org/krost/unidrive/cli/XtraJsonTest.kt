@@ -132,6 +132,17 @@ class XtraJsonTest {
     }
 
     @Test
+    fun init_says_the_key_exists_when_the_profile_algorithm_cannot_be_saved() {
+        // The config lock cannot be opened (a folder in its place), so pinning xtra_algorithm fails after the key is made.
+        Files.createDirectories(dir.resolve("config.toml.lock"))
+        assertTrue(init("$pass\n") != 0, err.toString())
+        assertRefused("internal_error")
+        assertTrue("the key was created as xtra-sym.key" in out.toString(Charsets.UTF_8), out.toString(Charsets.UTF_8))
+        XtraSymmetricKeyStore(symKey).load(pass.toCharArray())
+        assertNoSecretAnywhere()
+    }
+
+    @Test
     fun init_accepts_a_crlf_terminated_line_and_ignores_what_follows() {
         assertEquals(0, init("$pass\r\nsecond line\n"), err.toString())
         XtraSymmetricKeyStore(symKey).load(pass.toCharArray())
