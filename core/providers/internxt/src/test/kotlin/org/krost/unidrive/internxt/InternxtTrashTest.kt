@@ -11,11 +11,17 @@ import io.ktor.http.content.OutgoingContent
 import io.ktor.http.headersOf
 import io.ktor.utils.io.toByteArray
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.TrashEmptyOutcome
+import org.krost.unidrive.TrashItem
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -25,8 +31,9 @@ import kotlin.test.fail
  * (drive-server-wip `TrashController.getTrashedFilesPaginated`, `type=files|folders` mandatory, pages of at most
  * 50), the row mapping (plainName plus the type as the extension, the file's size, the trashing time), the
  * empty call's `processing`/`completed` answer (`TrashUseCases.emptyTrash` enqueues above 10,000 items), and the
- * fail-closed selective purge: the API deletes by uuid with no trashed-status condition, so the provider refuses
- * it rather than risk a restored item (506 review).
+ * selective purge: the API deletes by uuid with no trashed-status condition, so the provider lists the trash afresh right
+ * before every delete, sends only what is still there, and never sends a refused delete again without listing first
+ * (owner decision 2026-12-07; the #506 review had refused the selective purge outright).
  */
 class InternxtTrashTest {
     private val trashRequests = mutableListOf<Pair<String, String>>() // "METHOD path?query" to body
@@ -211,19 +218,196 @@ class InternxtTrashTest {
             assertEquals(TrashEmptyOutcome.Queued, provider.emptyTrash(), "an enqueued deletion is not a completion")
         }
 
-    @Test
-    fun `selective purge is refused before anything reaches the wire`() =
-        runTest {
-            val provider = buildProvider()
-            val items = provider.listTrash()
-            val listedRequests = trashRequests.toList()
-            try {
-                provider.purgeTrash(items)
-                fail("expected ProviderException")
-            } catch (e: ProviderException) {
-                assertTrue(e.message!!.contains("no trashed-status condition"), "actual: ${e.message}")
+    /**
+     * A trash the selective purge runs against: the listing pages what [files]/[folders] hold at the moment it is asked,
+     * `DELETE /storage/trash` answers the next of [deleteStatuses] (200 when they run out) and removes the items it names
+     * on a 200, or on a status in [commitsOn] (an origin that committed behind a gateway error). [onDelete] runs before the
+     * answer, with the number of the delete: the seam for an item restored while a request is in flight.
+     */
+    private inner class PurgeTrash(
+        val files: MutableSet<String> = mutableSetOf("file-1", "file-2", "file-3"),
+        val folders: MutableSet<String> = mutableSetOf("folder-1"),
+        val deleteStatuses: ArrayDeque<Int> = ArrayDeque(),
+        val commitsOn: Set<Int> = emptySet(),
+        val onDelete: PurgeTrash.(Int) -> Unit = {},
+    ) {
+        val deletes = mutableListOf<String>()
+
+        fun provider(): InternxtProvider =
+            internxtProviderOn(
+                MockEngine { request ->
+                    val path = request.url.encodedPath
+                    val body = drainBody(request.body)
+                    trashRequests.add("${request.method.value} $path?${request.url.encodedQuery}" to body)
+                    val offset = request.url.parameters["offset"]?.toInt() ?: 0
+                    val (status, text) =
+                        when {
+                            path.endsWith("/storage/trash/paginated") && request.url.parameters["type"] == "files" ->
+                                200 to page(*files.sorted().drop(offset).take(50).map { fileRow(it, 1, "2026-11-06T10:00:00.000Z", plainName = it) }.toTypedArray())
+                            path.endsWith("/storage/trash/paginated") && request.url.parameters["type"] == "folders" ->
+                                200 to page(*folders.sorted().drop(offset).take(50).map { folderRow(it, it) }.toTypedArray())
+                            request.method == HttpMethod.Delete && path == "/drive/storage/trash" -> {
+                                deletes.add(body)
+                                val status = deleteStatuses.removeFirstOrNull() ?: 200
+                                onDelete(this@PurgeTrash, deletes.size)
+                                if (status == 200 || status in commitsOn) removeNamedIn(body)
+                                status to if (status == 200) "{}" else """{"statusCode":$status,"message":"x"}"""
+                            }
+                            else -> fail("unexpected request: ${request.method.value} $path")
+                        }
+                    respond(text, HttpStatusCode.fromValue(status), headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                },
+            )
+
+        private fun removeNamedIn(body: String) {
+            for (item in Json.parseToJsonElement(body).jsonObject["items"]!!.jsonArray) {
+                val uuid = item.jsonObject["uuid"]!!.jsonPrimitive.content
+                if (item.jsonObject["type"]!!.jsonPrimitive.content == "folder") folders.remove(uuid) else files.remove(uuid)
             }
-            assertEquals(listedRequests, trashRequests, "the refusal is the provider's own; no purge request was sent")
+        }
+
+        // The requests in order: a whole listing walk as one "list" (it starts at the files' first page), a delete as "delete".
+        fun sequence(): List<String> =
+            trashRequests.map { it.first }.mapNotNull { request ->
+                when {
+                    request.startsWith("DELETE") -> "delete"
+                    "offset=0&type=files" in request -> "list"
+                    else -> null
+                }
+            }
+    }
+
+    private fun itemsBody(vararg items: Pair<String, String>): String =
+        """{"items":[${items.joinToString(",") { (uuid, type) -> """{"uuid":"$uuid","type":"$type"}""" }}]}"""
+
+    @Test
+    fun `a selective purge lists the trash afresh and deletes the requested items that are all still there`() =
+        runTest {
+            val trash = PurgeTrash()
+            val provider = trash.provider()
+            val requested = provider.listTrash().filter { it.id in setOf("file-1", "file-3", "folder-1") }
+            trashRequests.clear()
+            val outcome = provider.purgeTrash(requested)
+            assertEquals(listOf("list", "delete"), trash.sequence(), "a fresh listing right before the one delete")
+            assertEquals(listOf(itemsBody("file-1" to "file", "file-3" to "file", "folder-1" to "folder")), trash.deletes)
+            assertEquals(listOf("file-1", "file-3", "folder-1"), outcome.purged.map { it.id })
+            assertTrue(outcome.skipped.isEmpty())
+            assertEquals(setOf("file-2"), trash.files, "only the requested items are gone")
+            assertTrue(trash.folders.isEmpty())
+        }
+
+    @Test
+    fun `an item restored after the caller's listing is skipped, not deleted, and the others are purged`() =
+        runTest {
+            val trash = PurgeTrash()
+            val provider = trash.provider()
+            val requested = provider.listTrash() // the caller's listing; the user then restores file-2 (the confirmation wait)
+            trash.files.remove("file-2")
+            trashRequests.clear()
+            val outcome = provider.purgeTrash(requested)
+            assertEquals(listOf("list", "delete"), trash.sequence())
+            assertEquals(listOf(itemsBody("file-1" to "file", "file-3" to "file", "folder-1" to "folder")), trash.deletes, "file-2 is not on the wire")
+            assertEquals(listOf("file-1", "file-3", "folder-1"), outcome.purged.map { it.id })
+            assertEquals(listOf("file-2"), outcome.skipped.map { it.id })
+        }
+
+    @Test
+    fun `an item is matched by its kind too, so a folder of a uuid does not purge the file of that uuid`() =
+        runTest {
+            val trash = PurgeTrash(files = mutableSetOf("same"), folders = mutableSetOf())
+            val outcome = trash.provider().purgeTrash(listOf(TrashItem(id = "same", isFolder = true, name = "same")))
+            assertTrue(trash.deletes.isEmpty(), "no folder of that uuid is in the trash: nothing is sent")
+            assertEquals(listOf("same"), outcome.skipped.map { it.id })
+            assertEquals(setOf("same"), trash.files)
+        }
+
+    @Test
+    fun `when none of the requested items is still in the trash no delete is sent`() =
+        runTest {
+            val trash = PurgeTrash()
+            val provider = trash.provider()
+            val requested = provider.listTrash()
+            trash.files.clear()
+            trash.folders.clear()
+            trashRequests.clear()
+            val outcome = provider.purgeTrash(requested)
+            assertEquals(listOf("list"), trash.sequence(), "the fresh listing only")
+            assertTrue(trash.deletes.isEmpty())
+            assertTrue(outcome.purged.isEmpty())
+            assertEquals(4, outcome.skipped.size)
+        }
+
+    @Test
+    fun `a refused delete is sent again only after a fresh listing, without what left the trash meanwhile`() =
+        runTest {
+            // 503: the server did not act; the user restores file-2 while the purge waits to try again.
+            val trash = PurgeTrash(deleteStatuses = ArrayDeque(listOf(503)), onDelete = { if (it == 1) files.remove("file-2") })
+            val provider = trash.provider()
+            val requested = provider.listTrash()
+            trashRequests.clear()
+            val outcome = provider.purgeTrash(requested)
+            assertEquals(listOf("list", "delete", "list", "delete"), trash.sequence(), "a listing before each delete")
+            assertEquals(
+                listOf(
+                    itemsBody("file-1" to "file", "file-2" to "file", "file-3" to "file", "folder-1" to "folder"),
+                    itemsBody("file-1" to "file", "file-3" to "file", "folder-1" to "folder"),
+                ),
+                trash.deletes,
+                "the restored file-2 is not sent again",
+            )
+            assertEquals(listOf("file-2"), outcome.skipped.map { it.id })
+            assertEquals(setOf("file-1", "file-3", "folder-1"), outcome.purged.map { it.id }.toSet())
+        }
+
+    @Test
+    fun `a 5xx whose origin committed is not sent again, the fresh listing shows the items gone`() =
+        runTest {
+            val trash = PurgeTrash(deleteStatuses = ArrayDeque(listOf(500)), commitsOn = setOf(500))
+            val provider = trash.provider()
+            val requested = provider.listTrash()
+            trashRequests.clear()
+            val outcome = provider.purgeTrash(requested)
+            assertEquals(listOf("list", "delete", "list"), trash.sequence(), "no second delete: nothing requested is left in the trash")
+            assertEquals(4, outcome.purged.size, "gone after our own ambiguous attempt: counted as purged")
+            assertTrue(outcome.skipped.isEmpty())
+        }
+
+    @Test
+    fun `a delete that keeps failing stops after three attempts, each behind its own listing`() =
+        runTest {
+            val trash = PurgeTrash(deleteStatuses = ArrayDeque(listOf(500, 502, 504)))
+            val provider = trash.provider()
+            val requested = provider.listTrash()
+            trashRequests.clear()
+            val e = assertFailsWith<InternxtApiException> { provider.purgeTrash(requested) }
+            assertEquals(504, e.statusCode)
+            assertEquals(listOf("list", "delete", "list", "delete", "list", "delete"), trash.sequence())
+        }
+
+    @Test
+    fun `a delete refused for a reason that is not transient is not sent again`() =
+        runTest {
+            val trash = PurgeTrash(deleteStatuses = ArrayDeque(listOf(400)))
+            val provider = trash.provider()
+            val requested = provider.listTrash()
+            trashRequests.clear()
+            val e = assertFailsWith<InternxtApiException> { provider.purgeTrash(requested) }
+            assertEquals(400, e.statusCode)
+            assertEquals(listOf("list", "delete"), trash.sequence())
+        }
+
+    @Test
+    fun `a purge of more than the server's cap goes in calls of 50, each behind its own listing`() =
+        runTest {
+            val trash = PurgeTrash(files = (1..60).map { "f-%02d".format(it) }.toMutableSet(), folders = mutableSetOf())
+            val provider = trash.provider()
+            val requested = provider.listTrash()
+            trashRequests.clear()
+            val outcome = provider.purgeTrash(requested)
+            assertEquals(60, outcome.purged.size)
+            assertEquals(listOf(50, 10), trash.deletes.map { Json.parseToJsonElement(it).jsonObject["items"]!!.jsonArray.size })
+            assertEquals(listOf("list", "delete", "list", "delete"), trash.sequence())
+            assertTrue(trash.files.isEmpty())
         }
 
     @Test

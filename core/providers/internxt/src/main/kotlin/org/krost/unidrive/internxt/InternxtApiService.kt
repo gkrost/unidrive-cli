@@ -1315,27 +1315,11 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             try {
                 withAuthRetry { creds ->
                     budgeted(driveBudget) {
-                        val requestBody =
-                            kotlinx.serialization.json.buildJsonObject {
-                                put(
-                                    "items",
-                                    kotlinx.serialization.json.buildJsonArray {
-                                        items.forEach { (uuid, type) ->
-                                            add(
-                                                kotlinx.serialization.json.buildJsonObject {
-                                                    put("uuid", kotlinx.serialization.json.JsonPrimitive(uuid))
-                                                    put("type", kotlinx.serialization.json.JsonPrimitive(type))
-                                                },
-                                            )
-                                        }
-                                    },
-                                )
-                            }
                         val response =
                             httpClient.post("$baseUrl/storage/trash/add") {
                                 applyAuth(creds)
                                 contentType(ContentType.Application.Json)
-                                setBody(requestBody.toString())
+                                setBody(trashItemsBody(items))
                             }
                         // 200 OK — items moved. A first-attempt 400 means at least one uuid was invalid; let it surface.
                         checkResponse(response)
@@ -1399,6 +1383,25 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             }
         }
         return status
+    }
+
+    // Purges trashed items for good, `DELETE /storage/trash` with `DeleteItemsDto`'s `{items: [{uuid, type}]}` (cap 50, not
+    // split here). ONE attempt: the server deletes by uuid with no trashed-status condition, so a resend after a committed
+    // 5xx could delete an item restored in between; [purgeInternxtTrashItems] lists the trash again before any new attempt.
+    // Only a 401 is replayed (refresh and resend): the server refused that request before acting on it.
+    internal suspend fun deleteTrashedItems(items: List<Pair<String, String>>) {
+        require(items.size in 1..TRASH_BATCH_MAX) { "deleteTrashedItems takes 1..$TRASH_BATCH_MAX items; got ${items.size}" }
+        withAuthRetry { creds ->
+            budgeted(driveBudget) {
+                val response =
+                    httpClient.delete("$baseUrl/storage/trash") {
+                        applyAuth(creds)
+                        contentType(ContentType.Application.Json)
+                        setBody(trashItemsBody(items))
+                    }
+                checkResponse(response)
+            }
+        }
     }
 
     suspend fun deleteFolder(uuid: String) {
@@ -2067,7 +2070,6 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         }
     }
 
-
     // Single-shot 401 → refresh-and-replay. Mirrors OneDrive's
     // `GraphApiService.authenticatedRequest` ladder: fetch creds, run the
     // body, and if it surfaces an [AuthenticationException] (401 mapped by
@@ -2192,14 +2194,11 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         }
     }
 
-
     internal fun parseRetryAfter(message: String?): Long? {
         if (message == null) return null
         val match = RETRY_AFTER_REGEX.find(message) ?: return null
         return match.groupValues[1].toLongOrNull()?.times(1000)
     }
-
-
 
     override fun close() {
         httpClient.close()

@@ -2865,18 +2865,16 @@ class InternxtProvider(
     override suspend fun emptyTrash(): TrashEmptyOutcome =
         if (api.emptyTrash() == "processing") TrashEmptyOutcome.Queued else TrashEmptyOutcome.Completed
 
-    // Selective purge is refused fail-closed (#506 review): the drive API's trash purge deletes by uuid with no
-    // TRASHED-status condition (drive-server-wip `file.repository.deleteFilesByUser` updates by user and uuid
-    // alone), so an item restored after the listing — including while the CLI waits for the confirmation, and
-    // including a uuid a repeated 5xx re-sends — would be deleted for good, not skipped. `emptyTrash` is safe:
-    // its server-side batch (deleteUserTrashedFilesBatch) selects TRASHED rows only. The refusal stands until
-    // the API grows a delete that is conditional on the trash status.
-    override suspend fun purgeTrash(items: List<TrashItem>): Unit =
-        throw ProviderException(
-            "selective purge is refused: the drive API deletes trash items by uuid with no trashed-status " +
-                "condition, so an item restored after the listing would be deleted for good; empty the whole " +
-                "trash with --all, or purge the item in the provider's own app",
-        )
+    // The drive API's trash purge deletes by uuid with no TRASHED-status condition (drive-server-wip
+    // `file.repository.deleteFilesByUser` updates by user and uuid alone), so an item restored after the caller's listing
+    // (while the CLI waits for the confirmation, or before a resend after a 5xx) would be deleted for good. The purge
+    // therefore lists the trash afresh right before each delete request, sends only what is still there, and never resends
+    // a delete without listing again (InternxtTrashPurge.kt). What remains is the window between that fresh listing and the
+    // delete request: milliseconds (the rest of the listing walk plus one round trip; a trash of many pages adds one page
+    // request per 50 items). It is accepted by owner decision (2026-12-07, reversing part of the #506 review's fail-closed
+    // refusal): the Internxt web app itself deletes single trash items, and the bench must purge only its own folders.
+    // `emptyTrash` stays as it is: its server-side batch (deleteUserTrashedFilesBatch) selects TRASHED rows only.
+    override suspend fun purgeTrash(items: List<TrashItem>): TrashPurgeOutcome = purgeInternxtTrashItems(api, items, ::listTrash)
 
     // archive#402: all but the leaf segment of [path] — the parent the by-id probes build
     // item paths against (error-message/path cosmetics only; the uuid is what selects).

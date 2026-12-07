@@ -18,6 +18,7 @@ import org.krost.unidrive.ScanContext
 import org.krost.unidrive.TransientNetworkException
 import org.krost.unidrive.TrashEmptyOutcome
 import org.krost.unidrive.TrashItem
+import org.krost.unidrive.TrashPurgeOutcome
 import org.krost.unidrive.io.formatSize
 import org.krost.unidrive.testing.TestScratch
 import picocli.CommandLine
@@ -107,6 +108,16 @@ class TrashRemoteJsonTest {
         override suspend fun listTrash(): List<TrashItem> {
             listFailure?.let { throw it }
             return items
+        }
+
+        /** The ids still in the trash when the purge looks again; null: every listed item still is. */
+        var stillTrashed: Set<String>? = null
+        val purgeCalls = mutableListOf<List<TrashItem>>()
+
+        override suspend fun purgeTrash(items: List<TrashItem>): TrashPurgeOutcome {
+            purgeCalls += items
+            val (present, gone) = items.partition { stillTrashed?.contains(it.id) ?: true }
+            return TrashPurgeOutcome(present, gone)
         }
 
         override suspend fun emptyTrash(): TrashEmptyOutcome {
@@ -335,6 +346,45 @@ class TrashRemoteJsonTest {
         val provider = TrashProvider(sample)
         assertEquals(1, run(provider, "purge", "--remote", "--id", "uuid-x", "--yes", "--json"))
         assertEquals("not_in_trash", reply().str("error"))
+    }
+
+    @Test
+    fun `purge --remote --id --yes --json answers purged with the count and no skipped item`() {
+        val provider = TrashProvider(sample)
+        assertEquals(0, run(provider, "purge", "--remote", "--id", "uuid-a", "--id", "uuid-c", "--yes", "--json"))
+        val reply = reply()
+        assertEquals(setOf("ok", "result", "count", "skipped"), reply.keys)
+        assertEquals("purged", reply.str("result"))
+        assertEquals("2", reply.str("count"))
+        assertEquals("0", reply.str("skipped"))
+        assertEquals(listOf(listOf("uuid-a", "uuid-c")), provider.purgeCalls.map { call -> call.map { it.id } })
+    }
+
+    @Test
+    fun `purge --remote --id --yes --json counts an item restored since the listing as skipped`() {
+        val provider = TrashProvider(sample).apply { stillTrashed = setOf("uuid-a") }
+        assertEquals(0, run(provider, "purge", "--remote", "--id", "uuid-a", "--id", "uuid-c", "--yes", "--json"))
+        val reply = reply()
+        assertEquals("true", reply.str("ok"))
+        assertEquals("purged", reply.str("result"))
+        assertEquals("1", reply.str("count"))
+        assertEquals("1", reply.str("skipped"))
+    }
+
+    @Test
+    fun `purge --remote --id --yes without --json names the skipped items on the console`() {
+        assertEquals(0, run(TrashProvider(sample).apply { stillTrashed = setOf("uuid-a") }, "purge", "--remote", "--id", "uuid-a", "--id", "uuid-c", "--yes"))
+        assertEquals(
+            "Purged 1 item(s) from the remote trash. Skipped 1 item(s) no longer in the trash (restored or purged since the listing)." +
+                System.lineSeparator(),
+            stdout(),
+        )
+    }
+
+    @Test
+    fun `purge --remote --id --yes without --json prints the plain line when nothing was skipped`() {
+        assertEquals(0, run(TrashProvider(sample), "purge", "--remote", "--id", "uuid-a", "--yes"))
+        assertEquals("Purged 1 item(s) from the remote trash." + System.lineSeparator(), stdout())
     }
 
     @Test

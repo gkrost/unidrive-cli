@@ -288,13 +288,13 @@ interface CloudProvider {
     /**
      * Purges the given items from the provider's OWN trash for good; the [TrashItem.id]s are the ones
      * [listTrash] answered, so a caller can only name items the provider itself holds in the trash. A provider
-     * whose API cannot keep that promise server-side — no delete conditional on the trash status — refuses here
-     * even when it declares [Capability.RemoteTrash] for its listing and emptying, rather than risk a restored
-     * item (Internxt does). Only the operator verbs (`trash purge --remote`) reach it, behind their own
+     * whose API has no delete conditional on the trash status checks the trash again right before it deletes and
+     * leaves out what is no longer there (Internxt does); the answer names what was purged and what was skipped
+     * ([TrashPurgeOutcome]). Only the operator verbs (`trash purge --remote`) reach it, behind their own
      * confirmation. Providers that declare [Capability.RemoteTrash] override this; the default throws
      * [UnsupportedCapabilityException].
      */
-    suspend fun purgeTrash(items: List<TrashItem>): Unit =
+    suspend fun purgeTrash(items: List<TrashItem>): TrashPurgeOutcome =
         throw UnsupportedCapabilityException(Capability.RemoteTrash, "Provider cannot purge its trash")
 
     /**
