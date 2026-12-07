@@ -30,13 +30,11 @@ object IpcWire {
             prettyPrint = false
         }
 
-    /**
-     * gkrost/unidrive-cli#1332: the registry check of the encode site. With JVM assertions on (every Gradle test task;
-     * never the shipped daemon, whose start scripts do not pass `-ea`), every line [encode] writes whose `error` is a
-     * string carries a token of [IpcErrorTokens], or the encode throws an [AssertionError] and the test that produced the
-     * line fails. The check sees the value, not the source: a token passed through a constant, a helper or another
-     * module's error type is checked as well as a literal.
-     */
+    // gkrost/unidrive-cli#1332: the registry check of the encode site. With JVM assertions on (every Gradle test task;
+    // never the shipped daemon, whose start scripts do not pass `-ea`), every line `encode` writes whose `error` is a
+    // string carries a token of IpcErrorTokens, or the encode throws an AssertionError and the test that produced the
+    // line fails. The check sees the value, not the source: a token passed through a constant, a helper or another
+    // module's error type is checked as well as a literal.
     private val checkErrorTokens: Boolean = IpcWire::class.java.desiredAssertionStatus()
 
     /** [value] as one wire line, without the line break. */
