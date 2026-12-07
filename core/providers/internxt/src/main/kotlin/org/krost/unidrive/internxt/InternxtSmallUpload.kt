@@ -93,9 +93,15 @@ internal fun UploadTombstone.finishedWithoutCiphertext(): Boolean =
 internal suspend fun UploadTombstoneStore.contentFingerprintOrDiscard(
     source: UploadSource,
     pathHash: String,
-): String =
+): String = readOrDiscard(pathHash) { withContext(Dispatchers.IO) { withLocalIoRetry { UploadTombstoneStore.contentFingerprint(source) } } }
+
+/** [read] of a source; a source that vanished (NoSuchFileException) takes the record of [pathHash] with it. */
+internal suspend fun <T> UploadTombstoneStore.readOrDiscard(
+    pathHash: String,
+    read: suspend () -> T,
+): T =
     try {
-        withContext(Dispatchers.IO) { withLocalIoRetry { UploadTombstoneStore.contentFingerprint(source) } }
+        read()
     } catch (e: java.nio.file.NoSuchFileException) {
         withContext(Dispatchers.IO) { discard(pathHash) }
         throw e
