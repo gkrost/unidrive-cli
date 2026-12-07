@@ -199,7 +199,7 @@ class HandlerReplyRoundTripTest {
     @Test
     fun typed_replies_never_carry_a_raw_unicode_line_break() {
         val nel = "a\u0085b\u2028c"
-        for (line in listOf(TrashRestoredReply(path = nel).encode(), ShareCreatedReply(url = nel).encode(), ErrorReply(error = "x", message = nel).encode())) {
+        for (line in listOf(TrashRestoredReply(path = nel).encode(), ShareCreatedReply(url = nel).encode(), ErrorReply(error = "provider_error", message = nel).encode())) {
             assertTrue(line.none { it == '\u0085' || it == '\u2028' || it == '\u2029' || it == '\n' }, "one line: $line")
         }
         val row = HistoryRowWire("o", "upload", nel, 1, null, null, null, null, null, null, "running", null, nel, null, null, null)

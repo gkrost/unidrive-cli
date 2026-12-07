@@ -93,4 +93,24 @@ class ErrorTokenRegistryTest {
         assertEquals("unresolvable_row: a folder is at the path", unresolvable.error)
         assertTrue(IpcErrorTokens.ofWireError(unresolvable.error)!!.parameterised, "unresolvable_row is the parameterised token it has always been")
     }
+
+    /** gkrost/unidrive-cli#1332: the encode-site registry check (IpcWire) needs JVM assertions; without them this module's tests check nothing. */
+    @Test
+    fun the_encode_check_is_on_in_the_hydration_tests() {
+        assertTrue(org.krost.unidrive.ipc.IpcWire::class.java.desiredAssertionStatus(), "the test task runs with -ea")
+    }
+
+    /**
+     * gkrost/unidrive-cli#1332: `hydration.last_synced` of a row the engine knows but holds no local time for answers `no_mtime`,
+     * a token the engine passes through LastSyncedResult; the encode-site check holds it to the registry.
+     */
+    @Test
+    fun last_synced_of_a_row_without_a_local_time_answers_no_mtime() = runTest {
+        val env = HydrationTestEnv(recoveryUploadScope = this)
+        env.stateDb.insertUnhydratedEntry("/cloud-only.txt", remoteSize = 5)
+
+        val reply = HydrationIpcHandler(env.hydration).handle("conn1", """{"verb":"hydration.last_synced","path":"/cloud-only.txt"}""")
+
+        assertEquals("""{"ok":false,"error":"no_mtime"}""", reply.trim())
+    }
 }

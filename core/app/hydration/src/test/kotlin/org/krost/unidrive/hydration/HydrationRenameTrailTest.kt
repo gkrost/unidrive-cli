@@ -32,6 +32,7 @@ class HydrationRenameTrailTest {
 
     private val provider = FakeCloudProvider()
     private val db = StateDatabase(TestScratch.directory("unidrive-630-db").resolve("state.db"), inMemory = true)
+    private val uploads = TestUploadScope()
     private lateinit var engine: SyncEngine
     private lateinit var hydration: HydrationImpl
 
@@ -50,7 +51,7 @@ class HydrationRenameTrailTest {
                 syncRoot = TestScratch.directory("unidrive-630-sync"),
                 cacheRoot = TestScratch.directory("unidrive-630-cache"),
             )
-        hydration = HydrationImpl(syncEngine = engine, stateDb = db)
+        hydration = HydrationImpl(syncEngine = engine, stateDb = db, recoveryUploadScope = uploads.scope)
     }
 
     @AfterTest
@@ -59,7 +60,11 @@ class HydrationRenameTrailTest {
         eventLogger.detachAppender(appender)
         appender.stop()
         eventLogger.level = savedEventLevel
-        db.close()
+        try {
+            uploads.drain()
+        } finally {
+            db.close()
+        }
     }
 
     private fun row(

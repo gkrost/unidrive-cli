@@ -6,7 +6,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -20,6 +22,7 @@ import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcAuthClient
 import org.krost.unidrive.sync.IpcEndpoint
+import org.krost.unidrive.sync.PresencePolicy
 import org.krost.unidrive.sync.ProfileMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -306,4 +309,178 @@ class VaultLockIpcTest {
             runCatching { tempDir.toFile().deleteRecursively() }
         }
     }
+
+    // ── gkrost/unidrive-cli#1329: what a locked start answers for the verbs it has not registered ──────────
+
+    /** The verbs a locked start registers itself (PreProviderIpc); every other documented verb answers vault_locked. */
+    private val lockedPhaseVerbs =
+        setOf(
+            "daemon.status", "vault.unlock", "vault.lock", "vault.internxt_password.set", "vault.internxt_password.clear",
+            "presence.challenge", "presence.enroll", "daemon.shutdown",
+        )
+
+    /** Starts a locked daemon in [name]'s scratch folder, runs [block] against it, and stops it. */
+    private fun withLockedDaemon(
+        name: String,
+        presence: PresenceSettings? = null,
+        provider: () -> CloudProvider = { StubProvider() },
+        block: suspend (IpcEndpoint) -> Unit,
+    ) = runBlocking {
+        val tempDir = TestScratch.directory(name)
+        val socketPath = tempDir.resolve("daemon.sock")
+        val runtime = runtimeAt(tempDir, socketPath, provider = provider)
+        presence?.let { runtime.presence = it }
+        val daemonJob = launch { runtime.start() }
+        try {
+            awaitDaemonSocket(socketPath)
+            block(IpcEndpoint(socketPath, tempDir, "locked_profile"))
+        } finally {
+            runtime.close()
+            daemonJob.join()
+            runCatching { tempDir.toFile().deleteRecursively() }
+        }
+    }
+
+    /** The `error` member of [request]'s reply on one connection of [scope]. */
+    private suspend fun errorOf(
+        endpoint: IpcEndpoint,
+        scope: IpcAuth.Scope,
+        request: String,
+    ): String? = (ask(endpoint, scope, request)["error"] as? JsonPrimitive)?.content
+
+    @Test
+    fun `a locked daemon answers vault_locked for every documented verb outside the locked set`() =
+        withLockedDaemon("locked-verbs") { endpoint ->
+            val outside = IpcAuth.VERB_CLASSES.keys - lockedPhaseVerbs
+            // The issue's three kinds are among them: a hydration, a sync and an auth verb.
+            assertTrue(outside.containsAll(listOf("hydration.stat", "sync.subscribe", "auth.login")), outside.toString())
+            val channel = IpcAuthClient.connect(endpoint, IpcAuth.Scope.FULL)
+            try {
+                val answers =
+                    outside.sorted().associateWith { verb ->
+                        channel.write(ByteBuffer.wrap(("""{"verb":"$verb"}""" + "\n").toByteArray()))
+                        (Json.parseToJsonElement(readFirstLine(channel)) as JsonObject)["error"]?.let { (it as JsonPrimitive).content }
+                    }
+                assertEquals(outside.associateWith { "vault_locked" }, answers.toMap())
+            } finally {
+                channel.close()
+            }
+        }
+
+    @Test
+    fun `the locked-phase verbs are registered — none of them answers vault_locked or unknown_verb`() =
+        withLockedDaemon("locked-registered") { endpoint ->
+            // lockedPhaseVerbs is hand-written, so a verb that PreProviderIpc stops registering would drop out of the
+            // loop above unnoticed: unregistered while locked, it answers vault_locked like the rest. This asks each
+            // of the eight and pins that it reaches its handler (any reply but the two phase answers).
+            // daemon.shutdown runs last: it is the one verb whose real answer ends the daemon.
+            for (verb in (lockedPhaseVerbs - "daemon.shutdown").sorted()) {
+                val served = errorOf(endpoint, IpcAuth.Scope.FULL, """{"verb":"$verb"}""")
+                assertFalse(served == "vault_locked" || served == "unknown_verb", "$verb reached its handler: $served")
+            }
+            assertEquals("""{"ok":true}""", ask(endpoint, IpcAuth.Scope.FULL, """{"verb":"daemon.shutdown"}""").toString())
+        }
+
+    @Test
+    fun `a locked daemon still answers unknown_verb for a name that is no documented verb`() =
+        withLockedDaemon("locked-unknown") { endpoint ->
+            assertEquals("unknown_verb", errorOf(endpoint, IpcAuth.Scope.FULL, """{"verb":"no.such.verb"}"""))
+            assertEquals("unknown_verb", errorOf(endpoint, IpcAuth.Scope.FULL, """{"verb":"hydration.stat2"}"""))
+        }
+
+    @Test
+    fun `a locked daemon logs one refused-verb line while a front-end retries`() =
+        withLockedDaemon("locked-refused-log") { endpoint ->
+            val root = org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME) as ch.qos.logback.classic.Logger
+            val capture = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>()
+            root.addAppender(capture)
+            capture.start()
+            try {
+                // A front-end polling a locked daemon: three refusals of one verb, one log line, not three.
+                repeat(3) {
+                    assertEquals("vault_locked", errorOf(endpoint, IpcAuth.Scope.FULL, """{"verb":"hydration.stat","path":"/a"}"""))
+                }
+            } finally {
+                // AppenderBase.doAppend is synchronized on the appender; snapshot under the same lock.
+                val seen = synchronized(capture) { capture.list.toList() }.filter { "refused by the phase gate" in it.formattedMessage }
+                capture.stop()
+                root.detachAppender(capture)
+                assertEquals(1, seen.size, seen.map { it.formattedMessage }.toString())
+                assertTrue("hydration.stat" in seen.single().formattedMessage, seen.single().formattedMessage)
+            }
+        }
+
+    @Test
+    fun `a locked daemon checks the scope before it answers vault_locked`() =
+        withLockedDaemon("locked-scope") { endpoint ->
+            assertEquals("forbidden", errorOf(endpoint, IpcAuth.Scope.READ, """{"verb":"hydration.create","path":"/a"}"""))
+            assertEquals("forbidden", errorOf(endpoint, IpcAuth.Scope.READ, """{"verb":"auth.login"}"""))
+            assertEquals("vault_locked", errorOf(endpoint, IpcAuth.Scope.READ, """{"verb":"hydration.stat","path":"/a"}"""))
+        }
+
+    @Test
+    fun `a locked daemon checks the presence proof before it answers vault_locked`() =
+        withLockedDaemon("locked-presence", presence = PresenceSettings(PresencePolicy.DESTRUCTIVE)) { endpoint ->
+            assertEquals("presence_required", errorOf(endpoint, IpcAuth.Scope.FULL, """{"verb":"auth.logout"}"""))
+            assertEquals("vault_locked", errorOf(endpoint, IpcAuth.Scope.FULL, """{"verb":"auth.check"}"""))
+        }
+
+    @Test
+    fun `an unlocked daemon answers vault_locked until its provider tail serves, then the handlers answer`() {
+        val signIn = CompletableDeferred<Unit>()
+        withLockedDaemon("locked-tail", provider = { StubProvider(signIn) }) { endpoint ->
+            try {
+                assertEquals("""{"ok":true}""", ask(endpoint, IpcAuth.Scope.FULL, """{"verb":"vault.unlock","passphrase":"$passphrase"}""").toString())
+                // The provider is still signing in: the status keeps the locked shape, the verbs keep answering vault_locked.
+                assertEquals(JsonPrimitive(true), ask(endpoint, IpcAuth.Scope.READ, """{"verb":"daemon.status"}""")["locked"])
+                assertEquals("vault_locked", errorOf(endpoint, IpcAuth.Scope.FULL, """{"verb":"hydration.stat","path":"/a"}"""))
+            } finally {
+                signIn.complete(Unit) // a failed assertion must not leave the tail waiting: the stop joins it
+            }
+            statusUntil(endpoint) { it.containsKey("provider") }
+            val served = errorOf(endpoint, IpcAuth.Scope.FULL, """{"verb":"hydration.stat","path":"/a"}""")
+            assertTrue(served != "vault_locked" && served != "unknown_verb", "hydration.stat reached its handler: $served")
+        }
+    }
+
+    @Test
+    fun `a sign-in step handed to a locked daemon says the daemon is locked`() =
+        withLockedDaemon("locked-auth-client") { endpoint ->
+            val target = ProfileTarget("locked_profile", "internxt", endpoint.tokenDir)
+            val refused =
+                withContext(Dispatchers.IO) {
+                    kotlin.runCatching {
+                        askDaemonToSignIn(target, endpoint, Json.parseToJsonElement("""{"verb":"auth.begin"}""") as JsonObject)
+                    }.exceptionOrNull()
+                }
+            assertTrue(refused is LifecycleError, "refused with a LifecycleError: $refused")
+            assertEquals("vault_locked", refused.token)
+            assertTrue("is locked" in refused.message!! && "daemon stop" in refused.message!!, refused.message)
+        }
+
+    @Test
+    fun `refresh against a locked daemon says the daemon is locked`() =
+        withLockedDaemon("locked-refresh-client") { endpoint ->
+            val out = mutableListOf<String>()
+            val err = mutableListOf<String>()
+            val exit =
+                withContext(Dispatchers.IO) {
+                    IpcAuthClient.connect(endpoint, IpcAuth.Scope.FULL).use { runRefresh(it, { line -> out += line }, { line -> err += line }, refreshRunLine(false), "locked_profile") }
+                }
+            assertEquals(1, exit)
+            assertEquals(emptyList(), out)
+            assertTrue(err.any { "is locked" in it } && err.none { "rejected refresh.run" in it }, err.toString())
+        }
+
+    @Test
+    fun `the autospawn probe counts a locked daemon as running and says it is locked`() =
+        withLockedDaemon("locked-autospawn") { endpoint ->
+            val err = mutableListOf<String>()
+            val answers =
+                withContext(Dispatchers.IO) {
+                    DaemonAutospawn.daemonAnswers("locked_profile", endpoint.socketPath, endpoint.tokenDir, err = { err += it })
+                }
+            assertTrue(answers, "a locked daemon serves: spawning a second one would only lose the lock")
+            assertTrue(err.single().let { "is locked" in it && "locked_profile" in it }, err.toString())
+        }
 }

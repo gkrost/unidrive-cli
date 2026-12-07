@@ -195,3 +195,9 @@ internal class IpcReadSelector(private val peerWatchAfterMs: Long = DEFAULT_PEER
         thread.join(2_000)
     }
 }
+
+// The index of the first '\n' byte at or after [from], or -1 (archive#1054 S2); the line splitter of IpcServer's readers.
+internal fun ByteArray.indexOfNewline(from: Int): Int {
+    for (i in from until size) if (this[i] == '\n'.code.toByte()) return i
+    return -1
+}

@@ -31,8 +31,9 @@ class HydrationLiveListTest {
     private val base: Path = TestScratch.directory("ud-live-list")
     private val provider = MemProvider()
     private val db = StateDatabase(base.resolve("state.db")).also { it.initialize() }
+    private val uploads = TestUploadScope()
     private var engine = newEngine(emptyList())
-    private var hydration = HydrationImpl(engine, db)
+    private var hydration = HydrationImpl(engine, db, recoveryUploadScope = uploads.scope)
 
     private fun newEngine(syncPaths: List<String>) =
         SyncEngine(
@@ -47,14 +48,18 @@ class HydrationLiveListTest {
 
     private fun scoped(vararg paths: String) {
         engine = newEngine(paths.toList())
-        hydration = HydrationImpl(engine, db)
+        hydration = HydrationImpl(engine, db, recoveryUploadScope = uploads.scope)
     }
 
     @AfterTest
     fun close() {
         provider.deltaGate?.complete(Unit)
-        db.close()
-        base.toFile().deleteRecursively()
+        try {
+            uploads.drain()
+        } finally {
+            db.close()
+            base.toFile().deleteRecursively()
+        }
     }
 
     private fun seedDrive() {
@@ -224,7 +229,7 @@ class HydrationLiveListTest {
             cacheKey = "profile",
             excludePatterns = listOf("*.tmp"),
         )
-        hydration = HydrationImpl(engine, db)
+        hydration = HydrationImpl(engine, db, recoveryUploadScope = uploads.scope)
         val scan = heldScan()
 
         val tmp = entries("/").single()

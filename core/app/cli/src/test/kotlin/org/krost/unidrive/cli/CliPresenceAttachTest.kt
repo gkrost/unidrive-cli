@@ -132,7 +132,7 @@ class CliPresenceAttachTest {
         val request = CliPresence.attachIfGuarded(daemon.endpoint, refreshRunLine(reset = false))
         val exit =
             org.krost.unidrive.sync.IpcAuthClient.connect(daemon.endpoint, IpcAuth.Scope.FULL).use { channel ->
-                runRefresh(channel, {}, { err += it }, request)
+                runRefresh(channel, {}, { err += it }, request, PROFILE)
             }
 
         assertEquals(0, exit, err.toString())

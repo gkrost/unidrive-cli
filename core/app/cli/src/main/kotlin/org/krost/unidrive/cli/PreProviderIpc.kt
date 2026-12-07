@@ -76,6 +76,21 @@ internal class PresenceSettings(
 
 private val preProviderLog = LoggerFactory.getLogger(DaemonRuntime::class.java)
 
+// gkrost/unidrive-cli#1329: the locked phase's answer to a verb it has not registered. A documented verb answers
+// vault_locked, logged once per verb (#1329 review: a front-end retrying a locked daemon leaves a trace without flooding
+// the log); any other name stays unknown_verb (null).
+private fun lockedPhaseReply(): (String) -> String? {
+    val refused = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    return { verb ->
+        if (verb in IpcAuth.VERB_CLASSES) {
+            if (refused.add(verb)) preProviderLog.info("IPC: verb '{}' refused by the phase gate (repeats of this verb are not logged)", verb)
+            VaultRpcHandler.VAULT_LOCKED
+        } else {
+            null
+        }
+    }
+}
+
 /**
  * Issues this start's IPC tokens (only the lock holder gets here, so a refused second start never
  * rotates a running daemon's tokens), creates the server, registers the verb set that exists
@@ -188,6 +203,9 @@ internal suspend fun servePreProviderIpc(
         // in the start log a front-end reads. The wait also ends on the daemon's shutdown — a
         // still-locked daemon must honor daemon.shutdown (issue#796 review): it holds the profile
         // lock, the state database and the socket, and none of those may outlive the ack.
+        // gkrost/unidrive-cli#1329: until the unlocked tail serves, a documented verb (the class table) this phase has not
+        // registered answers vault_locked; any other name stays unknown_verb. The scope and presence gate still runs first.
+        server.unregisteredVerbReply = lockedPhaseReply()
         server.start(serveScope)
         socketBoundEarly = true
         hooks.setStartedAtMs(System.currentTimeMillis())

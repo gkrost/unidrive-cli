@@ -408,6 +408,20 @@ class LogoutCommandJsonTest {
     }
 
     @Test
+    fun `a locked daemon refuses the sign-out with vault_locked and says the daemon is locked`() {
+        fakeDaemon()
+        // gkrost/unidrive-cli#1329: the reply a daemon that started locked gives auth.logout (sessions/vault-locked-start.ndjson).
+        LogoutHooks.requestLogout = { _, _ ->
+            Json.parseToJsonElement("""{"ok":false,"error":"vault_locked","message":"the vault is locked; unlock it first"}""").jsonObject
+        }
+
+        assertEquals(1, run("logout", "--json"), stderr())
+        assertEquals("vault_locked", errorToken())
+        val message = json().getValue("message").jsonPrimitive.content
+        assertTrue("is locked" in message && "daemon stop" in message, message)
+    }
+
+    @Test
     fun `delete-state against a running daemon refuses with daemon_running`() {
         fakeDaemon()
         LogoutHooks.requestLogout = { _, _ -> error("the sign-out must be refused before the daemon is asked") }

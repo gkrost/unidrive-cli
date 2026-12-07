@@ -43,7 +43,7 @@ class RefreshStreamTest {
         try {
             val exit =
                 pool.submit<Int> {
-                    IpcAuthClient.connect(daemon.endpoint, IpcAuth.Scope.FULL).use { runRefresh(it, { l -> out.add(l) }, { l -> err.add(l) }, refreshRunLine(reset)) }
+                    IpcAuthClient.connect(daemon.endpoint, IpcAuth.Scope.FULL).use { runRefresh(it, { l -> out.add(l) }, { l -> err.add(l) }, refreshRunLine(reset), "p") }
                 }.get(15, TimeUnit.SECONDS)
             return Outcome(exit, out, err)
         } finally {
