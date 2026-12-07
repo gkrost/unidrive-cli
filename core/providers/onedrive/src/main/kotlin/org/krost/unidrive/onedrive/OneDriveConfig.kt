@@ -91,7 +91,7 @@ data class OneDriveConfig(
     fun requestedGraphScopes(): List<String> =
         buildList {
             add(GRAPH_FILES_SCOPE)
-            if (webhookEnabled && authorityTenant()?.lowercase() != "consumers") add(GRAPH_FILES_READ_ALL_SCOPE)
+            if (webhookEnabled && isWorkOrSchoolAuthority()) add(GRAPH_FILES_READ_ALL_SCOPE)
         }
 
     /**
@@ -118,6 +118,9 @@ data class OneDriveConfig(
     }
 
     private fun consentTenant(): String? = authorityTenant()?.takeUnless { it.lowercase() in TENANTS_WITHOUT_ADMIN }
+
+    /** True on every authority a personal account cannot be signed in at, where a webhook subscription names Files.Read.All. */
+    internal fun isWorkOrSchoolAuthority(): Boolean = authorityTenant()?.lowercase() != "consumers"
 
     // The tenant segment of a `https://login.microsoftonline.com/{tenant}/oauth2/v2.0` authority, as typed; null for
     // anything else, which then reads as neither personal nor consentable.
