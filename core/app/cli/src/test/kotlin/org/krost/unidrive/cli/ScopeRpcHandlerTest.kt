@@ -59,4 +59,72 @@ class ScopeRpcHandlerTest {
             }
             assertTrue(events.isEmpty(), "a refused change sends no scope.changed")
         }
+
+    // gkrost/unidrive-cli#1332: the refusals below reach the wire through a helper or a LifecycleError of config.toml's writer,
+    // so the encode-site check holds each to the registry.
+
+    // A swap that hands the new set to config.toml's writer, which refuses it in every test here.
+    private class Persisting : ScopeControl {
+        override fun current(): List<String> = emptyList()
+
+        override fun plan(scope: List<String>): ScopeSwap.Effect = error("not planned")
+
+        override suspend fun apply(
+            scope: List<String>,
+            persist: (List<String>) -> Unit,
+        ): ScopeSwap.Outcome {
+            persist(scope)
+            error("the writer was expected to refuse")
+        }
+    }
+
+    private fun errorOf(reply: String) = Json.parseToJsonElement(reply).jsonObject.getValue("error").jsonPrimitive.content
+
+    private val version = ScopeSwap.versionOf(emptyList())
+
+    private fun setRequest() = """{"verb":"scope.set","included":["/A"],"version":"$version"}"""
+
+    @Test
+    fun scope_set_with_a_version_that_is_no_string_is_invalid_version() =
+        runBlocking {
+            val handler = ScopeRpcHandler(Persisting(), persist = { error("nothing may be written") }, listRoot = { emptyList() })
+            assertEquals("invalid_version", errorOf(handler.set("""{"verb":"scope.set","included":["/A"],"version":1}""")))
+        }
+
+    @Test
+    fun scope_get_whose_cloud_root_cannot_be_listed_is_listing_failed() =
+        runBlocking {
+            val handler = ScopeRpcHandler(Persisting(), persist = {}, listRoot = { throw java.io.IOException("offline") })
+            assertEquals("listing_failed", errorOf(handler.get("""{"verb":"scope.get","list_excluded":true}""")))
+        }
+
+    @Test
+    fun scope_set_whose_config_write_fails_is_write_failed() =
+        runBlocking {
+            val handler = ScopeRpcHandler(Persisting(), persist = { throw java.io.IOException("disk full") }, listRoot = { emptyList() })
+            assertEquals("write_failed", errorOf(handler.set(setRequest())))
+        }
+
+    @Test
+    fun scope_set_answers_the_token_of_the_config_writer_refusal() =
+        runBlocking {
+            val dir = org.krost.unidrive.testing.TestScratch.directory("scope-set-config-refusals")
+            val config = dir.resolve("config.toml")
+            val handler = ScopeRpcHandler(Persisting(), persist = { ScopeConfig.writeScope(config, "work", it) }, listRoot = { emptyList() })
+            try {
+                val cases =
+                    listOf(
+                        "[providers.work\ntype = " to "config_invalid",
+                        "[providers.other]\ntype = \"localfs\"\nroot_path = \"/o\"\n" to "profile_not_found",
+                        "[providers.work]\ntype = \"localfs\"\nroot_path = \"/r\"\nsync_path = [\n  \"/a\",\n  \"/b\",\n]\n" to "unsupported_layout",
+                    )
+                for ((text, token) in cases) {
+                    java.nio.file.Files.writeString(config, text)
+                    assertEquals(token, errorOf(handler.set(setRequest())), text)
+                    assertEquals(text, java.nio.file.Files.readString(config), "a refused set leaves config.toml as it was")
+                }
+            } finally {
+                dir.toFile().deleteRecursively()
+            }
+        }
 }
