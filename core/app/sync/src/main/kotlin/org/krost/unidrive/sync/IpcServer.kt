@@ -243,6 +243,9 @@ class IpcServer(
     internal val droppedBroadcastEventsForTest: Long
         get() = syncStream.refused.get()
 
+    // gkrost/unidrive-cli#1333: runs [block] holding the lock a subscribe takes its start and its dump's state under.
+    internal fun <T> underSyncStreamLockForTest(block: () -> T): T = syncStream.underLock(block)
+
     /** Puts [json] on the `sync.subscribe` stream; with [state], the state a new subscriber's dump shows changes with it. */
     fun emit(
         json: String,

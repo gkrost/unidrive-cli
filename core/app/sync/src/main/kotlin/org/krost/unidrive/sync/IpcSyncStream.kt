@@ -93,6 +93,9 @@ internal class IpcSyncStream(
         synchronized(lock) { f.add(connectionId, nextSeq) }
     }
 
+    /** Runs [block] holding the lock [emit] and [subscribe] take: what a subscribe sees, it sees with [block]'s view. */
+    fun <T> underLock(block: () -> T): T = synchronized(lock, block)
+
     fun remove(connectionId: String) {
         fanOut?.remove(connectionId)
     }
