@@ -115,8 +115,7 @@ private fun runVariant(
                 check(enumeration.enumerate(reset = true).ok)
             }
         }
-        val mib = checkNotNull(sampledBytes) { "the gather never reached the sampling point" }
-        return mib
+        return checkNotNull(sampledBytes) { "the gather never reached the sampling point" }
     } finally {
         db.close()
         tmp.toFile().deleteRecursively()
