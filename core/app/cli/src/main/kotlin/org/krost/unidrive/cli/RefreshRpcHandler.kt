@@ -1,5 +1,8 @@
 package org.krost.unidrive.cli
 
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -7,6 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.engine.RemoteEnumeration
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.io.isTrue
+import org.krost.unidrive.ipc.EnumerateStartedReply
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.IpcErrorTokens
 import org.krost.unidrive.ipc.RefreshDoneEvent
@@ -16,11 +20,7 @@ import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.purgeTombstones
 import org.krost.unidrive.sync.resetKeepingPendingReporting
-import java.time.Instant
 import org.slf4j.LoggerFactory
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
-import org.krost.unidrive.ipc.EnumerateStartedReply
 
 /**
  * IPC verb handler for `refresh.run` (spec §4.2 of unidrive-daemon-design.md).
