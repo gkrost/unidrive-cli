@@ -87,7 +87,8 @@ class AsyncOpenReadsRaceTest {
 
     // Every wait below spans the test's own envelope, not a short bound: the waits stand for sequencing (the worker IS at the
     // gate, the outcome IS delivered), and a loaded machine may take a whole envelope to get there — the latches are counted
-    // down by the worker's gate and the collector on the test's 4-thread pool (#1349: a 10 s bound failed 1 in 6 module runs).
+    // down from the worker's gate and the collector on the test's 4-thread pool, and the cancel gate on the canceller's own
+    // thread (#1349: a 10 s bound failed 1 in 6 module runs).
     private suspend fun nextCompleted(): HydrationEvent.Completed = withTimeout(ENVELOPE_MS) { delivered.receive() }
 
     private fun CountDownLatch.awaitGate() = assertTrue(await(ENVELOPE_MS, TimeUnit.MILLISECONDS), "latch not reached")
