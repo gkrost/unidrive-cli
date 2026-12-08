@@ -379,7 +379,8 @@ class IpcAuthServerTest {
     // The churn test's wait: every registry leave is a connection's reader exit, which fires exactly one close event, so
     // riding those events waits on exactly the changes the count can show, with no sleep-polling. It returns the one sample
     // the caller asserts on: a count read again after the wait could have risen with a churn connection the accept loop
-    // only then admitted out of its backlog, which failed this test once under a loaded check (#1349).
+    // only then admitted out of its backlog, which failed this test once under a loaded check (#1349). The caller rules
+    // the admissions out first (the sentinel), so the settled sample is the whole story.
     private fun awaitChurnDrained(
         server: IpcServer,
         expected: Int,
@@ -450,13 +451,29 @@ class IpcAuthServerTest {
                 }
             workers.forEach { it.join(60_000) }
             assertTrue(workers.none { it.isAlive }, "the connection churn ended")
-            val settled = awaitChurnDrained(server, bystanders.size)
-            assertEquals(
-                bystanders.size,
-                settled,
-                "only the churned connections left the registry; registered: ${server.clientsForTest()}",
-            )
-            bystanders.forEach { assertEquals("""{"ok":true,"detail":"full status"}""", it.ask("""{"verb":"daemon.status"}""")) }
+            // The drain marker: the accept loop hands out queued connections in order, so once a client that connected
+            // after the churn is served, every connection the churn queued has been accepted (or dropped) — none can
+            // join the registry later. Admissions are otherwise invisible to clientCount and to the close events the
+            // wait below rides (#1349 review): without this, the settled count could pass while churn connections are
+            // still pending in the listen backlog.
+            val sentinel = IpcAuthClient.connect(endpoint, IpcAuth.Scope.FULL).also { it.configureBlocking(false) }
+            try {
+                assertEquals(
+                    """{"ok":true,"detail":"full status"}""",
+                    sentinel.ask("""{"verb":"daemon.status"}"""),
+                    "the sentinel is served past everything the churn queued",
+                )
+                val settled = awaitChurnDrained(server, bystanders.size + 1)
+                assertEquals(
+                    bystanders.size + 1,
+                    settled,
+                    "only the churned connections left the registry; registered: ${server.clientsForTest()}",
+                )
+                bystanders.forEach { assertEquals("""{"ok":true,"detail":"full status"}""", it.ask("""{"verb":"daemon.status"}""")) }
+                assertEquals("""{"ok":true,"detail":"full status"}""", sentinel.ask("""{"verb":"daemon.status"}"""), "the sentinel stays served")
+            } finally {
+                runCatching { sentinel.close() }
+            }
         } finally {
             bystanders.forEach { runCatching { it.close() } }
         }
