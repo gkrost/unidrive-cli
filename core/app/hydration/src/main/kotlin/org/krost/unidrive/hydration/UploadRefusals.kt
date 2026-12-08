@@ -1,0 +1,59 @@
+package org.krost.unidrive.hydration
+
+import org.krost.unidrive.sync.StateDatabase
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * The upload's remembered refusals (archive#493) of one [HydrationImpl], kept beside it so the hydration
+ * layer's largest file stays within its size-ratchet baseline (the [HistoryRetryRounds] precedent).
+ *
+ * - [errorOf] types a provider's permanent refusal of the request: `parent_gone` for a folder its walk
+ *   proved gone (archive#580), `plan_limit` for an upload the plan does not allow (gkrost/unidrive-cli#145),
+ *   a typed space deferral, else the provider's own text.
+ * - [earlier] reads the refusal remembered on the row: the provider refused exactly these bytes before,
+ *   and asking again would be refused again (gkrost/unidrive-cli#951). A parent_gone refusal holds for
+ *   every offer of the engine (a start's replay, a backoff round, a resume) and never expires; only a
+ *   retry by the user ([userRetry], `history.retry`) or a client's own retry (which clears the stamp)
+ *   asks again.
+ */
+internal class UploadRefusals(private val stateDb: StateDatabase) {
+
+    // <cache mtime ms>|<cache size> of the bytes an upload sends; null when the cache copy is gone.
+    fun stampOf(cachePath: Path): String? =
+        runCatching { "${Files.getLastModifiedTime(cachePath).toMillis()}|${Files.size(cachePath)}" }.getOrNull()
+
+    fun errorOf(e: org.krost.unidrive.PermanentUploadFailureException): HydrationError =
+        when (e) {
+            is org.krost.unidrive.ParentGoneException -> HydrationError.ParentGone(e.parent)
+            is org.krost.unidrive.PlanLimitException -> HydrationError.PlanLimit(e.detail)
+            is UploadDeferredForSpaceException -> HydrationError.SpaceDeferred(e.token)
+            else -> HydrationError.Generic(e.message ?: "upload refused")
+        }
+
+    // The error of a refusal remembered on the row ([earlier]): its typed token again, else the stored text.
+    fun storedErrorOf(reason: String): HydrationError =
+        HydrationError.ParentGone.parse(reason)
+            ?: HydrationError.PlanLimit.parse(reason)
+            ?: HydrationError.SpaceDeferred.parse(reason)
+            ?: HydrationError.Generic("refused earlier: $reason")
+
+    // The reason the provider refused this path's upload, when the refusal was for exactly the content the cache holds now.
+    fun earlier(
+        path: String,
+        cachePath: Path,
+        userRetry: Boolean = false,
+    ): String? {
+        val refusal = runCatching { stateDb.uploadRefusal(path) }.getOrNull() ?: return null
+        val stamp = stampOf(cachePath) ?: return null
+        if (!refusal.startsWith("$stamp|")) return null
+        val detail = refusal.substring(stamp.length + 1)
+        // gkrost/unidrive-cli#962: a parent_gone refusal is final whatever deadline the row carries (a 6 h one, or none:
+        // `<stamp>|parent_gone: /dir`), so the deadline parse below cannot make it eligible once after upgrade.
+        val reason = if ('|' in detail) detail.substringAfter('|') else detail
+        if (HydrationError.ParentGone.parse(reason) != null) return if (userRetry) null else reason
+        // Legacy non-parent_gone refusals have no deadline: make them eligible once after upgrade.
+        val retryAt = detail.substringBefore('|').toLongOrNull() ?: return null
+        return if (System.currentTimeMillis() < retryAt) reason else null
+    }
+}

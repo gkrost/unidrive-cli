@@ -1173,7 +1173,8 @@ class HydrationImpl(
     // attempt runs under the stall watchdog (runWatchedTransferAttempt): an
     // attempt with no provider progress for [uploadStallTimeoutMs] fails like
     // any transient failure, so even a lost wakeup cannot hold a path's slot
-    // past the ladder (archive#613).
+    // past the ladder (archive#613). The state reads that place the attempt run under the loop's catch too (#1346): a
+    // failed read fails like an attempt — one failed Completed, the row pending — never "does not follow renames".
     @Suppress("LongParameterList") // one parameter per fact of the submission and its slot; a record for them would only move the list
     private suspend fun runUploadWithRetries(
         submittedPath: String,
@@ -1187,22 +1188,10 @@ class HydrationImpl(
     ): HydrationEvent.Completed {
         // A new run of the slot starts with no backoff on record (a cancel that struck between the record and the wait leaves none behind).
         slot.retryAtMs = null
-        // archive#610: a never-uploaded file renamed while its upload waits (queued, or in a retry backoff) is uploaded at the
-        // path the rename moved it to; see [followRename]. The path and the cache copy are the slot's current ones.
-        val followsRenames = followsRenames(slot, submittedPath, baseEtag)
-        var (path, cachePath) = followed(slot, submittedPath, submittedCachePath, followsRenames)
-        // A client retry clears the refusal only once it holds the path's upload slot: an earlier in-flight
-        // upload may otherwise record its refusal after open_write cleared it. Recovery replays keep the refusal.
-        clearRefusalOfClientRetry(path, handleId)
-        // archive#493: the provider refused exactly these bytes before; asking again would be refused again.
-        refusedEarlier(path, cachePath, userRetry = handleId.startsWith("history-retry-"))?.let { reason ->
-            val err = storedRefusalError(reason)
-            _events.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
-            log.info("upload of {} not attempted: the provider refused this content before ({})", path, reason)
-            // gkrost/unidrive-cli#134: the same refusal offered again is the row it already has, not a new one.
-            tx?.finishRefused(reason, errorClass = "refused_earlier", message = reason, attempted = false, spaceReason = (err as? HydrationError.SpaceDeferred)?.message)
-            return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
-        }
+        var path = submittedPath
+        var cachePath = submittedCachePath
+        // archive#610: whether the upload follows a rename — decided on the first pass, under the loop's catch (#1346).
+        var followsRenames: Boolean? = null
         var lastError: HydrationError = HydrationError.Generic("upload failed")
         var lastFailure: Exception? = null
         // archive#1217: an attempt that landed its item while a rename moved the row, and whose move to the new path failed:
@@ -1213,16 +1202,28 @@ class HydrationImpl(
         var attempt = 0
         while (attempt < maxUploadAttempts) {
             attempt++
-            val target = followed(slot, path, cachePath, followsRenames)
-            path = target.first
-            cachePath = target.second
             try {
+                if (followsRenames == null) {
+                    // archive#610: a never-uploaded file renamed while its upload waits (queued, or in a retry backoff) is uploaded at the
+                    // path the rename moved it to; see [followRename]. The path and the cache copy are the slot's current ones.
+                    followsRenames = followsRenames(slot, submittedPath, baseEtag)
+                    val first = followed(slot, submittedPath, submittedCachePath, followsRenames == true)
+                    path = first.first
+                    cachePath = first.second
+                    // A client retry clears the refusal only once it holds the path's upload slot: an earlier in-flight
+                    // upload may otherwise record its refusal after open_write cleared it. Recovery replays keep the refusal.
+                    clearRefusalOfClientRetry(path, handleId)
+                    refusedEarlierCompletion(path, cachePath, handleId, tx)?.let { return it }
+                }
+                val target = followed(slot, path, cachePath, followsRenames == true)
+                path = target.first
+                cachePath = target.second
                 val retryingMove = strayed != null
                 recordMoveRetryOrStop(retryingMove)
                 val outcome = strayed ?: runWatchedTransferAttempt(path, cachePath, baseEtag, onProgress, tx, onPermitAcquired)
                 if (outcome.keptBothAs != null) return completeKeptBoth(path, handleId, outcome, tx)
                 // Kept while the move runs: a failed move is retried by the next attempt.
-                strayed = outcome.takeIf { followsRenames }
+                strayed = outcome.takeIf { followsRenames == true }
                 val adoptedAt = adoptedAfterRename(slot, path, strayed ?: outcome, retryingMove)
                 strayed = null
                 adoptedAt?.let {
@@ -1268,8 +1269,8 @@ class HydrationImpl(
             } catch (e: org.krost.unidrive.PermanentUploadFailureException) {
                 return completeRefused(path, handleId, cachePath, e, tx)
             } catch (e: Exception) {
-                // archive#610: the rename may have struck during this attempt; the retry (and the row stamped) is the new path's.
-                val moved = followed(slot, path, cachePath, followsRenames)
+                // archive#610: the retry (and the row stamped) is the new path's; a failing read (#1346) keeps the last followed path.
+                val moved = runCatching { followed(slot, path, cachePath, followsRenames == true) }.getOrDefault(path to cachePath)
                 path = moved.first
                 cachePath = moved.second
                 runCatching { stateDb.markUploadFailed(path, java.time.Instant.now()) }
@@ -1321,6 +1322,24 @@ class HydrationImpl(
             ok = false,
             error = lastError,
         )
+    }
+
+    // archive#493: the provider refused exactly these bytes before; asking again would be refused again. The terminal answer
+    // for such an offer: the `failed` goes out with the stored token, the refusal stays on the row it already has
+    // (gkrost/unidrive-cli#134, finishRefused — not a new row), and the upload ends with a failed Completed. Null when the
+    // content is not on record as refused.
+    private suspend fun refusedEarlierCompletion(
+        path: String,
+        cachePath: Path,
+        handleId: String,
+        tx: TransferHandle?,
+    ): HydrationEvent.Completed? {
+        val reason = refusedEarlier(path, cachePath, userRetry = handleId.startsWith("history-retry-")) ?: return null
+        val err = storedRefusalError(reason)
+        _events.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
+        log.info("upload of {} not attempted: the provider refused this content before ({})", path, reason)
+        tx?.finishRefused(reason, errorClass = "refused_earlier", message = reason, attempted = false, spaceReason = (err as? HydrationError.SpaceDeferred)?.message)
+        return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
     }
 
     private fun throwIfStoppingBeforeRetry() {
@@ -1896,23 +1915,10 @@ class HydrationImpl(
     // record and the scheduling live in [HistoryRetryRounds], beside this file.
     override fun retryUpload(path: String, payloadOperationId: String, requestId: String) = historyRetries.retryUpload(path, payloadOperationId, requestId)
 
-    // archive#493: <cache mtime ms>|<cache size> of the bytes an upload sends; null when the cache copy is gone.
-    // The token of a provider's permanent upload refusal: `parent_gone` for a folder its walk proved gone (archive#580),
-    // `plan_limit` for an upload the plan does not allow (gkrost/unidrive-cli#145), else the provider's own text.
-    private fun refusalError(e: org.krost.unidrive.PermanentUploadFailureException): HydrationError =
-        when (e) {
-            is org.krost.unidrive.ParentGoneException -> HydrationError.ParentGone(e.parent)
-            is org.krost.unidrive.PlanLimitException -> HydrationError.PlanLimit(e.detail)
-            is UploadDeferredForSpaceException -> HydrationError.SpaceDeferred(e.token)
-            else -> HydrationError.Generic(e.message ?: "upload refused")
-        }
+    // The refusal checks live in [UploadRefusals], beside this file.
+    private fun refusalError(e: org.krost.unidrive.PermanentUploadFailureException): HydrationError = refusals.errorOf(e)
 
-    // The error of a refusal remembered on the row ([refusedEarlier]): its typed token again, else the stored text.
-    private fun storedRefusalError(reason: String): HydrationError =
-        HydrationError.ParentGone.parse(reason)
-            ?: HydrationError.PlanLimit.parse(reason)
-            ?: HydrationError.SpaceDeferred.parse(reason)
-            ?: HydrationError.Generic("refused earlier: $reason")
+    private fun storedRefusalError(reason: String): HydrationError = refusals.storedErrorOf(reason)
 
     // gkrost/unidrive-cli#145: HTTP 402 Payment Required from an upload is the plan's refusal, whichever provider answered it and
     // whether or not it typed it: the same bytes are refused again until the plan changes. Anything else is returned unchanged.
@@ -1941,25 +1947,9 @@ class HydrationImpl(
         }
     }
 
-    private fun refusalStamp(cachePath: Path): String? =
-        runCatching { "${Files.getLastModifiedTime(cachePath).toMillis()}|${Files.size(cachePath)}" }.getOrNull()
+    private fun refusalStamp(cachePath: Path): String? = refusals.stampOf(cachePath)
 
-    // The reason the provider refused this path's upload, when the refusal was for exactly the content the cache holds now.
-    // gkrost/unidrive-cli#951: a parent_gone refusal holds for every offer of the engine (a start's replay, a backoff round, a
-    // resume) and never expires; only [userRetry] (`history.retry`) or a client's own retry (which clears it) asks again.
-    internal fun refusedEarlier(path: String, cachePath: Path, userRetry: Boolean = false): String? {
-        val refusal = runCatching { stateDb.uploadRefusal(path) }.getOrNull() ?: return null
-        val stamp = refusalStamp(cachePath) ?: return null
-        if (!refusal.startsWith("$stamp|")) return null
-        val detail = refusal.substring(stamp.length + 1)
-        // gkrost/unidrive-cli#962: a parent_gone refusal is final whatever deadline the row carries (a 6 h one, or none:
-        // `<stamp>|parent_gone: /dir`), so the deadline parse below cannot make it eligible once after upgrade.
-        val reason = if ('|' in detail) detail.substringAfter('|') else detail
-        if (HydrationError.ParentGone.parse(reason) != null) return if (userRetry) null else reason
-        // Legacy non-parent_gone refusals have no deadline: make them eligible once after upgrade.
-        val retryAt = detail.substringBefore('|').toLongOrNull() ?: return null
-        return if (System.currentTimeMillis() < retryAt) reason else null
-    }
+    internal fun refusedEarlier(path: String, cachePath: Path, userRetry: Boolean = false): String? = refusals.earlier(path, cachePath, userRetry)
 
     override suspend fun cancelUpload(path: String): Boolean {
         val slot = uploadSlots[path] ?: return false
@@ -3421,6 +3411,7 @@ class HydrationImpl(
         holdsUnsyncedBytes(row) || hasUploadSlot(row.path) || openSets.values.any { it.containsValue(row.path) }
     }
     private val conflictCopies = ConflictCopies(stateDb, mount, log) // test drive 2: a lost edit is kept as a conflict copy
+    private val refusals = UploadRefusals(stateDb) // archive#493: the refusal checks, beside this file
 
     private suspend fun remakeFolderOfKeptRow(gone: String): Boolean =
         rmdirWindow.remakeIfKept(gone, { stateDb.getEntry(it) != null }) { mkdirParents(it).let { r -> r == MkdirResult.Ok || r == MkdirResult.Existed } }
