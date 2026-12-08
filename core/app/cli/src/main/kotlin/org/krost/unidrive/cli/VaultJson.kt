@@ -168,8 +168,9 @@ internal fun vaultEncryptJson(
 internal fun requireVaultRekeyProof(
     configDir: Path,
     profile: () -> String,
+    beforePrompt: () -> Unit = {},
 ) {
-    CliPresence.proofFor(configDir, profile, "vault.change_passphrase", buildJsonObject { })
+    CliPresence.proofFor(configDir, profile, "vault.change_passphrase", buildJsonObject { }, beforePrompt = beforePrompt)
 }
 
 internal fun vaultChangePassphraseJson(
@@ -180,7 +181,7 @@ internal fun vaultChangePassphraseJson(
 ): Int =
     reply(true) {
         val vault = openVault(configDir)
-        requireFlags(passphraseStdin, newPassphraseStdin, message = "--json needs --passphrase-stdin and --new-passphrase-stdin; it never prompts")
+        requireFlags(passphraseStdin, newPassphraseStdin, message = "--json needs --passphrase-stdin and --new-passphrase-stdin; it never reads a passphrase from the terminal (a required presence proof can still start an OS prompt)")
         val oldPass = requireStdinSecret("--passphrase-stdin")
         var newPass: CharArray? = null
         try {
@@ -189,9 +190,9 @@ internal fun vaultChangePassphraseJson(
             val fresh = requireStdinSecret("--new-passphrase-stdin")
             newPass = fresh
             requireLongEnough(fresh)
-            // #1325: the current passphrase is checked before the presence prompt, as the console mode checks it before its prompts.
-            badPassphraseAsRefusal { vault.read(oldPass) }
-            requireVaultRekeyProof(configDir, profile)
+            // #1325: the current passphrase is checked before the presence prompt, as the console mode checks it before its
+            // prompts; with presence off there is no prompt, so no extra read: the locked read below is the only one.
+            badPassphraseAsRefusal { requireVaultRekeyProof(configDir, profile) { vault.read(oldPass) } }
             badPassphraseAsRefusal {
                 ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
                     vault.write(fresh, vault.read(oldPass))

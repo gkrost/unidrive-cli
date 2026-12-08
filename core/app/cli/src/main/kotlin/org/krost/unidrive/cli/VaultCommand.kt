@@ -461,7 +461,7 @@ class VaultChangePassphraseCommand : java.util.concurrent.Callable<Int> {
     )
     var newPassphraseStdin: Boolean = false
 
-    @Option(names = ["--json"], description = ["Print the result (or the refusal, with a stable error token) as one JSON object; never prompts"])
+    @Option(names = ["--json"], description = ["Print the result (or the refusal, with a stable error token) as one JSON object; never prompts for a passphrase on the terminal (with [general] require_presence set, an OS presence prompt can still appear)"])
     var json: Boolean = false
 
     override fun call(): Int {

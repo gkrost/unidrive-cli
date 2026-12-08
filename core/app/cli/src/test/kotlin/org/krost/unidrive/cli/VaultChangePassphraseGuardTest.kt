@@ -174,4 +174,54 @@ class VaultChangePassphraseGuardTest {
         vault.read(pass.toCharArray())
         assertFailsWith<AEADBadTagException> { vault.read(newPass.toCharArray()) }
     }
+
+    @Test
+    fun the_preliminary_check_never_runs_with_presence_off() {
+        writeConfig("off")
+        var checks = 0
+        val proof = CliPresence.proofFor(dir, { "work" }, "vault.change_passphrase", kotlinx.serialization.json.JsonObject(emptyMap()), beforePrompt = { checks++ })
+        assertEquals(null, proof)
+        assertEquals(0, checks)
+    }
+
+    @Test
+    fun the_preliminary_check_runs_before_the_helper_when_a_proof_is_asked() {
+        writeConfig("destructive")
+        val order = mutableListOf<String>()
+        CliPresenceHooks.sign = { _, _, _ -> order += "helper"; UnlockHelper.SignResult.Refused("declined") }
+        assertFailsWith<LifecycleError> {
+            CliPresence.proofFor(dir, { "work" }, "vault.change_passphrase", kotlinx.serialization.json.JsonObject(emptyMap()), beforePrompt = { order += "check" })
+        }
+        assertEquals(listOf("check", "helper"), order)
+    }
+
+    @Test
+    fun a_failing_preliminary_check_stops_before_the_helper() {
+        writeConfig("destructive")
+        presence.mustNotBeCalled()
+        val e =
+            assertFailsWith<AEADBadTagException> {
+                CliPresence.proofFor(dir, { "work" }, "vault.change_passphrase", kotlinx.serialization.json.JsonObject(emptyMap()), beforePrompt = { throw AEADBadTagException("bad") })
+            }
+        assertEquals("bad", e.message)
+    }
+
+    @Test
+    fun the_help_text_separates_terminal_input_from_an_os_presence_prompt() {
+        assertEquals(0, run("vault", "change-passphrase", "--help"))
+        val help = out.toString(Charsets.UTF_8).replace(Regex("\\s+"), " ")
+        assertTrue("never prompts for a passphrase on the terminal" in help, help)
+        assertTrue("OS presence prompt can still appear" in help, help)
+    }
+
+    @Test
+    fun the_missing_flags_message_separates_terminal_input_from_an_os_presence_prompt() {
+        writeConfig("destructive")
+        initVault()
+        presence.mustNotBeCalled()
+        assertEquals(1, run("vault", "change-passphrase", "--json", "--passphrase-stdin", stdin = "$pass\n"))
+        val text = out.toString(Charsets.UTF_8)
+        assertTrue("invalid_request" in text, text)
+        assertTrue("never reads a passphrase from the terminal" in text && "presence proof can still start an OS prompt" in text, text)
+    }
 }
