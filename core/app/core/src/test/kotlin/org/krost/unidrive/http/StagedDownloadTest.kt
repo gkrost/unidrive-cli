@@ -119,6 +119,37 @@ class StagedDownloadTest {
             assertEquals("x", Files.readString(nested))
         }
 
+    // The JDK throws (and swallows) a FileAlreadyExistsException inside Files.createDirectories on an existing folder;
+    // JFR sees every throw, caught or not — the measurement the #1087 idle-path findings and their guard tests use.
+    private suspend fun createDirectoriesThrows(block: suspend () -> Unit): List<String> {
+        jdk.jfr.Recording().use { rec ->
+            rec.enable("jdk.JavaExceptionThrow").withStackTrace()
+            rec.start()
+            block()
+            rec.stop()
+            val out = Files.createTempFile("jfr-1207", ".jfr")
+            try {
+                rec.dump(out)
+                return jdk.jfr.consumer.RecordingFile.readAllEvents(out)
+                    .filter { it.eventType.name == "jdk.JavaExceptionThrow" }
+                    .filter { e -> e.stackTrace?.frames.orEmpty().any { it.method.name == "createDirectories" } }
+                    .mapNotNull { it.getClass("thrownClass")?.name }
+            } finally {
+                Files.deleteIfExists(out)
+            }
+        }
+    }
+
+    @Test
+    fun `a download into an existing folder throws no file exception inside the JDK`() =
+        runTest {
+            Files.createDirectories(dir)
+
+            val thrown = createDirectoriesThrows { writeStagedDownload(ByteReadChannel("x".toByteArray()), destination, 1L, "test download") }
+
+            assertEquals(emptyList<String>(), thrown)
+        }
+
     private fun payload(): ByteReadChannel = ByteReadChannel("data".toByteArray())
 
     @Test
