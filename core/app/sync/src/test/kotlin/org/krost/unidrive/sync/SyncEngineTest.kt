@@ -776,6 +776,102 @@ class SyncEngineTest {
             assertEquals(100L, Files.size(syncRoot.resolve("restored.txt")), "the restored file must be downloaded")
         }
 
+    // #1350: restored out of band under another name, the same id arrives at a new path. The un-trash
+    // pre-pass downloads it there; the recovery of not-hydrated rows must not re-plan it by the stale
+    // path the row still stores — that second download leaves a copy with no row, and the next pass
+    // uploads it to the cloud as a duplicate.
+    @Test
+    fun `an item restored under another name is downloaded once, under the new name`() =
+        runTest {
+            provider.files["/old-name.txt"] = ByteArray(100)
+            provider.deltaItems = listOf(cloudItem("/old-name.txt", size = 100))
+            engine.syncOnce()
+            assertEquals(100L, Files.size(syncRoot.resolve("old-name.txt")))
+
+            // Trashed by another client: the row becomes a TRASHED tombstone and the local copy goes.
+            provider.deltaItems = listOf(cloudItem("/old-name.txt", deleted = true))
+            provider.deltaCursor = "cursor-2"
+            engine.syncOnce()
+            assertEquals(1, db.recovery.trashedEntries().size, "the row is a TRASHED tombstone")
+
+            // Restored out of band under a new name: the same id at a new path. The bytes answer under both keys,
+            // as they do for a provider that resolves an item by its id.
+            val bytes = ByteArray(100) { it.toByte() }
+            provider.files["/new-name.txt"] = bytes
+            provider.files["/old-name.txt"] = bytes
+            provider.deltaItems = listOf(cloudItem("/new-name.txt", size = 100).copy(id = "id-/old-name.txt"))
+            provider.deltaCursor = "cursor-3"
+            provider.downloadByIdCalls.clear()
+            provider.downloadByPathCalls.clear()
+            engine.syncOnce()
+
+            assertEquals(
+                listOf("/new-name.txt"),
+                (provider.downloadByIdCalls.map { it.second } + provider.downloadByPathCalls).filter { it == "/old-name.txt" || it == "/new-name.txt" },
+                "the restored item is downloaded once, under its new name",
+            )
+            assertContentEquals(bytes, Files.readAllBytes(syncRoot.resolve("new-name.txt")), "the file is at its new name")
+            assertFalse(Files.exists(syncRoot.resolve("old-name.txt")), "nothing is left under the old name")
+            assertEquals("id-/old-name.txt", db.getEntry("/new-name.txt")?.remoteId, "the row follows the item")
+            assertNull(db.getEntry("/old-name.txt"), "no row stays under the old name")
+
+            // The next pass has nothing left to do; in particular it uploads no second copy of the file.
+            provider.deltaItems = emptyList()
+            provider.deltaCursor = "cursor-4"
+            engine.syncOnce()
+            assertTrue(provider.uploadedPaths.isEmpty(), "nothing is uploaded; uploaded ${provider.uploadedPaths}")
+        }
+
+    @Test
+    fun `a renamed restore with the original hash refills during sync`() =
+        runTest { assertRenamedRestoreRefills(refreshFirst = false) }
+
+    @Test
+    fun `a renamed restore with the original hash refills after refresh consumes the delta`() =
+        runTest { assertRenamedRestoreRefills(refreshFirst = true) }
+
+    private suspend fun assertRenamedRestoreRefills(refreshFirst: Boolean) {
+        val bytes = ByteArray(100) { it.toByte() }
+        val original = cloudItem("/old-name.txt", size = bytes.size.toLong())
+        val oldLocal = syncRoot.resolve("old-name.txt")
+        val newLocal = syncRoot.resolve("new-name.txt")
+        provider.files[original.path] = bytes
+        provider.deltaItems = listOf(original)
+        engine.syncOnce()
+        assertContentEquals(bytes, Files.readAllBytes(oldLocal))
+
+        provider.deltaItems = listOf(original.copy(deleted = true))
+        provider.deltaCursor = "cursor-2"
+        engine.syncOnce()
+        assertFalse(Files.exists(oldLocal))
+        assertEquals(1, db.recovery.trashedEntries().size)
+
+        val restored = original.copy(path = "/new-name.txt", name = "new-name.txt")
+        provider.files[restored.path] = bytes
+        provider.deltaItems = listOf(restored)
+        provider.deltaCursor = "cursor-3"
+        provider.downloadByIdCalls.clear()
+        provider.downloadByPathCalls.clear()
+
+        if (refreshFirst) {
+            engine.syncOnce(skipTransfers = true)
+            assertTrue(provider.downloadByIdCalls.isEmpty() && provider.downloadByPathCalls.isEmpty())
+            provider.deltaItems = emptyList()
+            provider.deltaCursor = "cursor-4"
+        }
+        engine.syncOnce()
+
+        assertEquals(listOf(restored.path), provider.downloadByIdCalls.map { it.second } + provider.downloadByPathCalls)
+        assertContentEquals(bytes, Files.readAllBytes(newLocal))
+        assertFalse(Files.exists(oldLocal))
+        assertEquals(restored.id, db.getEntry(restored.path)?.remoteId)
+        assertNull(db.getEntry(original.path))
+        provider.deltaItems = emptyList()
+        engine.syncOnce()
+        assertTrue(provider.uploadedPaths.isEmpty(), "uploaded ${provider.uploadedPaths}")
+        assertTrue(provider.deletedPaths.isEmpty(), "deleted ${provider.deletedPaths}")
+    }
+
     @Test
     fun `a remote delete whose path escapes the sync root never trashes the file outside it`() =
         runTest {

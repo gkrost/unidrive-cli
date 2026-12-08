@@ -2404,6 +2404,31 @@ class ReconcilerTest {
         assertIs<SyncAction.DeleteLocal>(actions[0])
     }
 
+    // ---- #1350: an item restored out of band under another name ----
+    //
+    // The delta reports the same remote_id at a new path. The un-trash pre-pass flips the row to
+    // EXISTS and plans its download under the new path; the row still stores the old one. The
+    // recovery loops' coverage is by path only, so without the stored path in coveredPaths the
+    // not-hydrated row is re-planned under its stale name: downloaded a second time, its copy
+    // uploaded as a duplicate.
+
+    @Test
+    fun `the recovery of not-hydrated rows skips a row the un-trash pre-pass handled under another path`() {
+        db.upsertEntry(dbEntry("/old-name.txt", isHydrated = true))
+        assertTrue(db.setStatusTrashed("id-/old-name.txt"))
+
+        // The restore carried the item's bytes to the new name, so the hashes differ and the move
+        // keeps the new-path download it pairs with — the same shape the engine sees live.
+        val remoteChanges = mapOf("/new-name.txt" to cloudItem("/new-name.txt", hash = "restored").copy(id = "id-/old-name.txt"))
+        val actions = reconciler.reconcile(remoteChanges, emptyMap())
+
+        assertEquals(
+            listOf("/new-name.txt"),
+            actions.filterIsInstance<SyncAction.DownloadContent>().map { it.path },
+            "the restored row is planned once, under its new name; got $actions",
+        )
+    }
+
     // ---- StreamingReconcileBuffer ----
     //
     // The buffer is an engine-internal layer that splits per-page reconciler

@@ -2,6 +2,7 @@ package org.krost.unidrive.io
 
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -11,6 +12,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class LogPathTest {
@@ -104,16 +106,72 @@ class LogPathTest {
     }
 
     @Test
-    fun `a message loses its roots and keeps its words`() {
+    fun `a path passed on its own is hashed in full`() {
         val root = scratch.resolve("Sync Root")
-        LogPath.use(install("message"), listOf(root))
-        val clear = "$root/Docs/secret plan.txt"
-        val message = LogPath.message("Could not read $clear: denied (https://host.example/a/b?sig=abc123&x=1)")
-        assertEquals(
-            "Could not read ${LogPath.of(clear)}: denied (https://host.example/a/b?<redacted>)",
-            message,
-        )
-        assertFalse(message.contains("secret"))
+        LogPath.use(install("whole"), listOf(root))
+        val clear = "$root/Docs/O'Brien report [draft], 2: the sequel.txt"
+        val message = LogPath.message(clear)
+        assertEquals(LogPath.of(clear), message)
+        assertFalse(message.orEmpty().contains("Brien"))
+        assertFalse(message.orEmpty().contains("draft"))
+    }
+
+    @Test
+    fun `a free-form line that cannot be split yields null`() {
+        val root = scratch.resolve("Sync Root")
+        LogPath.use(install("split"), listOf(root))
+        val clear = "$root/Docs/report.pdf"
+        assertNull(LogPath.message("Could not read $clear: denied"))
+        assertNull(LogPath.message("Could not read $clear, retrying"))
+        assertNull(LogPath.message("Could not read $clear"))
+        assertNull(LogPath.message("moved $clear to $clear"))
+    }
+
+    @Test
+    fun `a path that repeats the root uses of rather than message`() {
+        val root = Path.of("/sync")
+        val clear = root.resolve("archive").resolve("sync").resolve("item").toString()
+        LogPath.use(install("repeated"), listOf(root))
+
+        assertNull(LogPath.message(clear))
+        assertTrue(twelveHex.matches(LogPath.of(clear)))
+        assertNotEquals(LogPath.of("$root/archive"), LogPath.of(clear))
+    }
+
+    @Test
+    fun `a filesystem root is ambiguous in a message with nested separators`() {
+        val root = Path.of("/")
+        val clear = root.resolve("archive").resolve("item").toString()
+        LogPath.use(install("filesystem-root"), listOf(root))
+
+        assertNull(LogPath.message(clear))
+        assertTrue(twelveHex.matches(LogPath.of(clear)))
+    }
+
+    @Test
+    fun `the root matches without regard to case on windows and exact case elsewhere`() {
+        val dir = install("case")
+        val root = Path.of("C:\\Users\\me\\Sync Root")
+        val lower = "c:\\users\\me\\sync root\\Docs\\report.pdf"
+        val upper = root.toString() + "\\Docs\\report.pdf"
+
+        val windows = System.setProperty("os.name", "Windows 10")
+        try {
+            LogPath.use(dir, listOf(root))
+            assertEquals(LogPath.of(lower), LogPath.message(lower))
+            assertEquals(LogPath.of(upper), LogPath.message(upper))
+        } finally {
+            System.setProperty("os.name", windows)
+        }
+
+        val posix = System.setProperty("os.name", "Linux")
+        try {
+            LogPath.use(dir, listOf(root))
+            assertEquals(lower, LogPath.message(lower))
+            assertEquals(LogPath.of(upper), LogPath.message(upper))
+        } finally {
+            System.setProperty("os.name", posix)
+        }
     }
 
     @Test

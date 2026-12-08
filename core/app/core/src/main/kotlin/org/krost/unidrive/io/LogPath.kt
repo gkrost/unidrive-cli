@@ -29,12 +29,13 @@ public object LogPath {
     private class State(
         val key: ByteArray,
         roots: List<String>,
+        ignoreRootCase: Boolean,
     ) {
-        // A root is followed by the rest of its path, up to a quote, a bracket, a line end or a ": " or ", " separator.
+        // Match roots longest first. Punctuation inside a name cannot identify where the path ends.
         val rootsPattern: Regex? =
             roots.takeIf { it.isNotEmpty() }?.let { r ->
                 val alternatives = r.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
-                Regex("(?:$alternatives)(?:(?![:,] )[^\"'<>\\[\\]\\r\\n])*")
+                Regex("(?:$alternatives)", if (ignoreRootCase) setOf(RegexOption.IGNORE_CASE) else emptySet())
             }
     }
 
@@ -45,7 +46,12 @@ public object LogPath {
         configDir: Path,
         roots: Collection<Path> = emptyList(),
     ) {
-        state = State(loadKey(configDir.resolve(KEY_FILE)), roots.map { it.toString() }.filter { it.isNotEmpty() })
+        state =
+            State(
+                loadKey(configDir.resolve(KEY_FILE)),
+                roots.map { it.toString() }.filter { it.isNotEmpty() },
+                Os.isWindows(),
+            )
     }
 
     internal fun reset() {
@@ -56,14 +62,18 @@ public object LogPath {
 
     public fun of(path: String): String = hash(current().key, path)
 
-    /** [text] with every known root, and the rest of its path, replaced by [of], and every URL redacted. */
-    public fun message(text: String): String {
+    /**
+     * Redacts URLs in [text] with no known-root match. If the sole match starts the text, hashes the whole text.
+     * A later or repeated match is ambiguous and returns null. Use [of] when the input is a known path.
+     */
+    public fun message(text: String): String? {
         val s = current()
-        val hashed = s.rootsPattern?.replace(text) { hash(s.key, it.value) } ?: text
-        return UrlRedaction.redact(hashed)
+        val first = s.rootsPattern?.find(text) ?: return UrlRedaction.redact(text)
+        if (first.range.first != 0 || first.next() != null) return null
+        return hash(s.key, text)
     }
 
-    private fun current(): State = state ?: State(processKey, emptyList())
+    private fun current(): State = state ?: State(processKey, emptyList(), ignoreRootCase = false)
 
     @Suppress("TooGenericExceptionCaught") // whatever goes wrong with the key, logging goes on with the process key
     private fun loadKey(keyFile: Path): ByteArray =
