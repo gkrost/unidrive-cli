@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.krost.unidrive.RemoteIncompleteDownloadException
 import org.krost.unidrive.io.Os
+import org.krost.unidrive.io.ensureDirectory
 import org.krost.unidrive.io.stagingSiblingName
 import org.krost.unidrive.io.withLocalIoRetry
 import java.nio.ByteBuffer
@@ -68,7 +69,9 @@ internal suspend fun writeStagedDownload(
     steps: StagedDownloadSteps,
 ): Long =
     withContext(Dispatchers.IO) {
-        Files.createDirectories(destination.parent)
+        // gkrost/unidrive-cli#1207: only when missing (createDirectories on an existing folder throws and catches an
+        // exception inside the JDK, and every download after the first into a folder paid for it).
+        ensureDirectory(destination.parent)
         // A name near the 255-byte component limit cannot take the suffix, so it is staged short. The random part keeps
         // overlapping downloads into one destination (a cancelled one still draining, hydration racing sync) from sharing
         // a staging file; the suffix stays last so sweepers matching *.unidrive-tmp still find leftovers.
