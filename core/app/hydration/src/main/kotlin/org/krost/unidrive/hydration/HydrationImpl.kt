@@ -282,7 +282,7 @@ class HydrationImpl(
         history,
     )
 
-    private val log = LoggerFactory.getLogger(HydrationImpl::class.java)
+    internal val log = LoggerFactory.getLogger(HydrationImpl::class.java) // internal: the collaborators beside this file log through it
 
     init {
         // gkrost/unidrive-cli#72: the limits that shape the upload queue are fixed values, not profile settings; the log says which ones run.
@@ -307,9 +307,9 @@ class HydrationImpl(
     // #1073 hold helpers beside this file (and the retry admission) can read the gate's state.
     internal val pause: PauseGate = mount.pause
 
-    private val _events = StampingEvents()
-    override val events: Flow<HydrationEvent> = _events.flow.asSharedFlow()
-    override suspend fun emitInOrder(event: HydrationEvent): Boolean = true.also { _events.emit(event) } // #445 item 7
+    internal val stampingEvents = StampingEvents() // internal: the collaborators beside this file emit through it
+    override val events: Flow<HydrationEvent> = stampingEvents.flow.asSharedFlow()
+    override suspend fun emitInOrder(event: HydrationEvent): Boolean = true.also { stampingEvents.emit(event) } // #445 item 7
 
     private val handles = ConnectionHandles()
     internal val openSets = handles.paths
@@ -621,8 +621,8 @@ class HydrationImpl(
         // never downloaded for a read.
         if (mount.isExcludedPath(path, entry.isFolder) && !mount.servesFromLocalCopy(entry)) {
             val error = HydrationError.Excluded
-            _events.emit(HydrationEvent.Skipped(path))
-            _events.emit(
+            stampingEvents.emit(HydrationEvent.Skipped(path))
+            stampingEvents.emit(
                 HydrationEvent.Completed(
                     path = path,
                     handleId = handleId,
@@ -642,10 +642,10 @@ class HydrationImpl(
             try {
                 val cachePath = mount.resolveCachePath(path)
                 val bytes = java.nio.file.Files.size(cachePath)
-                _events.emit(HydrationEvent.Hydrating(path))
+                stampingEvents.emit(HydrationEvent.Hydrating(path))
                 accountCacheFile(path, bytes)
-                _events.emit(HydrationEvent.Hydrated(path, bytes, fetched = false))
-                _events.emit(
+                stampingEvents.emit(HydrationEvent.Hydrated(path, bytes, fetched = false))
+                stampingEvents.emit(
                     HydrationEvent.Completed(
                         path = path,
                         handleId = handleId,
@@ -670,7 +670,7 @@ class HydrationImpl(
             // without downloading: subscribers should see a consistent event stream
             // regardless of cache state; the cache layer is an implementation detail of
             // MountEngine, not part of the Hydration SPI contract.
-            _events.emit(HydrationEvent.Hydrating(path))
+            stampingEvents.emit(HydrationEvent.Hydrating(path))
             val hydrated =
                 when (val outcome = awaitDownload(path, SharedDownloads.Waiter(connectionId, handleId), tx)) {
                     is SharedDownloads.Outcome.Done -> outcome.value.also { served = it.tx }.cache
@@ -698,8 +698,8 @@ class HydrationImpl(
                 )
             }
             served.endDownload(bytes)
-            _events.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched)); if (hydrated.fetched) stats?.placement(path, HydrationStats.PLACED_BY_READ) // gkrost/unidrive-cli#606: the download placed the content
-            _events.emit(
+            stampingEvents.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched)); if (hydrated.fetched) stats?.placement(path, HydrationStats.PLACED_BY_READ) // gkrost/unidrive-cli#606: the download placed the content
+            stampingEvents.emit(
                 HydrationEvent.Completed(
                     path = path,
                     handleId = handleId,
@@ -724,8 +724,8 @@ class HydrationImpl(
             // token carries the numbers. Any other failure stays Generic (→ EIO).
             val err: HydrationError = downloadFailureOf(e, fallback = "download failed")
             served.endDownloadFailed(e)
-            _events.emit(HydrationEvent.Failed(path, err))
-            _events.emit(
+            stampingEvents.emit(HydrationEvent.Failed(path, err))
+            stampingEvents.emit(
                 HydrationEvent.Completed(
                     path = path,
                     handleId = handleId,
@@ -798,8 +798,8 @@ class HydrationImpl(
                     if (e is CancellationException) throw e
                     log.warn("keep-local watermark update failed for {}: {}", path, e.message)
                 }
-            _events.emit(HydrationEvent.Skipped(path))
-            _events.emit(
+            stampingEvents.emit(HydrationEvent.Skipped(path))
+            stampingEvents.emit(
                 HydrationEvent.Completed(
                     path = path,
                     handleId = handleId,
@@ -958,7 +958,7 @@ class HydrationImpl(
         // written until it gets a transfer permit or ends. A preset row (history.retry's, begun at its admission) carries the
         // operation id the verb already answered with; the submission that drops before queueing leaves it unwritten.
         val tx = presetTx ?: beginUploadRow(path, cachePath)
-        _events.emit(HydrationEvent.Queued(path, handleId))
+        stampingEvents.emit(HydrationEvent.Queued(path, handleId))
         // Atomically create-or-get the slot and bump its pending count. The bin lock
         // held by compute() ensures that no concurrent finally-block can remove the
         // slot between the moment we decide to reuse it and the moment we increment.
@@ -983,7 +983,7 @@ class HydrationImpl(
             // handle's correlation), and the caller's request goes on.
             tx?.finish(TransferResult.INTERRUPTED, errorClass = "cancelled", attempted = tx.hasStarted)
             if (!stopping) forgetClientHandle(path, handleId)
-            _events.emit(
+            stampingEvents.emit(
                 HydrationEvent.Completed(
                     path = path,
                     handleId = handleId,
@@ -1021,7 +1021,7 @@ class HydrationImpl(
                 val now = System.nanoTime()
                 if (minIntervalNanos == 0L || now - lastProgressEmitNanos >= minIntervalNanos) {
                     lastProgressEmitNanos = now
-                    _events.tryEmit(HydrationEvent.Uploading(path, handleId, done, total))
+                    stampingEvents.tryEmit(HydrationEvent.Uploading(path, handleId, done, total))
                 }
             }
             try {
@@ -1058,7 +1058,7 @@ class HydrationImpl(
                     // already cancelled, so the wait runs under NonCancellable and ends once the
                     // collector consumes or, on daemon stop, its subscription goes.
                     withContext(NonCancellable) {
-                        _events.emit(
+                        stampingEvents.emit(
                             HydrationEvent.Completed(
                                 path = path,
                                 handleId = handleId,
@@ -1090,7 +1090,7 @@ class HydrationImpl(
             requestEviction()
             completed?.let {
                 forgetClientHandle(path, handleId)
-                _events.emit(withLandedRow(it))
+                stampingEvents.emit(withLandedRow(it))
             }
         }
         slot.jobs.add(worker)
@@ -1159,8 +1159,8 @@ class HydrationImpl(
             newHash = outcome.newHash,
         )
         log.warn("upload of {} met a newer cloud version: both are kept, the edit as {}", path, copyPath)
-        _events.emit(HydrationEvent.Dehydrated(path))
-        _events.emit(HydrationEvent.ViewInvalidated(paths = listOf(path, copyPath)))
+        stampingEvents.emit(HydrationEvent.Dehydrated(path))
+        stampingEvents.emit(HydrationEvent.ViewInvalidated(paths = listOf(path, copyPath)))
         return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = true)
     }
 
@@ -1190,8 +1190,21 @@ class HydrationImpl(
         slot.retryAtMs = null
         var path = submittedPath
         var cachePath = submittedCachePath
-        // archive#610: whether the upload follows a rename — decided on the first pass, under the loop's catch (#1346).
+        // archive#610: whether the upload follows a rename of its file — decided once, under a catch of its own
+        // (gkrost/unidrive-cli#1346): a read that fails ends the handle with one failed Completed and leaves the row
+        // pending; a failed read is never taken for "does not follow renames".
         var followsRenames: Boolean? = null
+        try {
+            followsRenames = followsRenames(slot, submittedPath, baseEtag)
+            val first = followed(slot, submittedPath, submittedCachePath, followsRenames == true)
+            path = first.first
+            cachePath = first.second
+            refusals.refusalTerminal(path, cachePath, handleId, tx)?.let { return it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return failedUploadCompletion(path, handleId, e, tx)
+        }
         var lastError: HydrationError = HydrationError.Generic("upload failed")
         var lastFailure: Exception? = null
         // archive#1217: an attempt that landed its item while a rename moved the row, and whose move to the new path failed:
@@ -1203,18 +1216,6 @@ class HydrationImpl(
         while (attempt < maxUploadAttempts) {
             attempt++
             try {
-                if (followsRenames == null) {
-                    // archive#610: a never-uploaded file renamed while its upload waits (queued, or in a retry backoff) is uploaded at the
-                    // path the rename moved it to; see [followRename]. The path and the cache copy are the slot's current ones.
-                    followsRenames = followsRenames(slot, submittedPath, baseEtag)
-                    val first = followed(slot, submittedPath, submittedCachePath, followsRenames == true)
-                    path = first.first
-                    cachePath = first.second
-                    // A client retry clears the refusal only once it holds the path's upload slot: an earlier in-flight
-                    // upload may otherwise record its refusal after open_write cleared it. Recovery replays keep the refusal.
-                    clearRefusalOfClientRetry(path, handleId)
-                    refusedEarlierCompletion(path, cachePath, handleId, tx)?.let { return it }
-                }
                 val target = followed(slot, path, cachePath, followsRenames == true)
                 path = target.first
                 cachePath = target.second
@@ -1224,12 +1225,10 @@ class HydrationImpl(
                 if (outcome.keptBothAs != null) return completeKeptBoth(path, handleId, outcome, tx)
                 // Kept while the move runs: a failed move is retried by the next attempt.
                 strayed = outcome.takeIf { followsRenames == true }
-                val adoptedAt = adoptedAfterRename(slot, path, strayed ?: outcome, retryingMove)
+                val adopted = adoptLandedPath(slot, path, cachePath, strayed, outcome, retryingMove)
                 strayed = null
-                adoptedAt?.let {
-                    path = it
-                    cachePath = mount.resolveCachePath(it)
-                }
+                path = adopted.first
+                cachePath = adopted.second
                 val bytes = Files.size(cachePath)
                 exhaustedRounds.remove(path)
                 // archive#652: identical bytes the cloud already holds are a skipped transfer; nothing moved, so no byte count.
@@ -1239,7 +1238,7 @@ class HydrationImpl(
                     oldHash = outcome.oldHash,
                     newHash = outcome.newHash,
                 )
-                _events.emit(HydrationEvent.Hydrated(path, bytes, fetched = true))
+                stampingEvents.emit(HydrationEvent.Hydrated(path, bytes, fetched = true))
                 settleStaleSpelling(path, outcome.landedWithoutRow?.item?.id)
                 return HydrationEvent.Completed(
                     path = path,
@@ -1290,7 +1289,7 @@ class HydrationImpl(
                 slot.retryAtMs = nextTryAtMs
                 // archive#652: one logical transfer; the failed attempt is counted on its row, not a row of its own.
                 if (retryScheduled) tx?.attemptFailed(e.javaClass.simpleName, e.message, nextTryAtMs)
-                _events.emit(HydrationEvent.Failed(path, err, retryScheduled = retryScheduled))
+                stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = retryScheduled))
                 if (retryScheduled) {
                     throwIfStoppingBeforeRetry()
                     log.info(
@@ -1324,24 +1323,6 @@ class HydrationImpl(
         )
     }
 
-    // archive#493: the provider refused exactly these bytes before; asking again would be refused again. The terminal answer
-    // for such an offer: the `failed` goes out with the stored token, the refusal stays on the row it already has
-    // (gkrost/unidrive-cli#134, finishRefused — not a new row), and the upload ends with a failed Completed. Null when the
-    // content is not on record as refused.
-    private suspend fun refusedEarlierCompletion(
-        path: String,
-        cachePath: Path,
-        handleId: String,
-        tx: TransferHandle?,
-    ): HydrationEvent.Completed? {
-        val reason = refusedEarlier(path, cachePath, userRetry = handleId.startsWith("history-retry-")) ?: return null
-        val err = storedRefusalError(reason)
-        _events.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
-        log.info("upload of {} not attempted: the provider refused this content before ({})", path, reason)
-        tx?.finishRefused(reason, errorClass = "refused_earlier", message = reason, attempted = false, spaceReason = (err as? HydrationError.SpaceDeferred)?.message)
-        return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
-    }
-
     private fun throwIfStoppingBeforeRetry() {
         // gkrost/unidrive-cli#72: a stopping daemon starts no further attempt; the row is the queue.
         if (stopping) {
@@ -1360,8 +1341,8 @@ class HydrationImpl(
         // Test drive 2, owner decision: the edit is kept as a conflict copy and the path takes the cloud's version ([ConflictCopies]).
         val copy = conflictCopies.keepEditAside(this, path, ::forgetCacheFile)
         if (copy == null) runCatching { stateDb.markUploadFailed(path, java.time.Instant.now()) }
-        _events.emit(HydrationEvent.Failed(path, HydrationError.Conflict, retryScheduled = false))
-        copy?.let { _events.emit(HydrationEvent.ViewInvalidated(paths = listOf(path, it))) }
+        stampingEvents.emit(HydrationEvent.Failed(path, HydrationError.Conflict, retryScheduled = false))
+        copy?.let { stampingEvents.emit(HydrationEvent.ViewInvalidated(paths = listOf(path, it))) }
         log.warn("upload of {} hit a remote conflict, not retrying ({}): {}", path, copy?.let { "the edit is kept as $it" } ?: "the edit stays", e.message ?: "conflict")
         tx?.finish(TransferResult.CONFLICT, errorClass = e.javaClass.simpleName, message = copy?.let { "the edit is kept as $it" } ?: e.message)
         return HydrationEvent.Completed(
@@ -1383,7 +1364,7 @@ class HydrationImpl(
     ): HydrationEvent.Completed {
         runCatching { stateDb.markNameBlocked(path, e.reason, e.sibling) }
         val err = HydrationError.NameRefused(e.reason, e.sibling)
-        _events.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
+        stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
         log.warn("upload of {} refused by the drive by its name, blocked ({}): {}", path, err.message, e.message ?: "name refused")
         return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
     }
@@ -1396,17 +1377,9 @@ class HydrationImpl(
     ): HydrationEvent.Completed {
         runCatching { stateDb.markUploadFailed(path, java.time.Instant.now()) }
         val err = HydrationError.BlockedByParent(e.parent)
-        _events.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
+        stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
         log.info("upload of {} not attempted: {}", path, err.message)
         return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
-    }
-
-    // The refusal a client's own retry (not the engine's `recovery-` replay) must not be answered from (gkrost/unidrive-cli#134).
-    private fun clearRefusalOfClientRetry(
-        path: String,
-        handleId: String,
-    ) {
-        if (!handleId.startsWith("recovery-")) runCatching { stateDb.clearUploadRefusal(path) }
     }
 
     /** A refusal of the request itself (archive#493): the row remembers it with the content's stamp, and nothing is retried. */
@@ -1429,7 +1402,7 @@ class HydrationImpl(
             val retryAt = if (err is HydrationError.ParentGone) Long.MAX_VALUE else System.currentTimeMillis() + UPLOAD_REFUSAL_RETRY_AFTER_MS
             runCatching { stateDb.markUploadRefused(path, "$stamp|$retryAt|$reason", keepCloudBaseline = true) }
         }
-        _events.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
+        stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
         log.warn("upload of {} refused by the provider, not retrying ({}): {}", path, err.message, e.message ?: "upload refused")
         tombstoneIfGone(err, path)
         tx?.finishRefused(reason, errorClass = e.javaClass.simpleName, message = e.message, spaceReason = (err as? HydrationError.SpaceDeferred)?.message)
@@ -1488,7 +1461,7 @@ class HydrationImpl(
                 }
             } catch (_: TransferPausedException) {
                 // The upload is back in the queue: waiting, not failed.
-                _events.emit(HydrationEvent.Queued(path, currentCoroutineContext()[UploadWorker]?.handleId))
+                stampingEvents.emit(HydrationEvent.Queued(path, currentCoroutineContext()[UploadWorker]?.handleId))
             } catch (e: org.krost.unidrive.ProviderException) {
                 throw planLimitOf(e) // gkrost/unidrive-cli#145: a 402 reaches the retry ladder as the permanent refusal it is
             }
@@ -1534,7 +1507,7 @@ class HydrationImpl(
                     transfer.begin()
                     tx?.started()
                     holdingPermit(path, cachePath) {
-                        _events.emit(HydrationEvent.Hydrating(path))
+                        stampingEvents.emit(HydrationEvent.Hydrating(path))
                         mount.uploadMountWriteFromCache(path, cachePath, baseEtag, onProgress)
                     }
                 }
@@ -1570,7 +1543,7 @@ class HydrationImpl(
                         transfer.begin()
                         tx?.started()
                         holdingPermit(path, cachePath) {
-                            _events.emit(HydrationEvent.Hydrating(path))
+                            stampingEvents.emit(HydrationEvent.Hydrating(path))
                             mount.uploadMountWriteFromCache(path, cachePath, baseEtag, kicked)
                         }
                     }
@@ -1583,7 +1556,7 @@ class HydrationImpl(
 
     // archive#658: [block] runs inside a transfer permit; it counts as one upload in flight.
     private suspend fun <T> holdingPermit(path: String, cachePath: Path, block: suspend () -> T): T {
-        announceUploadStart(_events, path, currentCoroutineContext()[UploadWorker]?.handleId, cachePath)
+        announceUploadStart(stampingEvents, path, currentCoroutineContext()[UploadWorker]?.handleId, cachePath)
         val entry = RunningUpload(System.currentTimeMillis())
         runningUploads[path] = entry
         uploadsInFlight.incrementAndGet()
@@ -1781,8 +1754,8 @@ class HydrationImpl(
         if (!base.isNullOrEmpty() && current != null && !entry.isBasedOn(base)) {
             runCatching { stateDb.markUploadFailed(path, java.time.Instant.now()) }
             forgetClientHandle(path, handleId)
-            _events.emit(HydrationEvent.Failed(path, HydrationError.Conflict, retryScheduled = false))
-            _events.emit(
+            stampingEvents.emit(HydrationEvent.Failed(path, HydrationError.Conflict, retryScheduled = false))
+            stampingEvents.emit(
                 HydrationEvent.Completed(
                     path = path,
                     handleId = handleId,
@@ -1918,8 +1891,6 @@ class HydrationImpl(
     // The refusal checks live in [UploadRefusals], beside this file.
     private fun refusalError(e: org.krost.unidrive.PermanentUploadFailureException): HydrationError = refusals.errorOf(e)
 
-    private fun storedRefusalError(reason: String): HydrationError = refusals.storedErrorOf(reason)
-
     // gkrost/unidrive-cli#145: HTTP 402 Payment Required from an upload is the plan's refusal, whichever provider answered it and
     // whether or not it typed it: the same bytes are refused again until the plan changes. Anything else is returned unchanged.
     // A typed space refusal is deferred under its own token ([spaceDeferralOf]).
@@ -1998,7 +1969,7 @@ class HydrationImpl(
         // gkrost/unidrive-cli#452: the event changes the subscriber's view of the path, so it must
         // not go through tryEmit: with the event buffer full a tryEmit drops it before any
         // subscriber queue. emit waits for buffer room instead of losing it.
-        val bytes = mount.evictCacheCopy(path, { !inUse(path) }) { _events.emit(HydrationEvent.Dehydrated(it)) }
+        val bytes = mount.evictCacheCopy(path, { !inUse(path) }) { stampingEvents.emit(HydrationEvent.Dehydrated(it)) }
         if (bytes != null) forgetCacheFile(path)
     }
 
@@ -2257,7 +2228,7 @@ class HydrationImpl(
             if (mount.cacheDisposition(f.path, rows[f.path], proveBytes = false) != CacheDisposition.DISPOSABLE) continue // #746.8
             // gkrost/unidrive-cli#452: as in reclaimOnLastClose — the event must not be dropped
             // by a full buffer before any subscriber queue; emit waits for room instead.
-            val bytes = mount.evictCacheCopy(f.path, { !inUse(f.path) }) { _events.emit(HydrationEvent.Dehydrated(it)) }
+            val bytes = mount.evictCacheCopy(f.path, { !inUse(f.path) }) { stampingEvents.emit(HydrationEvent.Dehydrated(it)) }
             if (bytes == null) continue
             freed += bytes
             evicted += f.path
@@ -2516,9 +2487,9 @@ class HydrationImpl(
         if (entry != null && runCatching { mount.servesFromLocalCopy(entry) }.getOrDefault(false)) {
             try {
                 val bytes = java.nio.file.Files.size(mount.resolveCachePath(path))
-                _events.emit(HydrationEvent.Hydrating(path))
+                stampingEvents.emit(HydrationEvent.Hydrating(path))
                 accountCacheFile(path, bytes)
-                _events.emit(HydrationEvent.Hydrated(path, bytes, fetched = false))
+                stampingEvents.emit(HydrationEvent.Hydrated(path, bytes, fetched = false))
                 // A pin brings bytes in without any handle to close, so the budget pass that a close triggers never came for it.
                 requestEviction()
                 return HydrateResult.Ok
@@ -2529,12 +2500,12 @@ class HydrationImpl(
         val tx = history?.begin(TransferDirection.DOWNLOAD, path, bytesTotal = entry?.remoteSize?.takeIf { it > 0 })
         var served: TransferHandle? = null // as in openForReadAt
         return try {
-            _events.emit(HydrationEvent.Hydrating(path))
+            stampingEvents.emit(HydrationEvent.Hydrating(path))
             val hydrated =
                 when (val outcome = awaitDownload(path, SharedDownloads.Waiter(connectionId, handleId = null), tx)) {
                     is SharedDownloads.Outcome.Done -> outcome.value.also { served = it.tx }.cache
                     SharedDownloads.Outcome.Cancelled -> {
-                        _events.emit(HydrationEvent.Failed(path, HydrationError.Cancelled))
+                        stampingEvents.emit(HydrationEvent.Failed(path, HydrationError.Cancelled))
                         return HydrateResult.Failed(HydrationError.Cancelled)
                     }
                 }
@@ -2542,7 +2513,7 @@ class HydrationImpl(
             val bytes = java.nio.file.Files.size(cachePath)
             served.endDownload(bytes)
             accountCacheFile(path, bytes)
-            _events.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched))
+            stampingEvents.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched))
             if (hydrated.fetched) stats?.placement(path, HydrationStats.PLACED_BY_HYDRATE) // gkrost/unidrive-cli#606: the verb's download placed the content
             // gkrost/unidrive-cli#391: a pin brings bytes in without any handle to close, so the budget pass that a close
             // triggers never came for it; a pin of a big set ran the cache over its budget until some unrelated close.
@@ -2554,7 +2525,7 @@ class HydrationImpl(
         } catch (e: Exception) {
             val err = downloadFailureOf(e, fallback = "hydrate failed")
             served.endDownloadFailed(e)
-            _events.emit(HydrationEvent.Failed(path, err))
+            stampingEvents.emit(HydrationEvent.Failed(path, err))
             HydrateResult.Failed(err)
         }
     }
@@ -2609,7 +2580,7 @@ class HydrationImpl(
                         delay(intervalMs)
                         mount.downloadProgress(path)?.let {
                             bytesDone = maxOf(bytesDone, it.bytesDone)
-                            _events.tryEmit(HydrationEvent.Downloading(path, handleId, bytesDone, it.bytesTotal))
+                            stampingEvents.tryEmit(HydrationEvent.Downloading(path, handleId, bytesDone, it.bytesTotal))
                         }
                     }
                 }
@@ -2628,8 +2599,8 @@ class HydrationImpl(
         handleId: String,
     ): OpenResult {
         val error = HydrationError.Cancelled
-        _events.emit(HydrationEvent.Failed(path, error))
-        _events.emit(
+        stampingEvents.emit(HydrationEvent.Failed(path, error))
+        stampingEvents.emit(
             HydrationEvent.Completed(
                 path = path,
                 handleId = handleId,
@@ -2700,18 +2671,18 @@ class HydrationImpl(
                 // here underreported cacheHealth.bytes and could skip the budget trigger until the periodic
                 // full reconciliation put it back.
                 val err = HydrationError.Generic("dehydrate failed")
-                _events.emit(HydrationEvent.Failed(path, err))
+                stampingEvents.emit(HydrationEvent.Failed(path, err))
                 DehydrateResult.Failed(err)
             } else {
                 // Success, or the copy was already gone: either way there is nothing left to account.
                 forgetCacheFile(path)
                 stateDb.markUnhydrated(path)
-                _events.emit(HydrationEvent.Dehydrated(path))
+                stampingEvents.emit(HydrationEvent.Dehydrated(path))
                 DehydrateResult.Ok
             }
         } catch (e: Exception) {
             val err = HydrationError.Generic(e.message ?: "dehydrate failed")
-            _events.emit(HydrationEvent.Failed(path, err))
+            stampingEvents.emit(HydrationEvent.Failed(path, err))
             DehydrateResult.Failed(err)
         }
     }
@@ -2972,13 +2943,13 @@ class HydrationImpl(
         // item: listed (marked excluded), filled locally, never created in the cloud. The event says it is kept local.
         if (mount.isExcludedPath(normalised, isDir = true)) {
             mount.recordLocalOnlyFolder(normalised)
-            _events.emit(HydrationEvent.Skipped(normalised))
+            stampingEvents.emit(HydrationEvent.Skipped(normalised))
             return MkdirResult.Ok
         }
         return runCatching {
-            _events.emit(HydrationEvent.Hydrating(normalised))
+            stampingEvents.emit(HydrationEvent.Hydrating(normalised))
             createFolderRetryingTransient(normalised)
-            _events.emit(HydrationEvent.Hydrated(normalised, bytes = 0L, fetched = true))
+            stampingEvents.emit(HydrationEvent.Hydrated(normalised, bytes = 0L, fetched = true))
             MkdirResult.Ok
         }.getOrElse { e ->
             // gkrost/unidrive-cli#452 (extends #438 item 9): a cancelled caller is not a failed request — the
@@ -2999,7 +2970,7 @@ class HydrationImpl(
                     (e as? org.krost.unidrive.NameRefusedException)?.reason ?: BLOCKED_BY_PARENT,
                     (e as? org.krost.unidrive.NameRefusedException)?.sibling,
                 )
-                _events.emit(HydrationEvent.Failed(normalised, blockedBy, retryScheduled = false))
+                stampingEvents.emit(HydrationEvent.Failed(normalised, blockedBy, retryScheduled = false))
                 log.warn("mkdir of {} refused by the drive by its name, kept locally and blocked: {}", normalised, blockedBy.message)
                 return@getOrElse MkdirResult.Ok
             }
@@ -3010,7 +2981,7 @@ class HydrationImpl(
             // mkdir -p callers. RemoteErrors.isNotFound is the one rule the engine classifies absence by.
             when {
                 RemoteErrors.isNotFound(e) -> {
-                    _events.emit(HydrationEvent.Failed(normalised, HydrationError.Generic(msg)))
+                    stampingEvents.emit(HydrationEvent.Failed(normalised, HydrationError.Generic(msg)))
                     MkdirResult.ParentNotFound
                 }
                 // A 409 on a create is "the name is taken" (the rule rename's new_path_exists follows): the folder
@@ -3019,19 +2990,19 @@ class HydrationImpl(
                 // answer as the failure.
                 isProviderConflict(e) -> when (mount.existingFolderAt(normalised)) {
                     is ExistingFolder.Adopted -> {
-                        _events.emit(HydrationEvent.Hydrated(normalised, bytes = 0L, fetched = true))
+                        stampingEvents.emit(HydrationEvent.Hydrated(normalised, bytes = 0L, fetched = true))
                         MkdirResult.Existed
                     }
                     ExistingFolder.HeldByFile -> MkdirResult.Failed(HydrationError.PathIsFile)
                     ExistingFolder.Unknown -> {
                         val err = HydrationError.Generic(msg.ifBlank { "mkdir failed" })
-                        _events.emit(HydrationEvent.Failed(normalised, err))
+                        stampingEvents.emit(HydrationEvent.Failed(normalised, err))
                         MkdirResult.Failed(err)
                     }
                 }
                 else -> {
                     val err = HydrationError.Generic(msg.ifBlank { "mkdir failed" })
-                    _events.emit(HydrationEvent.Failed(normalised, err))
+                    stampingEvents.emit(HydrationEvent.Failed(normalised, err))
                     MkdirResult.Failed(err)
                 }
             }
@@ -3098,7 +3069,7 @@ class HydrationImpl(
     // archive#1199: a delete through this verb may come from the CLI (`unidrive rm`), not from the client that shows the
     // mount, and a provider whose listing lags a trash never reports it back. The subscribers learn of it here.
     private suspend fun announceRemoved(path: String) {
-        _events.emit(HydrationEvent.ViewInvalidated(paths = listOf(path.trimEnd('/').ifEmpty { "/" })))
+        stampingEvents.emit(HydrationEvent.ViewInvalidated(paths = listOf(path.trimEnd('/').ifEmpty { "/" })))
     }
 
     private suspend fun unlinkRow(
@@ -3411,7 +3382,7 @@ class HydrationImpl(
         holdsUnsyncedBytes(row) || hasUploadSlot(row.path) || openSets.values.any { it.containsValue(row.path) }
     }
     private val conflictCopies = ConflictCopies(stateDb, mount, log) // test drive 2: a lost edit is kept as a conflict copy
-    private val refusals = UploadRefusals(stateDb) // archive#493: the refusal checks, beside this file
+    private val refusals = UploadRefusals(this) // archive#493: the refusal checks, beside this file
 
     private suspend fun remakeFolderOfKeptRow(gone: String): Boolean =
         rmdirWindow.remakeIfKept(gone, { stateDb.getEntry(it) != null }) { mkdirParents(it).let { r -> r == MkdirResult.Ok || r == MkdirResult.Existed } }
@@ -4263,6 +4234,21 @@ class HydrationImpl(
         cachePath: Path,
         followsRenames: Boolean,
     ): Pair<String, Path> = (if (followsRenames) followRename(slot, path) else null) ?: (path to cachePath)
+
+    // archive#1217: the landed item is adopted at the row's new path when a rename struck mid-attempt (a failed adoption
+    // throws, and the ladder — with [strayed] on record in the caller — retries it as a move). Returns the attempt's
+    // final path and cache copy: the adoption's, else the ones it ran at.
+    private suspend fun adoptLandedPath(
+        slot: UploadSlot,
+        path: String,
+        cachePath: Path,
+        strayed: UploadOutcome?,
+        outcome: UploadOutcome,
+        retryingMove: Boolean,
+    ): Pair<String, Path> {
+        val adoptedAt = adoptedAfterRename(slot, path, strayed ?: outcome, retryingMove)
+        return adoptedAt?.let { it to mount.resolveCachePath(it) } ?: (path to cachePath)
+    }
 
     /**
      * archive#1217: the attempt ([outcome], null when the upload does not follow renames) landed its item after a rename had moved the row away from [path] while the attempt

@@ -1,6 +1,6 @@
 package org.krost.unidrive.hydration
 
-import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.telemetry.TransferHandle
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -14,10 +14,13 @@ import java.nio.file.Path
  * - [earlier] reads the refusal remembered on the row: the provider refused exactly these bytes before,
  *   and asking again would be refused again (gkrost/unidrive-cli#951). A parent_gone refusal holds for
  *   every offer of the engine (a start's replay, a backoff round, a resume) and never expires; only a
- *   retry by the user ([userRetry], `history.retry`) or a client's own retry (which clears the stamp)
- *   asks again.
+ *   retry by the user ([userRetry], `history.retry`) or a client's own retry ([clearOfClientRetry],
+ *   which clears the stamp) asks again.
+ * - [refusalTerminal] answers a run that met such a refusal before its first attempt: the stored token
+ *   goes out as `failed`, the refusal stays the row it already has (gkrost/unidrive-cli#134), and the
+ *   returned Completed ends the handle.
  */
-internal class UploadRefusals(private val stateDb: StateDatabase) {
+internal class UploadRefusals(private val impl: HydrationImpl) {
 
     // <cache mtime ms>|<cache size> of the bytes an upload sends; null when the cache copy is gone.
     fun stampOf(cachePath: Path): String? =
@@ -44,7 +47,7 @@ internal class UploadRefusals(private val stateDb: StateDatabase) {
         cachePath: Path,
         userRetry: Boolean = false,
     ): String? {
-        val refusal = runCatching { stateDb.uploadRefusal(path) }.getOrNull() ?: return null
+        val refusal = runCatching { impl.stateDb.uploadRefusal(path) }.getOrNull() ?: return null
         val stamp = stampOf(cachePath) ?: return null
         if (!refusal.startsWith("$stamp|")) return null
         val detail = refusal.substring(stamp.length + 1)
@@ -55,5 +58,33 @@ internal class UploadRefusals(private val stateDb: StateDatabase) {
         // Legacy non-parent_gone refusals have no deadline: make them eligible once after upgrade.
         val retryAt = detail.substringBefore('|').toLongOrNull() ?: return null
         return if (System.currentTimeMillis() < retryAt) reason else null
+    }
+
+    // The refusal a client's own retry (not the engine's `recovery-` replay) must not be answered from (gkrost/unidrive-cli#134).
+    fun clearOfClientRetry(
+        path: String,
+        handleId: String,
+    ) {
+        if (!handleId.startsWith("recovery-")) runCatching { impl.stateDb.clearUploadRefusal(path) }
+    }
+
+    // The first pass's refusal step: a client's own retry (not the engine's `recovery-` replay) clears the refusal once it
+    // holds the path's upload slot — an earlier in-flight upload may otherwise record its refusal after open_write cleared
+    // it; recovery replays keep it (gkrost/unidrive-cli#134). Then the terminal answer for content on record as refused
+    // (archive#493): the `failed` goes out with the stored token, the refusal stays the row it already has (#134,
+    // finishRefused — not a new row), and the returned Completed ends the handle. Null when nothing is on record.
+    suspend fun refusalTerminal(
+        path: String,
+        cachePath: Path,
+        handleId: String,
+        tx: TransferHandle?,
+    ): HydrationEvent.Completed? {
+        clearOfClientRetry(path, handleId)
+        val reason = earlier(path, cachePath, userRetry = handleId.startsWith("history-retry-")) ?: return null
+        val err = storedErrorOf(reason)
+        impl.stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
+        impl.log.info("upload of {} not attempted: the provider refused this content before ({})", path, reason)
+        tx?.finishRefused(reason, errorClass = "refused_earlier", message = reason, attempted = false, spaceReason = (err as? HydrationError.SpaceDeferred)?.message)
+        return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
     }
 }
