@@ -1011,7 +1011,7 @@ class InternxtProvider(
                 "known shapes: 40 hex = RIPEMD-160(SHA-256), 64 hex = SHA-256. " +
                 "Set allow_unverified_shard_hash = true in the profile to read such objects without the integrity check"
         if (firstShardHashReport("refused-shape:$fileId")) {
-            log.warn(message, remotePath, recorded.description)
+            log.warn(message, LogPath.of(remotePath), recorded.description)
         } else {
             log.debug(message, remotePath, recorded.description)
         }
@@ -1027,7 +1027,7 @@ class InternxtProvider(
                 "its ciphertext is read WITHOUT the integrity check (allow_unverified_shard_hash is set; " +
                 "known shapes: 40 hex = RIPEMD-160(SHA-256), 64 hex = SHA-256)"
         if (firstShardHashReport("unverified:$fileId")) {
-            log.warn(message, remotePath, recorded.description)
+            log.warn(message, LogPath.of(remotePath), recorded.description)
         } else {
             log.debug(message, remotePath, recorded.description)
         }
@@ -1062,7 +1062,7 @@ class InternxtProvider(
     ) {
         val message = "download of {} refused: recorded shard hash ({}) did not match the downloaded ciphertext ({}); content discarded"
         if (firstShardHashReport("refused:$fileId")) {
-            log.warn(message, remotePath, recorded.description, recorded.algorithm)
+            log.warn(message, LogPath.of(remotePath), recorded.description, recorded.algorithm)
         } else {
             log.debug(message, remotePath, recorded.description, recorded.algorithm)
         }
