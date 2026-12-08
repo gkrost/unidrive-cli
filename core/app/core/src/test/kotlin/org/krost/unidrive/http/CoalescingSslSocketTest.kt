@@ -9,12 +9,21 @@ import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.testing.LoopbackTls
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLSocket
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -106,6 +115,65 @@ class CoalescingSslSocketTest {
         assertEquals(listOf(300, 50), sink.writes)
         out.flush()
         assertEquals(listOf(300, 50), sink.writes, "an empty flush writes nothing")
+    }
+
+    @Test
+    fun `a write that failed is not sent again by a later flush or close`() {
+        val sink =
+            object : OutputStream() {
+                var writes = 0
+
+                override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+
+                override fun write(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ) {
+                    writes++
+                    throw IOException("broken pipe")
+                }
+            }
+        val out = CoalescingOutputStream(sink, 100)
+        out.write(ByteArray(50), 0, 50)
+        assertFailsWith<IOException> { out.write(ByteArray(50), 0, 50) }
+        out.flush()
+        out.close()
+        assertEquals(1, sink.writes, "the failed block went to the sink once")
+    }
+
+    @Test
+    fun `closing the socket drops gathered bytes that were never flushed`() {
+        // The documented contract of CoalescingSslSocket.close: only a flush sends them (OkHttp always flushes).
+        assertEquals(0, bytesTheServerReads(flushFirst = false))
+        assertEquals(5, bytesTheServerReads(flushFirst = true), "the control: a flushed write arrives")
+    }
+
+    private fun loopbackTlsServer(): ServerSocket =
+        LoopbackTls.serverSocketFactory.createServerSocket(0, 50, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+
+    // Writes "hello" through a gathering socket, then closes it; what the server read before the end of the stream.
+    private fun bytesTheServerReads(flushFirst: Boolean): Int =
+        loopbackTlsServer().use { server ->
+            val got = CompletableFuture<Int>()
+            thread(isDaemon = true, name = "loopback-tls-count") { got.complete(runCatching { server.accept().use { countUntilEnd(it) } }.getOrDefault(-1)) }
+            val socket = CoalescingSslSocketFactory(LoopbackTls.clientTls.socketFactory, LoopbackTls.trustAll).createSocket("127.0.0.1", server.localPort) as SSLSocket
+            socket.startHandshake()
+            socket.outputStream.write("hello".toByteArray())
+            if (flushFirst) socket.outputStream.flush()
+            socket.close()
+            got.get(10, TimeUnit.SECONDS)
+        }
+
+    private fun countUntilEnd(s: Socket): Int {
+        val input = s.getInputStream()
+        val buf = ByteArray(64)
+        var n = 0
+        while (true) {
+            val r = runCatching { input.read(buf) }.getOrDefault(-1)
+            if (r < 0) return n
+            n += r
+        }
     }
 
     private class RecordingSink : OutputStream() {

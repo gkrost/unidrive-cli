@@ -167,6 +167,16 @@ internal class CoalescingSslSocketFactory(
  * [delegate] with its output gathered into [SEND_COALESCE_BYTES] (see [CoalescingOutputStream]); everything else is
  * [delegate]'s own. The JDK makes every write to a TLS socket at least one record and one `send`, and the HTTP client
  * writes in 8 KiB segments.
+ *
+ * [close] and [shutdownOutput] drop gathered bytes that were never flushed, as closing a socket drops what Okio's own
+ * buffer above it holds; only a flush sends them. A caller that writes, does not flush and closes loses up to
+ * [SEND_COALESCE_BYTES]. OkHttp never does that: it flushes the request head and the end of every body, closes only an
+ * idle connection or one it gave up on, and Okio flushes before it half-closes. The close does not flush on purpose: it
+ * is called on a connection that is idle or given up on (by Okio's one watchdog thread on a timeout), and a flush there
+ * would wait for the stream's lock, which a blocked writer holds, or for a peer that stopped reading.
+ *
+ * After a close, a write that only fills the buffer still succeeds; the next drain or flush fails, at most
+ * [SEND_COALESCE_BYTES] later.
  */
 @Suppress("TooManyFunctions") // a socket has that many; each one is the delegate's
 internal class CoalescingSslSocket(
