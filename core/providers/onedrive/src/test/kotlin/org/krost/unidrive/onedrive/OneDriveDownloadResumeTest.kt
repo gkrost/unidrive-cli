@@ -20,7 +20,9 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assume.assumeTrue
 import org.krost.unidrive.PermanentDownloadFailureException
 import org.krost.unidrive.QuickXorHash
+import org.krost.unidrive.http.ResumableStaging
 import org.krost.unidrive.testing.TestScratch
+import org.krost.unidrive.testing.awaitStagedBytes
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
@@ -68,6 +70,12 @@ class OneDriveDownloadResumeTest {
         if (this::dir.isInitialized) dir.toFile().deleteRecursively()
     }
 
+    /** The staged partial of the current download, in bytes (0: none yet). */
+    private fun stagedBytes(): Long =
+        runCatching {
+            Files.size(destination.resolveSibling(destination.fileName.toString() + ResumableStaging.PARTIAL_SUFFIX))
+        }.getOrDefault(0L)
+
     @OptIn(DelicateCoroutinesApi::class)
     private fun brokenBody(
         bytes: ByteArray,
@@ -77,7 +85,7 @@ class OneDriveDownloadResumeTest {
         GlobalScope
             .writer(autoFlush = true) {
                 channel.writeFully(bytes, from, upTo - from)
-                delay(150) // real time, on the writer's own dispatcher: the reader takes what was flushed before the reset
+                awaitStagedBytes { stagedBytes() > 0 } // the reader takes what was flushed before the reset
                 channel.cancel(IOException("connection reset"))
             }.channel
 

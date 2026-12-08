@@ -14,7 +14,6 @@ import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writer
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.delay
 import org.krost.unidrive.testing.RangeReply
 import org.krost.unidrive.testing.ResumeBackend
 import org.krost.unidrive.testing.ResumeScript
@@ -61,15 +60,18 @@ internal object OneDriveResumeBackend {
                 a.contentRange?.let { HttpHeaders.ContentRange to listOf(it) },
             )
         val status = HttpStatusCode.fromValue(a.status)
-        return if (a.cut) respond(brokenBody(a.body), status, headersOf(*headers.toTypedArray())) else respond(a.body, status, headersOf(*headers.toTypedArray()))
+        return if (a.cut) respond(brokenBody(a.body, a.beforeReset), status, headersOf(*headers.toTypedArray())) else respond(a.body, status, headersOf(*headers.toTypedArray()))
     }
 
     @OptIn(DelicateCoroutinesApi::class)
-    private fun brokenBody(bytes: ByteArray): ByteReadChannel =
+    private fun brokenBody(
+        bytes: ByteArray,
+        beforeReset: (suspend () -> Unit)?,
+    ): ByteReadChannel =
         GlobalScope
             .writer(autoFlush = true) {
                 channel.writeFully(bytes, 0, bytes.size)
-                delay(150) // real time, on the writer's own dispatcher: the reader takes what was flushed before the reset
+                beforeReset?.invoke() // the reader takes what was flushed before the reset
                 channel.cancel(IOException("connection reset"))
             }.channel
 }
