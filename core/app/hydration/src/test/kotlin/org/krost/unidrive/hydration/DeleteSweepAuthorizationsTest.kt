@@ -366,6 +366,46 @@ class DeleteSweepAuthorizationsTest {
         assertEquals("sweep_unknown", (auth as DeleteSweepAuthorizations.DeleteSweepAuth.Refused).token, "and the sweep can run nothing")
     }
 
+    /** A sealed one-item sweep over [path] in [store], and its item approved: its delete is in flight. */
+    private fun inFlight(store: DeleteSweepAuthorizations, path: String): DeleteSweepAuthorizations.SweepItem {
+        val sweepId = beginOne(store, path)
+        assertEquals("""{"ok":true,"sealed":true}""", store.addVerb("""{"sweep_id":"$sweepId","items":[${itemJson(path)}]}""").trim())
+        return assertNotNull((store.authoriseDelete(facts(path), sweepId, marked = false, needsSweep = true) as DeleteSweepAuthorizations.DeleteSweepAuth.Approved).item)
+    }
+
+    @Test
+    fun `a_replaced_sweep_s_late_landing_counts_nothing_off_the_new_sweep_s_bar`() = runTest {
+        // gkrost/unidrive-cli#1347 review: the delete of the first sweep's item is still running when a new sweep is
+        // begun and sealed; its late ok is not the new sweep's landing, so the new sweep's bar keeps its item owed.
+        var now = 1_700_000_000_000L
+        val progress = DeleteSweepProgress(nowMs = { now })
+        val store = DeleteSweepAuthorizations(scratch().resolve("deletes.sweep"), deleteSweep = progress, nowMs = { now })
+        val old = inFlight(store, "/a.txt")
+        val newId = beginOne(store, "/b.txt")
+        assertEquals("""{"ok":true,"sealed":true}""", store.addVerb("""{"sweep_id":"$newId","items":[${itemJson("/b.txt")}]}""").trim())
+
+        store.confirmDelete(old)
+
+        assertEquals(newId to 1, progress.snapshot()?.let { it.sweepId to it.remaining }, "the new sweep's item is still owed")
+    }
+
+    @Test
+    fun `a_replaced_sweep_s_late_landing_does_not_restart_the_new_sweep_s_quiet_window`() = runTest {
+        // gkrost/unidrive-cli#1347 review: nothing of the new sweep landed, so its quiet window runs from its seal.
+        var now = 1_700_000_000_000L
+        val store = DeleteSweepAuthorizations(scratch().resolve("deletes.sweep"), nowMs = { now })
+        val old = inFlight(store, "/a.txt")
+        val newId = beginOne(store, "/b.txt")
+        assertEquals("""{"ok":true,"sealed":true}""", store.addVerb("""{"sweep_id":"$newId","items":[${itemJson("/b.txt")}]}""").trim())
+        now += DeleteSweepProgress.SWEEP_QUIET_MS / 2
+
+        store.confirmDelete(old)
+        now += DeleteSweepProgress.SWEEP_QUIET_MS / 2 + 1
+
+        val auth = store.authoriseDelete(facts("/b.txt"), newId, marked = false, needsSweep = true)
+        assertEquals("sweep_unknown", (auth as DeleteSweepAuthorizations.DeleteSweepAuth.Refused).token, "the old sweep's landing kept the new one alive")
+    }
+
     // ── the released-hold progress carries the begin's identity ────────────────────────────────
 
     @Test

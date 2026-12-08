@@ -282,12 +282,14 @@ class DeleteSweepAuthorizations(
      * The approved delete of [item] landed ok: its spend was already persisted in [authoriseDelete] before the delete
      * ran, so the item is marked landed, the sweep's quiet window restarts, and the released-hold progress counts one
      * item off. A failed persist keeps the in-memory marks (a retry in this process answers spent:true) and only logs;
-     * after a restart the disk does not say landed, so the retry is refused `sweep_item_not_landed` (fail safe).
+     * after a restart the disk does not say landed, so the retry is refused `sweep_item_not_landed` (fail safe). A
+     * sweep dropped or replaced while the delete ran has nothing to count: the landing is not the current sweep's, so
+     * it neither counts off that sweep's bar nor restarts its quiet window (gkrost/unidrive-cli#1347).
      */
     @Synchronized
     fun confirmDelete(item: SweepItem) {
-        val current = sweep ?: return
-        if (current.items.any { it === item }) item.landed = true
+        val current = sweep?.takeIf { s -> s.items.any { it === item } } ?: return
+        item.landed = true
         current.lastActivityMs = nowMs()
         tryPersist(current)
         deleteSweep?.completed(current.sweepId)
