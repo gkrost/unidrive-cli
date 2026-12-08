@@ -474,53 +474,71 @@ class VaultChangePassphraseCommand : java.util.concurrent.Callable<Int> {
             System.exit(1)
         }
 
-        val oldPass =
-            if (passphraseStdin) readPassphraseStdin("--passphrase-stdin") else readPassphrase("Current passphrase: ")
-        // Checks the current passphrase before the prompts; the contents re-keyed are read again under the lock below.
-        vault.read(oldPass)
-
-        val newPass1 =
-            if (newPassphraseStdin) {
-                readPassphraseStdin("--new-passphrase-stdin")
-            } else {
-                val console = System.console()
-                if (console == null) {
-                    System.err.println("Error: interactive terminal required.")
-                    System.exit(1)
-                }
-                val pass = console.readPassword("New passphrase (min ${Vault.MIN_PASSPHRASE_LENGTH} chars): ") ?: run {
-                    System.err.println("Error: could not read passphrase.")
-                    kotlin.system.exitProcess(1)
-                }
-                val confirmed = console.readPassword("Confirm new passphrase: ") ?: run {
-                    System.err.println("Error: could not read passphrase.")
-                    kotlin.system.exitProcess(1)
-                }
-                if (!pass.contentEquals(confirmed)) {
-                    System.err.println("Passphrases do not match.")
-                    System.exit(1)
-                }
-                pass
-            }
-
-        if (newPass1.size < Vault.MIN_PASSPHRASE_LENGTH) {
-            System.err.println("Passphrase must be at least ${Vault.MIN_PASSPHRASE_LENGTH} characters.")
-            System.exit(1)
-        }
-
-        // #1325: re-keying the vault is destructive; the proof is asked once both passphrases are in, before the write.
-        requireVaultRekeyProof(vaultCmd.parent.configBaseDir(), { vaultCmd.parent.resolveCurrentProfile().name })
-
-        // #1038: the vault writers serialize on the config lock; a write made while the prompts waited is kept.
-        val outcome =
-            ConfigFileTransaction.withLock(vaultCmd.parent.configBaseDir().resolve("config.toml")) {
-                vault.writeReporting(newPass1, vault.read(oldPass))
-            }
-        println("Vault passphrase changed.")
-        // Committed with a warning: the exit status stays 0, because the new passphrase is the one that opens the vault.
-        if (outcome is org.krost.unidrive.sync.VaultWriteOutcome.CommittedMarkerStale) System.err.println("Warning: $STALE_MARKER_WARNING.")
-        return 0
+        return vaultChangePassphraseConsole(
+            vault,
+            vaultCmd.parent.configBaseDir(),
+            { vaultCmd.parent.resolveCurrentProfile().name },
+            readOld = { if (passphraseStdin) readPassphraseStdin("--passphrase-stdin") else readPassphrase("Current passphrase: ") },
+            readNew = { if (newPassphraseStdin) readPassphraseStdin("--new-passphrase-stdin") else readNewPassphraseFromConsole() },
+        )
     }
+}
+
+/**
+ * The re-key of the console form once the vault is open: the current passphrase is checked before [readNew] prompts
+ * (#1325), then the length floor, the presence proof and the locked write (#1038). The reads are lambdas so a test
+ * can hand in arrays it keeps references to.
+ */
+internal fun vaultChangePassphraseConsole(
+    vault: Vault,
+    configDir: java.nio.file.Path,
+    profile: () -> String,
+    readOld: () -> CharArray,
+    readNew: () -> CharArray,
+): Int {
+    val oldPass = readOld()
+    // Checks the current passphrase before the prompts; the contents re-keyed are read again under the lock below.
+    vault.read(oldPass)
+    val newPass1 = readNew()
+    if (newPass1.size < Vault.MIN_PASSPHRASE_LENGTH) {
+        System.err.println("Passphrase must be at least ${Vault.MIN_PASSPHRASE_LENGTH} characters.")
+        System.exit(1)
+    }
+
+    // #1325: re-keying the vault is destructive; the proof is asked once both passphrases are in, before the write.
+    requireVaultRekeyProof(configDir, profile)
+
+    // #1038: the vault writers serialize on the config lock; a write made while the prompts waited is kept.
+    val outcome =
+        ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
+            vault.writeReporting(newPass1, vault.read(oldPass))
+        }
+    println("Vault passphrase changed.")
+    // Committed with a warning: the exit status stays 0, because the new passphrase is the one that opens the vault.
+    if (outcome is org.krost.unidrive.sync.VaultWriteOutcome.CommittedMarkerStale) System.err.println("Warning: $STALE_MARKER_WARNING.")
+    return 0
+}
+
+// The new passphrase's console prompts (with the confirmation line); the stdin path is [readPassphraseStdin].
+internal fun readNewPassphraseFromConsole(): CharArray {
+    val console = System.console()
+    if (console == null) {
+        System.err.println("Error: interactive terminal required.")
+        System.exit(1)
+    }
+    val pass = console.readPassword("New passphrase (min ${Vault.MIN_PASSPHRASE_LENGTH} chars): ") ?: run {
+        System.err.println("Error: could not read passphrase.")
+        kotlin.system.exitProcess(1)
+    }
+    val confirmed = console.readPassword("Confirm new passphrase: ") ?: run {
+        System.err.println("Error: could not read passphrase.")
+        kotlin.system.exitProcess(1)
+    }
+    if (!pass.contentEquals(confirmed)) {
+        System.err.println("Passphrases do not match.")
+        System.exit(1)
+    }
+    return pass
 }
 
 // ── vault forget ─────────────────────────────────────────────────────────────
