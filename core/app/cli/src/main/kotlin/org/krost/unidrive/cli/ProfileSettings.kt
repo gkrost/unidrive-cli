@@ -434,11 +434,9 @@ internal object ProfileSettings {
         return n.toString()
     }
 
-    /**
-     * `max_concurrent_transfers`: the range the config parser enforces (SyncConfig.kt's validateDaemonLimit
-     * call, 1..[MAX_CONCURRENT_TRANSFERS_CEILING] from SyncConfigLimits.kt), so a value this refuses and a
-     * value the parser refuses are the same set.
-     */
+    // `max_concurrent_transfers`: the range the config parser enforces (SyncConfig.kt's validateDaemonLimit
+    // call, 1..MAX_CONCURRENT_TRANSFERS_CEILING from SyncConfigLimits.kt), so a value this refuses and a
+    // value the parser refuses are the same set.
     private fun maxConcurrentTransfersToml(raw: String): String {
         val n = nonNegative(MAX_CONCURRENT_TRANSFERS, raw, MAX_CONCURRENT_TRANSFERS_CEILING.toLong())
         if (n < 1) {
