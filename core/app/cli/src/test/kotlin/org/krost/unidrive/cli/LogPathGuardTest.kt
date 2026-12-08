@@ -43,6 +43,8 @@ class LogPathGuardTest {
             class X {
                 fun a() {
                     log.warn("x {}", LogPath.of(path))
+                    log.warn("x {} -> {}", LogPath.of(path), LogPath.of(remotePath))
+                    log.warn("folded {} in {}", LogPath.of(paths.fold("") { acc, path -> acc + path }), LogPath.of(dir))
                     log.warn("failed: {}", e.message)
                     log.warn("the path, name, file and dir words in a literal are only words")
                     // log.warn("x {}", path)
@@ -52,6 +54,25 @@ class LogPathGuardTest {
             }
             """.trimIndent()
         assertEquals(emptyList(), scanFixture("m/src/main/kotlin/X.kt", source))
+    }
+
+    @Test
+    fun `a call with one converted and one unconverted path argument fails the guard`() {
+        val source =
+            """
+            class X {
+                fun a() {
+                    log.warn("x {} -> {}", LogPath.of(path), name)
+                    log.error(
+                        "y {} in {}",
+                        LogPath.of(remotePath),
+                        file,
+                    )
+                }
+            }
+            """.trimIndent()
+        val findings = scanFixture("m/src/main/kotlin/X.kt", source)
+        assertEquals(2, findings.size, findings.toString())
     }
 
     @Test
@@ -129,7 +150,8 @@ class LogPathGuardTest {
     private val callStart = Regex("""(?:\b\w*(?:[Ll]og|[Ll]ogger|LOG)|getLogger\([^)]*\))\.(warn|error)\(""")
     private val pathWord = Regex("""\b(path|remotePath|localPath|name|file|dir)\b""")
 
-    // Entries are "<file>|<call with its white space collapsed>"; a call that uses LogPath is never an entry.
+    // Entries are "<file>|<call with its white space collapsed>"; a call is one when an argument names a path that
+    // the argument itself does not pass through LogPath, even if another argument is converted.
     private fun findings(
         relative: String,
         text: String,
@@ -138,9 +160,32 @@ class LogPathGuardTest {
             val lineStart = text.lastIndexOf('\n', m.range.first) + 1
             if (text.substring(lineStart, m.range.first).trimStart().let { it.startsWith("*") || it.startsWith("//") }) return@mapNotNull null
             val (end, code) = callBody(text, m.range.last + 1)
-            if ("LogPath." in code || !pathWord.containsMatchIn(code)) return@mapNotNull null
+            if (!arguments(code).any { argument -> pathWord.containsMatchIn(argument) && "LogPath." !in argument }) return@mapNotNull null
             "$relative|" + text.substring(m.range.first, end).replace(Regex("""\s+"""), " ")
         }.toList()
+
+    // The arguments of a call: its code split at the commas outside every nested call and lambda.
+    private fun arguments(code: String): List<String> {
+        val arguments = mutableListOf<String>()
+        var start = 0
+        var parens = 0
+        var braces = 0
+        code.forEachIndexed { index, c ->
+            when (c) {
+                '(' -> parens++
+                ')' -> parens--
+                '{' -> braces++
+                '}' -> braces--
+                ',' ->
+                    if (parens == 0 && braces == 0) {
+                        arguments += code.substring(start, index)
+                        start = index + 1
+                    }
+            }
+        }
+        arguments += code.substring(start)
+        return arguments
+    }
 
     // The code of a call from just after its "(" to its matching ")": string text is left out, string templates are kept.
     private fun callBody(
@@ -200,7 +245,7 @@ class LogPathGuardTest {
                 }
                 '}' -> {
                     if (stack.isNotEmpty()) stack.removeLast()
-                    code.append(' ')
+                    code.append('}')
                 }
                 else -> {
                     if (c == '(') depth++
