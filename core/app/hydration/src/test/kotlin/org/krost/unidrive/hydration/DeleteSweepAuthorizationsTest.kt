@@ -25,6 +25,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -325,6 +327,83 @@ class DeleteSweepAuthorizationsTest {
 
         assertEquals("""{"ok":true,"spent":true}""", reply.trim(), "the spent mark is part of the stored record")
         untouched(env, "/a.txt")
+    }
+
+    @Test
+    fun `a_resumed_sweep_past_its_quiet_window_starts_no_released_hold_bar`() = runTest {
+        val record = scratch().resolve("deletes.sweep")
+        var now = 1_700_000_000_000L
+        val first = DeleteSweepAuthorizations(record, nowMs = { now })
+        val sweepId = beginOne(first)
+        assertEquals("""{"ok":true,"sealed":true}""", first.addVerb("""{"sweep_id":"$sweepId","items":[${itemJson("/a.txt")}]}""").trim())
+        // The deletes stopped reaching the sweep before the restart: its stored quiet window is up.
+        now += DeleteSweepProgress.SWEEP_QUIET_MS + 1
+
+        val progress = DeleteSweepProgress(nowMs = { now })
+        DeleteSweepAuthorizations(record, deleteSweep = progress, nowMs = { now })
+
+        assertNull(progress.snapshot(), "a sweep that is not live starts no bar, not even a resumed one")
+    }
+
+    @Test
+    fun `a_resumed_sweep_s_bar_ends_with_the_stored_quiet_window_not_a_fresh_one`() = runTest {
+        // gkrost/unidrive-cli#1347 review: the restart does not reset the quiet window (the stored stamp), so the bar it
+        // restarts must not either — once the sweep can run nothing (sweep_unknown), its bar is gone too.
+        val record = scratch().resolve("deletes.sweep")
+        var now = 1_700_000_000_000L
+        val first = DeleteSweepAuthorizations(record, nowMs = { now })
+        val sweepId = beginOne(first)
+        assertEquals("""{"ok":true,"sealed":true}""", first.addVerb("""{"sweep_id":"$sweepId","items":[${itemJson("/a.txt")}]}""").trim())
+        now += DeleteSweepProgress.SWEEP_QUIET_MS / 2
+
+        val progress = DeleteSweepProgress(nowMs = { now })
+        val resumed = DeleteSweepAuthorizations(record, deleteSweep = progress, nowMs = { now })
+        assertEquals(sweepId, progress.snapshot()?.sweepId, "the sweep is still live: its bar comes back")
+        now += DeleteSweepProgress.SWEEP_QUIET_MS / 2 + 1
+
+        assertNull(progress.snapshot(), "the stored quiet window is up: the resumed bar goes with it, not a window later")
+        val auth = resumed.authoriseDelete(facts(), sweepId, marked = false, needsSweep = true)
+        assertEquals("sweep_unknown", (auth as DeleteSweepAuthorizations.DeleteSweepAuth.Refused).token, "and the sweep can run nothing")
+    }
+
+    /** A sealed one-item sweep over [path] in [store], and its item approved: its delete is in flight. */
+    private fun inFlight(store: DeleteSweepAuthorizations, path: String): DeleteSweepAuthorizations.SweepItem {
+        val sweepId = beginOne(store, path)
+        assertEquals("""{"ok":true,"sealed":true}""", store.addVerb("""{"sweep_id":"$sweepId","items":[${itemJson(path)}]}""").trim())
+        return assertNotNull((store.authoriseDelete(facts(path), sweepId, marked = false, needsSweep = true) as DeleteSweepAuthorizations.DeleteSweepAuth.Approved).item)
+    }
+
+    @Test
+    fun `a_replaced_sweep_s_late_landing_counts_nothing_off_the_new_sweep_s_bar`() = runTest {
+        // gkrost/unidrive-cli#1347 review: the delete of the first sweep's item is still running when a new sweep is
+        // begun and sealed; its late ok is not the new sweep's landing, so the new sweep's bar keeps its item owed.
+        var now = 1_700_000_000_000L
+        val progress = DeleteSweepProgress(nowMs = { now })
+        val store = DeleteSweepAuthorizations(scratch().resolve("deletes.sweep"), deleteSweep = progress, nowMs = { now })
+        val old = inFlight(store, "/a.txt")
+        val newId = beginOne(store, "/b.txt")
+        assertEquals("""{"ok":true,"sealed":true}""", store.addVerb("""{"sweep_id":"$newId","items":[${itemJson("/b.txt")}]}""").trim())
+
+        store.confirmDelete(old)
+
+        assertEquals(newId to 1, progress.snapshot()?.let { it.sweepId to it.remaining }, "the new sweep's item is still owed")
+    }
+
+    @Test
+    fun `a_replaced_sweep_s_late_landing_does_not_restart_the_new_sweep_s_quiet_window`() = runTest {
+        // gkrost/unidrive-cli#1347 review: nothing of the new sweep landed, so its quiet window runs from its seal.
+        var now = 1_700_000_000_000L
+        val store = DeleteSweepAuthorizations(scratch().resolve("deletes.sweep"), nowMs = { now })
+        val old = inFlight(store, "/a.txt")
+        val newId = beginOne(store, "/b.txt")
+        assertEquals("""{"ok":true,"sealed":true}""", store.addVerb("""{"sweep_id":"$newId","items":[${itemJson("/b.txt")}]}""").trim())
+        now += DeleteSweepProgress.SWEEP_QUIET_MS / 2
+
+        store.confirmDelete(old)
+        now += DeleteSweepProgress.SWEEP_QUIET_MS / 2 + 1
+
+        val auth = store.authoriseDelete(facts("/b.txt"), newId, marked = false, needsSweep = true)
+        assertEquals("sweep_unknown", (auth as DeleteSweepAuthorizations.DeleteSweepAuth.Refused).token, "the old sweep's landing kept the new one alive")
     }
 
     // ── the released-hold progress carries the begin's identity ────────────────────────────────
@@ -903,5 +982,84 @@ class DeleteSweepAuthorizationsTest {
         assertEquals("""{"ok":true}""", rig.h.handle("conn", """{"verb":"deletes.sweep_cancel","sweep_id":"$sweepId"}""").trim())
 
         assertEquals(marked, rig.progress.snapshot(), "the cancel drops only the bar its own sweep started")
+    }
+
+    @Test
+    fun `an_ordinary_marked_delete_with_the_sealed_sweep_s_total_counts_its_own_bar_not_the_sealed_one`() = runTest {
+        // gkrost/unidrive-cli#1347: under the off policy an ordinary delete marked with a total EQUAL to a sealed
+        // sweep's count must not count off the approved sweep's bar — completions match by sweep_id, and the mark
+        // keeps a bar of its own.
+        val env = HydrationTestEnv()
+        for (path in listOf("/a.txt", "/b.txt", "/c.txt", "/d.txt")) env.stateDb.insertUnhydratedEntry(path, remoteSize = 5)
+        val rig = barRig(env, markedDeleteNeedsSweep = false)
+        val sweepId = sealedSweep(rig.h, itemJson("/a.txt"), itemJson("/b.txt"))
+        assertBar(rig, sweepId, remaining = 2, why = "the seal starts the approved sweep's bar")
+
+        assertEquals(
+            """{"ok":true}""",
+            rig.h.handle("conn", """{"verb":"hydration.unlink","path":"/c.txt","sweep_total":2}""").trim(),
+            "the ordinary delete runs unguarded under the off policy",
+        )
+        val own = assertNotNull(rig.progress.snapshot(), "the ordinary delete's mark starts a bar of its own")
+        assertNotEquals(sweepId, own.sweepId, "an ordinary delete never counts off the approved sweep's bar")
+        assertEquals(1, own.remaining, "it counted its own bar, whose total repeats the mark")
+
+        // The sealed sweep's own landing counts by its sweep_id — it does not touch the ordinary hold's bar.
+        assertEquals("""{"ok":true}""", rig.h.handle("conn", unlinkWith(sweepId, "/a.txt")).trim())
+        val after = assertNotNull(rig.progress.snapshot())
+        assertEquals(1, after.remaining, "the approved sweep's landing is not the ordinary hold's")
+        assertEquals(own.sweepId, after.sweepId, "the ordinary hold's bar is still the one shown")
+
+        // And the second ordinary marked delete drains that bar, not the sealed sweep's remaining item.
+        assertEquals("""{"ok":true}""", rig.h.handle("conn", """{"verb":"hydration.unlink","path":"/d.txt","sweep_total":2}""").trim())
+        assertNull(rig.progress.snapshot(), "the ordinary hold is drained: its bar is gone")
+    }
+
+    @Test
+    fun `an_ordinary_marked_delete_beside_a_resumed_sweep_counts_its_own_bar_and_the_resumed_sweep_counts_by_its_id`() = runTest {
+        // gkrost/unidrive-cli#1347 review: the equal-total mark beside a RESUMED bar, not only a freshly sealed one.
+        // The restart brings the bar back over the runnable items; the ordinary mark's equal total displaces it (one
+        // bar at a time, as the wire shows); the resumed sweep's own landing still counts by its sweep_id and never
+        // off the ordinary hold's bar.
+        val env = HydrationTestEnv()
+        for (path in listOf("/a.txt", "/b.txt", "/c.txt", "/d.txt", "/e.txt")) env.stateDb.insertUnhydratedEntry(path, remoteSize = 5)
+        val record = scratch().resolve("deletes.sweep")
+        var now = 1_700_000_000_000L
+        val first = DeleteSweepAuthorizations(record, nowMs = { now })
+        val beginReply = first.beginVerb("""{"count":3,"items_hash":"${hashOf(itemJson("/a.txt"), itemJson("/b.txt"), itemJson("/e.txt"))}"}""")
+        val sweepId = Json.parseToJsonElement(beginReply).jsonObject.getValue("sweep_id").jsonPrimitive.content
+        assertEquals(
+            """{"ok":true,"sealed":true}""",
+            first.addVerb("""{"sweep_id":"$sweepId","items":[${itemJson("/a.txt")},${itemJson("/b.txt")},${itemJson("/e.txt")}]}""").trim(),
+        )
+        // /a.txt is spent and its delete landed: the restart's bar holds only what it can still run (two items).
+        val spent = first.authoriseDelete(facts("/a.txt"), sweepId, marked = false, needsSweep = true)
+        first.confirmDelete((spent as DeleteSweepAuthorizations.DeleteSweepAuth.Approved).item!!)
+
+        val bar = DeleteSweepProgress(nowMs = { now })
+        val resumed = DeleteSweepAuthorizations(record, deleteSweep = bar, nowMs = { now })
+        val h = handler(env, resumed, markedDeleteNeedsSweep = false, deleteSweep = bar)
+        val resumedBar = assertNotNull(bar.snapshot(), "the resumed sweep's bar comes back over the runnable items")
+        assertEquals(sweepId, resumedBar.sweepId)
+        assertEquals(2, resumedBar.remaining)
+
+        assertEquals(
+            """{"ok":true}""",
+            h.handle("conn", """{"verb":"hydration.unlink","path":"/c.txt","sweep_total":2}""").trim(),
+            "the ordinary delete with the resumed sweep's total runs unguarded under the off policy",
+        )
+        val own = assertNotNull(bar.snapshot(), "the ordinary mark's bar is its own")
+        assertNotEquals(sweepId, own.sweepId, "an ordinary delete never counts off the resumed sweep's bar")
+        assertEquals(1, own.remaining)
+
+        // The resumed sweep's own landing counts by its sweep_id — it does not touch the ordinary hold's bar.
+        assertEquals("""{"ok":true}""", h.handle("conn", unlinkWith(sweepId, "/b.txt")).trim())
+        val after = assertNotNull(bar.snapshot())
+        assertEquals(1, after.remaining, "the resumed sweep's landing is not the ordinary hold's")
+        assertEquals(own.sweepId, after.sweepId, "the ordinary hold's bar is still the one shown")
+
+        // And the second ordinary marked delete drains that bar; the resumed sweep's item is spent, its bar stays gone.
+        assertEquals("""{"ok":true}""", h.handle("conn", """{"verb":"hydration.unlink","path":"/d.txt","sweep_total":2}""").trim())
+        assertNull(bar.snapshot(), "the ordinary hold is drained: no bar returns for the displaced sweep")
     }
 }

@@ -53,7 +53,8 @@ import java.util.UUID
  * sealing the credential files get ([CredentialProtectors.sealableAtRestDefault]: the vault-key seal over the
  * platform store, the owner-only file where a host has none). A daemon restart reloads it and resumes without a
  * second prompt; the quiet expiry ([DeleteSweepProgress.SWEEP_QUIET_MS] of no landed delete) still applies, and the
- * `last_activity_ms` it is measured from is part of the stored record. One sweep at a time, in memory and on disk.
+ * `last_activity_ms` it is measured from is part of the stored record. A resumed sealed sweep restarts its bar over
+ * the items it can still run (gkrost/unidrive-cli#1347). One sweep at a time, in memory and on disk.
  * Honest limit, as the design records: an unmarked recursive `rmdir` has no ceiling under `destructive` — this
  * guards the approved release, not a stolen token.
  */
@@ -125,7 +126,15 @@ class DeleteSweepAuthorizations(
         var lastActivityMs: Long,
     )
 
-    private var sweep: Sweep? = load()
+    private var sweep: Sweep? = load()?.also { resumed ->
+        // gkrost/unidrive-cli#1347: a resumed sealed sweep restarts its released-hold bar over the items it can still
+        // run — its spent items answer spent:true or sweep_item_not_landed and never run again. A sweep the deletes
+        // had already stopped reaching (its stored quiet window is up) is not live: it starts no bar. The bar keeps the
+        // stored quiet stamp, so it ends when the sweep does, not a fresh window after the restart.
+        if (resumed.sealed && nowMs() - resumed.lastActivityMs <= DeleteSweepProgress.SWEEP_QUIET_MS) {
+            deleteSweep?.beginSealed(resumed.sweepId, resumed.items.count { !it.spent }, lastActivityAtMs = resumed.lastActivityMs)
+        }
+    }
 
     // ---- the verbs ----
 
@@ -252,8 +261,8 @@ class DeleteSweepAuthorizations(
         item.spent = false
         if (tryPersist(current)) return refusal
         item.spent = true
-        // Spent without landing: it can never run again, so the released-hold bar counts it off.
-        deleteSweep?.completed(current.count, landed = false)
+        // Spent without landing: it can never run again, so the released-hold bar counts it off (by sweep_id, #1347).
+        deleteSweep?.completed(current.sweepId, landed = false)
         return SweepUnspendFailedReply(refused = token, reply = Json.parseToJsonElement(refusal).jsonObject).encode()
     }
 
@@ -266,22 +275,24 @@ class DeleteSweepAuthorizations(
     fun failed(auth: DeleteSweepAuth) {
         val item = (auth as? DeleteSweepAuth.Approved)?.item ?: return
         val current = sweep?.takeIf { s -> s.items.any { it === item } } ?: return
-        deleteSweep?.completed(current.count, landed = false)
+        deleteSweep?.completed(current.sweepId, landed = false)
     }
 
     /**
      * The approved delete of [item] landed ok: its spend was already persisted in [authoriseDelete] before the delete
      * ran, so the item is marked landed, the sweep's quiet window restarts, and the released-hold progress counts one
      * item off. A failed persist keeps the in-memory marks (a retry in this process answers spent:true) and only logs;
-     * after a restart the disk does not say landed, so the retry is refused `sweep_item_not_landed` (fail safe).
+     * after a restart the disk does not say landed, so the retry is refused `sweep_item_not_landed` (fail safe). A
+     * sweep dropped or replaced while the delete ran has nothing to count: the landing is not the current sweep's, so
+     * it neither counts off that sweep's bar nor restarts its quiet window (gkrost/unidrive-cli#1347).
      */
     @Synchronized
     fun confirmDelete(item: SweepItem) {
-        val current = sweep ?: return
-        if (current.items.any { it === item }) item.landed = true
+        val current = sweep?.takeIf { s -> s.items.any { it === item } } ?: return
+        item.landed = true
         current.lastActivityMs = nowMs()
         tryPersist(current)
-        deleteSweep?.completed(current.count)
+        deleteSweep?.completed(current.sweepId)
     }
 
     // ---- state ----

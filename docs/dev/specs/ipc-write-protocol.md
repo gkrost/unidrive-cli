@@ -842,7 +842,9 @@ deletes.sweep_cancel{sweep_id}                          -> {"ok":true}
 - The sweep is an authorisation that outlives the daemon process (owner decision on the issue): the record is stored
   sealed at rest in the profile folder (`deletes.sweep`, owner-only, the credential files' sealing), and a restart
   resumes it without a second prompt. The quiet expiry of the released-hold progress still applies: a sweep whose
-  deletes stop landing for a while is forgotten, and its `sweep_id` answers `sweep_unknown` afterwards.
+  deletes stop landing for a while is forgotten, and its `sweep_id` answers `sweep_unknown` afterwards. A resumed
+  sweep's `delete_sweep` bar comes back with the same `sweep_id` over the items it can still run (its `total` is
+  that number, `started_at_ms` the resume) and clears when the stored quiet window ends (gkrost/unidrive-cli#1347).
 - Under `require_presence = "destructive"` a delete marked `sweep_total` without a `sweep_id` is refused
   `sweep_required` (fail closed); an ordinary (unmarked) delete stays unguarded — the recorded limit of the design
   (section 3.7). With the policy `off` the deletes behave exactly as before; the sweep verbs themselves are not

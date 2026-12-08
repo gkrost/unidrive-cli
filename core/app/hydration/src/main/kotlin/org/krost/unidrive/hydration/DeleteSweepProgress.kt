@@ -19,7 +19,10 @@ import java.util.UUID
  * decrements. A sealed sweep (gkrost/unidrive-cli#798, deletes under a `sweep_id`) follows its items instead
  * (gkrost/unidrive-cli#1330): a refusal that gave its item back stays owed, an item that stays spent without landing
  * (a provider failure) is counted off at once ([completed] with `landed = false`), and a sweep that is dropped
- * (cancelled, replaced, mismatched, expired) takes its bar with it ([dropped]). A sweep whose deletes stop landing is cleared after [SWEEP_QUIET_MS] (a big subtree rmdir can occupy the
+ * (cancelled, replaced, mismatched, expired) takes its bar with it ([dropped]). Its completions count by its
+ * `sweep_id`, never by a mark's total (gkrost/unidrive-cli#1347 — a resumed sweep's bar holds only the items it can
+ * still run, which no mark repeats); the bar a bare `sweep_total` mark declares is the unmarked path's own, so an
+ * ordinary delete beside a sealed sweep cannot count off the approved sweep. A sweep whose deletes stop landing is cleared after [SWEEP_QUIET_MS] (a big subtree rmdir can occupy the
  * engine for minutes, gkrost/unidrive-cli#634, so the window is generous like the outcome table's TTL) — the fields
  * then read as absent, the same as after the last item landed. Thread-safe: the IPC handlers and the status reply run
  * on different pools.
@@ -47,6 +50,9 @@ class DeleteSweepProgress(private val nowMs: () -> Long = System::currentTimeMil
 
     private class Sweep(
         val sweepId: String,
+        // gkrost/unidrive-cli#1347: true for the bar a bare `sweep_total` mark declared (no sweep_id). Its completions
+        // match it by total; a sealed sweep's bar is matched by its sweep_id, so a mark never counts off that one.
+        val declared: Boolean,
         val total: Int,
         var remaining: Int,
         val startedAtMs: Long,
@@ -58,47 +64,67 @@ class DeleteSweepProgress(private val nowMs: () -> Long = System::currentTimeMil
     /**
      * A request marked `sweep_total` arrived. The first mark of a sweep starts it; a repeat of the same total (the
      * client re-declares on the ops it sent later, or after its own restart) keeps the sweep with its counted
-     * completions; a different total is a new hold — a new sweep with a new id and a full remaining.
+     * completions; a different total is a new hold — a new sweep with a new id and a full remaining. The keep and the
+     * start concern the mark's own bar only (gkrost/unidrive-cli#1347): a mark never keeps or counts off a sealed
+     * sweep's bar, whatever total it carries.
      */
     @Synchronized
     fun declared(total: Int) {
         if (total <= 0) return
         val now = nowMs()
         val current = live(now)
-        if (current != null && current.total == total) {
+        if (current != null && current.declared && current.total == total) {
             current.lastActivityAtMs = now
             return
         }
-        active = Sweep(UUID.randomUUID().toString(), total, remaining = total, startedAtMs = now, lastActivityAtMs = now)
+        active = Sweep(UUID.randomUUID().toString(), declared = true, total, remaining = total, startedAtMs = now, lastActivityAtMs = now)
     }
 
     /**
      * gkrost/unidrive-cli#798: a held-delete sweep was sealed (`deletes.sweep_add` completed the approved list): the
      * sweep starts here with the BEGIN's `sweep_id` (not a fresh UUID) and the approved count, so the status bar is the
-     * sweep the user approved. A landing delete counts off through [completed] with the same total.
+     * sweep the user approved. A landing delete counts off through [completed] with the same `sweep_id`. The restart
+     * starts a resumed sealed sweep's bar here too (gkrost/unidrive-cli#1347), over the items it can still run, with
+     * [lastActivityAtMs] the sweep's stored quiet stamp: the restart does not reset the window, so the bar ends with it.
      */
     @Synchronized
     fun beginSealed(
         sweepId: String,
         total: Int,
+        lastActivityAtMs: Long = nowMs(),
     ) {
         if (total <= 0) return
-        val now = nowMs()
-        active = Sweep(sweepId, total, remaining = total, startedAtMs = now, lastActivityAtMs = now)
+        active = Sweep(sweepId, declared = false, total, remaining = total, startedAtMs = nowMs(), lastActivityAtMs = lastActivityAtMs)
     }
 
     /**
-     * A delete marked [total] answered ok: one op off the count, and the sweep's quiet window restarts. A delete of a
-     * different total belongs to an earlier sweep (it was in flight when the next hold was declared) and counts nothing.
+     * A delete marked [total] without a `sweep_id` answered ok: one op off the bar that mark declared, and the
+     * sweep's quiet window restarts. A delete of a different total belongs to an earlier hold (it was in flight when
+     * the next hold was declared) and counts nothing. It never counts off a sealed sweep's bar
+     * (gkrost/unidrive-cli#1347), whatever total the mark repeats — that one counts by `sweep_id` below.
+     */
+    @Synchronized
+    fun completed(total: Int) {
+        val now = nowMs()
+        val current = live(now)?.takeIf { it.declared && it.total == total } ?: return
+        current.lastActivityAtMs = now
+        current.remaining -= 1
+        if (current.remaining <= 0) active = null
+    }
+
+    /**
+     * A delete under the sealed sweep [sweepId] counted off: one op, matched by the sweep's id and by nothing else
+     * (gkrost/unidrive-cli#1347 — the bar's total is the sweep's own count, or, after a restart, only the items it
+     * can still run, which no mark repeats). `landed = false` (gkrost/unidrive-cli#1330) for an item that stays
+     * spent without landing: it counts off but restarts no quiet window.
      */
     @Synchronized
     fun completed(
-        total: Int,
-        // gkrost/unidrive-cli#1330: false for a sealed sweep's item that stays spent without landing; it restarts no window.
+        sweepId: String,
         landed: Boolean = true,
     ) {
         val now = nowMs()
-        val current = live(now)?.takeIf { it.total == total } ?: return
+        val current = live(now)?.takeIf { it.sweepId == sweepId } ?: return
         if (landed) current.lastActivityAtMs = now
         current.remaining -= 1
         if (current.remaining <= 0) active = null
