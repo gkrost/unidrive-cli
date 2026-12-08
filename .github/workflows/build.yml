@@ -107,8 +107,11 @@ jobs:
   # ruleset), so the workflow itself cannot be path-filtered: a workflow that never starts leaves the required check
   # pending forever. Instead the heavy jobs are skipped; a skipped job satisfies a required check.
   # A docs file that a test reads is code (archive#1075): a PR that edits only it must run that test, or main goes red after
-  # the merge. `docs_read_by_tests` below names them (today SyncConfigScopeTest reads docs/config-schema/config.schema.json;
-  # the whole folder is listed); a test that starts reading another file under docs/ adds its path there.
+  # the merge. `docs_read_by_tests` below names them: SyncConfigScopeTest and ConfigExampleLockstepTest read
+  # docs/config-schema/ (the whole folder is listed), IpcAuthTest reads docs/dev/specs/ipc-authentication.md,
+  # IpcProgressReporterSpecTest reads docs/dev/specs/sync-progress-events.md, and (gkrost/unidrive-cli#1379)
+  # Jdk27NotesDocTest reads docs/dev/findings/jdk27-notes.md; a test that starts reading another file under docs/ adds its
+  # path there.
   #
   # `full` decides the two second runs of the whole suite, check-windows and check-runtime-jdk (gkrost/unidrive-cli#596).
   # In 74 runs neither caught anything `check` missed except one flaky test, and together they were 42 % of the runner
@@ -158,7 +161,7 @@ jobs:
               ;;
             *) full_build ;;
           esac
-          docs_read_by_tests='^docs/config-schema/'
+          docs_read_by_tests='^docs/config-schema/|^docs/dev/specs/ipc-authentication\.md$|^docs/dev/specs/sync-progress-events\.md$|^docs/dev/findings/jdk27-notes\.md$'
           if [ -z "$files" ] || printf '%s\n' "$files" | grep -qvE '(^docs/|\.md$)' || printf '%s\n' "$files" | grep -qE "$docs_read_by_tests"; then
             # A push to main with code runs every leg, as before; only a pull request picks legs by path.
             [ "$EVENT" != push ] || full_build
