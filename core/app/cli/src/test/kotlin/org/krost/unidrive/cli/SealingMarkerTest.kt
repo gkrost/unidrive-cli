@@ -8,6 +8,7 @@ import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.auth.CredentialStore
 import org.krost.unidrive.auth.KeyedCredentialProtector
 import org.krost.unidrive.io.OwnerOnly
+import org.krost.unidrive.io.VAULT_PASSPHRASE_ENV
 import org.krost.unidrive.sync.ProfileInfo
 import org.krost.unidrive.sync.RawGeneral
 import org.krost.unidrive.sync.Vault
@@ -139,6 +140,34 @@ class SealingMarkerTest {
         val inner = RecordingProtector()
         CredentialStore(dir.resolve("local"), "token.json", String.serializer(), { true }, KeyedCredentialProtector(inner)).save("refreshed")
         assertEquals(1, inner.writes.size)
+    }
+
+    @Test
+    fun `a writer already running when the vault locks refuses new writes after it`() {
+        sealOn(true)
+        // The daemon started unlocked, with the seal key installed, and its writer was live before the lock.
+        val started =
+            Main().apply {
+                configDir = dir.toString()
+                nonInteractive = true
+                passphraseSourcesFactory = {
+                    PassphraseSources(env = { name -> if (name == VAULT_PASSPHRASE_ENV) pass.concatToString() else null }, consolePresent = { false }, consoleRead = { null })
+                }
+            }
+        assertIs<DaemonVaultStart.Ready>(started.resolveDaemonVaultStart(profile(), RawGeneral()))
+        assertEquals(true, CredentialSeal.current()?.enabled, "the unlocked start installed the seal key")
+        val inner = RecordingProtector()
+        val store = CredentialStore(dir.resolve("local"), "token.json", String.serializer(), { true }, KeyedCredentialProtector(inner))
+        store.save("while-unlocked")
+        assertEquals(1, inner.writes.size, "the writer was live before the lock")
+
+        started.dropVaultData()
+
+        assertEquals(CredentialSeal.Snapshot(key = null, keyRequired = true), CredentialSeal.snapshot(), "the lock published key and policy together")
+        // A fresh entry: no sealed file to guard it, so the refusal can only come from the locked policy.
+        val other = CredentialStore(dir.resolve("other"), "token.json", String.serializer(), { true }, KeyedCredentialProtector(RecordingProtector()))
+        assertFailsWith<CredentialLockedException> { other.save("while-locked") }
+        assertFalse(Files.exists(dir.resolve("other").resolve("token.json")))
     }
 
     @Test
