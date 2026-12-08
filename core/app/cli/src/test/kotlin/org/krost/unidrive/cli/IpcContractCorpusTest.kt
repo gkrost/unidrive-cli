@@ -1018,13 +1018,21 @@ class IpcContractCorpusTest {
      * held-delete sweep's refusals the verb fixtures cannot reach. A delete that names a sweep whose list has not fully
      * arrived is `sweep_not_sealed`; a page that completes the count with a list whose hash is not the begin's is
      * `sweep_mismatch` and drops the sweep (its id is then `sweep_unknown`); a begin whose record cannot be written is
-     * `sweep_store_failed` (the record's place is taken by a folder).
+     * `sweep_store_failed` (the record's place is taken by a folder). `sessions/delete-sweep-not-landed.ndjson`
+     * (gkrost/unidrive-cli#1356): a swept delete the provider failed keeps its item spent, and its retry is refused
+     * `sweep_item_not_landed` instead of answering `spent:true`.
      */
     @Test
     fun delete_sweep_refusal_sessions_match_corpus() = runBlocking {
         val dir = TestScratch.directory("ipc-contract-sweep-refusals")
         val blocked = dir.resolve("blocked.sweep").also { Files.createDirectories(it.resolve("in-the-way")) }
-        for ((session, store) in listOf("delete-sweep-refusals" to dir.resolve("deletes.sweep"), "delete-sweep-store-failed" to blocked)) {
+        val sessions =
+            listOf(
+                "delete-sweep-refusals" to dir.resolve("deletes.sweep"),
+                "delete-sweep-store-failed" to blocked,
+                "delete-sweep-not-landed" to dir.resolve("not-landed.sweep"),
+            )
+        for ((session, store) in sessions) {
             val handler = HydrationIpcHandler(ScriptedHydration(), handleIdRun = "0123456789ab", sweeps = DeleteSweepAuthorizations(store, newSweepId = counterSweepIds()))
             for ((request, expectedReply) in loadSession(session)) {
                 assertEquals(expectedReply, handler.handle(connectionId = "conn-contract", jsonRequest = request), "$session: reply to $request")
@@ -2621,6 +2629,7 @@ class IpcContractCorpusTest {
                 readOnly(path) -> UnlinkResult.Failed(HydrationError.ReadOnly)
                 path == "/docs/sub" -> UnlinkResult.PathIsFolder
                 path == "/docs/uploading.txt" -> UnlinkResult.Busy
+                path == "/docs/provider-fails.txt" -> UnlinkResult.Failed(HydrationError.Generic("the provider answered 500"))
                 else -> UnlinkResult.Ok
             }
 
