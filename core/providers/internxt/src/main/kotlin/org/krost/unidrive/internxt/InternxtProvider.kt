@@ -3838,10 +3838,7 @@ class InternxtProvider(
             val heldLive = content.files.filter { it.isLive() }.mapTo(HashSet()) { it.uuid } +
                 content.children.filter { it.isLive() }.mapTo(HashSet()) { it.uuid }
             checked?.addAll(uuids)
-            for (uuid in uuids) {
-                // Held only as a tombstone is as gone as not held at all: the folder view says the item left the folder.
-                if (uuid !in heldLive) reapReports.reaped(gone, uuid, rowNames[uuid], content)
-            }
+            reapReports.reaped(gone, uuids, rowNames, heldLive, content)
         }
         if (gone.isEmpty()) return files to folders
         return files.map { if (it.uuid in gone) it.copy(deleted = true) else it } to

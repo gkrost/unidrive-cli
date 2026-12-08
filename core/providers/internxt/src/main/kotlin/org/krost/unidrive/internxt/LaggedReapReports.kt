@@ -22,31 +22,40 @@ internal class LaggedReapReports {
     internal var cap: Int = MAX_REPORTS
 
     /**
-     * Marks [uuid] as reaped in [gone] and reports the decision: the folder view's answer — not held at all, or held
-     * only as the tombstone its fields name — beside the stream's live answer, with the row's [name] for the grep.
+     * Marks every row of one parent that [heldLive] does not hold as reaped in [gone] and reports each: the folder
+     * view's answer — not held at all, or held only as the tombstone its fields name — beside the stream's live
+     * answer, with the row's [names] entry for the grep. One pass over the folder view's rows before the loop: a
+     * mass trash of one large folder must not turn the check's one-pass membership test into a scan per reaped row.
      */
     fun reaped(
         gone: MutableSet<String>,
-        uuid: String,
-        name: String?,
+        uuids: List<String>,
+        names: Map<String, String?>,
+        heldLive: Set<String>,
         content: FolderContentResponse,
     ) {
-        gone += uuid
-        val file = content.files.firstOrNull { it.uuid == uuid }
-        val child = content.children.firstOrNull { it.uuid == uuid }
-        val folderAnswer =
-            when {
-                file != null -> "its folder holds it as status=${file.status} deleted=${file.deleted} removed=${file.removed}"
-                child != null -> "its folder holds it as status=${child.status} deleted=${child.deleted} removed=${child.removed}"
-                else -> "its folder does not hold it"
+        val fileRows = content.files.associateBy { it.uuid }
+        val childRows = content.children.associateBy { it.uuid }
+        for (uuid in uuids) {
+            // Held only as a tombstone is as gone as not held at all: the folder view says the item left the folder.
+            if (uuid in heldLive) continue
+            gone += uuid
+            val file = fileRows[uuid]
+            val child = childRows[uuid]
+            val folderAnswer =
+                when {
+                    file != null -> "its folder holds it as status=${file.status} deleted=${file.deleted} removed=${file.removed}"
+                    child != null -> "its folder holds it as status=${child.status} deleted=${child.deleted} removed=${child.removed}"
+                    else -> "its folder does not hold it"
+                }
+            val message =
+                "row {} ({}): the sync stream reports it live; {}; delivered as deleted; " +
+                    "it returns only when the item changes again or a full gather lists it"
+            if (first(uuid)) {
+                log.info(message, uuid, names[uuid] ?: "no name", folderAnswer)
+            } else {
+                log.debug(message, uuid, names[uuid] ?: "no name", folderAnswer)
             }
-        val message =
-            "row {} ({}): the sync stream reports it live; {}; delivered as deleted; " +
-                "it returns only when the item changes again or a full gather lists it"
-        if (first(uuid)) {
-            log.info(message, uuid, name ?: "no name", folderAnswer)
-        } else {
-            log.debug(message, uuid, name ?: "no name", folderAnswer)
         }
     }
 
