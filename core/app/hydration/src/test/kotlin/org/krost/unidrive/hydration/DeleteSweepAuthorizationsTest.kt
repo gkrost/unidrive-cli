@@ -345,6 +345,27 @@ class DeleteSweepAuthorizationsTest {
         assertNull(progress.snapshot(), "a sweep that is not live starts no bar, not even a resumed one")
     }
 
+    @Test
+    fun `a_resumed_sweep_s_bar_ends_with_the_stored_quiet_window_not_a_fresh_one`() = runTest {
+        // gkrost/unidrive-cli#1347 review: the restart does not reset the quiet window (the stored stamp), so the bar it
+        // restarts must not either — once the sweep can run nothing (sweep_unknown), its bar is gone too.
+        val record = scratch().resolve("deletes.sweep")
+        var now = 1_700_000_000_000L
+        val first = DeleteSweepAuthorizations(record, nowMs = { now })
+        val sweepId = beginOne(first)
+        assertEquals("""{"ok":true,"sealed":true}""", first.addVerb("""{"sweep_id":"$sweepId","items":[${itemJson("/a.txt")}]}""").trim())
+        now += DeleteSweepProgress.SWEEP_QUIET_MS / 2
+
+        val progress = DeleteSweepProgress(nowMs = { now })
+        val resumed = DeleteSweepAuthorizations(record, deleteSweep = progress, nowMs = { now })
+        assertEquals(sweepId, progress.snapshot()?.sweepId, "the sweep is still live: its bar comes back")
+        now += DeleteSweepProgress.SWEEP_QUIET_MS / 2 + 1
+
+        assertNull(progress.snapshot(), "the stored quiet window is up: the resumed bar goes with it, not a window later")
+        val auth = resumed.authoriseDelete(facts(), sweepId, marked = false, needsSweep = true)
+        assertEquals("sweep_unknown", (auth as DeleteSweepAuthorizations.DeleteSweepAuth.Refused).token, "and the sweep can run nothing")
+    }
+
     // ── the released-hold progress carries the begin's identity ────────────────────────────────
 
     @Test

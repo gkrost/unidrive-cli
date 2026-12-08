@@ -84,16 +84,17 @@ class DeleteSweepProgress(private val nowMs: () -> Long = System::currentTimeMil
      * gkrost/unidrive-cli#798: a held-delete sweep was sealed (`deletes.sweep_add` completed the approved list): the
      * sweep starts here with the BEGIN's `sweep_id` (not a fresh UUID) and the approved count, so the status bar is the
      * sweep the user approved. A landing delete counts off through [completed] with the same `sweep_id`. The restart
-     * starts a resumed sealed sweep's bar here too (gkrost/unidrive-cli#1347), over the items it can still run.
+     * starts a resumed sealed sweep's bar here too (gkrost/unidrive-cli#1347), over the items it can still run, with
+     * [lastActivityAtMs] the sweep's stored quiet stamp: the restart does not reset the window, so the bar ends with it.
      */
     @Synchronized
     fun beginSealed(
         sweepId: String,
         total: Int,
+        lastActivityAtMs: Long = nowMs(),
     ) {
         if (total <= 0) return
-        val now = nowMs()
-        active = Sweep(sweepId, declared = false, total, remaining = total, startedAtMs = now, lastActivityAtMs = now)
+        active = Sweep(sweepId, declared = false, total, remaining = total, startedAtMs = nowMs(), lastActivityAtMs = lastActivityAtMs)
     }
 
     /**

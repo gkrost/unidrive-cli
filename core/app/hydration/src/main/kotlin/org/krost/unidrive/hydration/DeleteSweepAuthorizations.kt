@@ -129,9 +129,10 @@ class DeleteSweepAuthorizations(
     private var sweep: Sweep? = load()?.also { resumed ->
         // gkrost/unidrive-cli#1347: a resumed sealed sweep restarts its released-hold bar over the items it can still
         // run — its spent items answer spent:true or sweep_item_not_landed and never run again. A sweep the deletes
-        // had already stopped reaching (its stored quiet window is up) is not live: it starts no bar.
+        // had already stopped reaching (its stored quiet window is up) is not live: it starts no bar. The bar keeps the
+        // stored quiet stamp, so it ends when the sweep does, not a fresh window after the restart.
         if (resumed.sealed && nowMs() - resumed.lastActivityMs <= DeleteSweepProgress.SWEEP_QUIET_MS) {
-            deleteSweep?.beginSealed(resumed.sweepId, resumed.items.count { !it.spent })
+            deleteSweep?.beginSealed(resumed.sweepId, resumed.items.count { !it.spent }, lastActivityAtMs = resumed.lastActivityMs)
         }
     }
 

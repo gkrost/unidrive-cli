@@ -17,7 +17,8 @@ import kotlin.test.assertNull
  * handler, sweep store and released-hold bar on one fake clock, checked after each event against a model: the bar shows
  * the sweep exactly while it is live and has items it can still run, and then `remaining` is that number.
  * gkrost/unidrive-cli#1347: the sequences run through a restart (`RESTART`) as well — the resumed sweep's bar comes
- * back over exactly the items it can still run, as the stored record says them.
+ * back over exactly the items it can still run, as the stored record says them, and a wait (`WAIT`, two thirds of the
+ * quiet window) lets the clock run, so the resumed bar must end with the stored quiet window, as the sweep does.
  */
 class DeleteSweepBarModelTest {
     private val dirs = mutableListOf<Path>()
@@ -29,7 +30,7 @@ class DeleteSweepBarModelTest {
     }
 
     private enum class Event(val terminal: Boolean = false) {
-        OK_A, OK_B, FAIL_A, FAIL_B, REFUSE_A, REFUSE_B, RESTART,
+        OK_A, OK_B, FAIL_A, FAIL_B, REFUSE_A, REFUSE_B, RESTART, WAIT,
         CANCEL(terminal = true), EXPIRE(terminal = true), PAGE_AFTER_SEAL(terminal = true), REPLACING_BEGIN(terminal = true),
     }
 
@@ -65,6 +66,8 @@ class DeleteSweepBarModelTest {
 
             var live = true
             val runnable = mutableSetOf(a, b)
+            // The sweep's quiet stamp: the seal, then every delete that landed (never a failure or a refusal).
+            var lastLanded = now
             suspend fun delete(path: String, row: String) {
                 env.stateDb.insertUnhydratedEntry(path, remoteSize = 5, isFolder = row == "folder")
                 env.providerForTest.deleteFailure = if (row == "failing") java.io.IOException("the provider answered 500 (model)") else null
@@ -72,9 +75,13 @@ class DeleteSweepBarModelTest {
                 env.providerForTest.deleteFailure = null
             }
             for ((step, event) in events.withIndex()) {
+                fun landed(path: String) {
+                    if (live && path in runnable) lastLanded = now
+                    runnable -= path
+                }
                 when (event) {
-                    Event.OK_A -> delete(a, "file").also { runnable -= a }
-                    Event.OK_B -> delete(b, "file").also { runnable -= b }
+                    Event.OK_A -> delete(a, "file").also { landed(a) }
+                    Event.OK_B -> delete(b, "file").also { landed(b) }
                     Event.FAIL_A -> delete(a, "failing").also { runnable -= a }
                     Event.FAIL_B -> delete(b, "failing").also { runnable -= b }
                     Event.REFUSE_A -> delete(a, "folder")
@@ -87,6 +94,7 @@ class DeleteSweepBarModelTest {
                         store = DeleteSweepAuthorizations(record, deleteSweep = progress, nowMs = { now })
                         h = HydrationIpcHandler(env.hydration, deleteSweep = progress, sweeps = store, markedDeleteNeedsSweep = true)
                     }
+                    Event.WAIT -> now += DeleteSweepProgress.SWEEP_QUIET_MS * 2 / 3
                     Event.CANCEL -> h.handle("conn", """{"verb":"deletes.sweep_cancel","sweep_id":"$sweepId"}""")
                     Event.EXPIRE -> {
                         now += DeleteSweepProgress.SWEEP_QUIET_MS + 1
@@ -95,7 +103,7 @@ class DeleteSweepBarModelTest {
                     Event.PAGE_AFTER_SEAL -> h.handle("conn", """{"verb":"deletes.sweep_add","sweep_id":"$sweepId","items":[${item(a)}]}""")
                     Event.REPLACING_BEGIN -> h.handle("conn", """{"verb":"deletes.sweep_begin","count":1,"items_hash":"${hashOf(item(a))}"}""")
                 }
-                if (event.terminal) live = false
+                if (event.terminal || now - lastLanded > DeleteSweepProgress.SWEEP_QUIET_MS) live = false
                 val at = "after ${events.take(step + 1)}"
                 val bar = progress.snapshot()
                 if (!live || runnable.isEmpty()) {
