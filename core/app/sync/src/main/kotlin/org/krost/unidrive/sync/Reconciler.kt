@@ -234,9 +234,9 @@ class Reconciler(
         // while-TRASHED is explicitly out of scope (v1 last-write-wins).
         //
         // Done BEFORE loading alive entries so the main loop sees the row as
-        // alive and doesn't double-process. `resurrectedPaths` tracks the
-        // paths so the main loop can skip them after we've already emitted
-        // (or deliberately not emitted) the right action.
+        // alive and doesn't double-process. `resurrectedPaths` tracks the cloud paths so the main loop
+        // skips them after we've already emitted (or deliberately not emitted) the right action;
+        // `resurrectedFromPaths` tracks the rows' stored paths so the recovery loops skip them (#1350).
         // archive#115: alias context for transparent locale-alias adoption. The action
         // `path` stays real-local everywhere; the canonical remote path is
         // carried out-of-band via SyncAction.remoteTarget. Remote-delta keys
@@ -253,11 +253,9 @@ class Reconciler(
             if (alias.isEmpty) remoteChanges
             else remoteChanges.entries.associate { (k, v) -> alias.remoteToLocal(k) to v }
 
-        val trashedByRemoteId =
-            db.recovery.trashedEntries()
-                .mapNotNull { e -> e.remoteId?.let { it to e } }
-                .toMap()
+        val trashedByRemoteId = db.recovery.trashedEntries().mapNotNull { e -> e.remoteId?.let { it to e } }.toMap()
         val resurrectedPaths = mutableSetOf<String>()
+        val resurrectedFromPaths = mutableSetOf<String>()
         val resurrectedActions = mutableListOf<SyncAction>()
         if (trashedByRemoteId.isNotEmpty()) {
             for ((path, item) in remoteChangesLocal) {
@@ -277,6 +275,7 @@ class Reconciler(
                 // pass would read it as a local delete and trash the restored file again. Unhydrated, it is re-planned.
                 if (!db.setStatusExists(item.id, unhydrate = needsRefill)) continue
                 resurrectedPaths.add(path)
+                trashedByRemoteId[item.id]?.let { resurrectedFromPaths.add(it.path) }
                 if (needsRefill) {
                     resurrectedActions.add(SyncAction.DownloadContent(path, item))
                 }
@@ -363,6 +362,7 @@ class Reconciler(
         val coveredPaths = actions.mapTo(mutableSetOf()) { it.path }
         // A case-only move covers the new names below a renamed folder too: their pending-upload rows are no orphans.
         coveredPaths.addAll(renamedInCase)
+        coveredPaths.addAll(resurrectedFromPaths)
         // UD-901b: snapshot action count before the recovery loops so the post-pass below
         // can identify exactly which actions came from recovery and walk their ancestor
         // chains for missing-parent CreateRemoteFolder synthesis.
