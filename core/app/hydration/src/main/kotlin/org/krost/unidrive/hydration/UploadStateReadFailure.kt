@@ -1,5 +1,6 @@
 package org.krost.unidrive.hydration
 
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.telemetry.TransferHandle
 import org.krost.unidrive.telemetry.TransferResult
 
@@ -16,6 +17,7 @@ internal suspend fun HydrationImpl.failedUploadCompletion(
     val err = HydrationError.Generic(e.message ?: "upload failed")
     stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
     tx?.finish(TransferResult.FAILED, errorClass = e.javaClass.simpleName, message = e.message)
-    log.warn("upload of {} ended on a failed state read: the row stays pending for the next start", path)
+    log.warn("upload of {} ended on a failed state read: the row stays pending for the next start", LogPath.of(path))
+    log.debug("upload of {} ended on a failed state read", path)
     return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
 }
