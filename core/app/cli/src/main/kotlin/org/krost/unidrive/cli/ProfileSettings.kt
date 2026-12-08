@@ -436,10 +436,11 @@ internal object ProfileSettings {
 
     // `max_concurrent_transfers`: the range the config parser enforces (SyncConfig.kt's validateDaemonLimit
     // call, 1..MAX_CONCURRENT_TRANSFERS_CEILING from SyncConfigLimits.kt), so a value this refuses and a
-    // value the parser refuses are the same set.
+    // value the parser refuses are the same set. Its own digits check instead of `nonNegative`: that one's
+    // refusal says "from 0", and this key's floor is 1, so every refusal here names the real bound.
     private fun maxConcurrentTransfersToml(raw: String): String {
-        val n = nonNegative(MAX_CONCURRENT_TRANSFERS, raw, MAX_CONCURRENT_TRANSFERS_CEILING.toLong())
-        if (n < 1) {
+        val n = raw.trim().takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.toLongOrNull()
+        if (n == null || n < 1 || n > MAX_CONCURRENT_TRANSFERS_CEILING.toLong()) {
             throw ProfileCommandError(
                 "invalid_value",
                 "$MAX_CONCURRENT_TRANSFERS must be a whole number from 1 to $MAX_CONCURRENT_TRANSFERS_CEILING, got '$raw'",

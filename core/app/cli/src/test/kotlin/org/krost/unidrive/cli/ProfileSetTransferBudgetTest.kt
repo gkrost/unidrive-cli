@@ -123,10 +123,13 @@ class ProfileSetTransferBudgetTest {
     fun `set max_concurrent_transfers refuses anything outside 1 to the ceiling or not a whole number, and changes nothing`() {
         writeConfig(oneProfile)
         val before = config()
+        val bound = "must be a whole number from 1 to $MAX_CONCURRENT_TRANSFERS"
         for (bad in listOf("0", "${MAX_CONCURRENT_TRANSFERS + 1}", "-1", "ten", "", "1.5")) {
             // "--" so a leading minus is a value, not an option.
             assertEquals(1, run("profile", "set", "--json", "work", "max_concurrent_transfers", "--", bad), "value '$bad'")
             assertEquals("invalid_value", json().getValue("error").jsonPrimitive.content, "value '$bad'")
+            // Every refusal names the parser's real bound — never a floor of 0, which no valid value has.
+            assertTrue(bound in json().getValue("message").jsonPrimitive.content, "message for '$bad' must name 1 to $MAX_CONCURRENT_TRANSFERS")
         }
         assertEquals(before, config())
     }
