@@ -24,6 +24,7 @@ import java.util.WeakHashMap
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 
 /**
  * The one place that names the HTTP engine of the data plane: every Ktor client of the app is built here, so another
@@ -40,6 +41,8 @@ import java.util.concurrent.TimeUnit
  *   each with its own dispatcher, and the default admits 5 calls per host where the retry budgets admit up to 16.
  * - Dispatcher threads are daemons, so an idle one cannot keep a one-shot CLI process alive.
  * - Idle connections are dropped after [IDLE_CONNECTION_SECONDS].
+ * - TLS writes are gathered into whole records instead of one record per 8 KiB Okio segment
+ *   ([CoalescingSslSocketFactory]; #1365).
  *
  * A pooled connection the server closed: OkHttp has no reader on an idle connection and learns of the close only on
  * use, as an EOF on zero bytes ("unexpected end of stream", `newline not found: limit=0`) or a reset. OkHttp's own
@@ -69,14 +72,26 @@ public fun unidriveHttpClient(
         configure = configure,
     )
 
-/** Test seams: the name lookup, a count of probes, and the idle time before a probe (see [probeFindsItClosed]). */
+/**
+ * Test seams: the name lookup, a count of probes, the idle time before a probe (see [probeFindsItClosed]), the plain
+ * sockets (OkHttp's default; a test counts their writes) and whether TLS writes are gathered (a measurement compares both).
+ */
 internal fun buildUnidriveHttpClient(
     tls: ClientTls? = null,
     lookup: Dns? = null,
     onProbe: (() -> Unit)? = null,
     probeAfterIdleNanos: Long = PROBE_AFTER_IDLE_NANOS,
+    rawSockets: SocketFactory = SocketFactory.getDefault(),
+    gatherTlsWrites: Boolean = true,
     configure: HttpClientConfig<*>.() -> Unit,
 ): HttpClient {
+    // Built once here, not per OkHttp client Ktor derives: the pool reuses a connection only for an equal factory.
+    val tlsSockets =
+        when {
+            !gatherTlsWrites -> null
+            tls != null -> CoalescingSslSocketFactory(tls.socketFactory, tls.trustManager)
+            else -> CoalescingSslSocketFactory.platform
+        }
     val pool = ConnectionPool(MAX_IDLE_CONNECTIONS, IDLE_CONNECTION_SECONDS, TimeUnit.SECONDS)
     val lastUse = Collections.synchronizedMap(WeakHashMap<Connection, Long>())
     // The calls whose request failed on a connection that had been idle for a probe's wait or longer.
@@ -151,7 +166,11 @@ internal fun buildUnidriveHttpClient(
                 protocols(listOf(Protocol.HTTP_1_1))
                 connectionPool(pool)
                 dispatcher(dispatcher)
-                if (tls != null) sslSocketFactory(tls.socketFactory, tls.trustManager)
+                socketFactory(rawSockets)
+                when {
+                    tlsSockets != null -> sslSocketFactory(tlsSockets, tlsSockets.trustManager)
+                    tls != null -> sslSocketFactory(tls.socketFactory, tls.trustManager)
+                }
                 if (tls != null) hostnameVerifier { _, _ -> true }
             }
         }
