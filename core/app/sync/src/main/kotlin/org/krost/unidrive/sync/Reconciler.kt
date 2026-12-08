@@ -276,9 +276,7 @@ class Reconciler(
                 if (!db.setStatusExists(item.id, unhydrate = needsRefill)) continue
                 resurrectedPaths.add(path)
                 trashedByRemoteId[item.id]?.let { resurrectedFromPaths.add(it.path) }
-                if (needsRefill) {
-                    resurrectedActions.add(SyncAction.DownloadContent(path, item))
-                }
+                if (needsRefill) resurrectedActions.add(SyncAction.DownloadContent(path, item))
                 // Local copy present + hash matches → no-op (main loop's
                 // UNCHANGED+UNCHANGED branch handles the absence of action).
             }
@@ -480,7 +478,7 @@ class Reconciler(
         dropDownloadsOntoLocalCaseTwins(actions, localChanges)
         settleTouchedFolderConflicts(actions, remoteChangesLocal, entryByPath)
         detectMoves(actions, entryByPath, alias)
-        detectRemoteRenames(actions, remoteChanges, entryByRemoteId, localChanges, alias)
+        detectRemoteRenames(actions, remoteChanges, entryByRemoteId, localChanges, alias, resurrectedPaths)
         lastUnhydratedFolderDeletes = dropUnhydratedFolderDeletes(actions, entryByPath)
         keepFoldersHoldingChangedRemoteChildren(actions, entryByPath)
         keepFoldersHoldingUntrackedRemoteContent(actions, remoteChangesLocal, entryByPath)
@@ -1618,16 +1616,13 @@ class Reconciler(
         // is NOT mistaken for a rename, so no spurious MoveLocal physically moves
         // the file out of the locale-named folder.
         alias: AliasContext = AliasContext.IDENTITY,
+        resurrectedPaths: Set<String> = emptySet(),
     ) {
-        // UD-222: renames of remote non-folders now arrive as DownloadContent (not
-        // CreatePlaceholder) because hydration moved to Pass 2. Scan both action types.
-        // gkrost/unidrive-cli#97: and a both-new conflict of two files, a rename onto an unsynced local file the reconciler
-        // did not adopt (other bytes or another size): the move keeps that file aside (archive#1046). As a conflict alone
-        // the old name stayed on disk without its row, and the next pass uploaded it as a new file.
-        val candidates: List<SyncAction> =
-            actions.filter {
-                it is SyncAction.CreatePlaceholder || it is SyncAction.DownloadContent || isBothNewFileConflict(it, ::resolveLocal)
-            }
+        // A both-new conflict can be a rename onto an unsynced local file. The move preserves the destination
+        // occupant and avoids leaving the source without a row, where the next pass could upload it as new.
+        val candidates = actions.filter {
+            it is SyncAction.CreatePlaceholder || it is SyncAction.DownloadContent || isBothNewFileConflict(it, ::resolveLocal)
+        }
         if (candidates.isEmpty()) return
 
         // Taken out of the plan after the loop in one pass, not by a linear scan of the plan per rename: the candidates
@@ -1670,7 +1665,7 @@ class Reconciler(
                 ),
             )
             val planned = actions.size
-            keepContentAction(actions, candidate.path, remoteItem, oldEntry, localChanges[oldEntry.path])
+            planContentAfterRemoteRename(actions, candidate, remoteItem, oldEntry, localChanges[oldEntry.path], candidate.path in resurrectedPaths)
             if (actions.size > planned) carried.appended(actions.last())
         }
         if (replacedCandidates.isNotEmpty()) {
@@ -1686,26 +1681,22 @@ class Reconciler(
         dropMovesCarriedByFolderMoves(actions)
     }
 
-    /**
-     * archive#1044: the move above carries the old bytes to the new name. When the cloud also changed the file (a rename
-     * together with an edit, or a client that was away for days), the new content is still to be fetched: the
-     * download the move replaced stays, after it. An edit of the old name that was never uploaded would be replaced
-     * by that download, so both versions are kept instead, as for any file changed on both sides; the upload planned
-     * for the old name has no file to read once the move has run.
-     */
-    private fun keepContentAction(
+    private fun planContentAfterRemoteRename(
         actions: MutableList<SyncAction>,
-        newPath: String,
+        candidate: SyncAction,
         remoteItem: CloudItem,
         oldEntry: SyncEntry,
         localState: ChangeState?,
+        resurrected: Boolean,
     ) {
-        if (!renamedContentChanged(remoteItem, oldEntry)) return
-        if (localState == ChangeState.MODIFIED) {
+        val changed = renamedContentChanged(remoteItem, oldEntry)
+        val restoredDownload = resurrected && candidate is SyncAction.DownloadContent
+        if (!changed && !(restoredDownload && isAbsentLocally(oldEntry.path))) return
+        if (changed && localState == ChangeState.MODIFIED) {
             actions.removeAll { it is SyncAction.Upload && it.path == oldEntry.path }
-            actions.add(SyncAction.Conflict(newPath, ChangeState.MODIFIED, ChangeState.MODIFIED, remoteItem, policyForPath(newPath)))
+            actions.add(SyncAction.Conflict(candidate.path, ChangeState.MODIFIED, ChangeState.MODIFIED, remoteItem, policyForPath(candidate.path)))
         } else {
-            actions.add(SyncAction.DownloadContent(newPath, remoteItem))
+            actions.add(SyncAction.DownloadContent(candidate.path, remoteItem))
         }
     }
 
