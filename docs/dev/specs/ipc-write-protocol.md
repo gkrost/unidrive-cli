@@ -52,12 +52,12 @@ code. Request/reply byte shapes are pinned by the golden corpus under
   `invalid_<flag>`: `daemon.pause` `auto`, `auth.logout` `force`, `scope.get`
   `list_excluded`, `scope.set` `dry_run`, `ignore.explain` `is_dir`,
   `history.list` `filters.superseded`, `refresh.run` `reset` and
-  `force_delete` (from contract level 35, shared with gkrost/unidrive-cli#1329,
-  before which a value other than `true` was read as false without a word), and
-  `sync.enumerate` `reset` (from contract level 36, gkrost/unidrive-cli#1348,
-  before which a quoted word read as no reset); the refusal tokens are
-  `invalid_reset` and `invalid_force_delete`. `ignore.explain` and
-  `history.list` take a `null` as absent.
+  `force_delete`, and `sync.enumerate` `reset` (gkrost/unidrive-cli#1348); the
+  refusal tokens are `invalid_reset` and `invalid_force_delete`. The last three
+  refuse from contract level 35, shared with gkrost/unidrive-cli#1329 and without
+  a capability of their own; before it a value other than `true` was read as
+  false without a word. `ignore.explain` and `history.list` take a `null` as
+  absent.
 - Replies are `{"ok":true,...}` or `{"ok":false,"error":"<token>"}`. Error
   tokens are the stable cross-repo contract listed in §7.
 - Events flow only on connections that have issued `hydration.subscribe`.

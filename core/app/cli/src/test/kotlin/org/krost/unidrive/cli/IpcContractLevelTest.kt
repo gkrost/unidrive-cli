@@ -246,11 +246,9 @@ class IpcContractLevelTest {
                 // phase `vault_locked` (registered in IpcErrorTokens) instead of `unknown_verb`, until its provider tail serves;
                 // vault-locked:v1 is listed with vault-unlock:v1. Other wire changes of the same wave are recorded here too,
                 // "shared with #1329", without a raise of their own.
+                // Shared with #1329: refresh.run's `invalid_reset` / `invalid_force_delete` (gkrost/unidrive-cli#1334) and
+                // sync.enumerate's `invalid_reset` (gkrost/unidrive-cli#1348) for a top-level flag that is not a JSON boolean.
                 setOf("capability:vault-locked:v1"),
-                // 36 (gkrost/unidrive-cli#1348): `sync.enumerate` refuses a top-level `reset` that is not a JSON boolean
-                // `invalid_reset` ("true", 1, null), as refresh.run's since level 35; enumerate.reset_boolean:v1 is listed
-                // where the daemon serves sync.enumerate (a mount profile).
-                setOf("capability:enumerate.reset_boolean:v1"),
             )
     }
 }
