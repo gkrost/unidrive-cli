@@ -10,6 +10,8 @@ import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.RemoteContentRefusedForVersionException
 import org.krost.unidrive.sync.FakeCloudProvider
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
@@ -145,6 +147,57 @@ class XtraEncryptedProviderTest {
             }
         assertEquals("not encrypted; upload it again under X-tra or turn X-tra off", refused.reason)
         assertEquals(true, refused.message!!.startsWith(refused.reason), refused.message)
+    }
+
+    // gkrost/unidrive-cli#1322: the upload zeroes its per-file key in a finally; the download's unwrapped key must
+    // not outlive its decrypt either. The double keeps the reference of every array the decrypt was handed, so the
+    // tests answer whether the provider zeroed it once the decrypt answered. If these tests are removed or loosened,
+    // the unwrapped file key of every download stays in the heap for the rest of the process.
+    @Test
+    fun `the download zeroes the file key it unwrapped once the decrypt answered`() {
+        val tmpDir = TestScratch.directory("xtra-provider-key-zero")
+        val storage = mutableMapOf<String, ByteArray>()
+        val strategy = RecordingStrategy(AesGcmStrategy(keys(tmpDir)))
+        val xtra = provider(InMemoryProvider(storage), strategy)
+        val localFile = tmpDir.resolve("zero.txt")
+        Files.writeString(localFile, "zero me after the download")
+        kotlinx.coroutines.runBlocking { xtra.upload(localFile, "/zero.txt") }
+
+        val dest = tmpDir.resolve("zero-out.txt")
+        kotlinx.coroutines.runBlocking { xtra.download("/zero.txt", dest) }
+        assertEquals("zero me after the download", Files.readString(dest))
+
+        assertEquals(1, strategy.handedToDecrypt.size)
+        assertTrue(
+            strategy.handedToDecrypt.single().all { it == 0.toByte() },
+            "the unwrapped file key is zeroed after the decrypt answered",
+        )
+    }
+
+    @Test
+    fun `a download whose decrypt fails its integrity check still zeroes the file key it unwrapped`() {
+        val tmpDir = TestScratch.directory("xtra-provider-key-zero-fail")
+        val storage = mutableMapOf<String, ByteArray>()
+        val strategy = RecordingStrategy(AesGcmStrategy(keys(tmpDir)))
+        val xtra = provider(InMemoryProvider(storage), strategy)
+        val localFile = tmpDir.resolve("tampered.txt")
+        Files.writeString(localFile, "fail the tag")
+        kotlinx.coroutines.runBlocking { xtra.upload(localFile, "/tampered.txt") }
+        // The stored payload's last byte is inside the final segment's tag: the decrypt fails mid-stream.
+        storage["/tampered.txt"] = storage["/tampered.txt"]!!.also {
+            it[it.size - 1] = (it[it.size - 1].toInt() xor 0x5A).toByte()
+        }
+
+        val dest = tmpDir.resolve("tampered-out.txt")
+        assertFailsWith<RemoteContentRefusedDownloadException> {
+            kotlinx.coroutines.runBlocking { xtra.download("/tampered.txt", dest) }
+        }
+
+        assertEquals(1, strategy.handedToDecrypt.size)
+        assertTrue(
+            strategy.handedToDecrypt.single().all { it == 0.toByte() },
+            "the unwrapped file key is zeroed even when the decrypt throws",
+        )
     }
 
     @Test
@@ -1123,6 +1176,24 @@ class XtraEncryptedProviderTest {
         }
         assertTrue(failure.message!!.contains(otherDir.resolve("xtra-tink.key").toString()), failure.message)
         assertEquals("the previous content", Files.readString(dest))
+    }
+}
+
+// gkrost/unidrive-cli#1322: the strategy double of the zeroing tests. It delegates everything and records the
+// reference of every file key a decrypt was handed, so the test can answer whether the provider zeroed the key
+// after the decrypt answered.
+private class RecordingStrategy(private val inner: XtraEncryptionStrategy) : XtraEncryptionStrategy by inner {
+    val handedToDecrypt = mutableListOf<ByteArray>()
+
+    override fun decrypt(
+        input: InputStream,
+        output: OutputStream,
+        fileKey: ByteArray,
+        iv: ByteArray,
+        header: ByteArray,
+    ) {
+        handedToDecrypt += fileKey
+        inner.decrypt(input, output, fileKey, iv, header)
     }
 }
 
