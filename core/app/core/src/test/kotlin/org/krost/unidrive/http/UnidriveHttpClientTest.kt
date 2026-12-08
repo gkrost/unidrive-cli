@@ -475,6 +475,46 @@ class UnidriveHttpClientTest {
     }
 
     @Test
+    fun `a GET reset in a burst is retried on another warm connection and keeps the idle ones`() {
+        // Two keep-alive connections, both just used; then one is reset under a GET (#1364).
+        val bothIn = java.util.concurrent.CountDownLatch(2)
+        val resetDone = java.util.concurrent.atomic.AtomicBoolean()
+        RawServer { s, idx ->
+            var first = true
+            while (true) {
+                val path = (readRequest(s) ?: return@RawServer).first().split(' ')[1]
+                if (first && idx < 2) {
+                    bothIn.countDown()
+                    bothIn.await()
+                }
+                first = false
+                if (path == "/reset" && resetDone.compareAndSet(false, true)) {
+                    s.setSoLinger(true, 0)
+                    s.close()
+                    return@RawServer
+                }
+                ok(s, "answer".toByteArray())
+            }
+        }.use { server ->
+            // The shipped probe wait: both pooled connections count as used a moment ago.
+            buildUnidriveHttpClient {
+                install(HttpTimeout) {
+                    connectTimeoutMillis = 5_000
+                    socketTimeoutMillis = 5_000
+                    requestTimeoutMillis = 30_000
+                }
+            }.use { c ->
+                runBlocking {
+                    (1..2).map { async(Dispatchers.IO) { c.get("http://127.0.0.1:${server.port}/warm$it").bodyAsText() } }.awaitAll()
+                    assertEquals("answer", c.get("http://127.0.0.1:${server.port}/reset").bodyAsText())
+                }
+            }
+            assertTrue(resetDone.get(), "the server reset one connection")
+            assertEquals(2, server.accepted.get(), "the retry took the other warm connection; none was dropped for a new handshake")
+        }
+    }
+
+    @Test
     fun `a PUT with a body on a keep-alive connection the server closed meanwhile is sent once, on a fresh one`() {
         val requests = Collections.synchronizedList(mutableListOf<String>())
         closesAfterOneAnswer(requests).use { server ->
