@@ -43,8 +43,8 @@ class LogPathGuardTest {
             class X {
                 fun a() {
                     log.warn("x {}", LogPath.of(path))
-                    log.warn("x {}", LogPath.of(path), LogPath.of(remotePath))
-                    log.warn("folded {}", LogPath.of(paths.fold("") { acc, path -> acc + path }), LogPath.of(dir))
+                    log.warn("x {} -> {}", LogPath.of(path), LogPath.of(remotePath))
+                    log.warn("folded {} in {}", LogPath.of(paths.fold("") { acc, path -> acc + path }), LogPath.of(dir))
                     log.warn("failed: {}", e.message)
                     log.warn("the path, name, file and dir words in a literal are only words")
                     // log.warn("x {}", path)
@@ -62,9 +62,9 @@ class LogPathGuardTest {
             """
             class X {
                 fun a() {
-                    log.warn("x {}", LogPath.of(path), name)
+                    log.warn("x {} -> {}", LogPath.of(path), name)
                     log.error(
-                        "y {}",
+                        "y {} in {}",
                         LogPath.of(remotePath),
                         file,
                     )

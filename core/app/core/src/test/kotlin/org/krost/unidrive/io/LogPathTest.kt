@@ -128,6 +128,27 @@ class LogPathTest {
     }
 
     @Test
+    fun `a path that repeats the root uses of rather than message`() {
+        val root = Path.of("/sync")
+        val clear = root.resolve("archive").resolve("sync").resolve("item").toString()
+        LogPath.use(install("repeated"), listOf(root))
+
+        assertNull(LogPath.message(clear))
+        assertTrue(twelveHex.matches(LogPath.of(clear)))
+        assertNotEquals(LogPath.of("$root/archive"), LogPath.of(clear))
+    }
+
+    @Test
+    fun `a filesystem root is ambiguous in a message with nested separators`() {
+        val root = Path.of("/")
+        val clear = root.resolve("archive").resolve("item").toString()
+        LogPath.use(install("filesystem-root"), listOf(root))
+
+        assertNull(LogPath.message(clear))
+        assertTrue(twelveHex.matches(LogPath.of(clear)))
+    }
+
+    @Test
     fun `the root matches without regard to case on windows and exact case elsewhere`() {
         val dir = install("case")
         val root = Path.of("C:\\Users\\me\\Sync Root")

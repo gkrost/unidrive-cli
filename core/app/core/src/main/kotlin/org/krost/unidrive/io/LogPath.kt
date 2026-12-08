@@ -31,8 +31,7 @@ public object LogPath {
         roots: List<String>,
         ignoreRootCase: Boolean,
     ) {
-        // The roots, longest first, with no boundary that ends a match: an apostrophe, a bracket or ", " can sit
-        // inside a file name, so a path is only ever hashed whole (message). On Windows a root matches any case.
+        // Match roots longest first. Punctuation inside a name cannot identify where the path ends.
         val rootsPattern: Regex? =
             roots.takeIf { it.isNotEmpty() }?.let { r ->
                 val alternatives = r.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
@@ -64,17 +63,14 @@ public object LogPath {
     public fun of(path: String): String = hash(current().key, path)
 
     /**
-     * [text] hashed in full and redacted for urls, when [text] itself is a path under a known root. A line with words
-     * around the path cannot be split — an apostrophe, a bracket or ", " can sit inside a file name — and gives null:
-     * the caller keeps the full line at DEBUG and logs a fixed reason at WARN. A text without a known root is only
-     * redacted for urls.
+     * Redacts URLs in [text] with no known-root match. If the sole match starts the text, hashes the whole text.
+     * A later or repeated match is ambiguous and returns null. Use [of] when the input is a known path.
      */
     public fun message(text: String): String? {
         val s = current()
-        val matches = s.rootsPattern?.findAll(text)?.toList() ?: emptyList()
-        if (matches.isEmpty()) return UrlRedaction.redact(text)
-        if (matches.size != 1 || matches.single().range.first != 0) return null
-        return UrlRedaction.redact(hash(s.key, text))
+        val first = s.rootsPattern?.find(text) ?: return UrlRedaction.redact(text)
+        if (first.range.first != 0 || first.next() != null) return null
+        return hash(s.key, text)
     }
 
     private fun current(): State = state ?: State(processKey, emptyList(), ignoreRootCase = false)
