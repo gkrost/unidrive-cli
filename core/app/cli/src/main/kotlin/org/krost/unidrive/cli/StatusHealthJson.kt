@@ -503,7 +503,10 @@ internal fun daemonCapabilities(
     // trash by path), trash.empty (it empties the whole trash) and trash.purge (it purges named items).
     trashVerbs: List<String> = emptyList(),
 ): List<String> =
-    profileMode.capabilities + NOTIFICATIONS_STATUS_CAPABILITY + ERROR_TOKENS_CAPABILITY +
+    profileMode.capabilities +
+        // sync.enumerate is a mount verb, so the capability of its reset reading is listed exactly there.
+        (if (profileMode == ProfileMode.MOUNT) listOf(ENUMERATE_RESET_BOOLEAN_CAPABILITY) else emptyList()) +
+        NOTIFICATIONS_STATUS_CAPABILITY + ERROR_TOKENS_CAPABILITY +
         (if (hydration) listOf(RUNNING_UPLOADS_CAPABILITY, MATCHES_LOCAL_CAPABILITY, REFUSE_NAME_CAPABILITY, LIST_LIVE_CAPABILITY, LIST_CONTENT_ID_CAPABILITY, HYDRATION_STAT_CAPABILITY, CANCEL_READ_CAPABILITY, HANDLE_STATUS_CAPABILITY, HYDRATION_LOCATE_CAPABILITY, SUBSCRIBE_REPLAY_CAPABILITY, LIST_COMPLETE_CAPABILITY, RMDIR_DISCARD_LOCAL_CAPABILITY, OPEN_READ_ETAG_CAPABILITY, RMDIR_NOT_EMPTY_REASON_CAPABILITY, LIST_CHANGED_BY_CAPABILITY, SWEEP_PROGRESS_CAPABILITY, OPEN_WRITE_MTIME_CAPABILITY, CREATE_PARENTS_CAPABILITY, OPEN_READ_SIZE_CAPABILITY, LIST_PAGING_CAPABILITY, PARENT_GONE_CAPABILITY, org.krost.unidrive.hydration.HydrationIpcHandler.PARENT_GONE_RESOLVE, QUEUED_HANDLE_CAPABILITY, OPEN_READ_ASYNC_CAPABILITY, CACHE_STATS_CAPABILITY, DELETES_SWEEP_GUARD_CAPABILITY) else emptyList()) +
         (if (historyOpen) listOf(HISTORY_ORDER_CAPABILITY, HISTORY_RETRY_CAPABILITY, HISTORY_REPORT_CAPABILITY, HISTORY_REPORT_COUNT_CAPABILITY, HISTORY_SUPERSEDED_CAPABILITY) else emptyList()) +
         (if (uploadIgnore) listOf(IGNORE_EXPLAIN_BATCH_CAPABILITY) else emptyList()) +
@@ -549,4 +552,11 @@ internal const val VAULT_XTRA_CAPABILITY = "vault-xtra:v1"
  * [VAULT_UNLOCK_CAPABILITY].
  */
 internal const val VAULT_LOCKED_CAPABILITY = "vault-locked:v1"
+
+/**
+ * The `daemon.status` capability that says `sync.enumerate` reads only a JSON boolean `reset` and refuses any
+ * other top-level value `invalid_reset`, as refresh.run's (gkrost/unidrive-cli#1348, contract level 36) —
+ * listed where the daemon serves `sync.enumerate`, a mount profile.
+ */
+internal const val ENUMERATE_RESET_BOOLEAN_CAPABILITY = "enumerate.reset_boolean:v1"
 

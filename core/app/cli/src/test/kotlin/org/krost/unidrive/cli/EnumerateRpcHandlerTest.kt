@@ -116,6 +116,134 @@ class EnumerateRpcHandlerTest {
         assertEquals(false, engine.lastReset, "a nested reset is no reset")
     }
 
+    // gkrost/unidrive-cli#1348: as refresh.run (gkrost/unidrive-cli#1334), a top-level `reset` that is not a JSON
+    // boolean is refused invalid_reset before anything runs; a quoted word used to read as no reset.
+    @Test
+    fun enumerate_refuses_a_quoted_true_reset_as_invalid_reset(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val engine = RecordingEngine(enumerateResult = EnumerateResult(ok = true))
+        val handler = EnumerateRpcHandler(engine, scope, emit = {})
+
+        for (value in listOf("\"true\"", "\"false\"")) {
+            assertEquals(
+                """{"ok":false,"error":"invalid_reset"}""",
+                handler.handle("conn-1", """{"verb":"sync.enumerate","reset":$value}"""),
+                "reset=$value",
+            )
+            assertEquals(0, engine.enumerateCount.get(), "reset=$value: the refusal starts no enumeration")
+        }
+    }
+
+    @Test
+    fun enumerate_refuses_a_yes_reset_as_invalid_reset(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val engine = RecordingEngine(enumerateResult = EnumerateResult(ok = true))
+        val handler = EnumerateRpcHandler(engine, scope, emit = {})
+
+        assertEquals("""{"ok":false,"error":"invalid_reset"}""", handler.handle("conn-1", """{"verb":"sync.enumerate","reset":"yes"}"""))
+        assertEquals(0, engine.enumerateCount.get(), "the refusal starts no enumeration")
+    }
+
+    @Test
+    fun enumerate_refuses_a_numeric_reset_as_invalid_reset(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val engine = RecordingEngine(enumerateResult = EnumerateResult(ok = true))
+        val handler = EnumerateRpcHandler(engine, scope, emit = {})
+
+        for (value in listOf("1", "0")) {
+            assertEquals(
+                """{"ok":false,"error":"invalid_reset"}""",
+                handler.handle("conn-1", """{"verb":"sync.enumerate","reset":$value}"""),
+                "reset=$value",
+            )
+            assertEquals(0, engine.enumerateCount.get(), "reset=$value: the refusal starts no enumeration")
+        }
+    }
+
+    @Test
+    fun enumerate_refuses_a_null_reset_as_invalid_reset(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val engine = RecordingEngine(enumerateResult = EnumerateResult(ok = true))
+        val handler = EnumerateRpcHandler(engine, scope, emit = {})
+
+        assertEquals("""{"ok":false,"error":"invalid_reset"}""", handler.handle("conn-1", """{"verb":"sync.enumerate","reset":null}"""))
+        assertEquals(0, engine.enumerateCount.get(), "the refusal starts no enumeration")
+    }
+
+    @Test
+    fun enumerate_refuses_an_array_or_object_reset_as_invalid_reset(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val engine = RecordingEngine(enumerateResult = EnumerateResult(ok = true))
+        val handler = EnumerateRpcHandler(engine, scope, emit = {})
+
+        for (value in listOf("[true]", """{"value":true}""")) {
+            assertEquals(
+                """{"ok":false,"error":"invalid_reset"}""",
+                handler.handle("conn-1", """{"verb":"sync.enumerate","reset":$value}"""),
+                "reset=$value",
+            )
+            assertEquals(0, engine.enumerateCount.get(), "reset=$value: the refusal starts no enumeration")
+        }
+    }
+
+    @Test
+    fun an_absent_reset_is_a_plain_enumerate_not_a_refusal(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val engine = RecordingEngine(enumerateResult = EnumerateResult(ok = true))
+        val handler = EnumerateRpcHandler(engine, scope, emit = {})
+
+        val reply = handler.handle("conn-1", """{"verb":"sync.enumerate"}""")
+        assertTrue(reply.startsWith("""{"ok":true"""), "an absent flag is no refusal: $reply")
+        handler.awaitInFlight()
+        assertEquals(1, engine.enumerateCount.get(), "the plain run started")
+        assertEquals(false, engine.lastReset, "an absent flag is no reset")
+    }
+
+    @Test
+    fun a_refused_enumerate_holds_no_in_flight_slot_and_emits_no_done(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val engine = RecordingEngine(enumerateResult = EnumerateResult(ok = true))
+        val emitted = mutableListOf<String>()
+        val handler = EnumerateRpcHandler(engine, scope, emit = { emitted.add(it) })
+
+        assertEquals("""{"ok":false,"error":"invalid_reset"}""", handler.handle("conn-1", """{"verb":"sync.enumerate","reset":"true"}"""))
+        assertEquals(null, handler.inFlightJobId(), "the refusal reserved nothing")
+        assertEquals(emptyList(), emitted, "the refusal emits no enumerate.done")
+
+        val next = handler.handle("conn-1", """{"verb":"sync.enumerate","reset":true}""")
+        assertTrue(next.startsWith("""{"ok":true"""), "the next valid request is not answered busy: $next")
+        handler.awaitInFlight()
+        assertEquals(true, engine.lastReset, "the valid reset ran")
+    }
+
+    // The refusal is a property of the request, not of the daemon's state: like refresh.run, it is answered
+    // invalid_reset even while another enumeration holds the slot (not busy).
+    @Test
+    fun a_non_boolean_reset_is_refused_even_while_an_enumeration_is_in_flight(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val gate = CompletableDeferred<Unit>()
+        val engine = RecordingEngine(enumerateResult = EnumerateResult(ok = true), gate = gate)
+        val handler = EnumerateRpcHandler(engine, scope, emit = {})
+
+        handler.handle("conn-1", """{"verb":"sync.enumerate","reset":true}""")
+        repeat(200) {
+            if (engine.enumerateCalled) return@repeat
+            kotlinx.coroutines.yield()
+        }
+        assertTrue(engine.enumerateCalled, "the first enumeration must be in flight before the refusal")
+        val firstJobId = handler.inFlightJobId()
+
+        assertEquals(
+            """{"ok":false,"error":"invalid_reset"}""",
+            handler.handle("conn-2", """{"verb":"sync.enumerate","reset":"yes"}"""),
+            "the refusal is answered, not busy",
+        )
+        assertEquals(firstJobId, handler.inFlightJobId(), "the refusal left the running enumeration's slot alone")
+        gate.complete(Unit)
+        handler.awaitInFlight()
+        assertEquals(1, engine.enumerateCount.get(), "the refusal started no second enumeration")
+    }
+
     @Test
     fun second_concurrent_enumerate_returns_busy(): Unit = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
