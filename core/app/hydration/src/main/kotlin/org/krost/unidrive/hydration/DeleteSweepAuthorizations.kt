@@ -401,17 +401,23 @@ class DeleteSweepAuthorizations(
         val itemsHash = body.stringOf("items_hash")?.takeIf { decodeHash(it) != null } ?: return null.also { log.warn("deletes.sweep: {} holds no usable items hash", file) }
         val lastActivityMs = (body["last_activity_ms"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
         val spent = (body["spent"] as? JsonArray)?.map { (it as? JsonPrimitive)?.booleanOrNull == true }
-        // Absent in an older engine's record: its spent items read as not landed (a retry asks for a new approval).
-        val landed = (body["landed"] as? JsonArray)?.map { (it as? JsonPrimitive)?.booleanOrNull == true }
         val parsed = body.items() ?: return null.also { log.warn("deletes.sweep: {} holds no usable items", file) }
         if (parsed.size > count) return null.also { log.warn("deletes.sweep: {} holds more items than its count", file) }
         if (spent != null && spent.size != parsed.size) return null.also { log.warn("deletes.sweep: {} holds a spent array of another length", file) }
-        if (landed != null && landed.size != parsed.size) return null.also { log.warn("deletes.sweep: {} holds a landed array of another length", LogPath.of(file)) }
         val loaded = Sweep(sweepId, count, itemsHash, parsed.map { it.first }.toMutableList(), parsed.map { it.second }.toMutableList(), sealed = body.boolOf("sealed"), lastActivityMs = lastActivityMs)
         spent?.forEachIndexed { i, s -> loaded.items[i].spent = s }
-        landed?.forEachIndexed { i, l -> loaded.items[i].landed = l && loaded.items[i].spent }
+        if (!loaded.takeLanded(body["landed"] as? JsonArray)) return null.also { log.warn("deletes.sweep: {} holds a landed array of another length", LogPath.of(file)) }
         if (loaded.sealed && itemsHashOf(loaded.raw) != itemsHash) return null.also { log.warn("deletes.sweep: {} fails its own items hash", file) }
         return loaded
+    }
+
+    // The stored landed marks onto the loaded items (after their spent marks); false when they are not one per item. Absent
+    // in an older engine's record: its spent items read as not landed, so a retry asks for a new approval.
+    private fun Sweep.takeLanded(landed: JsonArray?): Boolean {
+        if (landed == null) return true
+        if (landed.size != items.size) return false
+        landed.forEachIndexed { i, mark -> items[i].landed = (mark as? JsonPrimitive)?.booleanOrNull == true && items[i].spent }
+        return true
     }
 
     /** A begin whose record cannot be written: the sweep does not exist, and the verb answers `sweep_store_failed`. */
