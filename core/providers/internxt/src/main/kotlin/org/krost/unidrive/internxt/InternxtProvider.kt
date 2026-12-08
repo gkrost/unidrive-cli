@@ -27,6 +27,7 @@ import org.krost.unidrive.internxt.model.InternxtTrashRow
 import org.krost.unidrive.internxt.model.MultipartPart
 import org.krost.unidrive.internxt.model.SharedByMe
 import org.krost.unidrive.internxt.model.tryParseInternxtInstant
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.fileSha256Hex
 import org.krost.unidrive.io.withLocalIoRetry
 import java.nio.file.Files
@@ -1047,10 +1048,11 @@ class InternxtProvider(
             throw e
         }
 
-    // A refusal that was no comparison (#1352): one WARN per object and run, with the guard's own reason.
+    // A refusal that was no comparison (#1352): one WARN per object and run, with the guard's own reason. The
+    // WARN names the path through LogPath; the clear path stays at DEBUG beside it.
     private fun logRefusalReason(fileId: String, remotePath: String, e: RemoteContentRefusedDownloadException) {
         val message = "download of {} refused: {}"
-        if (firstShardHashReport("refused:$fileId:${e.reason}")) log.warn(message, remotePath, e.reason) else log.debug(message, remotePath, e.reason)
+        if (firstShardHashReport("refused:$fileId:${e.reason}")) log.warn(message, LogPath.of(remotePath), e.reason) else log.debug(message, remotePath, e.reason)
     }
 
     private fun logShardHashRefusal(
