@@ -1,8 +1,8 @@
 # The JVM flags every unidrive launcher passes, one per line ('#' starts a comment).
 # Single source: the Gradle deploy launchers, dist/install.sh, scripts/dev/unidrive-jfr.sh and
 # scripts/golden/unicode-tree/run-localfs.ps1 read this file, DaemonAutospawn reads it beside the
-# deployed jar (the deploys copy it there), and the Windows client mirrors it in EngineHost.JvmFlags
-# (a different repository: change both together).
+# deployed jar (the deploys copy it there), and the Windows client mirrors it in EngineLaunch.JvmFlags
+# (Unidrive.Ipc, a different repository: change both together).
 #
 # Not listed here because they depend on the machine or the caller: -Xmx (UNIDRIVE_XMX, default 2g),
 # -Djdk.net.unixdomain.tmpdir (the host's temp dir), -Duser.language/-Duser.country (--locale), and
@@ -39,6 +39,16 @@
 # such line, 58 of 300 IPv4 connects to the Internxt gateway failed and 0 of 300 IPv6 ones, and three
 # failures in a row aborted a 700 GiB first enumeration each time.
 -Djava.net.preferIPv6Addresses=system
+# TLS key exchange: the JDK 27 default groups, with secp256r1 moved before x25519 (gkrost/unidrive-cli#1364). The
+# client sends two key shares from the head of the list; by default X25519MLKEM768 and x25519, which
+# graph.microsoft.com and my.microsoftpersonalcontent.com both refuse with a HelloRetryRequest, and the retry
+# settles on secp384r1 and secp521r1, the costliest curves (measured 2026-12-08, Zulu 27.0.1.1): one round trip and
+# two wasted key generations per connection. With this order the second share is secp256r1, which every TLS 1.3
+# server must support (RFC 8446 9.1): both hosts accept it without a retry, in about half the handshake wall time
+# and a third to a half less CPU. The set of groups is unchanged, so no server loses one it relied on, and a server
+# that takes the hybrid post-quantum group still gets it. Java 25 and 26 skip the hybrid name they do not know and
+# send secp256r1 and x25519 (checked on Temurin 25.0.4.1 and Zulu 26.0.2.1).
+-Djdk.tls.namedGroups=X25519MLKEM768,secp256r1,x25519,secp384r1,secp521r1,x448,ffdhe2048,ffdhe3072,ffdhe4096
 -Dstdout.encoding=UTF-8
 -Dstderr.encoding=UTF-8
 --enable-native-access=ALL-UNNAMED

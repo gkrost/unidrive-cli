@@ -12,6 +12,7 @@ import org.krost.unidrive.http.HttpRetryBudget
 import org.krost.unidrive.http.UploadWatchdogLimits
 import org.krost.unidrive.http.unidriveHttpClient
 import org.krost.unidrive.internxt.model.InternxtCredentials
+import org.krost.unidrive.testing.LoopbackTls
 import java.io.BufferedInputStream
 import java.io.EOFException
 import java.net.InetAddress
