@@ -42,20 +42,16 @@ public object LogPath {
 
     @Volatile private var state: State? = null
 
-    /**
-     * Reads or makes the key in [configDir] and remembers [roots] (sync roots, mount roots) for [message]. Roots match
-     * without regard to case where the file system does — on Windows — and exact case elsewhere.
-     */
+    /** Reads or makes the key in [configDir] and remembers [roots] (sync roots, mount roots) for [message]. */
     public fun use(
         configDir: Path,
         roots: Collection<Path> = emptyList(),
-        ignoreRootCase: Boolean = Os.isWindows(),
     ) {
         state =
             State(
                 loadKey(configDir.resolve(KEY_FILE)),
                 roots.map { it.toString() }.filter { it.isNotEmpty() },
-                ignoreRootCase,
+                Os.isWindows(),
             )
     }
 

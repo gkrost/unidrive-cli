@@ -133,12 +133,24 @@ class LogPathTest {
         val root = Path.of("C:\\Users\\me\\Sync Root")
         val lower = "c:\\users\\me\\sync root\\Docs\\report.pdf"
         val upper = root.toString() + "\\Docs\\report.pdf"
-        LogPath.use(dir, listOf(root), ignoreRootCase = true)
-        assertEquals(LogPath.of(lower), LogPath.message(lower))
-        assertEquals(LogPath.of(upper), LogPath.message(upper))
-        LogPath.use(dir, listOf(root), ignoreRootCase = false)
-        assertEquals(lower, LogPath.message(lower))
-        assertEquals(LogPath.of(upper), LogPath.message(upper))
+
+        val windows = System.setProperty("os.name", "Windows 10")
+        try {
+            LogPath.use(dir, listOf(root))
+            assertEquals(LogPath.of(lower), LogPath.message(lower))
+            assertEquals(LogPath.of(upper), LogPath.message(upper))
+        } finally {
+            System.setProperty("os.name", windows)
+        }
+
+        val posix = System.setProperty("os.name", "Linux")
+        try {
+            LogPath.use(dir, listOf(root))
+            assertEquals(lower, LogPath.message(lower))
+            assertEquals(LogPath.of(upper), LogPath.message(upper))
+        } finally {
+            System.setProperty("os.name", posix)
+        }
     }
 
     @Test
