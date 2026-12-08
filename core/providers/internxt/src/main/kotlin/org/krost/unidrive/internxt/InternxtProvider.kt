@@ -3783,6 +3783,8 @@ class InternxtProvider(
         return page.copy(complete = false)
     }
 
+    internal val reapReports = LaggedReapReports() // #1353: one line per reaped row, once per row and run
+
     // The `/files` and `/folders` index a poll reads lags a trash made in the web UI by an hour or more (#14): the
     // trashed row arrives in the sync stream with a bumped `updatedAt` while `status` is still `EXISTS` and neither
     // `removed` nor `deleted` is set, so nothing in the stream says it is gone — the local copy is not reaped until
@@ -3807,6 +3809,9 @@ class InternxtProvider(
         for (file in liveFiles) byParent.getOrPut(file.folderUuid ?: rootUuid) { mutableListOf() }.add(file.uuid)
         for (folder in liveFolders) byParent.getOrPut(folder.parentUuid ?: rootUuid) { mutableListOf() }.add(folder.uuid)
         val gone = HashSet<String>()
+        val rowNames = HashMap<String, String?>()
+        for (row in liveFiles) rowNames[row.uuid] = row.plainName ?: row.name
+        for (row in liveFolders) rowNames[row.uuid] = row.plainName ?: row.name
         // The combined content call returns a whole folder in one body (a 29k-file folder needs ~105 s), so a poll that touches many
         // folders must not turn into a walk of them: the first parents are verified, the rest keep the stream's answer until a later poll.
         if (byParent.size > MAX_LAGGED_DELETION_PARENTS) {
@@ -3830,13 +3835,12 @@ class InternxtProvider(
                     )
                     continue
                 }
-            val heldLive =
-                content.files.filter { it.isLive() }.mapTo(HashSet()) { it.uuid } +
-                    content.children.filter { it.isLive() }.mapTo(HashSet()) { it.uuid }
+            val heldLive = content.files.filter { it.isLive() }.mapTo(HashSet()) { it.uuid } +
+                content.children.filter { it.isLive() }.mapTo(HashSet()) { it.uuid }
             checked?.addAll(uuids)
             for (uuid in uuids) {
                 // Held only as a tombstone is as gone as not held at all: the folder view says the item left the folder.
-                if (uuid !in heldLive) gone += uuid
+                if (uuid !in heldLive) reapReports.reaped(gone, uuid, rowNames[uuid], content)
             }
         }
         if (gone.isEmpty()) return files to folders
