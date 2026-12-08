@@ -29,12 +29,14 @@ public object LogPath {
     private class State(
         val key: ByteArray,
         roots: List<String>,
+        ignoreRootCase: Boolean,
     ) {
-        // A root is followed by the rest of its path, up to a quote, a bracket, a line end or a ": " or ", " separator.
+        // The roots, longest first, with no boundary that ends a match: an apostrophe, a bracket or ", " can sit
+        // inside a file name, so a path is only ever hashed whole (message). On Windows a root matches any case.
         val rootsPattern: Regex? =
             roots.takeIf { it.isNotEmpty() }?.let { r ->
                 val alternatives = r.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
-                Regex("(?:$alternatives)(?:(?![:,] )[^\"'<>\\[\\]\\r\\n])*")
+                Regex("(?:$alternatives)", if (ignoreRootCase) setOf(RegexOption.IGNORE_CASE) else emptySet())
             }
     }
 
@@ -45,7 +47,20 @@ public object LogPath {
         configDir: Path,
         roots: Collection<Path> = emptyList(),
     ) {
-        state = State(loadKey(configDir.resolve(KEY_FILE)), roots.map { it.toString() }.filter { it.isNotEmpty() })
+        use(configDir, roots, ignoreRootCase = Os.isWindows())
+    }
+
+    internal fun use(
+        configDir: Path,
+        roots: Collection<Path>,
+        ignoreRootCase: Boolean,
+    ) {
+        state =
+            State(
+                loadKey(configDir.resolve(KEY_FILE)),
+                roots.map { it.toString() }.filter { it.isNotEmpty() },
+                ignoreRootCase,
+            )
     }
 
     internal fun reset() {
@@ -56,14 +71,21 @@ public object LogPath {
 
     public fun of(path: String): String = hash(current().key, path)
 
-    /** [text] with every known root, and the rest of its path, replaced by [of], and every URL redacted. */
-    public fun message(text: String): String {
+    /**
+     * [text] hashed in full and redacted for urls, when [text] itself is a path under a known root. A line with words
+     * around the path cannot be split — an apostrophe, a bracket or ", " can sit inside a file name — and gives null:
+     * the caller keeps the full line at DEBUG and logs a fixed reason at WARN. A text without a known root is only
+     * redacted for urls.
+     */
+    public fun message(text: String): String? {
         val s = current()
-        val hashed = s.rootsPattern?.replace(text) { hash(s.key, it.value) } ?: text
-        return UrlRedaction.redact(hashed)
+        val matches = s.rootsPattern?.findAll(text)?.toList() ?: emptyList()
+        if (matches.isEmpty()) return UrlRedaction.redact(text)
+        if (matches.size != 1 || matches.single().range.first != 0) return null
+        return UrlRedaction.redact(hash(s.key, text))
     }
 
-    private fun current(): State = state ?: State(processKey, emptyList())
+    private fun current(): State = state ?: State(processKey, emptyList(), ignoreRootCase = false)
 
     @Suppress("TooGenericExceptionCaught") // whatever goes wrong with the key, logging goes on with the process key
     private fun loadKey(keyFile: Path): ByteArray =
