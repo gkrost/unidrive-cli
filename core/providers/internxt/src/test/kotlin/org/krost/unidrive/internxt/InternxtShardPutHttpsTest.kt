@@ -12,6 +12,7 @@ import java.nio.file.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.PermanentUploadFailureException
@@ -25,7 +26,7 @@ import org.krost.unidrive.testing.TestScratch
  */
 class InternxtShardPutHttpsTest {
     private val bucket = "6928426c1a2316b856c9ab81"
-    private val shardUrl = "http://shard-host.invalid/plain-put"
+    private var shardUrl = "http://shard-host.invalid/plain-put"
     private val requestLog = mutableListOf<String>()
     private val tmp: Path = TestScratch.directory("ud-shardput-https-")
 
@@ -50,8 +51,11 @@ class InternxtShardPutHttpsTest {
                     when {
                         url.contains("/v2/buckets/") && url.contains("/files/start") ->
                             respond("""{"uploads":[{"index":0,"uuid":"shard-1","url":"$shardUrl"}]}""", HttpStatusCode.OK, json)
-                        // A request that reaches here is a byte that left the client; the test must never see it.
-                        url == shardUrl -> respond("", HttpStatusCode.OK)
+                        // A request that reaches here is a byte that left the client; only an https URL may.
+                        url.contains("shard-host.invalid") -> {
+                            readBodyToEnd(request.body)
+                            respond("", HttpStatusCode.OK, headersOf(HttpHeaders.ETag, "\"etag-shard\""))
+                        }
                         url.contains("/v2/buckets/") && url.contains("/files/finish") ->
                             respond("""{"id":"bucket-entry-1","index":"${"aa".repeat(32)}","bucket":"$bucket","name":"enc"}""", HttpStatusCode.OK, json)
                         request.url.encodedPath == "/drive/files" && request.method == HttpMethod.Post ->
@@ -87,6 +91,69 @@ class InternxtShardPutHttpsTest {
                     requestLog.none { it.contains("shard-host.invalid") },
                     "no request reached the shard host: $requestLog",
                 )
+            } finally {
+                provider.close()
+            }
+        }
+
+    // The presigned URL can carry a signed token: the refusal names the scheme, never the URL.
+    @Test
+    fun `a shard PUT refusal never names the URL`() =
+        runTest {
+            shardUrl = "http://shard-host.invalid/plain-put?X-Amz-Signature=secret-token"
+            val provider = newProvider()
+            try {
+                val local = tmp.resolve("token.txt").also { Files.write(it, ByteArray(100)) }
+
+                val e = assertFailsWith<PermanentUploadFailureException> { provider.upload(local, "/token.txt", existingRemoteId = null, onProgress = null) }
+
+                assertFalse("shard-host" in e.message.orEmpty(), "the host is not in the message: ${e.message}")
+                assertFalse("secret-token" in e.message.orEmpty(), "the token is not in the message: ${e.message}")
+            } finally {
+                provider.close()
+            }
+        }
+
+    // Fail closed: only a URL that parses and names https is sent to; any other spelling, no scheme, or no parse is refused.
+    @Test
+    fun `a shard URL that is not https, has no scheme or does not parse is refused before any byte is sent`() =
+        runTest {
+            val refused =
+                listOf(
+                    "HTTP://shard-host.invalid/upper-http",
+                    "ftp://shard-host.invalid/ftp",
+                    "//shard-host.invalid/no-scheme",
+                    "shard-host.invalid/bare",
+                    "https://shard-host.invalid/does not parse",
+                )
+            for (candidate in refused) {
+                shardUrl = candidate
+                requestLog.clear()
+                val provider = newProvider()
+                try {
+                    val local = tmp.resolve("refused.txt").also { Files.write(it, ByteArray(100)) }
+
+                    assertFailsWith<PermanentUploadFailureException>(candidate) { provider.upload(local, "/refused.txt", existingRemoteId = null, onProgress = null) }
+
+                    assertTrue(requestLog.none { it.contains("shard-host.invalid") }, "$candidate: no request reached the shard host: $requestLog")
+                } finally {
+                    provider.close()
+                }
+            }
+        }
+
+    // The scheme is compared without regard to case (RFC 3986 3.1): an upper-case HTTPS URL is not refused.
+    @Test
+    fun `a shard URL with an upper-case HTTPS scheme is sent to`() =
+        runTest {
+            shardUrl = "HTTPS://shard-host.invalid/upper-https"
+            val provider = newProvider()
+            try {
+                val local = tmp.resolve("upper.txt").also { Files.write(it, ByteArray(100)) }
+
+                provider.upload(local, "/upper.txt", existingRemoteId = null, onProgress = null)
+
+                assertTrue(requestLog.any { it.startsWith("PUT ") && it.contains("shard-host.invalid") }, "the PUT reached the shard host: $requestLog")
             } finally {
                 provider.close()
             }

@@ -76,6 +76,9 @@ class InternxtMultipartUploadTest {
     private val gateSize = AtomicInteger(0)
     private var gate = CompletableDeferred<Unit>()
 
+    // The scheme of the part URLs the start call hands out (#1352: the client refuses any but https).
+    private var partScheme = "https"
+
     @AfterTest
     fun cleanUp() {
         resetWire()
@@ -98,6 +101,7 @@ class InternxtMultipartUploadTest {
         multipartStarts.set(0)
         gateSize.set(0)
         gate = CompletableDeferred()
+        partScheme = "https"
     }
 
     private fun newProvider(
@@ -156,7 +160,7 @@ class InternxtMultipartUploadTest {
                         json,
                     )
                 } else {
-                    val urls = (0 until numParts).joinToString(",") { "\"https://ovh.invalid/part$it\"" }
+                    val urls = (0 until numParts).joinToString(",") { "\"$partScheme://ovh.invalid/part$it\"" }
                     val uploadId = "upload-id-${multipartStarts.incrementAndGet()}"
                     respond(
                         """{"uploads":[{"index":0,"uuid":"sess-uuid","UploadId":"$uploadId","urls":[$urls]}]}""",
@@ -325,6 +329,26 @@ class InternxtMultipartUploadTest {
                 assertTrue(finishBodies.isEmpty(), "no finish may be sent with an incomplete part list")
                 val tomb = tombstoneOf(plaintext)
                 assertEquals(1, tomb.multipart?.parts?.size, "part 0 is persisted as done in the tombstone")
+            } finally {
+                provider.close()
+            }
+        }
+
+    // #1352: the multipart lane funnels through the same shard PUT as the single-part lane, so it has the same rule.
+    @Test
+    fun `a multipart part PUT over plain http is refused before any part byte is sent`() =
+        runTest {
+            partScheme = "http"
+            val plaintext = localFile("plain-parts.bin", 2_000_000) // 2 parts
+            val provider = newProvider(concurrency = 2)
+            try {
+                val e =
+                    assertFailsWith<org.krost.unidrive.PermanentUploadFailureException> {
+                        provider.upload(plaintext, "/plain-parts.bin", existingRemoteId = null, onProgress = null)
+                    }
+                assertTrue("not https" in e.message.orEmpty(), "the refusal names the scheme: ${e.message}")
+                assertTrue(putStarted.isEmpty(), "no part PUT reached the storage host: $requests")
+                assertTrue(finishBodies.isEmpty(), "no finish is sent for a refused upload")
             } finally {
                 provider.close()
             }
