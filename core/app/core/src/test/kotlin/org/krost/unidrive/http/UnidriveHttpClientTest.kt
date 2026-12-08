@@ -448,6 +448,33 @@ class UnidriveHttpClientTest {
     }
 
     @Test
+    fun `a GET after a pause in which the server closed every idle connection succeeds on a fresh one`() {
+        // Two connections answer one request each, together, and then the server closes both.
+        val bothIn = java.util.concurrent.CountDownLatch(2)
+        RawServer { s, idx ->
+            readRequest(s) ?: return@RawServer
+            if (idx < 2) {
+                bothIn.countDown()
+                bothIn.await()
+                ok(s, "answer".toByteArray())
+                s.close()
+            } else {
+                ok(s, "answer".toByteArray())
+            }
+        }.use { server ->
+            client().use { c ->
+                runBlocking {
+                    (1..2).map { async(Dispatchers.IO) { c.get("http://127.0.0.1:${server.port}/warm$it").bodyAsText() } }.awaitAll()
+                    Thread.sleep(300) // past the probe's wait: both pooled connections are dead
+                    // The retry must not take the second dead connection: idle ones are dropped after a failure on one that sat idle.
+                    assertEquals("answer", c.get("http://127.0.0.1:${server.port}/after").bodyAsText())
+                }
+            }
+            assertEquals(3, server.accepted.get())
+        }
+    }
+
+    @Test
     fun `a PUT with a body on a keep-alive connection the server closed meanwhile is sent once, on a fresh one`() {
         val requests = Collections.synchronizedList(mutableListOf<String>())
         closesAfterOneAnswer(requests).use { server ->

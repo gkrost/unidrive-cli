@@ -53,7 +53,9 @@ import java.util.concurrent.TimeUnit
  *   waits for the next timer tick (2 to 16 ms, a blocked dispatcher thread per request). Idle time runs from
  *   `connectionReleased` (response body read), not from the response headers.
  * - A GET or HEAD that fails before its answer on a connection-level error (EOF, reset; not a timeout, refused
- *   connect or cancellation) is sent once more on a fresh connection with idle connections dropped.
+ *   connect or cancellation) is sent once more, never on the connection that failed. Idle connections are dropped
+ *   first only when that connection had been idle for [PROBE_AFTER_IDLE_NANOS] or more; otherwise the retry may take
+ *   one used a moment ago, and every TLS connection dropped costs a handshake when the next request opens one again.
  * - Nothing else is retried: a written body whose answer was lost surfaces to the providers' ladders.
  */
 public fun unidriveHttpClient(
@@ -77,6 +79,8 @@ internal fun buildUnidriveHttpClient(
 ): HttpClient {
     val pool = ConnectionPool(MAX_IDLE_CONNECTIONS, IDLE_CONNECTION_SECONDS, TimeUnit.SECONDS)
     val lastUse = Collections.synchronizedMap(WeakHashMap<Connection, Long>())
+    // The calls whose request failed on a connection that had been idle for a probe's wait or longer.
+    val failedAfterIdle = Collections.synchronizedMap(WeakHashMap<Call, Unit>())
     val dispatcher =
         Dispatcher(
             ThreadPoolExecutor(0, Int.MAX_VALUE, DISPATCHER_THREAD_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS, SynchronousQueue()) { runnable ->
@@ -112,8 +116,12 @@ internal fun buildUnidriveHttpClient(
                     try {
                         chain.proceed(request)
                     } catch (e: IOException) {
+                        val afterIdle = failedAfterIdle.remove(chain.call()) != null
                         if (!e.canBeSentAgain(request.method, chain.call().isCanceled())) throw e
-                        pool.evictAll()
+                        // OkHttp has already retired the failed connection. The other idle ones are dropped only when
+                        // it had been idle as long as a probe waits: a server closes idle connections together, while
+                        // one reset in a burst says nothing about connections used a moment ago (#1364).
+                        if (afterIdle) pool.evictAll()
                         chain.proceed(request)
                     }
                 }
@@ -129,14 +137,16 @@ internal fun buildUnidriveHttpClient(
                 }
                 addNetworkInterceptor { chain ->
                     val connection = chain.connection()
+                    val lastUseNanos = connection?.let { lastUse[it] }
                     if (connection != null && chain.request().method !in READ_METHODS) {
-                        if (connection.probeFindsItClosed(lastUse[connection], onProbe = onProbe, probeAfterIdleNanos = probeAfterIdleNanos)) {
+                        if (connection.probeFindsItClosed(lastUseNanos, onProbe = onProbe, probeAfterIdleNanos = probeAfterIdleNanos)) {
                             pool.evictAll()
                             runCatching { connection.socket().close() }
                             throw StaleConnectionException()
                         }
                     }
-                    chain.proceed(chain.request())
+                    val sentAfterIdle = lastUseNanos != null && System.nanoTime() - lastUseNanos >= probeAfterIdleNanos
+                    onFailure({ if (sentAfterIdle) failedAfterIdle[chain.call()] = Unit }) { chain.proceed(chain.request()) }
                 }
                 protocols(listOf(Protocol.HTTP_1_1))
                 connectionPool(pool)
@@ -147,6 +157,18 @@ internal fun buildUnidriveHttpClient(
         }
     }
 }
+
+// Runs [send]; when it fails with an IOException, runs [note] and rethrows.
+private inline fun <T> onFailure(
+    note: () -> Unit,
+    send: () -> T,
+): T =
+    try {
+        send()
+    } catch (e: IOException) {
+        note()
+        throw e
+    }
 
 // Raised before a byte of the request was written.
 private class StaleConnectionException : IOException("the server had closed the pooled connection before the request was sent")
