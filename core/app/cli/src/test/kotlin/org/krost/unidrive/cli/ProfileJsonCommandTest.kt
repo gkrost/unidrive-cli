@@ -13,7 +13,9 @@ import kotlinx.serialization.json.long
 import org.krost.unidrive.auth.CredentialProtectors
 import org.krost.unidrive.engine.NameKey
 import org.krost.unidrive.sync.ConfigSecrets
+import org.krost.unidrive.sync.MAX_CONCURRENT_TRANSFERS
 import org.krost.unidrive.sync.SyncConfig
+import org.krost.unidrive.sync.maxConcurrentTransfersOverride
 import org.krost.unidrive.testing.TestScratch
 import picocli.CommandLine
 import java.io.ByteArrayOutputStream
@@ -609,6 +611,53 @@ class ProfileJsonCommandTest {
             assertEquals("invalid_value", json().getValue("error").jsonPrimitive.content, "value '$bad'")
         }
         assertEquals(twoProfiles, config())
+    }
+
+    // -- profile set: the transfer budget -------------------------------------------------------------
+
+    @Test
+    fun `set max_concurrent_transfers persists the budget, reports the old one and needs a restart`() {
+        writeConfig(twoProfiles)
+
+        assertEquals(0, run("profile", "set", "work", "max_concurrent_transfers", "8", "--json"), stderr())
+        val r = json()
+        assertTrue(r.getValue("ok").jsonPrimitive.boolean)
+        assertEquals(8, r.getValue("value").jsonPrimitive.int)
+        assertEquals(JsonNull, r.getValue("previous"), "unset before, so no made-up default")
+        assertTrue(r.getValue("restart_required").jsonPrimitive.boolean, "the daemon reads it at start")
+        assertEquals(twoProfiles.replace(withPoll, withPoll + "max_concurrent_transfers = 8\n"), config())
+        // The engine reads back through the same parser that validates the key (#1323).
+        assertEquals(8, SyncConfig.parse(config(), "work").maxConcurrentTransfersOverride("work"))
+
+        assertEquals(0, run("profile", "set", "work", "max_concurrent_transfers", "12", "--json"), stderr())
+        assertEquals(8, json().getValue("previous").jsonPrimitive.int)
+
+        assertEquals(0, run("profile", "set", "work", "max_concurrent_transfers", "--unset", "--json"), stderr())
+        assertEquals(twoProfiles, config())
+        assertNull(SyncConfig.parse(config(), "work").maxConcurrentTransfersOverride("work"))
+    }
+
+    @Test
+    fun `set max_concurrent_transfers takes exactly the range the parser allows, 1 to the ceiling`() {
+        writeConfig(twoProfiles)
+
+        assertEquals(0, run("profile", "set", "work", "max_concurrent_transfers", "1", "--json"), stderr())
+        assertEquals(1, SyncConfig.parse(config(), "work").maxConcurrentTransfersOverride("work"))
+        assertEquals(0, run("profile", "set", "work", "max_concurrent_transfers", MAX_CONCURRENT_TRANSFERS.toString(), "--json"), stderr())
+        assertEquals(MAX_CONCURRENT_TRANSFERS, SyncConfig.parse(config(), "work").maxConcurrentTransfersOverride("work"))
+        assertEquals(twoProfiles.replace(withPoll, withPoll + "max_concurrent_transfers = $MAX_CONCURRENT_TRANSFERS\n"), config())
+    }
+
+    @Test
+    fun `set max_concurrent_transfers refuses anything outside 1 to the ceiling or not a whole number, and changes nothing`() {
+        writeConfig(twoProfiles)
+        val before = config()
+        for (bad in listOf("0", "${MAX_CONCURRENT_TRANSFERS + 1}", "-1", "ten", "", "1.5")) {
+            // "--" so a leading minus is a value, not an option.
+            assertEquals(1, run("profile", "set", "--json", "work", "max_concurrent_transfers", "--", bad), "value '$bad'")
+            assertEquals("invalid_value", json().getValue("error").jsonPrimitive.content, "value '$bad'")
+        }
+        assertEquals(before, config())
     }
 
     // -- profile set / list: the X-tra keys ----------------------------------------------------------
