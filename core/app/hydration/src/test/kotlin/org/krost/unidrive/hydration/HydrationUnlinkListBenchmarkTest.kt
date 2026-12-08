@@ -28,8 +28,10 @@ import org.krost.unidrive.testing.TestScratch
  * nothing on the cloud) and of listing a folder that holds them, phase by phase, on a counting fake provider.
  * Asserts the operation counts the timings are attributed with (no probe of a row that records no upload was submitted, the
  * retained probe of an includable one, one live listing per TTL window); the wall-clock medians are printed as
- * `BENCH` lines and live in the PR, not asserted — a per-call timing test would be brittle. Run with:
- * `./gradlew :app:hydration:test --tests 'org.krost.unidrive.hydration.HydrationUnlinkListBenchmarkTest'`
+ * `BENCH` lines and live in the PR, not asserted — a per-call timing test would be brittle. The round-trip phases
+ * wait out a 200 ms fake latency per call (140 s in all) only with UNIDRIVE_BENCH_UNLINK_LIST=1; the suite runs them
+ * at 0 ms, where the operation counts are the same and only the printed medians differ. Run the benchmark with:
+ * `UNIDRIVE_BENCH_UNLINK_LIST=1 ./gradlew :app:hydration:test --tests 'org.krost.unidrive.hydration.HydrationUnlinkListBenchmarkTest'`
  */
 class HydrationUnlinkListBenchmarkTest {
     private val folder = "/t"
@@ -37,6 +39,9 @@ class HydrationUnlinkListBenchmarkTest {
     private val rowsMid = 2500
     private val rowsSmall = 500
     private val rowsRtt = 200
+
+    // The fake remote's latency in the round-trip phases: real only when the benchmark is asked for (see the class doc).
+    private val rttMs = if (System.getenv("UNIDRIVE_BENCH_UNLINK_LIST") == "1") 200L else 0L
 
     private val provider = BenchProvider()
     private val base: Path = TestScratch.directory("ud-585-bench")
@@ -151,8 +156,7 @@ class HydrationUnlinkListBenchmarkTest {
 
         // One attributed remote round trip, modelled on an includable row (the probe the fix retains):
         // its cost is the latency the fake adds.
-        val latency = 200L
-        provider.latencyMs = latency
+        provider.latencyMs = rttMs
         val withRtt = mutableListOf<Long>()
         for (i in 0 until rowsSmall) {
             val path = "$folder/xr$i.deb"
@@ -177,11 +181,11 @@ class HydrationUnlinkListBenchmarkTest {
             assertIs<UnlinkResult.Ok>(r)
         }
         provider.latencyMs = 0
-        report("unlink_whole_500_probe_rtt_200ms", withRtt)
+        report("unlink_whole_500_probe_rtt_${rttMs}ms", withRtt)
 
         // The rows this change is about, at the same latency: an excluded row that records no upload was ever submitted
         // owes no probe; the same row without the record (older build, other path of creation) keeps it.
-        provider.latencyMs = latency
+        provider.latencyMs = rttMs
         for (recorded in listOf(true, false)) {
             val ns = mutableListOf<Long>()
             val before = provider.metadataCalls.get()
@@ -207,7 +211,7 @@ class HydrationUnlinkListBenchmarkTest {
                 assertIs<UnlinkResult.Ok>(hydration.unlink(path, false))
                 ns += System.nanoTime() - t0
             }
-            report("unlink_whole_${rowsRtt}_excluded_${if (recorded) "recorded_never_submitted" else "no_record"}_rtt_200ms", ns)
+            report("unlink_whole_${rowsRtt}_excluded_${if (recorded) "recorded_never_submitted" else "no_record"}_rtt_${rttMs}ms", ns)
             assertEquals(if (recorded) 0 else rowsRtt, provider.metadataCalls.get() - before, "provider probes (recorded=$recorded)")
         }
         provider.latencyMs = 0

@@ -6,9 +6,12 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.PermanentDownloadFailureException
+import org.krost.unidrive.http.HttpRetryBudget
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -40,14 +43,17 @@ class OneDriveDownloadReresolveTest {
      * A provider whose `graphApi` is not the real one (wired to a live
      * TokenManager that throws "Not authenticated" without a token file) but
      * a GraphApiService backed by the mock engine and a passthrough token
-     * provider, so the provider's download path can be exercised offline.
+     * provider, so the provider's download path can be exercised offline. The throttle budget reads the test's
+     * virtual clock: on the wall clock its deadlines never pass under virtual delays, and the 503 retries spun for a
+     * real minute.
      */
-    private fun providerWith(engine: MockEngine): OneDriveProvider =
+    private fun TestScope.providerWith(engine: MockEngine): OneDriveProvider =
         OneDriveProvider(
             OneDriveConfig(),
             graphApi =
                 GraphApiService(
                     config = OneDriveConfig(),
+                    throttleBudget = HttpRetryBudget(maxConcurrency = 8, clock = { currentTime }),
                     httpClient = HttpClient(engine),
                     tokenProvider = { _, _ -> "tok" },
                 ),
