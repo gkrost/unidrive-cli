@@ -25,6 +25,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -325,6 +327,22 @@ class DeleteSweepAuthorizationsTest {
 
         assertEquals("""{"ok":true,"spent":true}""", reply.trim(), "the spent mark is part of the stored record")
         untouched(env, "/a.txt")
+    }
+
+    @Test
+    fun `a_resumed_sweep_past_its_quiet_window_starts_no_released_hold_bar`() = runTest {
+        val record = scratch().resolve("deletes.sweep")
+        var now = 1_700_000_000_000L
+        val first = DeleteSweepAuthorizations(record, nowMs = { now })
+        val sweepId = beginOne(first)
+        assertEquals("""{"ok":true,"sealed":true}""", first.addVerb("""{"sweep_id":"$sweepId","items":[${itemJson("/a.txt")}]}""").trim())
+        // The deletes stopped reaching the sweep before the restart: its stored quiet window is up.
+        now += DeleteSweepProgress.SWEEP_QUIET_MS + 1
+
+        val progress = DeleteSweepProgress(nowMs = { now })
+        DeleteSweepAuthorizations(record, deleteSweep = progress, nowMs = { now })
+
+        assertNull(progress.snapshot(), "a sweep that is not live starts no bar, not even a resumed one")
     }
 
     // ── the released-hold progress carries the begin's identity ────────────────────────────────
@@ -903,5 +921,36 @@ class DeleteSweepAuthorizationsTest {
         assertEquals("""{"ok":true}""", rig.h.handle("conn", """{"verb":"deletes.sweep_cancel","sweep_id":"$sweepId"}""").trim())
 
         assertEquals(marked, rig.progress.snapshot(), "the cancel drops only the bar its own sweep started")
+    }
+
+    @Test
+    fun `an_ordinary_marked_delete_with_the_sealed_sweep_s_total_counts_its_own_bar_not_the_sealed_one`() = runTest {
+        // gkrost/unidrive-cli#1347: under the off policy an ordinary delete marked with a total EQUAL to a sealed
+        // sweep's count must not count off the approved sweep's bar — completions match by sweep_id, and the mark
+        // keeps a bar of its own.
+        val env = HydrationTestEnv()
+        for (path in listOf("/a.txt", "/b.txt", "/c.txt", "/d.txt")) env.stateDb.insertUnhydratedEntry(path, remoteSize = 5)
+        val rig = barRig(env, markedDeleteNeedsSweep = false)
+        val sweepId = sealedSweep(rig.h, itemJson("/a.txt"), itemJson("/b.txt"))
+        assertBar(rig, sweepId, remaining = 2, why = "the seal starts the approved sweep's bar")
+
+        assertEquals(
+            """{"ok":true}""",
+            rig.h.handle("conn", """{"verb":"hydration.unlink","path":"/c.txt","sweep_total":2}""").trim(),
+            "the ordinary delete runs unguarded under the off policy",
+        )
+        val own = assertNotNull(rig.progress.snapshot(), "the ordinary delete's mark starts a bar of its own")
+        assertNotEquals(sweepId, own.sweepId, "an ordinary delete never counts off the approved sweep's bar")
+        assertEquals(1, own.remaining, "it counted its own bar, whose total repeats the mark")
+
+        // The sealed sweep's own landing counts by its sweep_id — it does not touch the ordinary hold's bar.
+        assertEquals("""{"ok":true}""", rig.h.handle("conn", unlinkWith(sweepId, "/a.txt")).trim())
+        val after = assertNotNull(rig.progress.snapshot())
+        assertEquals(1, after.remaining, "the approved sweep's landing is not the ordinary hold's")
+        assertEquals(own.sweepId, after.sweepId, "the ordinary hold's bar is still the one shown")
+
+        // And the second ordinary marked delete drains that bar, not the sealed sweep's remaining item.
+        assertEquals("""{"ok":true}""", rig.h.handle("conn", """{"verb":"hydration.unlink","path":"/d.txt","sweep_total":2}""").trim())
+        assertNull(rig.progress.snapshot(), "the ordinary hold is drained: its bar is gone")
     }
 }

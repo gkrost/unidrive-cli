@@ -169,4 +169,20 @@ class DeleteSweepProgressTest {
 
         assertNull(sweep.snapshot())
     }
+
+    @Test
+    fun `an unmarked completion with a sealed sweep's total counts a bar of its own, not the sealed one`() {
+        // gkrost/unidrive-cli#1347: completions match the bar by sweep_id; a bare sweep_total mark's bar is the
+        // unmarked path's own, whatever total a sealed sweep carries.
+        val sweep = sweep()
+        sweep.beginSealed("sw", 2)
+
+        sweep.declared(2)
+        sweep.completed(2)
+
+        val snap = assertNotNull(sweep.snapshot())
+        assertEquals(2, snap.total)
+        assertEquals(1, snap.remaining)
+        assertNotEquals("sw", snap.sweepId, "the ordinary delete counted its own bar, not the sealed sweep's")
+    }
 }

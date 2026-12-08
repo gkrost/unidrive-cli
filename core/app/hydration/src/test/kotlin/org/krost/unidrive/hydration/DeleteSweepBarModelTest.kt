@@ -16,6 +16,8 @@ import kotlin.test.assertNull
  * gkrost/unidrive-cli#1330: every event sequence (up to three events) of a sealed two-item sweep, replayed against the real
  * handler, sweep store and released-hold bar on one fake clock, checked after each event against a model: the bar shows
  * the sweep exactly while it is live and has items it can still run, and then `remaining` is that number.
+ * gkrost/unidrive-cli#1347: the sequences run through a restart (`RESTART`) as well — the resumed sweep's bar comes
+ * back over exactly the items it can still run, as the stored record says them.
  */
 class DeleteSweepBarModelTest {
     private val dirs = mutableListOf<Path>()
@@ -27,7 +29,7 @@ class DeleteSweepBarModelTest {
     }
 
     private enum class Event(val terminal: Boolean = false) {
-        OK_A, OK_B, FAIL_A, FAIL_B, REFUSE_A, REFUSE_B,
+        OK_A, OK_B, FAIL_A, FAIL_B, REFUSE_A, REFUSE_B, RESTART,
         CANCEL(terminal = true), EXPIRE(terminal = true), PAGE_AFTER_SEAL(terminal = true), REPLACING_BEGIN(terminal = true),
     }
 
@@ -51,10 +53,10 @@ class DeleteSweepBarModelTest {
         val env = HydrationTestEnv()
         for ((run, events) in sequences(depth = 3).withIndex()) {
             var now = 1_000_000L
-            val progress = DeleteSweepProgress(nowMs = { now })
+            var progress = DeleteSweepProgress(nowMs = { now })
             val record = TestScratch.directory("delete-sweep-bar-model").also(dirs::add).resolve("deletes.sweep")
-            val store = DeleteSweepAuthorizations(record, deleteSweep = progress, nowMs = { now })
-            val h = HydrationIpcHandler(env.hydration, deleteSweep = progress, sweeps = store, markedDeleteNeedsSweep = true)
+            var store = DeleteSweepAuthorizations(record, deleteSweep = progress, nowMs = { now })
+            var h = HydrationIpcHandler(env.hydration, deleteSweep = progress, sweeps = store, markedDeleteNeedsSweep = true)
             val a = "/m$run-a.txt"
             val b = "/m$run-b.txt"
             val begin = h.handle("conn", """{"verb":"deletes.sweep_begin","count":2,"items_hash":"${hashOf(item(a), item(b))}"}""")
@@ -77,6 +79,14 @@ class DeleteSweepBarModelTest {
                     Event.FAIL_B -> delete(b, "failing").also { runnable -= b }
                     Event.REFUSE_A -> delete(a, "folder")
                     Event.REFUSE_B -> delete(b, "folder")
+                    Event.RESTART -> {
+                        // gkrost/unidrive-cli#1347: the daemon restarts over the same stored sweep; a new runtime
+                        // (bar, store and handler — one of each per process, as `daemon run` wires them) resumes it,
+                        // and the bar comes back only through the resumed sweep itself.
+                        progress = DeleteSweepProgress(nowMs = { now })
+                        store = DeleteSweepAuthorizations(record, deleteSweep = progress, nowMs = { now })
+                        h = HydrationIpcHandler(env.hydration, deleteSweep = progress, sweeps = store, markedDeleteNeedsSweep = true)
+                    }
                     Event.CANCEL -> h.handle("conn", """{"verb":"deletes.sweep_cancel","sweep_id":"$sweepId"}""")
                     Event.EXPIRE -> {
                         now += DeleteSweepProgress.SWEEP_QUIET_MS + 1
