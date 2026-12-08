@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.PermanentDownloadFailureException
 import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.RemoteIncompleteDownloadException
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
 import kotlin.test.Test
@@ -384,6 +385,54 @@ class InternxtShardHashDownloadTest {
         assertRefusedBeforeAnyShardRequest(e)
         assertEquals("its shard is not served over https", e.reason)
         assertFalse("shard-host" in e.message.orEmpty(), "the URL can carry a token and is not put in the message")
+    }
+
+    // #1352: the guard fires before the request, so no hash was compared; the WARN must say so, not send the
+    // reader after corruption or a wrong key.
+    @Test
+    fun `an https refusal is logged with its own reason, never as a shard hash mismatch`() {
+        recordedHash = knownBodyChain
+        shardUrl = "http://shard-host.invalid/get/shard-0"
+        val provider = newProvider()
+
+        capturingProviderLog { appender ->
+            val e = assertFailsWith<RemoteContentRefusedDownloadException> { runTest { provider.downloadById(fileUuid, "/plain.bin", destination) } }
+
+            assertRefusedBeforeAnyShardRequest(e)
+            assertEquals("its shard is not served over https", e.reason)
+            val warned = warnings(appender)
+            assertEquals(1, warned.size, "one WARN: $warned")
+            assertTrue("not served over https" in warned.single(), "the line names the reason: $warned")
+            assertFalse("did not match the downloaded ciphertext" in warned.single(), "nothing was downloaded: $warned")
+        }
+    }
+
+    // LogPathGuardTest keeps these sites converted in the source; this pins what each WARN reads at run time: the
+    // path's LogPath hash, never the clear path (that stays at DEBUG).
+    @Test
+    fun `every shard hash WARN names its path through LogPath, never in clear`() {
+        val unknownShape = "ab".repeat(64)
+        val cases =
+            listOf(
+                Triple("/unverified-shape.bin", unknownShape, true),
+                Triple("/refused-shape.bin", unknownShape, false),
+                Triple("/hash-mismatch.bin", "cd".repeat(20), false),
+                Triple("/insecure-url.bin", knownBodyChain, false),
+            )
+        for ((path, hash, allowUnverified) in cases) {
+            recordedHash = hash
+            shardUrl = if (path == "/insecure-url.bin") "http://shard-host.invalid/get/shard-0" else "https://shard-host.invalid/get/shard-0"
+            val provider = newProvider(allowUnverifiedShardHash = allowUnverified)
+
+            capturingProviderLog { appender ->
+                runCatching { runTest { provider.downloadById(fileUuid, path, destination) } }
+
+                val warned = warnings(appender)
+                assertEquals(1, warned.size, "one WARN for $path: $warned")
+                assertFalse(path in warned.single(), "the clear path is not in the WARN: ${warned.single()}")
+                assertTrue(LogPath.of(path) in warned.single(), "the WARN names the path's hash: ${warned.single()}")
+            }
+        }
     }
 
     @Test

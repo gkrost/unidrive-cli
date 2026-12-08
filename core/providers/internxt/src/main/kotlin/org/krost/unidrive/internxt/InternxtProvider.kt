@@ -27,6 +27,7 @@ import org.krost.unidrive.internxt.model.InternxtTrashRow
 import org.krost.unidrive.internxt.model.MultipartPart
 import org.krost.unidrive.internxt.model.SharedByMe
 import org.krost.unidrive.internxt.model.tryParseInternxtInstant
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.fileSha256Hex
 import org.krost.unidrive.io.withLocalIoRetry
 import java.nio.file.Files
@@ -1010,7 +1011,7 @@ class InternxtProvider(
                 "known shapes: 40 hex = RIPEMD-160(SHA-256), 64 hex = SHA-256. " +
                 "Set allow_unverified_shard_hash = true in the profile to read such objects without the integrity check"
         if (firstShardHashReport("refused-shape:$fileId")) {
-            log.warn(message, remotePath, recorded.description)
+            log.warn(message, LogPath.of(remotePath), recorded.description)
         } else {
             log.debug(message, remotePath, recorded.description)
         }
@@ -1026,13 +1027,14 @@ class InternxtProvider(
                 "its ciphertext is read WITHOUT the integrity check (allow_unverified_shard_hash is set; " +
                 "known shapes: 40 hex = RIPEMD-160(SHA-256), 64 hex = SHA-256)"
         if (firstShardHashReport("unverified:$fileId")) {
-            log.warn(message, remotePath, recorded.description)
+            log.warn(message, LogPath.of(remotePath), recorded.description)
         } else {
             log.debug(message, remotePath, recorded.description)
         }
     }
 
-    // The mount logs nothing for a content refusal: record the shape the check ran with, then rethrow.
+    // The mount logs nothing for a content refusal: record the shape the check ran with, then rethrow. A refusal
+    // that compared nothing (#1352: the https guard) is logged with its own reason, never as a hash mismatch.
     private suspend fun <T> refusalLogged(
         fileId: String,
         remotePath: String,
@@ -1042,9 +1044,16 @@ class InternxtProvider(
         try {
             download()
         } catch (e: RemoteContentRefusedDownloadException) {
-            checked?.let { logShardHashRefusal(fileId, remotePath, it) }
+            if (checked != null && e.reason.endsWith(" mismatch")) logShardHashRefusal(fileId, remotePath, checked) else logRefusalReason(fileId, remotePath, e)
             throw e
         }
+
+    // A refusal that was no comparison (#1352): one WARN per object and run, with the guard's own reason. The
+    // WARN names the path through LogPath; the clear path stays at DEBUG beside it.
+    private fun logRefusalReason(fileId: String, remotePath: String, e: RemoteContentRefusedDownloadException) {
+        val message = "download of {} refused: {}"
+        if (firstShardHashReport("refused:$fileId:${e.reason}")) log.warn(message, LogPath.of(remotePath), e.reason) else log.debug(message, remotePath, e.reason)
+    }
 
     private fun logShardHashRefusal(
         fileId: String,
@@ -1053,7 +1062,7 @@ class InternxtProvider(
     ) {
         val message = "download of {} refused: recorded shard hash ({}) did not match the downloaded ciphertext ({}); content discarded"
         if (firstShardHashReport("refused:$fileId")) {
-            log.warn(message, remotePath, recorded.description, recorded.algorithm)
+            log.warn(message, LogPath.of(remotePath), recorded.description, recorded.algorithm)
         } else {
             log.debug(message, remotePath, recorded.description, recorded.algorithm)
         }
@@ -6315,16 +6324,3 @@ internal class ScopedInventory(
     val files: List<InternxtFile>,
     val folders: List<InternxtFolder>,
 )
-
-/**
- * The path walk of [InternxtProvider] listed a folder successfully and the next segment of the path was not among its
- * live child folders: a positive proof that the folder [missingFolder] (and everything below it) does not exist in the
- * cloud now. Never raised for a listing that failed. The message keeps the walk's long-standing wording
- * (`Folder not found: <segment> in <path>`), which callers outside this module still match.
- */
-internal class FolderNotFoundException(
-    segment: String,
-    path: String,
-    /** The path of the first folder of [path] that the walk did not find. */
-    val missingFolder: String,
-) : RemoteItemNotFoundException("Folder not found: $segment in $path")

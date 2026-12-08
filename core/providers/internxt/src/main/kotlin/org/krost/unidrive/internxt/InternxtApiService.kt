@@ -1716,6 +1716,12 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         progressIntervalMs: Long = SHARD_PROGRESS_INTERVAL_MS,
         body: (UploadProgress) -> io.ktor.http.content.OutgoingContent,
     ): String? {
+        // #1352: the download side refuses a shard URL that is not https before any request; the PUT side had the same
+        // hole. The presigned URL is a bearer capability: over plain http it travels in clear and the ciphertext can be
+        // replaced on the way. The URL itself is never named: it can carry a signed token.
+        if (!isHttps(url)) {
+            throw org.krost.unidrive.PermanentUploadFailureException("Internxt shard URL is not https; refusing to upload over an unprotected connection")
+        }
         val progress = UploadProgress(sizeBytes)
         val responseWaitMs = UploadTimeoutPolicy.computeResponseWaitMs(sizeBytes, shardPutWatchdog.responseWaitFloorMs)
         val outerLimitMs =
@@ -2204,14 +2210,6 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         httpClient.close()
     }
 }
-
-internal data class InternxtDownloadedContent(
-    val bytesWritten: Long,
-    val plaintextSha256: String,
-    val stagedSize: Long,
-    val stagedMtimeMillis: Long,
-    val mtimeAppliedBeforePlacement: Boolean,
-)
 
 @Serializable
 data class UsageResponse(
