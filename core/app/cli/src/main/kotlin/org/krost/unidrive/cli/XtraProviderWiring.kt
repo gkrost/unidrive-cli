@@ -121,6 +121,19 @@ internal fun Main.xtraPassphrase(sources: PassphraseSources): CharArray =
             }
     }
 
+/**
+ * Resolves the X-tra passphrase through the chain for [use], its only use, and zeroes it once [use] answered — also
+ * when it throws (#1322). Every source of the chain hands a fresh array, so the one zeroed is never a caller's copy.
+ */
+internal inline fun <T> Main.withXtraPassphrase(use: (CharArray) -> T): T {
+    val passphrase = xtraPassphrase()
+    try {
+        return use(passphrase)
+    } finally {
+        passphrase.fill('\u0000')
+    }
+}
+
 /** The reserved vault entry that holds the X-tra passphrase; not a valid profile name, so no profile can collide with it. */
 internal const val XTRA_VAULT_ENTRY = Vault.XTRA_ENTRY
 

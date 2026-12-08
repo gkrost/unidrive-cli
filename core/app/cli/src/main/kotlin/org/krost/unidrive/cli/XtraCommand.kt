@@ -239,7 +239,7 @@ class XtraInitCommand : Callable<Int> {
         if (algorithm == XtraAlgorithm.AES_GCM_SYM) {
             // The master key's passphrase comes from the same chain the daemon loads it with, so what is generated
             // here decrypts there by construction (as for init-age and init-tink).
-            XtraSymmetricKeyStore(keyPath).generate(xtraCmd.parent.xtraPassphrase())
+            xtraCmd.parent.withXtraPassphrase { XtraSymmetricKeyStore(keyPath).generate(it) }
             println("Symmetric master key generated at $keyPath")
             return true
         }
@@ -367,6 +367,8 @@ class XtraImportCommand : Callable<Int> {
             return 1
         } finally {
             probe?.let(Files::deleteIfExists)
+            // #1322: the probe load is the passphrase's last use (the install below takes the file as stored).
+            passphrase.fill('\u0000')
         }
         try {
             when (algorithm) {
@@ -448,7 +450,7 @@ class XtraInitAgeCommand : Callable<Int> {
         }
         // The identity's passphrase comes from the same chain the daemon loads it with, so what is generated here
         // decrypts there by construction — this is the first content operation's silent generate, made explicit.
-        if (!refusesLostRace { XtraAgeKeyStore(keyPath).generate(xtraCmd.parent.xtraPassphrase()) }) return 1
+        if (!refusesLostRace { xtraCmd.parent.withXtraPassphrase { XtraAgeKeyStore(keyPath).generate(it) } }) return 1
         println("Age identity generated at $keyPath")
         println()
         println("WARNING: If you lose this identity, age-encrypted files CANNOT be recovered.")
@@ -482,7 +484,8 @@ class XtraExportAgeCommand : Callable<Int> {
         if (!guardExport(xtraCmd.parent, "xtra.export_age", Paths.get(output), XtraAlgorithm.AGE_V1.configName)) return 1
         // The export is the identity itself — the file 'age -d -i' takes — so it is written owner-only and atomically,
         // like the installation's own copy, and as a create-new (#1066).
-        if (!exportExclusively(dest, XtraAgeKeyStore(keyPath).exportIdentity(xtraCmd.parent.xtraPassphrase()).toByteArray())) return 1
+        val identity = xtraCmd.parent.withXtraPassphrase { XtraAgeKeyStore(keyPath).exportIdentity(it) }
+        if (!exportExclusively(dest, identity.toByteArray())) return 1
         println("Age identity exported to $dest")
         println("WARNING: this file decrypts everything the identity encrypts — store it accordingly.")
         println("It is the standard age identity. age -d -i '$dest' decrypts the age file that begins after the stored object's 266-byte XTRA header, not the raw object.")
@@ -516,16 +519,21 @@ class XtraImportAgeCommand : Callable<Int> {
         // The identity string carries no passphrase; the envelope it lands in uses this installation's — resolved
         // here, before the probe, where its own error stands.
         val passphrase = xtraCmd.parent.xtraPassphrase()
-        val store = XtraAgeKeyStore(keyPath)
-        // Prove the import is an identity before it can replace one: a wrong file fails here with the local
-        // identity untouched.
+        // #1322: the install is the passphrase's last use; zeroed once it answered, on every exit.
         try {
-            store.probeIdentity(encoded)
-        } catch (e: Exception) {
-            System.err.println("The imported file is not a usable age identity (${e.javaClass.simpleName}: ${e.message}); the local identity is untouched.")
-            return 1
+            val store = XtraAgeKeyStore(keyPath)
+            // Prove the import is an identity before it can replace one: a wrong file fails here with the local
+            // identity untouched.
+            try {
+                store.probeIdentity(encoded)
+            } catch (e: Exception) {
+                System.err.println("The imported file is not a usable age identity (${e.javaClass.simpleName}: ${e.message}); the local identity is untouched.")
+                return 1
+            }
+            if (!refusesLostRace { store.importIdentity(encoded, passphrase, force) }) return 1
+        } finally {
+            passphrase.fill('\u0000')
         }
-        if (!refusesLostRace { store.importIdentity(encoded, passphrase, force) }) return 1
         println("Age identity imported from $src")
         return 0
     }
@@ -576,7 +584,7 @@ class XtraInitTinkCommand : Callable<Int> {
         }
         // The keyset's passphrase comes from the same chain the daemon loads it with, so what is generated here
         // decrypts there by construction — the same up-front generate the other algorithms' init verbs make.
-        if (!refusesLostRace { XtraTinkKeyStore(keyPath).generate(xtraCmd.parent.xtraPassphrase()) }) return 1
+        if (!refusesLostRace { xtraCmd.parent.withXtraPassphrase { XtraTinkKeyStore(keyPath).generate(it) } }) return 1
         println("Tink keyset generated at $keyPath")
         println()
         println("WARNING: If you lose this keyset, tink-encrypted files CANNOT be recovered.")
