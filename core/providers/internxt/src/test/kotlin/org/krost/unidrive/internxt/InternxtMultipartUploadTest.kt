@@ -151,12 +151,12 @@ class InternxtMultipartUploadTest {
                 if (numParts == 1) {
                     // The single-part shape the singlePartUploadEntry path reads (.url).
                     respond(
-                        """{"uploads":[{"index":0,"uuid":"sess-uuid","url":"http://ovh.invalid/shard"}]}""",
+                        """{"uploads":[{"index":0,"uuid":"sess-uuid","url":"https://ovh.invalid/shard"}]}""",
                         HttpStatusCode.OK,
                         json,
                     )
                 } else {
-                    val urls = (0 until numParts).joinToString(",") { "\"http://ovh.invalid/part$it\"" }
+                    val urls = (0 until numParts).joinToString(",") { "\"https://ovh.invalid/part$it\"" }
                     val uploadId = "upload-id-${multipartStarts.incrementAndGet()}"
                     respond(
                         """{"uploads":[{"index":0,"uuid":"sess-uuid","UploadId":"$uploadId","urls":[$urls]}]}""",
