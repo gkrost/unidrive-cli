@@ -89,14 +89,13 @@ public object CredentialSeal {
         state = Snapshot(key, keyRequired)
     }
 
-    /** Sets the key alone; the policy stands. A lock transition uses [publish], not this beside [requireKey]. */
+    /**
+     * Sets the key alone; the policy stands. The only single-side setter left: a state change that ends or
+     * starts a lock — a transition — publishes key and policy together with [publish], so no intermediate
+     * no-key, no-requirement state can be observed (#1326).
+     */
     public fun install(sealKey: CredentialSealKey?) {
         state = Snapshot(sealKey, state.keyRequired)
-    }
-
-    /** Sets the policy alone; the key stands. */
-    public fun requireKey(required: Boolean) {
-        state = Snapshot(state.key, required)
     }
 
     public fun clear() {

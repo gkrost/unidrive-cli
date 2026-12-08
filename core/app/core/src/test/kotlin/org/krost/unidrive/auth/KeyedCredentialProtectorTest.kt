@@ -235,9 +235,9 @@ class KeyedCredentialProtectorTest {
         assertTrue(onDisk().startsWith(KeyedCredentialProtector.PREFIX))
         val writesBeforeLock = inner.writes.size
 
-        // vault.lock on the already-running daemon: the key is gone, sealing stays on (issue#1326).
-        CredentialSeal.install(null)
-        CredentialSeal.requireKey(true)
+        // vault.lock on the already-running daemon: the key is gone, sealing stays on (issue#1326). The state
+        // arrives as one publish; the real transition is exercised by the cli lock test on dropVaultData.
+        CredentialSeal.publish(key = null, keyRequired = true)
 
         val e = assertFailsWith<CredentialLockedException> { store.saveReplacingSealed(value.copy(jwt = "signed-in-again")) }
         assertTrue(e.message!!.contains("credentials.json"), "the refusal names the file: ${e.message}")
