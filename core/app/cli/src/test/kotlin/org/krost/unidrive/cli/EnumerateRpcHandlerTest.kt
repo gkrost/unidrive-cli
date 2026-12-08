@@ -244,6 +244,19 @@ class EnumerateRpcHandlerTest {
         assertEquals(1, engine.enumerateCount.get(), "the refusal started no second enumeration")
     }
 
+    // The order is refresh.run's: invalid flag, then paused, then busy. A paused daemon still says the request was
+    // malformed, so a client fixes it instead of waiting for a resume that would only bring the refusal.
+    @Test
+    fun a_non_boolean_reset_is_refused_invalid_reset_even_while_paused(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val engine = RecordingEngine(enumerateResult = EnumerateResult(ok = true))
+        val handler = EnumerateRpcHandler(engine, scope, emit = {}, paused = { true })
+
+        assertEquals("""{"ok":false,"error":"invalid_reset"}""", handler.handle("conn-1", """{"verb":"sync.enumerate","reset":"true"}"""))
+        assertEquals("""{"ok":false,"error":"paused"}""", handler.handle("conn-1", """{"verb":"sync.enumerate","reset":true}"""), "a valid request is still paused")
+        assertEquals(0, engine.enumerateCount.get(), "nothing started")
+    }
+
     @Test
     fun second_concurrent_enumerate_returns_busy(): Unit = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob())

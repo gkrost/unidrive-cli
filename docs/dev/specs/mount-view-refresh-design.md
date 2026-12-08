@@ -68,6 +68,7 @@ The second enumeration has to be a **full listing**. A pass that defers on an in
 New verb **`sync.enumerate`** (JSON-line, daemon-internal), parallel to `refresh.run`:
 - Request: `{"verb":"sync.enumerate","reset":false}`
 - Terminal event: `{"event":"enumerate.done","job_id":"…","ok":true,"upserted":N,"reaped":M,"complete":true}` or `{"ok":false,"error":"provider_error","message":"…"}`; with `"reset":true`, when another enumeration held the single-flight guard, `{"ok":false,"error":"busy","message":"…"}` (the cursor was not cleared; archive#1037). `reset` counts only as a top-level boolean of the request.
+- Synchronous refusals, nothing started or reserved, checked in this order: `invalid_reset` when a top-level `reset` is not a JSON boolean (the string `"true"`, a number, `null`; gkrost/unidrive-cli#1348, from contract level 35: an older daemon read it as no reset), then `paused` (unidrive-daemon-design.md §4.7), then `busy`. An absent `reset` is `false`.
 - Guarded by the same in-flight `AtomicReference` pattern as `RefreshRpcHandler` (one enumeration per profile at a time; concurrent request → `busy`).
 
 `refresh.run` stays for the legacy real-`sync_root` use. `RefreshRpcHandler` routes: **mount client connected → `sync.enumerate`; else → legacy `syncOnce`.** (Keeps `unidrive refresh` working for both; the operator need not learn a new verb.)
