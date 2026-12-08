@@ -19,13 +19,14 @@ import javax.net.ssl.SSLServerSocketFactory
 import javax.net.ssl.X509TrustManager
 
 /**
- * The TLS side of the loopback tests. The certificate is generated here, once per JVM, and never leaves it: no keystore is
- * committed. The client trusts every certificate; the server's is for 127.0.0.1 only because the client checks the name.
+ * The TLS side of the loopback tests (the Internxt client tests, the transfer I/O sizes of #1365). The certificate is
+ * generated here, once per JVM, and never leaves it: no keystore is committed. The client trusts every certificate; the
+ * server's is for 127.0.0.1 only because the client checks the name.
  */
 public object LoopbackTls {
     private val password = "changeit".toCharArray()
 
-    val serverSocketFactory: SSLServerSocketFactory by lazy {
+    public val serverSocketFactory: SSLServerSocketFactory by lazy {
         val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
         val store =
             KeyStore.getInstance("PKCS12").apply {
@@ -36,13 +37,13 @@ public object LoopbackTls {
         SSLContext.getInstance("TLS").apply { init(keys.keyManagers, null, null) }.serverSocketFactory
     }
 
-    /** What a client needs to reach a loopback server over TLS: a socket factory that trusts every certificate. */
-    val clientTls: org.krost.unidrive.http.ClientTls by lazy {
+    /** What a client needs to reach a loopback TLS server: a socket factory that trusts every certificate. */
+    public val clientTls: org.krost.unidrive.http.ClientTls by lazy {
         val socketFactory = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustAll), null) }.socketFactory
         org.krost.unidrive.http.ClientTls(socketFactory, trustAll)
     }
 
-    val trustAll: X509TrustManager =
+    public val trustAll: X509TrustManager =
         object : X509TrustManager {
             override fun checkClientTrusted(
                 chain: Array<X509Certificate>?,
