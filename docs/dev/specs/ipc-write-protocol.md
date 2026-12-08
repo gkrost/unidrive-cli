@@ -351,7 +351,8 @@ hydration.rmdir   {path[,recursive[,discard_local]][,permanent][,sweep_total]} -
   approved by `deletes.sweep_begin` under a presence proof — holds an unspent item that matches the verb, the path and
   **every flag exactly** (`recursive`, `discard_local`, `permanent`); that item is then spent. A spent item sent again
   answers `{"ok":true,"spent":true}` without running the delete (the ok reply may have been lost; a new file at that
-  path must not go). With `sweep_id` the `sweep_total` mark is redundant and ignored: the sweep record owns the
+  path must not go) — but only when its delete landed ok. A spent item whose delete did not land is refused
+  `sweep_item_not_landed`, and nothing runs (gkrost/unidrive-cli#1356). With `sweep_id` the `sweep_total` mark is redundant and ignored: the sweep record owns the
   progress bar. Under `[general] require_presence = "destructive"` a delete marked `sweep_total` without a `sweep_id`
   is refused `sweep_required` — a client that forgot the guard fails closed; an ordinary (unmarked) delete stays
   unguarded, the design's recorded limit. An older client's release of held deletes therefore stops working under
@@ -825,8 +826,14 @@ deletes.sweep_cancel{sweep_id}                          -> {"ok":true}
   A refused delete is not one that deleted nothing: a recursive rmdir of a folder whose own row is gone unlinks its
   child rows one by one and answers `busy` at the first busy one, so a `busy` may follow earlier deleted children —
   the item did not complete, and the retry continues the tree. Any other failure spends the item, a provider failure
-  (`provider_error`) among them: whether the provider deleted is unknown, so a retry answers `{"ok":true,"spent":true}`
-  and the delete needs a new sweep. Giving a refused item back is written to the stored record before the refusal is
+  (`provider_error`) among them: whether the provider deleted is unknown, so the delete needs a new sweep. A spent item
+  answers `{"ok":true,"spent":true}` only when its delete answered ok; the engine records that mark in the stored
+  record. A retry of a spent item whose delete did not land — a failure whose reply was lost, a daemon that stopped
+  between the spend and the delete, an un-spend that could not be written — is refused `sweep_item_not_landed` and
+  nothing runs: the client must not settle a delete that never ran, it asks the user for a new approval
+  (gkrost/unidrive-cli#1356). A landed mark that could not be written leaves the item not landed after a restart, and
+  a stored record of an older engine, which has no landed marks, reads its spent items as not landed: both ask again
+  rather than settle. Giving a refused item back is written to the stored record before the refusal is
   answered; if that write fails the item stays spent and the reply is
   `{"ok":false,"error":"sweep_unspend_failed","refused":"<the refusal's token>","reply":{<the refusal this reply replaces>}}` —
   the original refusal's detail (`not_empty`'s `reason` and `child`, `name_clash`'s `sibling`) rides along
@@ -1260,13 +1267,14 @@ The token list, with each token's wire form, is generated from the engine's regi
 | `sweep_required` | `hydration.unlink`, `hydration.rmdir` (section 3.7, 3.11) | under `[general] require_presence = "destructive"`, a delete marked `sweep_total` without a `sweep_id`: the release of a held delete needs the sweep token (`deletes.sweep_begin` under a presence proof). Nothing was deleted. An unmarked delete is never refused this way |
 | `sweep_unknown` | `deletes.sweep_add`, `deletes.sweep_cancel`, and a delete that carries a `sweep_id` | no live sweep with that id (never was, already cancelled or dropped, expired after its quiet window, or not resumed after a restart). Nothing was deleted. Pinned by `sessions/presence-delete-sweep.ndjson` |
 | `sweep_not_sealed` | a delete that carries a `sweep_id` | the sweep's approved list has not fully arrived (or failed its hash check), so nothing is approved yet. Nothing was deleted |
-| `sweep_item_unknown` | a delete that carries a `sweep_id` | no unspent item of the sealed sweep matches the verb, the path and **every flag exactly** — including one already spent is not this (that answers `{"ok":true,"spent":true}`, section 3.11). Nothing was deleted |
+| `sweep_item_unknown` | a delete that carries a `sweep_id` | no unspent item of the sealed sweep matches the verb, the path and **every flag exactly** — including one already spent is not this (that answers `{"ok":true,"spent":true}` or `sweep_item_not_landed`, section 3.11). Nothing was deleted |
+| `sweep_item_not_landed` | a delete that carries a `sweep_id` | the matching item is spent, but its delete never answered ok: it failed (a provider failure, a throw), the daemon stopped between the spend and the delete, or its un-spend could not be written. Nothing was deleted now, and whether the earlier attempt deleted is unknown. The client does not settle the delete; it holds it for a new approval (a new sweep). Pinned by `sessions/delete-sweep-not-landed.ndjson` (gkrost/unidrive-cli#1356) |
 | `sweep_mismatch` | `deletes.sweep_add` | the list failed its own check when it completed (the hash is not the `items_hash` the proof bound, or more items than the `count`), or a page arrived after the seal: the sweep is dropped, its `sweep_id` answers `sweep_unknown` from then on |
 | `invalid_items` | `deletes.sweep_add` | `items` is not an array of well-formed items (each needs `op` `unlink`/`rmdir`, a valid logical `path`, boolean flags where present); the page was not taken |
 | `invalid_count` | `deletes.sweep_begin` | `count` is absent, not a whole number, zero, or past the mark cap; no sweep was opened |
 | `invalid_items_hash` | `deletes.sweep_begin` | `items_hash` is absent or not a base64url SHA-256; no sweep was opened |
 | `sweep_store_failed` | `deletes.sweep_begin` (and an incomplete `deletes.sweep_add`) | the sweep record could not be written to the profile folder: the sweep does not exist (the authorisation never lives in memory alone). Fail closed; retry |
-| `sweep_unspend_failed` | a delete that carries a `sweep_id` | the engine refused the delete — it did not complete, and a retry continues it (the reply's `refused` member is the refusal's token: `busy`, `not_empty`, `path_is_folder`, `path_is_file`, `name_clash`; one `busy` path, the recursive rmdir of a rowless folder, has already unlinked earlier child rows) — but giving its item back could not be written to the sweep record: the item stays spent (fail safe), so a retry with the same `sweep_id` answers `{"ok":true,"spent":true}` and deletes nothing; the delete needs a new sweep. The reply's `reply` member is the refusal this reply replaced, as an object, so its detail is not lost. `contract_level` 35, shared with gkrost/unidrive-cli#1329 (gkrost/unidrive-cli#1330) |
+| `sweep_unspend_failed` | a delete that carries a `sweep_id` | the engine refused the delete — it did not complete, and a retry continues it (the reply's `refused` member is the refusal's token: `busy`, `not_empty`, `path_is_folder`, `path_is_file`, `name_clash`; one `busy` path, the recursive rmdir of a rowless folder, has already unlinked earlier child rows) — but giving its item back could not be written to the sweep record: the item stays spent (fail safe), so a retry with the same `sweep_id` is refused `sweep_item_not_landed` and deletes nothing; the delete needs a new sweep. The reply's `reply` member is the refusal this reply replaced, as an object, so its detail is not lost. `contract_level` 35, shared with gkrost/unidrive-cli#1329 (gkrost/unidrive-cli#1330) |
 | `missing_sweep_id` | `deletes.sweep_add`, `deletes.sweep_cancel` | the member is absent; nothing was touched |
 | `missing_handle_id` / `missing_path` / `missing_cache_path` / `missing_old_path` / `missing_new_path` / `missing_local_path` / `missing_prefix` | the hydration verbs that take the member | the member is absent (or, for `cache_path` and `local_path`, empty); nothing was touched. A path that is present but unusable answers `invalid_path` |
 | `wrong_mode` | every hydration verb, `sync.enumerate`, `ignore.explain` | the daemon serves a mirror profile and has no hydration layer (section 1) |
