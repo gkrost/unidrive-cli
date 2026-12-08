@@ -89,11 +89,14 @@ class ResumeBackend(
  * anything makes the provider's whole-body re-fetch the correct answer, and the contract under test is not exercised.
  * A blind real-time delay lost that race on a loaded CI runner (the 2026-12-08 `check` run of PR #1379: the Internxt
  * conformance suite failed with a whole-body retry after the reader was starved past the delay), so the scripted host
- * now waits for the premise instead of hoping for it. On timeout the reset happens anyway: a genuine staging regression
- * fails the contract within the bound instead of hanging the suite.
+ * now waits for the premise instead of hoping for it. The bound is a staging-regression bound, not a load allowance:
+ * the reader's own path to its first staged byte (dispatch through ktor and the I/O dispatcher) can be starved past a
+ * short bound on a loaded runner, and a lapsed premise ends as a whole-body retry the resume contract never meant to
+ * allow (#1349: OneDriveDownloadResumeTest threw NullPointerException once, in a full parallel check). On timeout the
+ * reset happens anyway: a genuine staging regression fails the contract within the bound instead of hanging the suite.
  */
 suspend fun awaitStagedBytes(
-    timeoutMs: Long = 10_000L,
+    timeoutMs: Long = 45_000L,
     staged: () -> Boolean,
 ) {
     val deadline = System.nanoTime() + timeoutMs * 1_000_000L
