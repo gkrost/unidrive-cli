@@ -38,7 +38,7 @@ class LinuxAtRestCredentialProtectorTest {
     private fun tokenStore(protector: CredentialProtector) = CredentialStore(dir, "token.json", serializer<Tok>(), protector = protector)
 
     /** The token protector the Linux default builds: the vault-key seal over the at-rest default. */
-    private fun sealable(atRest: LinuxAtRestCredentialProtector = store.atRest()) = KeyedCredentialProtector(atRest) { sealKey }
+    private fun sealable(atRest: LinuxAtRestCredentialProtector = store.atRest()) = KeyedCredentialProtector(atRest) { CredentialSeal.Snapshot(sealKey) }
 
     /** No file under the profile folder holds [secret] (no temp file, no backup, no old copy). */
     private fun assertNowhereOnDisk(secret: String) {

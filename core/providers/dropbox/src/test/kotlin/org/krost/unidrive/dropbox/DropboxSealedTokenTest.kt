@@ -30,7 +30,7 @@ class DropboxSealedTokenTest {
     private val dir: Path = TestScratch.directory("dropbox-sealed-token")
     private val platform = FakePlatformProtector()
     private var current: CredentialSealKey? = null
-    private val protector = KeyedCredentialProtector(platform) { current }
+    private val protector = KeyedCredentialProtector(platform) { CredentialSeal.Snapshot(current) }
     private val secret = CredentialSealKey.generateSecret()
     private val profile = mapOf("client_id" to "app-key-from-profile")
     private val tokenFile get() = dir.resolve(DropboxAuth.TOKEN_FILE)
@@ -191,7 +191,7 @@ class DropboxSealedTokenTest {
 
     // #1174: the Linux default (the seal over the Secret Service where one answers, else over the owner-only file).
     private fun signInOnLinux(store: FakeSecretService) {
-        val factory = factory(p = KeyedCredentialProtector(store.atRest()) { current })
+        val factory = factory(p = KeyedCredentialProtector(store.atRest()) { CredentialSeal.Snapshot(current) })
         runBlocking {
             val begun = factory.beginInteractiveAuth(dir, profile)
             assertIs<CompleteAuthResult.Success>(factory.completeInteractiveAuth(dir, begun.continuationHandle, "the-pasted-code", profile))
@@ -222,7 +222,7 @@ class DropboxSealedTokenTest {
         signInOnLinux(store)
         store.reachable = false
 
-        val health = factory(p = KeyedCredentialProtector(store.atRest()) { current }).checkCredentialHealth(profile, dir)
+        val health = factory(p = KeyedCredentialProtector(store.atRest()) { CredentialSeal.Snapshot(current) }).checkCredentialHealth(profile, dir)
 
         val missing = assertIs<CredentialHealth.Missing>(health, "$health")
         assertTrue(missing.retryable)

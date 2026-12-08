@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assume.assumeFalse
 import org.krost.unidrive.auth.CredentialData
 import org.krost.unidrive.auth.CredentialProtector
+import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.auth.CredentialSealKey
 import org.krost.unidrive.auth.CredentialStore
 import org.krost.unidrive.auth.KeyedCredentialProtector
@@ -207,7 +208,7 @@ class InternxtVaultPasswordTest {
 
     private val accessPosts = AtomicInteger()
     private var sealKey: CredentialSealKey? = null
-    private val protector = KeyedCredentialProtector(TestPlatformProtector()) { sealKey }
+    private val protector = KeyedCredentialProtector(TestPlatformProtector()) { CredentialSeal.Snapshot(sealKey) }
 
     /**
      * The real library sign-in ([authenticateInternxt], so the initialize-for-sign-in before the save runs) over a fake

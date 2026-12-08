@@ -3,6 +3,7 @@ package org.krost.unidrive.sync
 import org.krost.unidrive.auth.AtRestProtection
 import org.krost.unidrive.auth.CredentialBackendUnavailableException
 import org.krost.unidrive.auth.CredentialProtectionException
+import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.auth.CredentialSealKey
 import org.krost.unidrive.auth.KeyedCredentialProtector
 import org.krost.unidrive.testing.FakeSecretService
@@ -33,7 +34,7 @@ class ConfigSecretsLinuxAtRestTest {
         dir.toFile().deleteRecursively()
     }
 
-    private fun protector() = KeyedCredentialProtector(store.atRest()) { sealKey }
+    private fun protector() = KeyedCredentialProtector(store.atRest()) { CredentialSeal.Snapshot(sealKey) }
 
     private fun config(secretValue: String) =
         "[providers.s3a]\ntype = \"s3\"\nbucket = \"b\"\naccess_key_id = \"AKIAEXAMPLE\"\nsecret_access_key = \"$secretValue\"\n"

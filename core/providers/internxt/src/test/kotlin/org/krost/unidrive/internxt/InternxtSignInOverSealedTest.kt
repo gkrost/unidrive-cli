@@ -2,6 +2,7 @@ package org.krost.unidrive.internxt
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
+import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.auth.CredentialSealKey
 import org.krost.unidrive.auth.CredentialStore
 import org.krost.unidrive.auth.KeyedCredentialProtector
@@ -19,7 +20,7 @@ class InternxtSignInOverSealedTest {
     private val dir = TestScratch.directory("internxt-signin-sealed-")
     private val platform = FakePlatformProtector()
     private var current: CredentialSealKey? = null
-    private val protector = KeyedCredentialProtector(platform) { current }
+    private val protector = KeyedCredentialProtector(platform) { CredentialSeal.Snapshot(current) }
     private val file get() = dir.resolve("credentials.json")
 
     @AfterTest

@@ -45,7 +45,7 @@ class KeyedCredentialProtectorTest {
         dir.toFile().deleteRecursively()
     }
 
-    private fun keyed(): KeyedCredentialProtector = KeyedCredentialProtector(platform) { current }
+    private fun keyed(): KeyedCredentialProtector = KeyedCredentialProtector(platform) { CredentialSeal.Snapshot(current) }
 
     private fun store(protector: CredentialProtector? = keyed()): CredentialStore<Creds> =
         CredentialStore(dir, "credentials.json", serializer<Creds>(), protector = protector)
@@ -185,6 +185,44 @@ class KeyedCredentialProtectorTest {
         override fun decode(id: String, stored: String) = CredentialData(stored.removePrefix("platform:"), true)
 
         override fun delete(id: String) = Unit
+    }
+
+    @Test
+    fun `protect decides the write from one snapshot read`() {
+        // The process-wide state is locked and the writer's one read says unlocked: a decision made from one
+        // snapshot proceeds on what it read, so a lock published mid-write never surfaces half-applied. The
+        // global state stands opposite the seam on purpose — an implementation that takes the key from one read
+        // and the policy from a second, separate read sees the opposite answer and must fail (issue#1326).
+        CredentialSeal.publish(null, keyRequired = true)
+        var reads = 0
+        val protector =
+            KeyedCredentialProtector(platform) {
+                reads++
+                if (reads == 1) CredentialSeal.Snapshot(null, keyRequired = false) else CredentialSeal.Snapshot(null, keyRequired = true)
+            }
+        val store = CredentialStore(dir, "credentials.json", serializer<Creds>(), protector = protector)
+
+        store.save(value)
+
+        assertEquals(1, reads, "the write consulted the key-and-policy snapshot exactly once")
+        assertTrue(onDisk().startsWith(FakePlatformProtector.PREFIX), "the write decided by the snapshot it read")
+    }
+
+    @Test
+    fun `a replacing save decides the write from one snapshot read`() {
+        CredentialSeal.publish(null, keyRequired = true)
+        var reads = 0
+        val protector =
+            KeyedCredentialProtector(platform) {
+                reads++
+                if (reads == 1) CredentialSeal.Snapshot(null, keyRequired = false) else CredentialSeal.Snapshot(null, keyRequired = true)
+            }
+        val store = CredentialStore(dir, "credentials.json", serializer<Creds>(), protector = protector)
+
+        store.saveReplacingSealed(value)
+
+        assertEquals(1, reads, "the replacement consulted the key-and-policy snapshot exactly once")
+        assertTrue(onDisk().startsWith(FakePlatformProtector.PREFIX), "the write decided by the snapshot it read")
     }
 
     @Test
