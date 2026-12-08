@@ -94,23 +94,28 @@ The image (`:app:cli:runtimeImage`, `core/app/cli/build.gradle.kts:344-434`):
   mapped. The build fails when the archive is missing or `-Xshare:on -version` does not report
   sharing (`:411-418`). Done in #497.
 
-Runtime flags and caches (the launchers, `dist/launcher/jvm-flags.txt`, and `DaemonAutospawn`):
+Runtime flags and caches (the launcher templates `dist/launcher/unidrive.sh.tmpl` and
+`dist/launcher/unidrive.ps1.tmpl`, `dist/launcher/jvm-flags.txt`, and `DaemonAutospawn`):
 
 - `-XX:+UseCompactObjectHeaders` is a plain flag line: a no-op on the bundled 27 (default via
-  JEP 534), the opt-in for the Linux system-JDK path whose 25 floor the launchers check first
-  (#783).
+  JEP 534), the opt-in for the Linux system-JDK path, whose Java 25 floor both launchers check
+  before any flags ride along (`dist/launcher/unidrive.sh.tmpl:162,179`,
+  `dist/launcher/unidrive.ps1.tmpl:225`) (#783).
 - The startup cache is armed per install, never as a plain line: `-XX:AOTCache=<jar
   dir>/unidrive.aot` when that file exists (and no `-javaagent` is armed), else
   `-XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=<jar dir>/unidrive.jsa` when the jar's
-  folder is writable. JDK 27 refuses both caches in one JVM, so exactly one applies; a deploy
-  that replaces the jar deletes the stale archives in the same step (`dist/install.sh:178`).
-  (#619, arming conditions #572.)
+  folder is writable. `DaemonAutospawn.kt:375-383` and `dist/launcher/unidrive.ps1.tmpl:163-176`
+  pick the AOT cache when it exists and fall back to the auto-created archive; the Linux
+  launcher implements the fallback only (`dist/launcher/unidrive.sh.tmpl:142-144`). JDK 27
+  refuses both caches in one JVM, so exactly one applies; a deploy that replaces the jar deletes
+  the stale archives in the same step (`dist/install.sh:178`). (#619, arming conditions #572.)
 - `-XX:G1PeriodicGCInterval=300000` on the daemon command only (`DaemonAutospawn.kt:57`,
-  `dist/launcher/unidrive.sh.tmpl:112`) — the idle heap return of #1189, off the CLI one-shots
-  as finding 8 proposed.
+  `dist/launcher/unidrive.sh.tmpl:112`, `dist/launcher/unidrive.ps1.tmpl:123`) — the idle heap
+  return of #1189, off the CLI one-shots as finding 8 proposed.
 - JFR redaction is added only on Java 27 or newer:
   `-XX:FlightRecorderOptions=redact-key=+*pass*` (`DaemonAutospawn.kt:44`,
-  `dist/launcher/unidrive.sh.tmpl:195-200`, `scripts/dev/unidrive-jfr.sh:155-162`; 25 and 26
+  `dist/launcher/unidrive.sh.tmpl:195-200`, `dist/launcher/unidrive.ps1.tmpl:233`,
+  `scripts/dev/unidrive-jfr.sh:155-162`; 25 and 26
   reject the option and refuse to start). This is #444 finding 17's JEP 536 item, evaluated and
   adopted in #522/#785: a passphrase env var (`UNIDRIVE_VAULT_PASS`, `UNIDRIVE_XTRA_PASS`) no
   longer lands in a recording's clear.
@@ -144,6 +149,20 @@ same change as the build.
 | Kotlin is 2.5.0 | `core/gradle/libs.versions.toml` | `kotlin = "2.5.0"` |
 | CI runs the gate on the runtime JDK 27 | `.github/workflows/build.yml` | `-PunidriveTestJvm=27` |
 | CI sets up the Zulu 27 runtime JDK | `.github/workflows/build.yml` | `java-version: '27'` |
+| CI builds and boots the packaged image | `.github/workflows/build.yml` | `:app:cli:runtimeImage --no-daemon` |
+| The shell launcher refuses a Java below 25 before the flags ride along | `dist/launcher/unidrive.sh.tmpl` | `-lt 25` |
+| The Windows launcher refuses a Java below 25 | `dist/launcher/unidrive.ps1.tmpl` | `-lt 25` |
+| The shell launcher falls back to an auto-created CDS archive | `dist/launcher/unidrive.sh.tmpl` | `-XX:+AutoCreateSharedArchive` |
+| The daemon autospawn falls back to the auto-created archive | `core/app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonAutospawn.kt` | `-XX:+AutoCreateSharedArchive` |
+| The Windows launcher arms the AOT cache beside the jar | `dist/launcher/unidrive.ps1.tmpl` | `-XX:AOTCache=` |
+| The Windows launcher falls back to the auto-created archive | `dist/launcher/unidrive.ps1.tmpl` | `-XX:+AutoCreateSharedArchive` |
+| The shell launcher passes the periodic-GC flag on the daemon paths | `dist/launcher/unidrive.sh.tmpl` | `-XX:G1PeriodicGCInterval=300000` |
+| The Windows launcher passes the periodic-GC flag too | `dist/launcher/unidrive.ps1.tmpl` | `-XX:G1PeriodicGCInterval=300000` |
+| The shell launcher adds JFR redaction on 27 only | `dist/launcher/unidrive.sh.tmpl` | `-XX:FlightRecorderOptions=redact-key=+*pass*` |
+| The Windows launcher adds JFR redaction on 27 only | `dist/launcher/unidrive.ps1.tmpl` | `-XX:FlightRecorderOptions=redact-key=+*pass*` |
+| The developer recording script redacts passphrases | `scripts/dev/unidrive-jfr.sh` | `redact-key=+*pass*` |
+| A deploy deletes the stale caches beside the jar | `dist/install.sh` | `rm -f "${INSTALL_LIB}/unidrive.jsa" "${INSTALL_LIB}/unidrive.aot"` |
+| TLS named groups: JDK 27 defaults with secp256r1 promoted | `dist/launcher/jvm-flags.txt` | `-Djdk.tls.namedGroups=X25519MLKEM768,secp256r1,x25519,secp384r1` |
 
 ## What is open
 
