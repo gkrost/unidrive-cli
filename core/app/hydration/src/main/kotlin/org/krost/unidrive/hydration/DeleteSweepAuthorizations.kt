@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import org.krost.unidrive.auth.CredentialProtectionException
 import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.auth.CredentialProtectors
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.OkReply
@@ -405,7 +406,7 @@ class DeleteSweepAuthorizations(
         val parsed = body.items() ?: return null.also { log.warn("deletes.sweep: {} holds no usable items", file) }
         if (parsed.size > count) return null.also { log.warn("deletes.sweep: {} holds more items than its count", file) }
         if (spent != null && spent.size != parsed.size) return null.also { log.warn("deletes.sweep: {} holds a spent array of another length", file) }
-        if (landed != null && landed.size != parsed.size) return null.also { log.warn("deletes.sweep: {} holds a landed array of another length", file) }
+        if (landed != null && landed.size != parsed.size) return null.also { log.warn("deletes.sweep: {} holds a landed array of another length", LogPath.of(file)) }
         val loaded = Sweep(sweepId, count, itemsHash, parsed.map { it.first }.toMutableList(), parsed.map { it.second }.toMutableList(), sealed = body.boolOf("sealed"), lastActivityMs = lastActivityMs)
         spent?.forEachIndexed { i, s -> loaded.items[i].spent = s }
         landed?.forEachIndexed { i, l -> loaded.items[i].landed = l && loaded.items[i].spent }
