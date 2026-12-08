@@ -154,6 +154,36 @@ class AgeV1StrategyTest {
         }
     }
 
+    // gkrost/unidrive-cli#1322: the passphrase double hands the strategy an array the test keeps a reference to,
+    // so the assertions answer whether the identity load zeroed it afterwards — as TinkStreamingStrategy does for
+    // its own copy. If these tests are removed or loosened, every age-v1 read and write keeps the passphrase in
+    // the heap for the rest of the process.
+    @Test
+    fun `the identity load zeroes the passphrase it was handed`() {
+        val store = XtraAgeKeyStore(TestScratch.directory("xtra-age-zero").resolve("xtra-age.key"))
+        store.generate("testpass1234".toCharArray())
+        val handed = "testpass1234".toCharArray()
+        val strategy = AgeV1Strategy(lazy { store }, { handed })
+
+        strategy.unwrapFileKey(ByteArray(strategy.wrappedKeyLength))
+
+        assertTrue(handed.all { it == '\u0000' }, "the passphrase is zeroed after the identity load answered")
+    }
+
+    @Test
+    fun `a failed identity load still zeroes the passphrase it was handed`() {
+        val store = XtraAgeKeyStore(TestScratch.directory("xtra-age-zero-fail").resolve("xtra-age.key"))
+        store.generate("another-pass-1".toCharArray())
+        val handed = "testpass1234".toCharArray()
+        val strategy = AgeV1Strategy(lazy { store }, { handed })
+
+        assertFailsWith<AEADBadTagException> {
+            strategy.unwrapFileKey(ByteArray(strategy.wrappedKeyLength))
+        }
+
+        assertTrue(handed.all { it == '\u0000' }, "the passphrase is zeroed even when the identity load throws")
+    }
+
     companion object {
         private val PASSPHRASE = "testpass1234".toCharArray()
         private const val AGE_VERSION_LINE = "age-encryption.org/v1"

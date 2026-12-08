@@ -289,7 +289,14 @@ private suspend fun decrypt(
 ) {
     FileInputStream(encryptedFile.toFile()).use { input ->
         val header = validHeaderFor(strategy, XtraHeader.read(input), encryptedFile.toString())
-        decryptStaged(strategy, input, unwrapOrRefuse(strategy, header, encryptedFile), header, destination, encryptedFile)
+        val fileKey = unwrapOrRefuse(strategy, header, encryptedFile)
+        try {
+            decryptStaged(strategy, input, fileKey, header, destination, encryptedFile)
+        } finally {
+            // #1322: the key's last use is the decrypt (no strategy keeps the array — the AES-GCM one hands it to
+            // SecretKeySpec, which copies) — the upload's key is zeroed the same way (uploadSealed's finally).
+            fileKey.fill(0)
+        }
     }
 }
 

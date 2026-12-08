@@ -1,5 +1,6 @@
 package org.krost.unidrive.cli
 
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -187,35 +188,51 @@ internal fun vaultChangePassphraseJson(
     reply(true) {
         val vault = openVault(configDir)
         requireFlags(passphraseStdin, newPassphraseStdin, message = "--json needs --passphrase-stdin and --new-passphrase-stdin; it never reads a passphrase from the terminal (a required presence proof can still start an OS prompt)")
-        val oldPass = requireStdinSecret("--passphrase-stdin")
-        var newPass: CharArray? = null
-        try {
-            // #1038: both secrets first, then read and write under the config lock, so no other vault writer's entry is lost.
-            // fresh is a val the lock's lambda can capture; newPass is the same array, kept for the finally to zero.
-            val fresh = requireStdinSecret("--new-passphrase-stdin")
-            newPass = fresh
-            requireLongEnough(fresh)
-            // #1325: the current passphrase is checked before the presence prompt, as the console mode checks it before its
-            // prompts; with presence off there is no prompt, so no extra read: the locked read below is the only one.
-            badPassphraseAsRefusal { requireVaultRekeyProof(configDir, profile) { vault.read(oldPass) } }
-            val outcome =
-                badPassphraseAsRefusal {
-                    ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
-                        vault.writeReporting(fresh, vault.read(oldPass))
-                    }
-                }
-            buildJsonObject {
-                put("ok", true)
-                // Committed with a warning: the new passphrase already opens the vault (and the old one no longer does).
-                if (outcome is VaultWriteOutcome.CommittedMarkerStale) {
-                    putJsonArray("warnings") { add(JsonPrimitive(STALE_MARKER_WARNING)) }
+        vaultChangePassphraseJsonCore(vault, configDir, profile, { requireStdinSecret("--passphrase-stdin") }, { requireStdinSecret("--new-passphrase-stdin") })
+    }
+
+/**
+ * The re-key of the `--json` form once the vault is open and the stdin flags are proven: both secrets are read
+ * first (#1038), then the length floor, the presence proof and the locked write. The reads are lambdas so a test
+ * can hand in arrays it keeps references to; both passphrases are zeroed once the write answered — on the success
+ * path and on every failure path (#1322).
+ */
+internal fun vaultChangePassphraseJsonCore(
+    vault: Vault,
+    configDir: Path,
+    profile: () -> String,
+    readOld: () -> CharArray,
+    readNew: () -> CharArray,
+): JsonObject {
+    val oldPass = readOld()
+    var newPass: CharArray? = null
+    try {
+        // #1038: both secrets first, then read and write under the config lock, so no other vault writer's entry is lost.
+        // fresh is a val the lock's lambda can capture; newPass is the same array, kept for the finally to zero.
+        val fresh = readNew()
+        newPass = fresh
+        requireLongEnough(fresh)
+        // #1325: the current passphrase is checked before the presence prompt, as the console mode checks it before its
+        // prompts; with presence off there is no prompt, so no extra read: the locked read below is the only one.
+        badPassphraseAsRefusal { requireVaultRekeyProof(configDir, profile) { vault.read(oldPass) } }
+        val outcome =
+            badPassphraseAsRefusal {
+                ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
+                    vault.writeReporting(fresh, vault.read(oldPass))
                 }
             }
-        } finally {
-            oldPass.fill('\u0000')
-            newPass?.fill('\u0000')
+        return buildJsonObject {
+            put("ok", true)
+            // Committed with a warning: the new passphrase already opens the vault (and the old one no longer does).
+            if (outcome is VaultWriteOutcome.CommittedMarkerStale) {
+                putJsonArray("warnings") { add(JsonPrimitive(STALE_MARKER_WARNING)) }
+            }
         }
+    } finally {
+        oldPass.fill('\u0000')
+        newPass?.fill('\u0000')
     }
+}
 
 internal fun vaultDecryptJson(
     configDir: Path,
