@@ -83,11 +83,21 @@ class AsyncOpenReadsRaceTest {
 
     private suspend fun scan() = MountEngine.over(engine).enumerateRemoteIntoState(false)
 
-    private fun bounded(body: suspend CoroutineScope.() -> Unit) = runBlocking<Unit> { withTimeout(60_000) { body() } }
+    private fun bounded(body: suspend CoroutineScope.() -> Unit) = runBlocking<Unit> { withTimeout(ENVELOPE_MS) { body() } }
 
-    private suspend fun nextCompleted(): HydrationEvent.Completed = withTimeout(10_000) { delivered.receive() }
+    // Every wait below spans the test's own envelope, not a short bound: the waits stand for sequencing (the worker IS at the
+    // gate, the outcome IS delivered), and a loaded machine may take a whole envelope to get there — the latches are counted
+    // down by the worker's gate and the collector on the test's 4-thread pool (#1349: a 10 s bound failed 1 in 6 module runs).
+    private suspend fun nextCompleted(): HydrationEvent.Completed = withTimeout(ENVELOPE_MS) { delivered.receive() }
 
-    private fun CountDownLatch.await10() = assertTrue(await(10, TimeUnit.SECONDS), "latch not reached")
+    private fun CountDownLatch.awaitGate() = assertTrue(await(ENVELOPE_MS, TimeUnit.MILLISECONDS), "latch not reached")
+
+    private companion object {
+        const val CLIENT = "client"
+
+        /** How long the whole test may run, and how long each wait on a sequencing condition may take within it. */
+        const val ENVELOPE_MS = 60_000L
+    }
 
     @Test
     fun `a cancel that lands before the read decides its outcome wins, and the handle it opened is closed`() =
@@ -100,11 +110,11 @@ class AsyncOpenReadsRaceTest {
             reads.gate = {
                 if (it == "worker:before-decision") {
                     atDecision.countDown()
-                    proceed.await10()
+                    proceed.awaitGate()
                 }
             }
             assertTrue(reads.start(CLIENT, "h1", "/a.txt").contains("queued"))
-            atDecision.await10()
+            atDecision.awaitGate()
             assertTrue(hydration.holdsHandles(CLIENT), "the read opened its handle")
 
             assertTrue(reads.cancel("/a.txt", "h1"), "the read has not decided yet: the cancel wins")
@@ -128,11 +138,11 @@ class AsyncOpenReadsRaceTest {
             reads.gate = {
                 if (it == "worker:after-decision") {
                     atPublish.countDown()
-                    proceed.await10()
+                    proceed.awaitGate()
                 }
             }
             reads.start(CLIENT, "h1", "/a.txt")
-            atPublish.await10()
+            atPublish.awaitGate()
 
             assertFalse(reads.cancel("/a.txt", "h1"), "the outcome is decided: nothing is left to cancel")
             proceed.countDown()
@@ -156,7 +166,7 @@ class AsyncOpenReadsRaceTest {
                 when (it) {
                     "cancel:before-lock" -> {
                         inCancel.countDown()
-                        cancelGate.await10()
+                        cancelGate.awaitGate()
                     }
                     "worker:after-decision" -> readDone.countDown()
                 }
@@ -165,10 +175,11 @@ class AsyncOpenReadsRaceTest {
             var cancelled: Boolean? = null
             // The cancel is entered while the read is still running, then held; the read finishes; then the cancel goes on.
             val canceller = thread { cancelled = reads.cancel("/a.txt", "h1") }
-            inCancel.await10()
-            readDone.await10()
+            inCancel.awaitGate()
+            readDone.awaitGate()
             cancelGate.countDown()
-            canceller.join(10_000)
+            canceller.join(ENVELOPE_MS)
+            assertFalse(canceller.isAlive, "the cancel answered within the envelope")
 
             val completed = nextCompleted()
             // One outcome, and the cancel's answer tells which: true only when the read ended cancelled.
@@ -196,8 +207,4 @@ class AsyncOpenReadsRaceTest {
             val syncCompleted = seen.filterIsInstance<HydrationEvent.Completed>().first()
             assertSame(syncCompleted, first, "the very event of the synchronous read, not an ordinary completed of the async one")
         }
-
-    private companion object {
-        const val CLIENT = "client"
-    }
 }
