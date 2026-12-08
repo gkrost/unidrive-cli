@@ -190,12 +190,20 @@ public class CdsBench {
     static String path(Path p) { return p.toAbsolutePath().toString().replace('\\', '/'); }
     static double elapsed(long start) { return (System.nanoTime() - start) / 1_000_000.0; }
 
-    static Path applicationLog(Path run) { return run.resolve("data/unidrive/unidrive.log"); }
+    /** The daemon's log directory: since #897 the daemon leaves the shared dated file (unidrive.<date>.log)
+     * for a per-profile unidrive-<profile>.log once its profile is known, so there is no single live
+     * unidrive.log to read — the readiness marker is looked for in every unidrive*.log of this directory. */
+    static Path applicationLog(Path run) { return run.resolve("data/unidrive"); }
 
     /** The daemon's own startup line says the IPC server is bound; no wire probe, no protocol version in the way. */
-    static boolean ready(Path daemonLog) throws IOException {
-        if (!Files.isRegularFile(daemonLog)) return false;
-        return Files.readString(daemonLog).contains(READY_MARKER);
+    static boolean ready(Path logDir) throws IOException {
+        if (!Files.isDirectory(logDir)) return false;
+        try (DirectoryStream<Path> logs = Files.newDirectoryStream(logDir, "unidrive*.log")) {
+            for (Path log : logs) {
+                if (Files.isRegularFile(log) && Files.readString(log).contains(READY_MARKER)) return true;
+            }
+        }
+        return false;
     }
 
     static String unixUid() throws Exception {
