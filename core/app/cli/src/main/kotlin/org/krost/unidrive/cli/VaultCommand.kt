@@ -461,11 +461,13 @@ class VaultChangePassphraseCommand : java.util.concurrent.Callable<Int> {
     )
     var newPassphraseStdin: Boolean = false
 
-    @Option(names = ["--json"], description = ["Print the result (or the refusal, with a stable error token) as one JSON object; never prompts"])
+    @Option(names = ["--json"], description = ["Print the result (or the refusal, with a stable error token) as one JSON object; never prompts for a passphrase on the terminal (with [general] require_presence set, an OS presence prompt can still appear)"])
     var json: Boolean = false
 
     override fun call(): Int {
-        if (json) return vaultChangePassphraseJson(vaultCmd.parent.configBaseDir(), passphraseStdin, newPassphraseStdin)
+        if (json) {
+            return vaultChangePassphraseJson(vaultCmd.parent.configBaseDir(), { vaultCmd.parent.resolveCurrentProfile().name }, passphraseStdin, newPassphraseStdin)
+        }
         val vault = Vault(vaultCmd.parent.configBaseDir().resolve("vault.enc"))
         if (!vault.exists()) {
             System.err.println("No vault found. Run 'unidrive vault init' first.")
@@ -505,6 +507,9 @@ class VaultChangePassphraseCommand : java.util.concurrent.Callable<Int> {
             System.err.println("Passphrase must be at least ${Vault.MIN_PASSPHRASE_LENGTH} characters.")
             System.exit(1)
         }
+
+        // #1325: re-keying the vault is destructive; the proof is asked once both passphrases are in, before the write.
+        requireVaultRekeyProof(vaultCmd.parent.configBaseDir(), { vaultCmd.parent.resolveCurrentProfile().name })
 
         // #1038: the vault writers serialize on the config lock; a write made while the prompts waited is kept.
         ConfigFileTransaction.withLock(vaultCmd.parent.configBaseDir().resolve("config.toml")) {

@@ -3,6 +3,8 @@ package org.krost.unidrive.cli
 import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.http.Priority
 import kotlinx.coroutines.slf4j.MDCContext
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeleteRequest
 import org.krost.unidrive.QuotaInfo
@@ -408,6 +410,22 @@ class RelocateCommand : Runnable {
             System.err.println()
             error("delete-source refused: nothing was deleted")
         }
+        // #1325: the delete pass is the destructive step and asks for a presence proof where `[general]
+        // require_presence` asks for one, through the unlock helper's `sign` op. The proof's target is
+        // `relocate.delete_source` and its params hash binds the migration whose source is deleted (from, to and the
+        // two paths). It is asked before the confirm prompt — the gate above refused first, so neither prompt is
+        // wasted on a pass that will not run.
+        CliPresence.proofFor(
+            parent.configBaseDir(),
+            { fromProvider },
+            "relocate.delete_source",
+            buildJsonObject {
+                put("from", fromProvider)
+                put("to", toProvider)
+                put("source_path", sourcePath)
+                put("target_path", targetPath)
+            },
+        )
         print("\nDelete source files? Type 'yes' to confirm: ")
         val confirm = readlnOrNull()
         if (confirm != "yes") {
