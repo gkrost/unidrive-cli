@@ -363,6 +363,16 @@ class DeleteSweepAuthorizationsTest {
         }
     }
 
+    /** A protector over the store's real default that writes the record without its `landed` member, as an older engine did. */
+    private class WithoutLandedProtector(
+        private val delegate: CredentialProtector = CredentialProtectors.sealableAtRestDefault(),
+    ) : CredentialProtector by delegate {
+        override fun protect(id: String, plaintext: String): String {
+            val record = Json.parseToJsonElement(plaintext).jsonObject
+            return delegate.protect(id, kotlinx.serialization.json.JsonObject(record - "landed").toString())
+        }
+    }
+
     private fun storeOver(record: Path, sealer: CredentialProtector = CredentialProtectors.sealableAtRestDefault()) =
         DeleteSweepAuthorizations(record, sealer = sealer)
 
@@ -424,7 +434,11 @@ class DeleteSweepAuthorizationsTest {
         // No delete ran and confirmDelete is deliberately not called: the spend itself must already be on disk,
         // so a store over the same file (the restart) sees the item spent.
         val replay = storeOver(record).authoriseDelete(facts(), sweepId, marked = false, needsSweep = true)
-        assertTrue(replay is DeleteSweepAuthorizations.DeleteSweepAuth.SpentAlready, "the spend was on disk before the delete ran, not after")
+        assertEquals(
+            DeleteSweepAuthorizations.DeleteSweepAuth.Refused("sweep_item_not_landed"),
+            replay,
+            "the spend was on disk before the delete ran, not after (and no ok was recorded, so it did not land)",
+        )
     }
 
     @Test
@@ -601,9 +615,9 @@ class DeleteSweepAuthorizationsTest {
         env.providerForTest.deleteFailure = null
 
         assertEquals(
-            """{"ok":true,"spent":true}""",
-            h.handle("conn", unlinkWith(sweepId)).trim(),
-            "whether the failed provider call deleted anything is unknown: the item stays spent",
+            "sweep_item_not_landed",
+            error(h.handle("conn", unlinkWith(sweepId)).trim()),
+            "whether the failed provider call deleted anything is unknown: the item stays spent, and its retry is no settled delete",
         )
         untouched(env, "/a.txt")
     }
@@ -619,7 +633,11 @@ class DeleteSweepAuthorizationsTest {
         assertTrue(first.authoriseDelete(facts(), sweepId, marked = false, needsSweep = true) is DeleteSweepAuthorizations.DeleteSweepAuth.Approved)
         val restarted = handler(env, DeleteSweepAuthorizations(record))
 
-        assertEquals("""{"ok":true,"spent":true}""", restarted.handle("conn", unlinkWith(sweepId)).trim(), "no delete runs twice off one approval")
+        assertEquals(
+            "sweep_item_not_landed",
+            error(restarted.handle("conn", unlinkWith(sweepId)).trim()),
+            "no delete runs twice off one approval, and a delete that never ran is not answered as done",
+        )
         untouched(env, "/a.txt")
     }
 
@@ -654,11 +672,70 @@ class DeleteSweepAuthorizationsTest {
             unspend.getValue("reply"),
             "the refusal line this reply replaces rides along, its detail is not lost",
         )
-        assertEquals("""{"ok":true,"spent":true}""", h.handle("conn", unlinkWith(sweepId)).trim(), "in memory the item stays spent, as on disk")
-        assertTrue(
-            storeOver(record).authoriseDelete(facts(), sweepId, marked = false, needsSweep = true) is DeleteSweepAuthorizations.DeleteSweepAuth.SpentAlready,
-            "on disk the item stays spent (fail safe)",
+        assertEquals("sweep_item_not_landed", error(h.handle("conn", unlinkWith(sweepId)).trim()), "in memory the item stays spent, as on disk, and did not land")
+        assertEquals(
+            DeleteSweepAuthorizations.DeleteSweepAuth.Refused("sweep_item_not_landed"),
+            storeOver(record).authoriseDelete(facts(), sweepId, marked = false, needsSweep = true),
+            "on disk the item stays spent (fail safe), not landed",
         )
+    }
+
+    // ── a spent item answers spent:true only when its delete landed (gkrost/unidrive-cli#1356) ──
+    // Invariant: `{"ok":true,"spent":true}` tells a client its delete is done, so the engine answers it only for an item
+    // whose delete answered ok. A spent item whose delete did not land (a provider failure, a throw, a crash between the
+    // spend and the delete, an un-spend that could not be written) is refused `sweep_item_not_landed`, and nothing runs.
+    // The provider-failure, crash and un-spend cases are pinned above; these pin the landed mark's own record.
+
+    @Test
+    fun `a_landed_mark_that_cannot_be_written_answers_spent_in_process_and_refuses_after_a_restart`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val record = scratch().resolve("deletes.sweep")
+        // The fourth seal is the landed mark (the begin, the sealing page and the spend were the first three): it refuses.
+        val h = handler(env, storeOver(record, sealer = RefusingProtector(refuseOnCall = 4)))
+        val sweepId = beginSealedOne(h, "/a.txt")
+
+        assertEquals("""{"ok":true}""", h.handle("conn", unlinkWith(sweepId)).trim(), "the delete itself landed; only its mark failed to reach the disk")
+        deleted(env, "/a.txt")
+        assertEquals("""{"ok":true,"spent":true}""", h.handle("conn", unlinkWith(sweepId)).trim(), "in memory the delete landed")
+
+        assertEquals(
+            DeleteSweepAuthorizations.DeleteSweepAuth.Refused("sweep_item_not_landed"),
+            storeOver(record).authoriseDelete(facts(), sweepId, marked = false, needsSweep = true),
+            "the disk cannot say it landed: after a restart the retry asks for a new approval rather than settle it (fail safe)",
+        )
+    }
+
+    @Test
+    fun `a_stored_record_without_landed_marks_reads_its_spent_items_as_not_landed`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val record = scratch().resolve("deletes.sweep")
+        // A record as an engine before the landed mark wrote it: the same members, without `landed`.
+        val h = handler(env, storeOver(record, sealer = WithoutLandedProtector()))
+        val sweepId = beginSealedOne(h, "/a.txt")
+        assertEquals("""{"ok":true}""", h.handle("conn", unlinkWith(sweepId)).trim())
+
+        assertEquals(
+            DeleteSweepAuthorizations.DeleteSweepAuth.Refused("sweep_item_not_landed"),
+            storeOver(record).authoriseDelete(facts(), sweepId, marked = false, needsSweep = true),
+            "a spent mark with no landed mark proves no delete: the retry asks for a new approval",
+        )
+    }
+
+    @Test
+    fun `a_refused_retry_of_a_spent_item_runs_nothing_and_keeps_the_item_spent`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        env.providerForTest.deleteFailure = java.io.IOException("the provider answered 500 (test stand-in)")
+        val h = handler(env, store())
+        val sweepId = beginSealedOne(h, "/a.txt")
+        assertEquals("provider_error", error(h.handle("conn", unlinkWith(sweepId)).trim()))
+        env.providerForTest.deleteFailure = null
+
+        assertEquals("sweep_item_not_landed", error(h.handle("conn", unlinkWith(sweepId)).trim()))
+        assertEquals("sweep_item_not_landed", error(h.handle("conn", unlinkWith(sweepId)).trim()), "the refusal does not give the item back: one approval, one attempt")
+        untouched(env, "/a.txt")
     }
 
     @Test

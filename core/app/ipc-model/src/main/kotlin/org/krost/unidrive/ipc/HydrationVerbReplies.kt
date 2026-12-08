@@ -97,8 +97,8 @@ data class SpentReply(
 
 /**
  * gkrost/unidrive-cli#1330: a delete under a `sweep_id` was refused (the delete did not complete; a retry continues
- * it), but giving its item back could not be written: the item stays spent (a retry with the same `sweep_id` answers
- * spent:true and deletes nothing). [refused] is the refusal's own token (`busy`, `not_empty`, `path_is_folder`,
+ * it), but giving its item back could not be written: the item stays spent (a retry with the same `sweep_id` is
+ * refused `sweep_item_not_landed` and deletes nothing, gkrost/unidrive-cli#1356). [refused] is the refusal's own token (`busy`, `not_empty`, `path_is_folder`,
  * `path_is_file`, `name_clash`); [reply] is the refusal this reply replaces, as an object, so its detail survives
  * (`not_empty` keeps its `reason` and `child`, `name_clash` its `sibling` and `reason`).
  */

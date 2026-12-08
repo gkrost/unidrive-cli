@@ -41,7 +41,9 @@ import java.util.UUID
  * - `deletes.sweep_cancel {sweep_id}` — drops the sweep (it can only reduce deleting).
  * - every `hydration.unlink` / `hydration.rmdir` may carry `sweep_id`: the engine runs it only when a sealed sweep
  *   holds an unspent item that matches op, path and every flag exactly (`sweep_item_unknown` otherwise), and a spent
- *   item answers `{"ok":true,"spent":true}` without running the delete again (a new file at that path must not go).
+ *   item answers `{"ok":true,"spent":true}` without running the delete again (a new file at that path must not go) —
+ *   only when its delete landed ok; a spent item whose delete did not is refused `sweep_item_not_landed`
+ *   (gkrost/unidrive-cli#1356: the client must not settle a delete that never ran, it asks for a new approval).
  *   Under `[general] require_presence = "destructive"` a delete marked `sweep_total` without a `sweep_id` is refused
  *   `sweep_required` (fail closed); an ordinary (unmarked) delete stays unguarded — the recorded limit of the design.
  *
@@ -74,6 +76,8 @@ class DeleteSweepAuthorizations(
         val discardLocal: Boolean,
         val permanent: Boolean,
         var spent: Boolean,
+        // gkrost/unidrive-cli#1356: the delete of a spent item answered ok. Only then is a retry answered spent:true.
+        var landed: Boolean = false,
     ) {
         fun matches(
             op: String,
@@ -100,7 +104,7 @@ class DeleteSweepAuthorizations(
             val item: SweepItem?,
         ) : DeleteSweepAuth
 
-        /** The approved item was already spent: the delete must not run again. */
+        /** The approved item was already spent and its delete landed: the delete must not run again. */
         data object SpentAlready : DeleteSweepAuth
 
         data class Refused(
@@ -210,7 +214,8 @@ class DeleteSweepAuthorizations(
         val item =
             current.items.firstOrNull { it.matches(delete.op, delete.path, delete.recursive, delete.discardLocal, delete.permanent) }
                 ?: return DeleteSweepAuth.Refused(SWEEP_ITEM_UNKNOWN)
-        if (item.spent) return DeleteSweepAuth.SpentAlready
+        // A spent item never runs again; spent:true says the delete is done, so it answers only for one that landed.
+        if (item.spent) return if (item.landed) DeleteSweepAuth.SpentAlready else DeleteSweepAuth.Refused(SWEEP_ITEM_NOT_LANDED)
         // The spend goes to disk BEFORE the delete runs: a write that fails refuses the delete (nothing runs off an
         // unwritten spend, the client retries), and a delete that then fails at the provider leaves its item spent — the
         // safe direction; a refusal whose delete did not complete gives it back ([refused], gkrost/unidrive-cli#1330).
@@ -264,13 +269,15 @@ class DeleteSweepAuthorizations(
     }
 
     /**
-     * The approved delete landed ok: the item's spend was already persisted in [authoriseDelete] before the delete ran,
-     * so only the sweep's quiet window restarts here, and the released-hold progress counts one item off. A failed
-     * persist of the clock keeps the in-memory stamp (a retry in this process answers spent:true) and only logs.
+     * The approved delete of [item] landed ok: its spend was already persisted in [authoriseDelete] before the delete
+     * ran, so the item is marked landed, the sweep's quiet window restarts, and the released-hold progress counts one
+     * item off. A failed persist keeps the in-memory marks (a retry in this process answers spent:true) and only logs;
+     * after a restart the disk does not say landed, so the retry is refused `sweep_item_not_landed` (fail safe).
      */
     @Synchronized
-    fun confirmDelete() {
+    fun confirmDelete(item: SweepItem) {
         val current = sweep ?: return
+        if (current.items.any { it === item }) item.landed = true
         current.lastActivityMs = nowMs()
         tryPersist(current)
         deleteSweep?.completed(current.count)
@@ -347,6 +354,7 @@ class DeleteSweepAuthorizations(
                     "items_hash" to JsonPrimitive(current.itemsHash),
                     "last_activity_ms" to JsonPrimitive(current.lastActivityMs),
                     "sealed" to JsonPrimitive(current.sealed),
+                    "landed" to JsonArray(current.items.map { JsonPrimitive(it.landed) }),
                     "spent" to JsonArray(current.items.map { JsonPrimitive(it.spent) }),
                     "sweep_id" to JsonPrimitive(current.sweepId),
                     "version" to JsonPrimitive(1),
@@ -392,11 +400,15 @@ class DeleteSweepAuthorizations(
         val itemsHash = body.stringOf("items_hash")?.takeIf { decodeHash(it) != null } ?: return null.also { log.warn("deletes.sweep: {} holds no usable items hash", file) }
         val lastActivityMs = (body["last_activity_ms"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
         val spent = (body["spent"] as? JsonArray)?.map { (it as? JsonPrimitive)?.booleanOrNull == true }
+        // Absent in an older engine's record: its spent items read as not landed (a retry asks for a new approval).
+        val landed = (body["landed"] as? JsonArray)?.map { (it as? JsonPrimitive)?.booleanOrNull == true }
         val parsed = body.items() ?: return null.also { log.warn("deletes.sweep: {} holds no usable items", file) }
         if (parsed.size > count) return null.also { log.warn("deletes.sweep: {} holds more items than its count", file) }
         if (spent != null && spent.size != parsed.size) return null.also { log.warn("deletes.sweep: {} holds a spent array of another length", file) }
+        if (landed != null && landed.size != parsed.size) return null.also { log.warn("deletes.sweep: {} holds a landed array of another length", file) }
         val loaded = Sweep(sweepId, count, itemsHash, parsed.map { it.first }.toMutableList(), parsed.map { it.second }.toMutableList(), sealed = body.boolOf("sealed"), lastActivityMs = lastActivityMs)
         spent?.forEachIndexed { i, s -> loaded.items[i].spent = s }
+        landed?.forEachIndexed { i, l -> loaded.items[i].landed = l && loaded.items[i].spent }
         if (loaded.sealed && itemsHashOf(loaded.raw) != itemsHash) return null.also { log.warn("deletes.sweep: {} fails its own items hash", file) }
         return loaded
     }
@@ -422,6 +434,7 @@ class DeleteSweepAuthorizations(
         const val SWEEP_UNKNOWN: String = "sweep_unknown"
         const val SWEEP_NOT_SEALED: String = "sweep_not_sealed"
         const val SWEEP_ITEM_UNKNOWN: String = "sweep_item_unknown"
+        const val SWEEP_ITEM_NOT_LANDED: String = "sweep_item_not_landed"
         const val SWEEP_REQUIRED: String = "sweep_required"
         const val SWEEP_MISMATCH: String = "sweep_mismatch"
         const val INVALID_ITEMS: String = "invalid_items"
