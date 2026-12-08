@@ -82,15 +82,22 @@ class Vault(
     /** Whether sealing is on, known without opening the vault; false when the marker cannot be checked. */
     val sealingMarked: Boolean get() = runCatching { Files.exists(sealingMarker) }.getOrDefault(false)
 
-    // Best effort like the X-tra marker: a marker that cannot be kept never fails a read or a write.
-    private fun syncSealingMarker(data: Map<String, Map<String, String>>) {
+    // Best effort like the X-tra marker: a marker that cannot be kept never fails a read. On the write path the
+    // same step runs checked ([checked] true), so a marker that cannot be kept refuses the write (#1326).
+    private fun syncSealingMarker(
+        data: Map<String, Map<String, String>>,
+        checked: Boolean = false,
+    ) {
         runCatching {
             if (data[SEAL_SECTION]?.get("enabled") == "true") {
                 if (!Files.exists(sealingMarker)) createOwnerOnlyFile(sealingMarker)
             } else {
                 Files.deleteIfExists(sealingMarker)
             }
-        }.onFailure { vaultLog.warn("Sealing marker {} not kept in step with the vault: {}", sealingMarker, it.toString()) }
+        }.onFailure {
+            if (checked) throw it
+            vaultLog.warn("Sealing marker {} not kept in step with the vault: {}", sealingMarker, it.toString())
+        }
     }
 
     fun init(passphrase: CharArray) {
@@ -134,13 +141,17 @@ class Vault(
         // re-encrypts, so it is never truncated in place: the new bytes replace the old vault only once they decrypt.
         val blob = sealed.blob
         withCommitLock {
+            // The sealing marker is brought in step BEFORE the vault is replaced, and its failure refuses the
+            // write (#1326): a vault replaced without its marker lets a later locked start miss that sealing is
+            // on and write credentials platform-only. The best-effort repair stays on the read path; the X-tra
+            // marker stays best effort everywhere (it only steers the locked start).
+            syncSealingMarker(data, checked = true)
             OwnerOnlyAtomicWrite.replace(vaultPath, blob, beforeCommit = beforeCommit) { tmp ->
                 if (!isIntactVault(tmp, blob, sealed.key, json.toByteArray(Charsets.UTF_8))) {
                     throw IOException("The new vault is not what was written or does not decrypt; the old one was kept.")
                 }
             }
             syncXtraMarker(data)
-            syncSealingMarker(data)
         }
     }
 

@@ -264,4 +264,51 @@ class VaultTest {
         assertEquals(listOf("vault.enc", "vault.enc.lock"), filesIn(folder))
         folder.toFile().deleteRecursively()
     }
+
+    // -- issue#1326: a sealing marker that cannot be kept in step refuses the write before the vault is replaced,
+    // so the vault on disk never claims a sealing state its marker contradicts (an enabled vault without its marker
+    // would let a locked start miss that sealing is on). The section name is Vault's private SEAL_SECTION.
+
+    private val sealOn = mapOf("unidrive:credential-seal" to mapOf("enabled" to "true"))
+    private val marker: Path.() -> Path = { resolveSibling("vault.enc.sealing") }
+
+    @Test
+    fun `a sealing marker that cannot be created interrupts the enablement and keeps the old vault`() {
+        val folder = vaultFolder()
+        val path = folder.resolve("vault.enc")
+        val vault = Vault(path)
+        val pass = "testpassword".toCharArray()
+        vault.write(pass, oldData)
+        val before = Files.readAllBytes(path)
+        assumeTrue("needs a POSIX file system", Files.getFileStore(path).supportsFileAttributeView("posix"))
+        // A dangling link occupies the marker's name: Files.exists() is false, yet no marker can be created there.
+        Files.createSymbolicLink(path.marker(), path.resolve("nowhere"))
+
+        try {
+            assertFailsWith<IOException> { vault.write(pass, oldData + sealOn) }
+            assertTrue(before.contentEquals(Files.readAllBytes(path)), "the old vault was kept: sealing is not half-enabled")
+        } finally {
+            Files.deleteIfExists(path.marker())
+            folder.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a sealing marker that cannot be removed refuses the write and keeps the old vault`() {
+        val folder = vaultFolder()
+        val path = folder.resolve("vault.enc")
+        val vault = Vault(path)
+        val pass = "testpassword".toCharArray()
+        vault.write(pass, oldData + sealOn)
+        assertTrue(Files.exists(path.marker()))
+        val before = Files.readAllBytes(path)
+        // The marker's name is held by a non-empty directory: it cannot be brought in step with a sealing-off vault.
+        Files.delete(path.marker())
+        Files.createDirectory(path.marker())
+        Files.createFile(path.marker().resolve("held"))
+
+        assertFailsWith<IOException> { vault.write(pass, newData) }
+        assertTrue(before.contentEquals(Files.readAllBytes(path)), "the old vault was kept: its marker still matches it")
+        folder.toFile().deleteRecursively()
+    }
 }
