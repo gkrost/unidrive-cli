@@ -42,7 +42,7 @@ class SealableTokenProtectorTest {
     }
 
     private fun store() =
-        CredentialStore(dir, "token.json", serializer<Tok>(), protector = KeyedCredentialProtector(OwnerOnlyFileProtector) { current })
+        CredentialStore(dir, "token.json", serializer<Tok>(), protector = KeyedCredentialProtector(OwnerOnlyFileProtector) { CredentialSeal.Snapshot(current) })
 
     @Test
     fun `the token protector of every host is the keyed seal`() {

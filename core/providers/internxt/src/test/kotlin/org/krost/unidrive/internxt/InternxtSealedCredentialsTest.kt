@@ -3,6 +3,7 @@ package org.krost.unidrive.internxt
 import kotlinx.serialization.encodeToString
 import org.krost.unidrive.CredentialHealth
 import org.krost.unidrive.UnidriveJson
+import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.auth.CredentialSealKey
 import org.krost.unidrive.auth.CredentialStore
 import org.krost.unidrive.auth.KeyedCredentialProtector
@@ -26,7 +27,7 @@ class InternxtSealedCredentialsTest {
     private val profileDir = TestScratch.directory("internxt-sealed-test")
     private val platform = FakePlatformProtector()
     private var current: CredentialSealKey? = null
-    private val factory = InternxtProviderFactory(credentialProtector = KeyedCredentialProtector(platform) { current })
+    private val factory = InternxtProviderFactory(credentialProtector = KeyedCredentialProtector(platform) { CredentialSeal.Snapshot(current) })
     private val credentials =
         InternxtCredentials(jwt = "jwt", mnemonic = "synthetic mnemonic for the seal test", rootFolderId = "root", email = "person@example.com")
     private val file get() = profileDir.resolve("credentials.json")

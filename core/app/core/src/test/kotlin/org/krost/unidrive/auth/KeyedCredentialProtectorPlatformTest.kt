@@ -60,7 +60,7 @@ class KeyedCredentialProtectorPlatformTest {
     }
 
     private fun assertSealedInside(platform: CredentialProtector, platformPrefix: String) {
-        store(KeyedCredentialProtector(platform) { seal }).save(value)
+        store(KeyedCredentialProtector(platform) { CredentialSeal.Snapshot(seal) }).save(value)
         val reference = onDisk().removePrefix(KeyedCredentialProtector.PREFIX)
         assertTrue(reference.startsWith(platformPrefix), "the keyed marker is followed by the platform reference: ${reference.take(24)}")
         val held = platformView(platform)
@@ -69,7 +69,7 @@ class KeyedCredentialProtectorPlatformTest {
         // hold: the quoted JSON key and the value itself (a quote and a hyphen are not base64 characters).
         assertFalse(held.contains("\"jwt\""), "the platform layer must hold no JSON at all")
         assertFalse(held.contains(value.jwt), "the platform layer must hold no JWT value")
-        assertEquals(value, store(KeyedCredentialProtector(platform) { seal }).load(), "the keyed reader opens it")
+        assertEquals(value, store(KeyedCredentialProtector(platform) { CredentialSeal.Snapshot(seal) }).load(), "the keyed reader opens it")
     }
 
     @Test
@@ -115,7 +115,7 @@ class KeyedCredentialProtectorPlatformTest {
         val items = fakeSecretTool()
         val platform = LinuxSecretServiceCredentialProtector(dir.resolve("secret-tool").toString())
         store(platform).save(value)
-        assertEquals(value, store(KeyedCredentialProtector(platform) { seal }).load(), "the first unlocked read migrates")
+        assertEquals(value, store(KeyedCredentialProtector(platform) { CredentialSeal.Snapshot(seal) }).load(), "the first unlocked read migrates")
         val held = Files.list(items).use { s -> s.map { Files.readString(it) }.toList() }
         assertEquals(1, held.size, "the platform-only item was discarded: $held")
         assertTrue(held.none { it.contains(value.mnemonic) }, "the remaining item is sealed")
@@ -125,7 +125,7 @@ class KeyedCredentialProtectorPlatformTest {
     fun `re-sealing a Keychain credential leaves no plaintext item behind`() {
         val keychain = FakeKeychainProtector()
         store(keychain).save(value)
-        assertEquals(value, store(KeyedCredentialProtector(keychain) { seal }).load())
+        assertEquals(value, store(KeyedCredentialProtector(keychain) { CredentialSeal.Snapshot(seal) }).load())
         assertEquals(1, keychain.items.size, "the platform-only item was discarded: ${keychain.items.keys}")
         assertTrue(keychain.items.values.none { it.contains(value.mnemonic) })
     }

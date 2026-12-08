@@ -34,7 +34,7 @@ class LinuxSealFallbackCredentialProtectorTest {
         dir.toFile().deleteRecursively()
     }
 
-    private fun protector() = KeyedCredentialProtector(LinuxSealFallbackCredentialProtector(store, { sealKey?.enabled == true }) { store.reachable }) { sealKey }
+    private fun protector() = KeyedCredentialProtector(LinuxSealFallbackCredentialProtector(store, { sealKey?.enabled == true }) { store.reachable }) { CredentialSeal.Snapshot(sealKey) }
 
     private fun credentials() = CredentialStore(dir, "credentials.json", serializer<Mnemonic>(), protector = protector())
 
