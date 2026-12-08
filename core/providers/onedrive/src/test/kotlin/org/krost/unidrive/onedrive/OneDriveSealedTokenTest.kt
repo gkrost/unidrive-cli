@@ -11,6 +11,7 @@ import org.krost.unidrive.CompleteAuthResult
 import org.krost.unidrive.CredentialHealth
 import org.krost.unidrive.auth.AtRestProtection
 import org.krost.unidrive.auth.CredentialLockedException
+import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.auth.CredentialSealKey
 import org.krost.unidrive.auth.CredentialStore
 import org.krost.unidrive.auth.KeyedCredentialProtector
@@ -38,7 +39,7 @@ class OneDriveSealedTokenTest {
     private val dir: Path = TestScratch.directory("onedrive-sealed-token")
     private val platform = FakePlatformProtector()
     private var current: CredentialSealKey? = null
-    private val protector = KeyedCredentialProtector(platform) { current }
+    private val protector = KeyedCredentialProtector(platform) { CredentialSeal.Snapshot(current) }
     private val secret = CredentialSealKey.generateSecret()
     private val tokenFile get() = dir.resolve("token.json")
     private val pendingFile get() = dir.resolve(PENDING_DEVICE_FLOW_FILE)
@@ -212,7 +213,7 @@ class OneDriveSealedTokenTest {
 
     // #1174: the Linux default (the seal over the Secret Service where one answers, else over the owner-only file).
     private fun signInOnLinux(store: FakeSecretService) {
-        val factory = factory(p = KeyedCredentialProtector(store.atRest()) { current })
+        val factory = factory(p = KeyedCredentialProtector(store.atRest()) { CredentialSeal.Snapshot(current) })
         val outcome =
             runBlocking {
                 val begun = factory.beginInteractiveAuth(dir, emptyMap())
@@ -245,7 +246,7 @@ class OneDriveSealedTokenTest {
         signInOnLinux(store)
         store.reachable = false
 
-        val health = factory(p = KeyedCredentialProtector(store.atRest()) { current }).checkCredentialHealth(emptyMap(), dir)
+        val health = factory(p = KeyedCredentialProtector(store.atRest()) { CredentialSeal.Snapshot(current) }).checkCredentialHealth(emptyMap(), dir)
 
         val missing = assertIs<CredentialHealth.Missing>(health, "$health")
         assertTrue(missing.retryable)

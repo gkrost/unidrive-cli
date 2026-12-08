@@ -36,14 +36,16 @@ class KeyedCredentialProtectorTest {
     @BeforeTest
     fun setUp() {
         dir = TestScratch.directory("keyed-protector-test")
+        CredentialSeal.clear()
     }
 
     @AfterTest
     fun tearDown() {
+        CredentialSeal.clear()
         dir.toFile().deleteRecursively()
     }
 
-    private fun keyed(): KeyedCredentialProtector = KeyedCredentialProtector(platform) { current }
+    private fun keyed(): KeyedCredentialProtector = KeyedCredentialProtector(platform) { CredentialSeal.Snapshot(current) }
 
     private fun store(protector: CredentialProtector? = keyed()): CredentialStore<Creds> =
         CredentialStore(dir, "credentials.json", serializer<Creds>(), protector = protector)
@@ -169,6 +171,84 @@ class KeyedCredentialProtectorTest {
         store().saveReplacingSealed(value)
         assertTrue(onDisk().startsWith(KeyedCredentialProtector.PREFIX))
         assertEquals(value, store().load())
+    }
+
+    /** Records what reaches the platform layer, so a refusal is proven by an untouched inner store. */
+    private class RecordingInner : CredentialProtector {
+        val writes = mutableListOf<String>()
+
+        override fun protect(id: String, plaintext: String): String {
+            writes += id
+            return "platform:$plaintext"
+        }
+
+        override fun decode(id: String, stored: String) = CredentialData(stored.removePrefix("platform:"), true)
+
+        override fun delete(id: String) = Unit
+    }
+
+    @Test
+    fun `protect decides the write from one snapshot read`() {
+        // The process-wide state is locked and the writer's one read says unlocked: a decision made from one
+        // snapshot proceeds on what it read, so a lock published mid-write never surfaces half-applied. The
+        // global state stands opposite the seam on purpose — an implementation that takes the key from one read
+        // and the policy from a second, separate read sees the opposite answer and must fail (issue#1326).
+        CredentialSeal.publish(null, keyRequired = true)
+        var reads = 0
+        val protector =
+            KeyedCredentialProtector(platform) {
+                reads++
+                if (reads == 1) CredentialSeal.Snapshot(null, keyRequired = false) else CredentialSeal.Snapshot(null, keyRequired = true)
+            }
+        val store = CredentialStore(dir, "credentials.json", serializer<Creds>(), protector = protector)
+
+        store.save(value)
+
+        assertEquals(1, reads, "the write consulted the key-and-policy snapshot exactly once")
+        assertTrue(onDisk().startsWith(FakePlatformProtector.PREFIX), "the write decided by the snapshot it read")
+    }
+
+    @Test
+    fun `a replacing save decides the write from one snapshot read`() {
+        CredentialSeal.publish(null, keyRequired = true)
+        var reads = 0
+        val protector =
+            KeyedCredentialProtector(platform) {
+                reads++
+                if (reads == 1) CredentialSeal.Snapshot(null, keyRequired = false) else CredentialSeal.Snapshot(null, keyRequired = true)
+            }
+        val store = CredentialStore(dir, "credentials.json", serializer<Creds>(), protector = protector)
+
+        store.saveReplacingSealed(value)
+
+        assertEquals(1, reads, "the replacement consulted the key-and-policy snapshot exactly once")
+        assertTrue(onDisk().startsWith(FakePlatformProtector.PREFIX), "the write decided by the snapshot it read")
+    }
+
+    @Test
+    fun `a replacing save is refused while sealing is locked, and the platform store is never written`() {
+        // The default seam: the writer decides from the process-wide seal state, as a daemon's sign-in does.
+        val inner = RecordingInner()
+        val store = CredentialStore(dir, "credentials.json", serializer<Creds>(), protector = KeyedCredentialProtector(inner))
+        CredentialSeal.install(CredentialSealKey(secret, enabled = true))
+        store.saveReplacingSealed(value)
+        assertTrue(onDisk().startsWith(KeyedCredentialProtector.PREFIX))
+        val writesBeforeLock = inner.writes.size
+
+        // vault.lock on the already-running daemon: the key is gone, sealing stays on (issue#1326). The state
+        // arrives as one publish; the real transition is exercised by the cli lock test on dropVaultData.
+        CredentialSeal.publish(key = null, keyRequired = true)
+
+        val e = assertFailsWith<CredentialLockedException> { store.saveReplacingSealed(value.copy(jwt = "signed-in-again")) }
+        assertTrue(e.message!!.contains("credentials.json"), "the refusal names the file: ${e.message}")
+        assertTrue(e.message!!.contains("vault.unlock"), "the refusal says how to unlock: ${e.message}")
+        assertTrue(onDisk().startsWith(KeyedCredentialProtector.PREFIX), "the sealed file was not downgraded")
+        assertEquals(writesBeforeLock, inner.writes.size, "the inner platform store was never asked while locked")
+
+        // A fresh entry has no sealed file to guard it: the locked policy alone must refuse the replacement save.
+        val fresh = CredentialStore(dir, "fresh.json", serializer<Creds>(), protector = KeyedCredentialProtector(RecordingInner()))
+        assertFailsWith<CredentialLockedException> { fresh.saveReplacingSealed(value) }
+        assertFalse(Files.exists(dir.resolve("fresh.json")))
     }
 
     @Test

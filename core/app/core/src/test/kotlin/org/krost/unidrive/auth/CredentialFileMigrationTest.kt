@@ -31,7 +31,7 @@ class CredentialFileMigrationTest {
         dir.toFile().deleteRecursively()
     }
 
-    private fun keyed(inner: CredentialProtector = OwnerOnlyFileProtector) = KeyedCredentialProtector(inner) { key }
+    private fun keyed(inner: CredentialProtector = OwnerOnlyFileProtector) = KeyedCredentialProtector(inner) { CredentialSeal.Snapshot(key) }
 
     private fun migrate(protector: CredentialProtector) = CredentialFileMigration.migrate(dir, listOf("token.json"), protector)
 
@@ -80,7 +80,7 @@ class CredentialFileMigrationTest {
                 override fun delete(id: String) = Unit
             }
         val before = Files.readAllBytes(file)
-        val result = migrate(KeyedCredentialProtector(failing) { key })
+        val result = migrate(KeyedCredentialProtector(failing) { CredentialSeal.Snapshot(key) })
         assertEquals(listOf("token.json"), result.failed)
         assertTrue(before.contentEquals(Files.readAllBytes(file)))
         assertEquals(listOf("token.json"), Files.list(dir).use { it.map { p -> p.fileName.toString() }.toList() }, "no temp file is left behind")

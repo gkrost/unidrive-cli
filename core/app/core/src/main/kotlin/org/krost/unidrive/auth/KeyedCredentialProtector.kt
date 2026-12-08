@@ -57,30 +57,49 @@ public class CredentialSealKey(secret: ByteArray, public val enabled: Boolean) {
 }
 
 /**
- * The process-wide seal key: installed when the vault is read (`vault.unlock`, or a CLI command's vault read), removed
- * by `vault.lock`. Null means no key in this process — sealed files then refuse to open.
+ * The process-wide seal state: the key (installed when the vault is read — `vault.unlock`, or a CLI command's vault
+ * read; removed by `vault.lock`) and the locked policy. Null means no key in this process — sealed files then refuse
+ * to open.
  */
 public object CredentialSeal {
-    @Volatile private var key: CredentialSealKey? = null
+    /**
+     * One immutable key-and-policy snapshot (issue#1326): a writer reads it once and decides from that one read, so
+     * a lock published between two separate reads can never surface half-applied — no key, no requirement.
+     */
+    public data class Snapshot(
+        public val key: CredentialSealKey? = null,
+        public val keyRequired: Boolean = false,
+    )
 
-    @Volatile private var keyRequired: Boolean = false
+    @Volatile private var state: Snapshot = Snapshot()
 
-    public fun current(): CredentialSealKey? = key
+    /** The whole key-and-policy snapshot in one read; the seam every write decides from. */
+    public fun snapshot(): Snapshot = state
+
+    public fun current(): CredentialSealKey? = state.key
 
     /** Whether sealing is known to be on while this process holds no key: credential writes are then refused. */
-    public fun keyRequired(): Boolean = keyRequired
+    public fun keyRequired(): Boolean = state.keyRequired
 
-    public fun requireKey(required: Boolean) {
-        keyRequired = required
+    /** Publishes key and policy as one transition (`vault.lock`, a locked start — issue#1326). */
+    public fun publish(
+        key: CredentialSealKey?,
+        keyRequired: Boolean,
+    ) {
+        state = Snapshot(key, keyRequired)
     }
 
+    /**
+     * Sets the key alone; the policy stands. The only single-side setter left: a state change that ends or
+     * starts a lock — a transition — publishes key and policy together with [publish], so no intermediate
+     * no-key, no-requirement state can be observed (#1326).
+     */
     public fun install(sealKey: CredentialSealKey?) {
-        key = sealKey
+        state = Snapshot(sealKey, state.keyRequired)
     }
 
     public fun clear() {
-        key = null
-        keyRequired = false
+        state = Snapshot()
     }
 }
 
@@ -92,8 +111,8 @@ public object CredentialSeal {
  * without asking the platform store; the GCM associated data is the marker and the credential id (its file), so
  * a sealed value does not open under another file's name.
  *
- * - Without a key ([sealKey] null) a sealed value is a [CredentialProtectionException] naming the file, never
- *   "signed out", and a write over a sealed file is refused too, so a locked process never downgrades it.
+ * - Without a key (the snapshot's key null) a sealed value is a [CredentialProtectionException] naming the file,
+ *   never "signed out", and a write over a sealed file is refused too, so a locked process never downgrades it.
  * - Migration rides [CredentialStore]'s rewrite of a value whose [CredentialData.protected] is false: with sealing on,
  *   a platform-only (or plaintext) value reads as unprotected and is re-sealed; with sealing off and the key known, a
  *   sealed value reads as unprotected and is rewritten platform-only. The rewrite is the store's atomic replace, and
@@ -101,30 +120,43 @@ public object CredentialSeal {
  */
 public class KeyedCredentialProtector(
     private val inner: CredentialProtector,
-    private val sealKey: () -> CredentialSealKey? = CredentialSeal::current,
+    // One read per decision (issue#1326): the key and the locked policy come from the same snapshot, so a lock
+    // published mid-write is applied whole or not at all for that write.
+    private val sealState: () -> CredentialSeal.Snapshot = CredentialSeal::snapshot,
 ) : CredentialProtector {
     override fun protect(id: String, plaintext: String): String {
-        val key = sealKey()
+        val state = sealState()
+        val key = state.key
         if (key == null) {
             if (isSealedOnDisk(id)) throw CredentialLockedException(lockedMessage(id))
-            if (CredentialSeal.keyRequired()) throw CredentialLockedException(sealingLockedMessage(id))
+            if (state.keyRequired) throw CredentialLockedException(sealingLockedMessage(id))
             return inner.protect(id, plaintext)
         }
         if (!key.enabled) return inner.protect(id, plaintext)
         return PREFIX + inner.protect(id, seal(key, id, plaintext))
     }
 
-    /** [protect] for a sign-in: fresh credentials replace a sealed file that cannot be opened without the key, so no downgrade guard applies. */
+    /**
+     * [protect] for a sign-in: fresh credentials replace a sealed file that cannot be opened without the key, so no
+     * downgrade guard applies. The locked policy applies all the same (#1326): a daemon's sign-in handlers stay
+     * registered after `vault.lock`, and writing there would land the fresh credentials platform-only while sealing
+     * is on.
+     */
     internal fun protectReplacingSealed(
         id: String,
         plaintext: String,
     ): String {
-        val key = sealKey()
-        return if (key == null || !key.enabled) inner.protect(id, plaintext) else PREFIX + inner.protect(id, seal(key, id, plaintext))
+        val state = sealState()
+        val key = state.key
+        if (key == null) {
+            if (state.keyRequired) throw CredentialLockedException(sealingLockedMessage(id))
+            return inner.protect(id, plaintext)
+        }
+        return if (key.enabled) PREFIX + inner.protect(id, seal(key, id, plaintext)) else inner.protect(id, plaintext)
     }
 
     override fun decode(id: String, stored: String): CredentialData {
-        val key = sealKey()
+        val key = sealState().key
         if (!stored.startsWith(PREFIX)) {
             val platform = inner.decode(id, stored)
             // Sealing on: anything not yet sealed reads as unprotected, so the store re-seals it.

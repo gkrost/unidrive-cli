@@ -18,6 +18,18 @@ import javax.crypto.SecretKey
 private val vaultLog = LoggerFactory.getLogger("org.krost.unidrive.sync.Vault")
 
 /**
+ * What a vault write that did not throw means. A write that fails before the replace throws and the old vault (and
+ * its passphrase) stands. [CommittedMarkerStale] is the other half: the new vault is installed, only the new
+ * passphrase opens it, and the sealing marker of a sealing-off vault could not be removed (it over-locks until the
+ * next read repairs it) — a passphrase rotation must report that as a commit with a warning, not as a failure.
+ */
+sealed interface VaultWriteOutcome {
+    data object Committed : VaultWriteOutcome
+
+    class CommittedMarkerStale(val cause: IOException) : VaultWriteOutcome
+}
+
+/**
  * Encrypted credential vault backed by AES-256-GCM.
  *
  * Binary file format: the versioned envelope of [VaultEnvelope] (#1043); a file without its magic is the legacy
@@ -82,10 +94,15 @@ class Vault(
     /** Whether sealing is on, known without opening the vault; false when the marker cannot be checked. */
     val sealingMarked: Boolean get() = runCatching { Files.exists(sealingMarker) }.getOrDefault(false)
 
-    // Best effort like the X-tra marker: a marker that cannot be kept never fails a read or a write.
+    // Whether [data]'s seal section switches sealing on.
+    private fun sealingWanted(data: Map<String, Map<String, String>>): Boolean =
+        data[SEAL_SECTION]?.get("enabled") == "true"
+
+    // Best effort like the X-tra marker: a marker that cannot be kept never fails a read. The write path keeps
+    // the marker in step itself, direction-dependent and checked (see [write]).
     private fun syncSealingMarker(data: Map<String, Map<String, String>>) {
         runCatching {
-            if (data[SEAL_SECTION]?.get("enabled") == "true") {
+            if (sealingWanted(data)) {
                 if (!Files.exists(sealingMarker)) createOwnerOnlyFile(sealingMarker)
             } else {
                 Files.deleteIfExists(sealingMarker)
@@ -125,6 +142,17 @@ class Vault(
         passphrase: CharArray,
         data: Map<String, Map<String, String>>,
     ) {
+        (writeReporting(passphrase, data) as? VaultWriteOutcome.CommittedMarkerStale)?.let { throw it.cause }
+    }
+
+    /**
+     * [write] that tells a committed write whose stale-marker cleanup failed apart from a failed one: the former
+     * returns [VaultWriteOutcome.CommittedMarkerStale] (the new vault is installed), the latter throws.
+     */
+    fun writeReporting(
+        passphrase: CharArray,
+        data: Map<String, Map<String, String>>,
+    ): VaultWriteOutcome {
         requireMinLength(passphrase)
         val json = VaultJson.toJson(data)
         val sealed = VaultEnvelope.VAULT.seal(passphrase, json.toByteArray(Charsets.UTF_8))
@@ -133,15 +161,33 @@ class Vault(
         // archive#1053: the vault is the only copy of what `vault encrypt` takes out of config.toml and of what `change-passphrase`
         // re-encrypts, so it is never truncated in place: the new bytes replace the old vault only once they decrypt.
         val blob = sealed.blob
+        var outcome: VaultWriteOutcome = VaultWriteOutcome.Committed
         withCommitLock {
+            // The sealing marker moves in the direction that cannot under-protect (#1326, review): a marker the
+            // vault is about to need is created BEFORE the replace, so its failure refuses the write and the old
+            // vault stays as it was; a marker the vault no longer wants is removed only AFTER the replace
+            // succeeded, so a crash in between leaves the vault and its marker sealing-on together — never an
+            // enabled vault beside no marker, which would let a later locked start miss that sealing is on and
+            // write credentials platform-only. A removal that still fails after the replace is reported as
+            // [VaultWriteOutcome.CommittedMarkerStale]: the new vault stands, the stale marker over-locks, and the
+            // next read repairs it. The X-tra marker stays best effort
+            // everywhere (it only steers the locked start).
+            if (sealingWanted(data) && !Files.exists(sealingMarker)) createOwnerOnlyFile(sealingMarker)
             OwnerOnlyAtomicWrite.replace(vaultPath, blob, beforeCommit = beforeCommit) { tmp ->
                 if (!isIntactVault(tmp, blob, sealed.key, json.toByteArray(Charsets.UTF_8))) {
                     throw IOException("The new vault is not what was written or does not decrypt; the old one was kept.")
                 }
             }
+            if (!sealingWanted(data)) {
+                try {
+                    Files.deleteIfExists(sealingMarker)
+                } catch (e: IOException) {
+                    outcome = VaultWriteOutcome.CommittedMarkerStale(e)
+                }
+            }
             syncXtraMarker(data)
-            syncSealingMarker(data)
         }
+        return outcome
     }
 
     fun delete() {

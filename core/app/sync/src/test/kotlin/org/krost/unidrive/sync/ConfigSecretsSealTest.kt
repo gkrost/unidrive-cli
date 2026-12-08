@@ -4,6 +4,7 @@ import org.krost.unidrive.auth.CredentialData
 import org.krost.unidrive.auth.CredentialLockedException
 import org.krost.unidrive.auth.CredentialProtectionException
 import org.krost.unidrive.auth.CredentialProtector
+import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.auth.CredentialSealKey
 import org.krost.unidrive.auth.KeyedCredentialProtector
 import java.nio.file.Files
@@ -42,7 +43,7 @@ class ConfigSecretsSealTest {
     private lateinit var configPath: Path
     private val platform = FakePlatform()
     private var current: CredentialSealKey? = null
-    private val keyed = KeyedCredentialProtector(platform) { current }
+    private val keyed = KeyedCredentialProtector(platform) { CredentialSeal.Snapshot(current) }
     private val secret = CredentialSealKey.generateSecret()
     private val s3Secret = "s3-secret-access-key-value"
 

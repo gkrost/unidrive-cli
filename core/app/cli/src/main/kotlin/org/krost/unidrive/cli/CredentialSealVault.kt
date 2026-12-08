@@ -43,9 +43,17 @@ internal fun credentialSealFrom(data: Map<String, Map<String, String>>): Credent
     return CredentialSealKey(secret, enabled = section[SEAL_ENABLED_FIELD] == "true").also { secret.fill(0) }
 }
 
-/** Installs the seal key of freshly read vault [data] for this process (null removes it). */
+/**
+ * Installs the seal key of freshly read vault [data] for this process. The read is authenticated, so key and policy
+ * are published together from it (#1326): a vault without a seal section ends a locked policy a stale marker had
+ * published, instead of leaving "no key, key required" beside an unlocked daemon. Null removes the key; the policy stands.
+ */
 internal fun installCredentialSeal(data: Map<String, Map<String, String>>?) {
-    CredentialSeal.install(data?.let(::credentialSealFrom))
+    if (data == null) {
+        CredentialSeal.install(null)
+        return
+    }
+    CredentialSeal.publish(credentialSealFrom(data), keyRequired = false)
 }
 
 /** [data] with sealing switched to [enabled]; the key is created on first use and kept when sealing goes off. */

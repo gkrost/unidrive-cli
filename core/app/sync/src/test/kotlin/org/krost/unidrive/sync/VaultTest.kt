@@ -15,6 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.krost.unidrive.testing.TestScratch
@@ -262,6 +263,139 @@ class VaultTest {
         assertEquals(oldData, Vault(path).read("new-passphrase".toCharArray()))
         assertFails { Vault(path).read("old-passphrase".toCharArray()) }
         assertEquals(listOf("vault.enc", "vault.enc.lock"), filesIn(folder))
+        folder.toFile().deleteRecursively()
+    }
+
+    // -- issue#1326: a sealing marker that cannot be kept in step refuses the write before the vault is replaced,
+    // so the vault on disk never claims a sealing state its marker contradicts (an enabled vault without its marker
+    // would let a locked start miss that sealing is on). The section name is Vault's private SEAL_SECTION.
+
+    private val sealOn = mapOf("unidrive:credential-seal" to mapOf("enabled" to "true"))
+    private val marker: Path.() -> Path = { resolveSibling("vault.enc.sealing") }
+
+    @Test
+    fun `a sealing marker that cannot be created interrupts the enablement and keeps the old vault`() {
+        val folder = vaultFolder()
+        val path = folder.resolve("vault.enc")
+        val vault = Vault(path)
+        val pass = "testpassword".toCharArray()
+        vault.write(pass, oldData)
+        val before = Files.readAllBytes(path)
+        assumeTrue("needs a POSIX file system", Files.getFileStore(path).supportsFileAttributeView("posix"))
+        // A dangling link occupies the marker's name: Files.exists() is false, yet no marker can be created there.
+        Files.createSymbolicLink(path.marker(), path.resolve("nowhere"))
+
+        try {
+            assertFailsWith<IOException> { vault.write(pass, oldData + sealOn) }
+            assertTrue(before.contentEquals(Files.readAllBytes(path)), "the old vault was kept: sealing is not half-enabled")
+        } finally {
+            Files.deleteIfExists(path.marker())
+            folder.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a sealing marker that cannot be removed reports the failure and leaves the vault sealing-off beside its stale marker`() {
+        val folder = vaultFolder()
+        val path = folder.resolve("vault.enc")
+        val vault = Vault(path)
+        val pass = "testpassword".toCharArray()
+        vault.write(pass, oldData + sealOn)
+        assertTrue(Files.exists(path.marker()))
+        // The marker's name is held by a non-empty directory: it cannot be brought in step with a sealing-off vault.
+        Files.delete(path.marker())
+        Files.createDirectory(path.marker())
+        Files.createFile(path.marker().resolve("held"))
+
+        assertFailsWith<IOException> { vault.write(pass, newData) }
+        assertEquals(newData, Vault(path).read(pass), "the vault itself moved to sealing-off")
+        assertTrue(Files.exists(path.marker()), "the stale marker stays: it over-locks, it never under-protects")
+        folder.toFile().deleteRecursively()
+    }
+
+    // The marker cleanup fails AFTER the replace: the new passphrase has already committed, so a rotation must be
+    // told it committed (with a warning), never that it failed.
+    private fun heldMarker(path: Path) {
+        Files.delete(path.marker())
+        Files.createDirectory(path.marker())
+        Files.createFile(path.marker().resolve("held"))
+    }
+
+    @Test
+    fun `a rotation whose marker cleanup fails reports committed with a warning and only the new passphrase opens the vault`() {
+        val folder = vaultFolder()
+        val path = folder.resolve("vault.enc")
+        val vault = Vault(path)
+        val oldPass = "old-passphrase".toCharArray()
+        val newPass = "new-passphrase".toCharArray()
+        vault.write(oldPass, oldData + sealOn)
+        heldMarker(path)
+
+        val outcome = vault.writeReporting(newPass, newData)
+
+        assertIs<VaultWriteOutcome.CommittedMarkerStale>(outcome)
+        assertEquals(newData, Vault(path).read(newPass), "the new passphrase opens the vault")
+        assertFailsWith<AEADBadTagException> { Vault(path).read(oldPass) }
+        folder.toFile().deleteRecursively()
+    }
+
+    @Test
+    fun `a rotation whose commit fails reports a failure and only the old passphrase opens the vault`() {
+        val folder = vaultFolder()
+        val path = folder.resolve("vault.enc")
+        val oldPass = "old-passphrase".toCharArray()
+        val newPass = "new-passphrase".toCharArray()
+        Vault(path).write(oldPass, oldData + sealOn)
+
+        assertFailsWith<IOException> { Vault(path) { throw IOException("simulated crash") }.writeReporting(newPass, newData) }
+
+        assertEquals(oldData + sealOn, Vault(path).read(oldPass), "the old passphrase still opens the vault")
+        assertFailsWith<AEADBadTagException> { Vault(path).read(newPass) }
+        folder.toFile().deleteRecursively()
+    }
+
+    @Test
+    fun `a rotation with a working marker reports a plain commit`() {
+        val folder = vaultFolder()
+        val path = folder.resolve("vault.enc")
+        val vault = Vault(path)
+        vault.write("old-passphrase".toCharArray(), oldData + sealOn)
+
+        assertEquals(VaultWriteOutcome.Committed, vault.writeReporting("new-passphrase".toCharArray(), newData))
+        assertFalse(Files.exists(path.marker()))
+        folder.toFile().deleteRecursively()
+    }
+
+    @Test
+    fun `a disablement write that fails before the replace leaves the vault and its marker sealing-on together`() {
+        val folder = vaultFolder()
+        val path = folder.resolve("vault.enc")
+        val pass = "testpassword".toCharArray()
+        Vault(path).write(pass, oldData + sealOn)
+        assertTrue(Files.exists(path.marker()))
+        val before = Files.readAllBytes(path)
+
+        val crashing = Vault(path) { throw IOException("simulated crash") }
+        assertFailsWith<IOException> { crashing.write(pass, newData) }
+
+        assertTrue(before.contentEquals(Files.readAllBytes(path)), "the old (sealing-on) vault was kept")
+        assertTrue(Files.exists(path.marker()), "its marker stands beside it: a locked start still sees sealing on")
+        folder.toFile().deleteRecursively()
+    }
+
+    @Test
+    fun `an enablement write that fails after the marker was created leaves the marker ahead of the vault`() {
+        val folder = vaultFolder()
+        val path = folder.resolve("vault.enc")
+        val pass = "testpassword".toCharArray()
+        Vault(path).write(pass, oldData)
+        val before = Files.readAllBytes(path)
+
+        val crashing = Vault(path) { throw IOException("simulated crash") }
+        assertFailsWith<IOException> { crashing.write(pass, oldData + sealOn) }
+
+        assertTrue(before.contentEquals(Files.readAllBytes(path)), "the old (sealing-off) vault was kept")
+        assertTrue(Files.exists(path.marker()), "the marker is ahead of the vault: fail-closed until the next read repairs it")
         folder.toFile().deleteRecursively()
     }
 }

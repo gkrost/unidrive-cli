@@ -66,7 +66,7 @@ internal fun Main.resolveDaemonVaultStart(
                 DaemonVaultStart.Ready(emptyMap<String, Map<String, String>>().also { vaultDataCache = it })
             } else {
                 daemonVaultLocked = true
-                CredentialSeal.requireKey(vault.sealingMarked)
+                CredentialSeal.publish(key = null, keyRequired = vault.sealingMarked)
                 DaemonVaultStart.Locked(resolution.detail)
             }
     }
@@ -144,11 +144,14 @@ internal fun Main.daemonUnlockVault(passphrase: CharArray): VaultUnlockOutcome {
     }
 }
 
-/** The `vault.lock` side (issue#796): the data — and the credential seal key (#797) — is gone from memory until the next unlock. */
+/**
+ * The `vault.lock` side (issue#796): the data — and the credential seal key (#797) — is gone from memory until the
+ * next unlock. The key and the locked policy leave in one transition (issue#1326): a writer already running against
+ * this process must never see the no-key, no-requirement state in between and write an entry platform-only.
+ */
 internal fun Main.dropVaultData() {
     vaultDataCache = null
-    installCredentialSeal(null)
-    CredentialSeal.requireKey(Vault(baseConfigDir.resolve("vault.enc")).sealingMarked)
+    CredentialSeal.publish(key = null, keyRequired = Vault(baseConfigDir.resolve("vault.enc")).sealingMarked)
     daemonVaultLocked = true
 }
 
