@@ -528,25 +528,35 @@ internal fun vaultChangePassphraseConsole(
 }
 
 // The new passphrase's console prompts (with the confirmation line); the stdin path is [readPassphraseStdin].
-internal fun readNewPassphraseFromConsole(): CharArray {
+// [prompt] is a parameter so a test can hand in arrays it keeps references to. The confirmation copy's only use
+// is the comparison, and it is zeroed once the comparison answered — also on a mismatch (#1322, review round);
+// the entered copy stays the caller's to zero (the re-key core's finally).
+internal fun readNewPassphraseFromConsole(prompt: (String) -> CharArray? = ::consoleReadPassword): CharArray {
+    val pass = prompt("New passphrase (min ${Vault.MIN_PASSPHRASE_LENGTH} chars): ") ?: run {
+        System.err.println("Error: could not read passphrase.")
+        kotlin.system.exitProcess(1)
+    }
+    val confirmed = prompt("Confirm new passphrase: ") ?: run {
+        System.err.println("Error: could not read passphrase.")
+        kotlin.system.exitProcess(1)
+    }
+    val matches = pass.contentEquals(confirmed)
+    confirmed.fill('\u0000')
+    if (!matches) {
+        System.err.println("Passphrases do not match.")
+        System.exit(1)
+    }
+    return pass
+}
+
+// The console's password read; a JVM without a console is refused before any prompt.
+internal fun consoleReadPassword(prompt: String): CharArray? {
     val console = System.console()
     if (console == null) {
         System.err.println("Error: interactive terminal required.")
         System.exit(1)
     }
-    val pass = console.readPassword("New passphrase (min ${Vault.MIN_PASSPHRASE_LENGTH} chars): ") ?: run {
-        System.err.println("Error: could not read passphrase.")
-        kotlin.system.exitProcess(1)
-    }
-    val confirmed = console.readPassword("Confirm new passphrase: ") ?: run {
-        System.err.println("Error: could not read passphrase.")
-        kotlin.system.exitProcess(1)
-    }
-    if (!pass.contentEquals(confirmed)) {
-        System.err.println("Passphrases do not match.")
-        System.exit(1)
-    }
-    return pass
+    return console.readPassword(prompt)
 }
 
 // ── vault forget ─────────────────────────────────────────────────────────────

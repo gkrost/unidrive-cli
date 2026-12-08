@@ -9,6 +9,7 @@ import javax.crypto.AEADBadTagException
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -83,5 +84,54 @@ class VaultChangePassphraseZeroingTest {
         Vault(vaultPath).read("old-pass-123".toCharArray())
         assertTrue(oldPass.all { it == '\u0000' }, "the current passphrase is zeroed even when the write throws")
         assertTrue(newPass.all { it == '\u0000' }, "the new passphrase is zeroed even when the write throws")
+    }
+
+    // Review round of gkrost/unidrive-cli#1322: the only failure path the four tests above do not witness is the
+    // current passphrase being refused before the write. The console form's check is the preliminary read (it runs
+    // whatever the presence policy); under presence off the --json form's check fires at the locked read inside
+    // the write, where both secrets had already been read.
+    @Test
+    fun `the console form zeroes the current passphrase when its check fails before the new one is prompted`() {
+        val wrongOld = "not-the-pass".toCharArray()
+
+        assertFailsWith<AEADBadTagException> {
+            vaultChangePassphraseConsole(Vault(vaultPath), dir, { "work" }, { wrongOld }, {
+                error("the new passphrase must not be prompted while the current one is still unchecked")
+            })
+        }
+
+        assertTrue(wrongOld.all { it == '\u0000' }, "the current passphrase is zeroed even when its check throws")
+        Vault(vaultPath).read("old-pass-123".toCharArray())
+    }
+
+    @Test
+    fun `the json form zeroes both passphrases when the current passphrase is refused before the write`() {
+        val wrongOld = "not-the-pass".toCharArray()
+
+        val refused =
+            assertFailsWith<LifecycleError> {
+                vaultChangePassphraseJsonCore(Vault(vaultPath), dir, { "work" }, { wrongOld }, { newPass })
+            }
+
+        assertEquals("vault_bad_passphrase", refused.token)
+        assertTrue(wrongOld.all { it == '\u0000' }, "the current passphrase is zeroed even when its check throws")
+        assertTrue(newPass.all { it == '\u0000' }, "the new passphrase is zeroed even when the current one is refused")
+        Vault(vaultPath).read("old-pass-123".toCharArray())
+    }
+
+    // The confirmation line is a second copy of the new passphrase in its own array; its only use is the
+    // comparison, after which the reader zeroes it (the entered copy stays the caller's to zero). The mismatch
+    // path exits the process, so it is witnessed by the same line only — the JVM is terminating there.
+    @Test
+    fun `the console prompts zero the confirmation copy once the comparison answered`() {
+        val entered = "new-pass-4567".toCharArray()
+        val confirmation = "new-pass-4567".toCharArray()
+
+        val returned =
+            readNewPassphraseFromConsole { if (it.startsWith("New passphrase")) entered else confirmation }
+
+        assertContentEquals(entered, returned)
+        assertTrue(confirmation.all { it == '\u0000' }, "the confirmation copy is zeroed after the comparison")
+        assertTrue(entered.all { it != '\u0000' }, "the entered copy is the caller's to zero")
     }
 }
