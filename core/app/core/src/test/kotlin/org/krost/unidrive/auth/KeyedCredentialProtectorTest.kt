@@ -36,10 +36,12 @@ class KeyedCredentialProtectorTest {
     @BeforeTest
     fun setUp() {
         dir = TestScratch.directory("keyed-protector-test")
+        CredentialSeal.clear()
     }
 
     @AfterTest
     fun tearDown() {
+        CredentialSeal.clear()
         dir.toFile().deleteRecursively()
     }
 
@@ -169,6 +171,46 @@ class KeyedCredentialProtectorTest {
         store().saveReplacingSealed(value)
         assertTrue(onDisk().startsWith(KeyedCredentialProtector.PREFIX))
         assertEquals(value, store().load())
+    }
+
+    /** Records what reaches the platform layer, so a refusal is proven by an untouched inner store. */
+    private class RecordingInner : CredentialProtector {
+        val writes = mutableListOf<String>()
+
+        override fun protect(id: String, plaintext: String): String {
+            writes += id
+            return "platform:$plaintext"
+        }
+
+        override fun decode(id: String, stored: String) = CredentialData(stored.removePrefix("platform:"), true)
+
+        override fun delete(id: String) = Unit
+    }
+
+    @Test
+    fun `a replacing save is refused while sealing is locked, and the platform store is never written`() {
+        // The default seam: the writer decides from the process-wide seal state, as a daemon's sign-in does.
+        val inner = RecordingInner()
+        val store = CredentialStore(dir, "credentials.json", serializer<Creds>(), protector = KeyedCredentialProtector(inner))
+        CredentialSeal.install(CredentialSealKey(secret, enabled = true))
+        store.saveReplacingSealed(value)
+        assertTrue(onDisk().startsWith(KeyedCredentialProtector.PREFIX))
+        val writesBeforeLock = inner.writes.size
+
+        // vault.lock on the already-running daemon: the key is gone, sealing stays on (issue#1326).
+        CredentialSeal.install(null)
+        CredentialSeal.requireKey(true)
+
+        val e = assertFailsWith<CredentialLockedException> { store.saveReplacingSealed(value.copy(jwt = "signed-in-again")) }
+        assertTrue(e.message!!.contains("credentials.json"), "the refusal names the file: ${e.message}")
+        assertTrue(e.message!!.contains("vault.unlock"), "the refusal says how to unlock: ${e.message}")
+        assertTrue(onDisk().startsWith(KeyedCredentialProtector.PREFIX), "the sealed file was not downgraded")
+        assertEquals(writesBeforeLock, inner.writes.size, "the inner platform store was never asked while locked")
+
+        // A fresh entry has no sealed file to guard it: the locked policy alone must refuse the replacement save.
+        val fresh = CredentialStore(dir, "fresh.json", serializer<Creds>(), protector = KeyedCredentialProtector(RecordingInner()))
+        assertFailsWith<CredentialLockedException> { fresh.saveReplacingSealed(value) }
+        assertFalse(Files.exists(dir.resolve("fresh.json")))
     }
 
     @Test

@@ -114,13 +114,22 @@ public class KeyedCredentialProtector(
         return PREFIX + inner.protect(id, seal(key, id, plaintext))
     }
 
-    /** [protect] for a sign-in: fresh credentials replace a sealed file that cannot be opened without the key, so no downgrade guard applies. */
+    /**
+     * [protect] for a sign-in: fresh credentials replace a sealed file that cannot be opened without the key, so no
+     * downgrade guard applies. The locked policy applies all the same (#1326): a daemon's sign-in handlers stay
+     * registered after `vault.lock`, and writing there would land the fresh credentials platform-only while sealing
+     * is on.
+     */
     internal fun protectReplacingSealed(
         id: String,
         plaintext: String,
     ): String {
         val key = sealKey()
-        return if (key == null || !key.enabled) inner.protect(id, plaintext) else PREFIX + inner.protect(id, seal(key, id, plaintext))
+        if (key == null) {
+            if (CredentialSeal.keyRequired()) throw CredentialLockedException(sealingLockedMessage(id))
+            return inner.protect(id, plaintext)
+        }
+        return if (key.enabled) PREFIX + inner.protect(id, seal(key, id, plaintext)) else inner.protect(id, plaintext)
     }
 
     override fun decode(id: String, stored: String): CredentialData {
