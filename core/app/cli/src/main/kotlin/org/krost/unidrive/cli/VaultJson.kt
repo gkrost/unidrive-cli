@@ -159,8 +159,22 @@ internal fun vaultEncryptJson(
         }
     }
 
+/**
+ * The presence proof of a vault re-key (gkrost/unidrive-cli#1325), asked where `[general] require_presence` asks for
+ * one through the unlock helper's `sign` op: target `vault.change_passphrase` over no parameters — the verb has no
+ * parameters, the vault of [configDir] is its only target, and the signed message carries [profile], whose anchor
+ * the signature is verified against.
+ */
+internal fun requireVaultRekeyProof(
+    configDir: Path,
+    profile: () -> String,
+) {
+    CliPresence.proofFor(configDir, profile, "vault.change_passphrase", buildJsonObject { })
+}
+
 internal fun vaultChangePassphraseJson(
     configDir: Path,
+    profile: () -> String,
     passphraseStdin: Boolean,
     newPassphraseStdin: Boolean,
 ): Int =
@@ -175,6 +189,9 @@ internal fun vaultChangePassphraseJson(
             val fresh = requireStdinSecret("--new-passphrase-stdin")
             newPass = fresh
             requireLongEnough(fresh)
+            // #1325: the current passphrase is checked before the presence prompt, as the console mode checks it before its prompts.
+            badPassphraseAsRefusal { vault.read(oldPass) }
+            requireVaultRekeyProof(configDir, profile)
             badPassphraseAsRefusal {
                 ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
                     vault.write(fresh, vault.read(oldPass))
