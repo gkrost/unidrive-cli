@@ -1,5 +1,6 @@
 package org.krost.unidrive.hydration
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -16,6 +17,9 @@ import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.StateDatabaseConnector
 import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
+import org.krost.unidrive.telemetry.HistoryQuery
+import org.krost.unidrive.telemetry.TransferHistory
+import org.krost.unidrive.telemetry.TransferResult
 import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.Connection
@@ -60,6 +64,7 @@ class HydrationUploadStateReadFailureTest {
         val items = linkedMapOf<String, CloudItem>()
         val log = mutableListOf<String>()
         val failFirst = mutableSetOf<String>()
+        var beforeFailedUpload: suspend () -> Unit = {}
         private var nextId = 0
 
         override fun capabilities(): Set<Capability> = setOf(Capability.Delta)
@@ -80,7 +85,10 @@ class HydrationUploadStateReadFailureTest {
         ): CloudItem {
             val content = Files.readString(localPath)
             log += "upload:$remotePath(existing=${existingRemoteId ?: "none"})"
-            if (failFirst.remove(remotePath)) throw java.io.IOException("first attempt fails before anything lands: $remotePath")
+            if (failFirst.remove(remotePath)) {
+                beforeFailedUpload()
+                throw java.io.IOException("first attempt fails before anything lands: $remotePath")
+            }
             val landed = CloudItem(
                 id = "id-${nextId++}",
                 name = remotePath.substringAfterLast('/'),
@@ -174,7 +182,7 @@ class HydrationUploadStateReadFailureTest {
         }
     }
 
-    private class Rig(scope: TestScope) {
+    private class Rig(scope: TestScope, history: TransferHistory? = null) {
         val failures = GetEntryFailures()
         val drive = PathKeyedDrive()
         val db = StateDatabase(
@@ -188,7 +196,7 @@ class HydrationUploadStateReadFailureTest {
             syncRoot = TestScratch.directory("unidrive-1346-sync"),
             cacheRoot = TestScratch.directory("unidrive-1346-cache"),
         )
-        val impl = HydrationImpl(engine, db, recoveryUploadScope = scope, uploadStallTimeoutMs = 0L)
+        val impl = HydrationImpl(engine, db, recoveryUploadScope = scope, uploadStallTimeoutMs = 0L, history = history)
 
         // A file written through the mount: no remote id yet, the cache holds the only copy —
         // the shape whose upload follows renames (archive#610).
@@ -217,6 +225,74 @@ class HydrationUploadStateReadFailureTest {
 
     private fun completedOf(events: List<HydrationEvent>, handleId: String): List<HydrationEvent.Completed> =
         events.filterIsInstance<HydrationEvent.Completed>().filter { it.handleId == handleId }
+
+    @Test
+    fun `preflight failure records a failed transfer with zero provider attempts`() = runTest {
+        val dbPath = TestScratch.directory("upload-history").resolve("history.db")
+        TransferHistory.open("test", dbPath).use { history ->
+            val rig = Rig(this, history)
+            val cache = rig.seedWritten("/f.txt", "content")
+            assertTrue(rig.impl.openForWrite("c", "h1", "/f.txt", cache) is OpenResult.Ok)
+            rig.failures.arm()
+            advanceUntilIdle()
+
+            assertTrue(rig.drive.log.none { it.startsWith("upload:") })
+            assertTrue(history.flush())
+            val row = history.openReader().use { it.query(HistoryQuery()).rows.single() }
+            assertEquals(TransferResult.FAILED, row.result)
+            assertEquals(0, row.attempts)
+        }
+    }
+
+    @Test
+    fun `preflight failure does not stamp a replacement at the submitted path`() = runTest {
+        val rig = Rig(this)
+        val cache = rig.seedWritten("/f.txt", "content")
+        val events = mutableListOf<HydrationEvent>()
+        val collector = launch { rig.impl.events.collect { events += it } }
+        runCurrent()
+
+        assertTrue(rig.impl.openForWrite("c", "h1", "/f.txt", cache) is OpenResult.Ok)
+        assertEquals(RenameResult.Ok, rig.impl.rename("/f.txt", "/g.txt"))
+        rig.seedWritten("/f.txt", "replacement")
+        rig.failures.arm()
+        advanceUntilIdle()
+        collector.cancel()
+        rig.failures.disarm()
+
+        assertTrue(rig.drive.log.none { it.startsWith("upload:") })
+        assertEquals(false, completedOf(events, "h1").single().ok)
+        assertNull(assertNotNull(rig.db.getEntry("/f.txt")).lastErrorAt)
+        assertNull(assertNotNull(rig.db.getEntry("/g.txt")).remoteId)
+    }
+
+    @Test
+    fun `a failed lookup after an attempt does not stamp a replacement at its old path`() = runTest {
+        val rig = Rig(this)
+        val failUpload = CompletableDeferred<Unit>()
+        rig.drive.failFirst += "/f.txt"
+        rig.drive.beforeFailedUpload = { failUpload.await() }
+        val cache = rig.seedWritten("/f.txt", "content")
+        val events = mutableListOf<HydrationEvent>()
+        val collector = launch { rig.impl.events.collect { events += it } }
+        runCurrent()
+
+        assertTrue(rig.impl.openForWrite("c", "h1", "/f.txt", cache) is OpenResult.Ok)
+        runCurrent()
+        assertEquals(listOf("upload:/f.txt(existing=none)"), rig.drive.log)
+        assertEquals(RenameResult.Ok, rig.impl.rename("/f.txt", "/g.txt"))
+        rig.seedWritten("/f.txt", "replacement")
+        rig.failures.arm()
+        failUpload.complete(Unit)
+        advanceUntilIdle()
+        collector.cancel()
+        rig.failures.disarm()
+
+        assertEquals(1, rig.drive.log.count { it.startsWith("upload:") })
+        assertEquals(false, completedOf(events, "h1").single().ok)
+        assertNull(assertNotNull(rig.db.getEntry("/f.txt")).lastErrorAt)
+        assertNull(assertNotNull(rig.db.getEntry("/g.txt")).remoteId)
+    }
 
     // The read of the never-uploaded row before the attempt loop (`followsRenames`) fails: the handle
     // ends with exactly one failed Completed, nothing reaches the provider, no exception escapes the

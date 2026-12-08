@@ -1173,8 +1173,7 @@ class HydrationImpl(
     // attempt runs under the stall watchdog (runWatchedTransferAttempt): an
     // attempt with no provider progress for [uploadStallTimeoutMs] fails like
     // any transient failure, so even a lost wakeup cannot hold a path's slot
-    // past the ladder (archive#613). The state reads that place the attempt run under the loop's catch too (#1346): a
-    // failed read fails like an attempt — one failed Completed, the row pending — never "does not follow renames".
+    // past the ladder (archive#613). An unresolved target ends the handle without stamping a row or retrying a stale path.
     @Suppress("LongParameterList") // one parameter per fact of the submission and its slot; a record for them would only move the list
     private suspend fun runUploadWithRetries(
         submittedPath: String,
@@ -1190,13 +1189,10 @@ class HydrationImpl(
         slot.retryAtMs = null
         var path = submittedPath
         var cachePath = submittedCachePath
-        // archive#610: whether the upload follows a rename of its file — decided once, under a catch of its own
-        // (gkrost/unidrive-cli#1346): a read that fails ends the handle with one failed Completed and leaves the row
-        // pending; a failed read is never taken for "does not follow renames".
-        var followsRenames: Boolean? = null
+        val followsRenames: Boolean
         try {
             followsRenames = followsRenames(slot, submittedPath, baseEtag)
-            val first = followed(slot, submittedPath, submittedCachePath, followsRenames == true)
+            val first = followed(slot, submittedPath, submittedCachePath, followsRenames)
             path = first.first
             cachePath = first.second
             refusals.refusalTerminal(path, cachePath, handleId, tx)?.let { return it }
@@ -1205,7 +1201,6 @@ class HydrationImpl(
         } catch (e: Exception) {
             return failedUploadCompletion(path, handleId, e, tx)
         }
-        var lastError: HydrationError = HydrationError.Generic("upload failed")
         var lastFailure: Exception? = null
         // archive#1217: an attempt that landed its item while a rename moved the row, and whose move to the new path failed:
         // the next attempt retries that move instead of uploading the bytes a second time.
@@ -1214,17 +1209,19 @@ class HydrationImpl(
         val parentLook = OneLookAtTheParent(mount, ::remakeFolderOfKeptRow)
         var attempt = 0
         while (attempt < maxUploadAttempts) {
+            val target = runCatching { followed(slot, path, cachePath, followsRenames) }.getOrElse {
+                return failedUploadCompletion(path, handleId, it, tx)
+            }
+            path = target.first
+            cachePath = target.second
+            val retryingMove = strayed != null
             attempt++
             try {
-                val target = followed(slot, path, cachePath, followsRenames == true)
-                path = target.first
-                cachePath = target.second
-                val retryingMove = strayed != null
                 recordMoveRetryOrStop(retryingMove)
                 val outcome = strayed ?: runWatchedTransferAttempt(path, cachePath, baseEtag, onProgress, tx, onPermitAcquired)
                 if (outcome.keptBothAs != null) return completeKeptBoth(path, handleId, outcome, tx)
                 // Kept while the move runs: a failed move is retried by the next attempt.
-                strayed = outcome.takeIf { followsRenames == true }
+                strayed = outcome.takeIf { followsRenames }
                 val adopted = adoptLandedPath(slot, path, cachePath, strayed, outcome, retryingMove)
                 strayed = null
                 path = adopted.first
@@ -1268,28 +1265,23 @@ class HydrationImpl(
             } catch (e: org.krost.unidrive.PermanentUploadFailureException) {
                 return completeRefused(path, handleId, cachePath, e, tx)
             } catch (e: Exception) {
-                // archive#610: the retry (and the row stamped) is the new path's; a failing read (#1346) keeps the last followed path.
-                val moved = runCatching { followed(slot, path, cachePath, followsRenames == true) }.getOrDefault(path to cachePath)
+                val moved = runCatching { followed(slot, path, cachePath, followsRenames) }.getOrElse {
+                    return failedUploadCompletion(path, handleId, it, tx, attempted = !retryingMove)
+                }
                 path = moved.first
                 cachePath = moved.second
                 runCatching { stateDb.markUploadFailed(path, java.time.Instant.now()) }
-                // A vanished row (renamed away, unlinked, or reaped while queued) or a vanished cache copy: nothing a
-                // later attempt can change. Retrying would only hold the path's slot (busy to dehydrate and
-                // replace-rename) through the whole backoff schedule before reporting the same failure. (A remote
-                // conflict, archive#434/#470, never reaches here: it has its own terminal branch above.)
-                val gone = runCatching { stateDb.getEntry(path) }.getOrNull() == null || !Files.exists(cachePath)
-                val err = HydrationError.Generic(e.message ?: "upload failed")
-                lastError = err
+                // A vanished row or cache copy cannot be retried and must release its slot.
+                val gone = !hasUploadTarget(path, cachePath)
                 lastFailure = e
                 val retryScheduled = !gone && attempt < maxUploadAttempts
-                // archive#1095: the wait is on record (status, history row) before the failed event announces it, with the one instant
-                // the delay below is measured from.
+                // Publish the backoff deadline before the failed event announces the retry.
                 val backoffMs = retryDelayMs(attempt)
                 val nextTryAtMs = if (retryScheduled) System.currentTimeMillis() + backoffMs else null
                 slot.retryAtMs = nextTryAtMs
                 // archive#652: one logical transfer; the failed attempt is counted on its row, not a row of its own.
                 if (retryScheduled) tx?.attemptFailed(e.javaClass.simpleName, e.message, nextTryAtMs)
-                stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = retryScheduled))
+                stampingEvents.emit(HydrationEvent.Failed(path, HydrationError.Generic(e.message ?: "upload failed"), retryScheduled = retryScheduled))
                 if (retryScheduled) {
                     throwIfStoppingBeforeRetry()
                     log.info(
@@ -1319,9 +1311,12 @@ class HydrationImpl(
             handleId = handleId,
             direction = HydrationEvent.Completed.Direction.UPLOAD,
             ok = false,
-            error = lastError,
+            error = HydrationError.Generic(lastFailure?.message ?: "upload failed"),
         )
     }
+
+    private fun hasUploadTarget(path: String, cachePath: Path): Boolean =
+        runCatching { stateDb.getEntry(path) }.getOrNull() != null && Files.exists(cachePath)
 
     private fun throwIfStoppingBeforeRetry() {
         // gkrost/unidrive-cli#72: a stopping daemon starts no further attempt; the row is the queue.
