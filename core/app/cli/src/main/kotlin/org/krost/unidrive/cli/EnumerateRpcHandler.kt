@@ -19,7 +19,8 @@ import java.util.concurrent.atomic.AtomicReference
  * a one-way remote→state.db refresh for view consumers (the FUSE mount). Mirrors
  * [RefreshRpcHandler]'s in-flight + post-reply-terminal-event shape.
  *
- * Synchronous reply: `{"ok":true,"job_id":"<uuid>"}` immediately, or
+ * Synchronous reply: `{"ok":true,"job_id":"<uuid>"}` immediately, or a refusal that starts nothing, in this
+ * order: `invalid_reset` for a top-level `reset` that is not a JSON boolean, `paused` while the daemon is paused,
  * `{"ok":false,"error":"busy",...}` if another enumeration is in flight.
  *
  * Terminal event (`enumerate.done`) is emitted post-reply via [emit] (the daemon
@@ -55,6 +56,9 @@ class EnumerateRpcHandler(
     data class EnumerateJob(val id: String, val job: Job)
 
     fun handle(@Suppress("UNUSED_PARAMETER") connectionId: String, jsonRequest: String): String {
+        // gkrost/unidrive-cli#1348: as refresh.run, a top-level `reset` that is not a JSON boolean is refused
+        // invalid_reset before anything is reserved; a quoted word used to read as no reset.
+        RefreshRpcHandler.Flags.invalidReset(jsonRequest)?.let { return ErrorReply(error = it.token).encode() }
         if (paused()) return PAUSED_REPLY
         val jobId = UUID.randomUUID().toString()
         // Reserve the in-flight slot BEFORE launching (BACKLOG-64 defensive note):

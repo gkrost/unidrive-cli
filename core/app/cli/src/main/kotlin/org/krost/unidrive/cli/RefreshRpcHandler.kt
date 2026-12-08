@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.engine.RemoteEnumeration
 import org.krost.unidrive.http.UrlRedaction
@@ -220,8 +221,9 @@ class RefreshRpcHandler(
      * The two optional flags of a `refresh.run` request. A flag is set only by a top-level field of that
      * name whose value is the JSON boolean `true`; a field of the same name inside a nested object or array
      * or a string value and a body that is not a JSON object leave it unset. `refresh.run` refuses a top-level
-     * flag that is not a JSON boolean ([invalid]) before it reads them; `sync.enumerate` reads `reset` with
-     * [of] alone, so there any other value leaves it unset.
+     * flag that is not a JSON boolean ([invalid]) before it reads them; `sync.enumerate` refuses a top-level
+     * `reset` that is not a JSON boolean ([invalidReset], gkrost/unidrive-cli#1348) before it reads `reset`
+     * with [of].
      */
     internal data class Flags(val reset: Boolean, val forceDelete: Boolean) {
         companion object {
@@ -233,13 +235,21 @@ class RefreshRpcHandler(
             /** gkrost/unidrive-cli#1334: the refusal of a top-level `reset` / `force_delete` that is not a JSON boolean ("true", 1, null), or null. */
             fun invalid(jsonRequest: String): IpcErrorTokens? {
                 val body = jsonRequest.asJsonObjectOrNull() ?: return null
-                fun notBoolean(key: String) = body[key]?.let { it.strictBooleanOrNull() == null } == true
                 return when {
-                    notBoolean("reset") -> IpcErrorTokens.InvalidReset
-                    notBoolean("force_delete") -> IpcErrorTokens.InvalidForceDelete
+                    notBoolean(body, "reset") -> IpcErrorTokens.InvalidReset
+                    notBoolean(body, "force_delete") -> IpcErrorTokens.InvalidForceDelete
                     else -> null
                 }
             }
+
+            /** gkrost/unidrive-cli#1348: `sync.enumerate`'s refusal of a top-level `reset` that is not a JSON boolean — [invalid] without its force_delete half. */
+            fun invalidReset(jsonRequest: String): IpcErrorTokens? {
+                val body = jsonRequest.asJsonObjectOrNull() ?: return null
+                return if (notBoolean(body, "reset")) IpcErrorTokens.InvalidReset else null
+            }
+
+            private fun notBoolean(body: JsonObject, key: String): Boolean =
+                body[key]?.let { it.strictBooleanOrNull() == null } == true
         }
     }
 
