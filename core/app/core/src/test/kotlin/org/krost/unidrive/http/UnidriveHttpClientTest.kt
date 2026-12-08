@@ -485,7 +485,8 @@ class UnidriveHttpClientTest {
                 val path = (readRequest(s) ?: return@RawServer).first().split(' ')[1]
                 if (first && idx < 2) {
                     bothIn.countDown()
-                    bothIn.await()
+                    // Bounded: a client that opened only one connection fails the count below instead of hanging here.
+                    bothIn.await(10, java.util.concurrent.TimeUnit.SECONDS)
                 }
                 first = false
                 if (path == "/reset" && resetDone.compareAndSet(false, true)) {
