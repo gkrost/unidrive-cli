@@ -59,10 +59,12 @@ internal fun Main.wrapWithXtra(
             "refusing to start, so a later config.toml without xtra_encryption is still caught."
         refuse("xtra_marker_write_failed", line, listOf("Error: $line"))
     }
+    // #1322: each strategy's key load is the passphrase's last use, so it is zeroed once the load answered (the two
+    // AES ones here, age-v1 and tink-aes-gcm inside their strategy).
     val strategy =
         when (algorithm) {
-            XtraAlgorithm.AES_GCM_SYM -> AesGcmStrategy.symmetric(lazy { XtraSymmetricKeyStore(keyPath).also { it.load(xtraPassphrase()) } })
-            XtraAlgorithm.AES_GCM -> AesGcmStrategy(lazy { XtraKeyManager(keyPath).also { it.load(xtraPassphrase()) } })
+            XtraAlgorithm.AES_GCM_SYM -> AesGcmStrategy.symmetric(lazy { XtraSymmetricKeyStore(keyPath).also { store -> withXtraPassphrase(store::load) } })
+            XtraAlgorithm.AES_GCM -> AesGcmStrategy(lazy { XtraKeyManager(keyPath).also { keys -> withXtraPassphrase(keys::load) } })
             XtraAlgorithm.AGE_V1 -> AgeV1Strategy(lazy { XtraAgeKeyStore(keyPath) }, this::xtraPassphrase)
             XtraAlgorithm.TINK_AES_GCM -> TinkStreamingStrategy(lazy { XtraTinkKeyStore(keyPath) }, this::xtraPassphrase)
         }
