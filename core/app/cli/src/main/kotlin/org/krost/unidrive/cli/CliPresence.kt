@@ -40,7 +40,8 @@ internal object CliPresenceHooks {
 internal object CliPresence {
     /**
      * The proof for [verb] over [params] as [profile], or null under `require_presence = "off"`; the anchor is the one
-     * enrolled for [anchorProfile], which defaults to [profile].
+     * enrolled for [anchorProfile], which defaults to [profile]. [beforePrompt] runs once the policy is known to ask for
+     * a proof, before the helper is invoked (a check that must fail before any presence prompt); never under `"off"`.
      */
     fun proofFor(
         configDir: Path,
@@ -48,8 +49,10 @@ internal object CliPresence {
         verb: String,
         params: JsonObject,
         anchorProfile: String? = null,
+        beforePrompt: () -> Unit = {},
     ): Proof? {
         if (policyOf(configDir) == PresencePolicy.OFF) return null
+        beforePrompt()
         val name = profile()
         val nonce = IpcAuth.encode(CliPresenceHooks.nonces())
         val anchor = anchorOf(configDir, configDir.resolve(anchorProfile ?: name), name)

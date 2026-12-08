@@ -164,14 +164,29 @@ internal fun vaultEncryptJson(
         }
     }
 
+/**
+ * The presence proof of a vault re-key (gkrost/unidrive-cli#1325), asked where `[general] require_presence` asks for
+ * one through the unlock helper's `sign` op: target `vault.change_passphrase` over no parameters — the verb has no
+ * parameters, the vault of [configDir] is its only target, and the signed message carries [profile], whose anchor
+ * the signature is verified against.
+ */
+internal fun requireVaultRekeyProof(
+    configDir: Path,
+    profile: () -> String,
+    beforePrompt: () -> Unit = {},
+) {
+    CliPresence.proofFor(configDir, profile, "vault.change_passphrase", buildJsonObject { }, beforePrompt = beforePrompt)
+}
+
 internal fun vaultChangePassphraseJson(
     configDir: Path,
+    profile: () -> String,
     passphraseStdin: Boolean,
     newPassphraseStdin: Boolean,
 ): Int =
     reply(true) {
         val vault = openVault(configDir)
-        requireFlags(passphraseStdin, newPassphraseStdin, message = "--json needs --passphrase-stdin and --new-passphrase-stdin; it never prompts")
+        requireFlags(passphraseStdin, newPassphraseStdin, message = "--json needs --passphrase-stdin and --new-passphrase-stdin; it never reads a passphrase from the terminal (a required presence proof can still start an OS prompt)")
         val oldPass = requireStdinSecret("--passphrase-stdin")
         var newPass: CharArray? = null
         try {
@@ -180,6 +195,9 @@ internal fun vaultChangePassphraseJson(
             val fresh = requireStdinSecret("--new-passphrase-stdin")
             newPass = fresh
             requireLongEnough(fresh)
+            // #1325: the current passphrase is checked before the presence prompt, as the console mode checks it before its
+            // prompts; with presence off there is no prompt, so no extra read: the locked read below is the only one.
+            badPassphraseAsRefusal { requireVaultRekeyProof(configDir, profile) { vault.read(oldPass) } }
             val outcome =
                 badPassphraseAsRefusal {
                     ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
