@@ -163,37 +163,49 @@ internal class LoopbackTransferServer(
         s.use {
             val input = BufferedInputStream(s.getInputStream(), 256 * 1024)
             val out = s.getOutputStream()
-            val drain = ByteArray(256 * 1024)
             while (true) {
                 val head = readHead(input) ?: return
-                val method = head.substringBefore(' ')
                 val length =
                     head.lineSequence().firstOrNull { it.startsWith("content-length:", ignoreCase = true) }
                         ?.substringAfter(':')?.trim()?.toLong() ?: 0L
-                val digest = MessageDigest.getInstance("SHA-256")
-                var left = length
-                while (left > 0) {
-                    val n = input.read(drain, 0, minOf(drain.size.toLong(), left).toInt())
-                    if (n < 0) return
-                    digest.update(drain, 0, n)
-                    left -= n
-                }
-                received.addAndGet(length)
-                if (length > 0) lastBodySha256.set(digest.digest().toHex())
-                if (method == "GET") {
-                    out.write("HTTP/1.1 200 OK\r\nContent-Length: $getSize\r\nContent-Type: application/octet-stream\r\n\r\n".toByteArray())
-                    var sent = 0L
-                    while (sent < getSize) {
-                        val n = minOf(payload.size.toLong(), getSize - sent).toInt()
-                        out.write(payload, 0, n)
-                        sent += n
-                    }
-                } else {
-                    out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: application/json\r\n\r\n{}".toByteArray())
-                }
+                if (!drain(input, length)) return
+                if (head.substringBefore(' ') == "GET") answerGet(out) else answerPut(out)
                 out.flush()
             }
         }
+    }
+
+    // Reads and hashes a body of [length] bytes; false when the connection ended first.
+    private fun drain(
+        input: InputStream,
+        length: Long,
+    ): Boolean {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(256 * 1024)
+        var left = length
+        while (left > 0) {
+            val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+            if (n < 0) return false
+            digest.update(buf, 0, n)
+            left -= n
+        }
+        received.addAndGet(length)
+        if (length > 0) lastBodySha256.set(digest.digest().toHex())
+        return true
+    }
+
+    private fun answerGet(out: OutputStream) {
+        out.write("HTTP/1.1 200 OK\r\nContent-Length: $getSize\r\nContent-Type: application/octet-stream\r\n\r\n".toByteArray())
+        var sent = 0L
+        while (sent < getSize) {
+            val n = minOf(payload.size.toLong(), getSize - sent).toInt()
+            out.write(payload, 0, n)
+            sent += n
+        }
+    }
+
+    private fun answerPut(out: OutputStream) {
+        out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: application/json\r\n\r\n{}".toByteArray())
     }
 
     private fun readHead(input: InputStream): String? {
