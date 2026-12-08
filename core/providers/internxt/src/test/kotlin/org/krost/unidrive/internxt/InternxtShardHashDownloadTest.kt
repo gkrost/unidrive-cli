@@ -386,6 +386,26 @@ class InternxtShardHashDownloadTest {
         assertFalse("shard-host" in e.message.orEmpty(), "the URL can carry a token and is not put in the message")
     }
 
+    // #1352: the guard fires before the request, so no hash was compared; the WARN must say so, not send the
+    // reader after corruption or a wrong key.
+    @Test
+    fun `an https refusal is logged with its own reason, never as a shard hash mismatch`() {
+        recordedHash = knownBodyChain
+        shardUrl = "http://shard-host.invalid/get/shard-0"
+        val provider = newProvider()
+
+        capturingProviderLog { appender ->
+            val e = assertFailsWith<RemoteContentRefusedDownloadException> { runTest { provider.downloadById(fileUuid, "/plain.bin", destination) } }
+
+            assertRefusedBeforeAnyShardRequest(e)
+            assertEquals("its shard is not served over https", e.reason)
+            val warned = warnings(appender)
+            assertEquals(1, warned.size, "one WARN: $warned")
+            assertTrue("not served over https" in warned.single(), "the line names the reason: $warned")
+            assertFalse("did not match the downloaded ciphertext" in warned.single(), "nothing was downloaded: $warned")
+        }
+    }
+
     @Test
     fun `a shard hash of a known shape over https still downloads`() =
         runTest {

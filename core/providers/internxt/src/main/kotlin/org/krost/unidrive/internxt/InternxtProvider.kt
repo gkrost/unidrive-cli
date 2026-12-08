@@ -1032,7 +1032,8 @@ class InternxtProvider(
         }
     }
 
-    // The mount logs nothing for a content refusal: record the shape the check ran with, then rethrow.
+    // The mount logs nothing for a content refusal: record the shape the check ran with, then rethrow. A refusal
+    // that compared nothing (#1352: the https guard) is logged with its own reason, never as a hash mismatch.
     private suspend fun <T> refusalLogged(
         fileId: String,
         remotePath: String,
@@ -1042,9 +1043,15 @@ class InternxtProvider(
         try {
             download()
         } catch (e: RemoteContentRefusedDownloadException) {
-            checked?.let { logShardHashRefusal(fileId, remotePath, it) }
+            if (checked != null && e.reason.endsWith(" mismatch")) logShardHashRefusal(fileId, remotePath, checked) else logRefusalReason(fileId, remotePath, e)
             throw e
         }
+
+    // A refusal that was no comparison (#1352): one WARN per object and run, with the guard's own reason.
+    private fun logRefusalReason(fileId: String, remotePath: String, e: RemoteContentRefusedDownloadException) {
+        val message = "download of {} refused: {}"
+        if (firstShardHashReport("refused:$fileId:${e.reason}")) log.warn(message, remotePath, e.reason) else log.debug(message, remotePath, e.reason)
+    }
 
     private fun logShardHashRefusal(
         fileId: String,
@@ -6315,16 +6322,3 @@ internal class ScopedInventory(
     val files: List<InternxtFile>,
     val folders: List<InternxtFolder>,
 )
-
-/**
- * The path walk of [InternxtProvider] listed a folder successfully and the next segment of the path was not among its
- * live child folders: a positive proof that the folder [missingFolder] (and everything below it) does not exist in the
- * cloud now. Never raised for a listing that failed. The message keeps the walk's long-standing wording
- * (`Folder not found: <segment> in <path>`), which callers outside this module still match.
- */
-internal class FolderNotFoundException(
-    segment: String,
-    path: String,
-    /** The path of the first folder of [path] that the walk did not find. */
-    val missingFolder: String,
-) : RemoteItemNotFoundException("Folder not found: $segment in $path")
