@@ -1,6 +1,10 @@
 package org.krost.unidrive.internxt
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.test.runTest
+import org.slf4j.LoggerFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -13,6 +17,9 @@ import kotlin.test.assertTrue
  * row the poll still sees as live is therefore verified against its parent folder's content, and a row the folder no
  * longer holds is delivered as a tombstone. A folder row is verified the same way. A content call that fails concludes
  * nothing — eventual reaping stays the answer then, as it is today.
+ *
+ * The decision is also reported (#1353): one line per reaped row names the stream's answer and the folder view's,
+ * once per row and run, capped the way the shard hash reports are.
  */
 class InternxtTrashReapTest {
     // The root's content without f1: the trash the /files index has not recorded yet.
@@ -147,5 +154,173 @@ class InternxtTrashReapTest {
             assertTrue(page.items.single { it.id == "ft" }.deleted, "the stream's own tombstone stays one")
             val contentCalls = drive.other.count { it.contains("/drive/folders/content/") }
             assertEquals(2, contentCalls, "one call per distinct parent (root and d1): ${drive.other}")
+        }
+
+    // ---- the decision gets its line (#1353) ---------------------------------------------------------------------------
+
+    private inline fun <T> capturingProviderLog(block: (ListAppender<ILoggingEvent>) -> T): T {
+        val logger = LoggerFactory.getLogger(InternxtProvider::class.java) as ch.qos.logback.classic.Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        logger.addAppender(appender)
+        try {
+            return block(appender)
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    private fun reapLines(
+        appender: ListAppender<ILoggingEvent>,
+        level: Level,
+    ) = appender.list.filter { it.level == level }.map { it.formattedMessage }
+
+    @Test
+    fun `a reaped row is logged once with the stream answer and the folder answer`() =
+        runTest {
+            val drive =
+                DriveMock(
+                    folderPages = listOf(emptyList()),
+                    filePages = listOf(listOf(fileRow("f1", "2026-10-01T10:05:00Z"))),
+                    tree = rootWithoutF1,
+                )
+            val p = provider(drive.engine)
+
+            capturingProviderLog { appender ->
+                val first = p.delta("2026-10-01T10:00:00Z", null, quiet())
+                assertTrue(first.items.single { it.id == "f1" }.deleted, "the row is reaped at all")
+                // A poll's rewind window re-delivers the row while the index still lags: the check reaps it again.
+                p.delta("2026-10-01T10:00:00Z", null, quiet())
+
+                val infos = reapLines(appender, Level.INFO)
+                assertEquals(1, infos.size, "one line for the decision, also across polls: $infos")
+                val line = infos.single()
+                assertTrue("f1" in line, "the row is named: $line")
+                assertTrue("the sync stream reports it live" in line, "the stream answer: $line")
+                assertTrue("its folder does not hold it" in line, "the folder answer: $line")
+                assertTrue("delivered as deleted" in line, "the outcome: $line")
+                assertTrue("changes again" in line && "full gather" in line, "the way back is said: $line")
+                assertEquals(1, reapLines(appender, Level.DEBUG).count { "f1" in it }, "the re-delivery keeps its line at DEBUG")
+            }
+        }
+
+    @Test
+    fun `a row its folder holds only as a tombstone is reported with the folder's status, deleted and removed`() =
+        runTest {
+            // The restored-row shape of #1353: the stream says live, the folder view still holds the row with deleted=true.
+            val heldTombstoned =
+                """{"uuid":"f1","plainName":"f1","type":"txt","size":"1","folderUuid":"root","status":"EXISTS",""" +
+                    """"deleted":true,"removed":false,"modificationTime":"2026-09-01T10:00:00.123Z","updatedAt":"2026-10-01T10:05:00Z"}"""
+            val drive =
+                DriveMock(
+                    folderPages = listOf(emptyList()),
+                    filePages = listOf(listOf(fileRow("f1", "2026-10-01T10:05:00Z"))),
+                    tree = mapOf(ROOT to """{"children":[],"files":[$heldTombstoned]}"""),
+                )
+
+            capturingProviderLog { appender ->
+                val page = provider(drive.engine).delta("2026-10-01T10:00:00Z", null, quiet())
+
+                assertTrue(page.items.single { it.id == "f1" }.deleted, "held only as a tombstone is as gone as not held")
+                val line = reapLines(appender, Level.INFO).single()
+                assertTrue("status=EXISTS deleted=true removed=false" in line, "the folder answer names its fields: $line")
+            }
+        }
+
+    @Test
+    fun `when the reap report cap is reached one line says so and further rows stay quiet`() =
+        runTest {
+            val drive =
+                DriveMock(
+                    folderPages = listOf(emptyList()),
+                    filePages =
+                        listOf(
+                            listOf(
+                                fileRow("f1", "2026-10-01T10:05:00Z"),
+                                fileRow("f2", "2026-10-01T10:06:00Z"),
+                                fileRow("f3", "2026-10-01T10:07:00Z"),
+                            ),
+                        ),
+                    tree = rootWithoutF1,
+                )
+            val p = provider(drive.engine)
+            p.reapReports.cap = 2
+
+            capturingProviderLog { appender ->
+                p.delta("2026-10-01T10:00:00Z", null, quiet())
+                p.delta("2026-10-01T10:00:00Z", null, quiet())
+
+                val infos = reapLines(appender, Level.INFO)
+                assertEquals(3, infos.size, "two row reports, then ONE cap message, nothing for the rest: $infos")
+                assertTrue("f1" in infos[0] && "f2" in infos[1], "the first rows are reported in order: $infos")
+                assertTrue("reported 2 rows" in infos[2], "the cap is named: ${infos[2]}")
+            }
+        }
+
+    @Test
+    fun `the report line names the row's own name, not only its uuid`() =
+        runTest {
+            // The harness's fileRow makes plainName and uuid the same word; this row keeps them apart, so the
+            // assertion cannot pass on the uuid alone.
+            val namedRow =
+                """{"uuid":"f1","plainName":"Trashprobe.txt","type":"txt","size":"1","folderUuid":"root","status":"EXISTS",""" +
+                    """"modificationTime":"2026-09-01T10:00:00.123Z","updatedAt":"2026-10-01T10:05:00Z"}"""
+            val drive =
+                DriveMock(
+                    folderPages = listOf(emptyList()),
+                    filePages = listOf(listOf(namedRow)),
+                    tree = rootWithoutF1,
+                )
+
+            capturingProviderLog { appender ->
+                provider(drive.engine).delta("2026-10-01T10:00:00Z", null, quiet())
+
+                val line = reapLines(appender, Level.INFO).single()
+                assertTrue("row f1 (Trashprobe.txt)" in line, "the uuid leads and the row's own name is the grep handle: $line")
+            }
+        }
+
+    @Test
+    fun `a row with neither plainName nor name is reported as one without a name`() =
+        runTest {
+            val namelessRow =
+                """{"uuid":"f1","type":"txt","size":"1","folderUuid":"root","status":"EXISTS",""" +
+                    """"modificationTime":"2026-09-01T10:00:00.123Z","updatedAt":"2026-10-01T10:05:00Z"}"""
+            val drive =
+                DriveMock(
+                    folderPages = listOf(emptyList()),
+                    filePages = listOf(listOf(namelessRow)),
+                    tree = rootWithoutF1,
+                )
+
+            capturingProviderLog { appender ->
+                provider(drive.engine).delta("2026-10-01T10:00:00Z", null, quiet())
+
+                val line = reapLines(appender, Level.INFO).single()
+                assertTrue("row f1 (no name)" in line, "the uuid still leads, the name slot says so: $line")
+            }
+        }
+
+    @Test
+    fun `a folder row its parent holds only as a tombstone is reported with the folder view's fields`() =
+        runTest {
+            val heldTombstoned =
+                """{"uuid":"d1","plainName":"Docs","parentUuid":"root","status":"EXISTS","deleted":true,"removed":false,""" +
+                    """"modificationTime":"2026-09-01T10:00:00.123Z","updatedAt":"2026-10-01T10:05:00Z"}"""
+            val drive =
+                DriveMock(
+                    folderPages = listOf(listOf(folder("d1", "Docs", ROOT))),
+                    filePages = listOf(emptyList()),
+                    tree = mapOf(ROOT to """{"children":[$heldTombstoned],"files":[]}"""),
+                )
+
+            capturingProviderLog { appender ->
+                val page = provider(drive.engine).delta("2026-10-01T10:00:00Z", null, quiet())
+
+                assertTrue(page.items.single { it.id == "d1" }.deleted, "held only as a tombstone is as gone as not held")
+                val line = reapLines(appender, Level.INFO).single()
+                assertTrue("row d1 (Docs)" in line, "the folder row is named: $line")
+                assertTrue("status=EXISTS deleted=true removed=false" in line, "the folder answer names its fields: $line")
+            }
         }
 }
