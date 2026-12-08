@@ -13,6 +13,7 @@ import kotlinx.serialization.json.put
 import org.krost.unidrive.engine.BackupsNamespace
 import org.krost.unidrive.engine.NameKey
 import org.krost.unidrive.engine.TrashNamespace
+import org.krost.unidrive.sync.MAX_CONCURRENT_TRANSFERS as MAX_CONCURRENT_TRANSFERS_CEILING
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.ProfileKeyEdit
 import org.krost.unidrive.sync.RawProvider
@@ -52,6 +53,7 @@ internal object ProfileSettings {
     const val SYNC_PATH = "sync_path"
     const val HYDRATION_CACHE_MAX_BYTES = "hydration_cache_max_bytes"
     const val DAEMON_POLL_SECONDS = "daemon_poll_seconds"
+    const val MAX_CONCURRENT_TRANSFERS = "max_concurrent_transfers"
     const val HONOR_GITIGNORE = "honor_gitignore"
     const val IGNORE_RULES = "ignore_rules"
     const val TRASH_FOLDER_NAME = "trash_folder_name"
@@ -129,6 +131,15 @@ internal object ProfileSettings {
                 needsDaemonRestart = true,
                 toToml = { _, raw -> nonNegative(DAEMON_POLL_SECONDS, raw, Int.MAX_VALUE.toLong()).toString() },
                 read = { rp -> rp.daemon_poll_seconds?.let(::JsonPrimitive) ?: JsonNull },
+            ),
+            Spec(
+                key = MAX_CONCURRENT_TRANSFERS,
+                description =
+                    "the daemon's transfer budget for this profile (the sync pass and the mount's uploads together), " +
+                        "a whole number from 1 to $MAX_CONCURRENT_TRANSFERS_CEILING (unset = the provider's audited cap)",
+                needsDaemonRestart = true,
+                toToml = { _, raw -> maxConcurrentTransfersToml(raw) },
+                read = { rp -> rp.max_concurrent_transfers?.let(::JsonPrimitive) ?: JsonNull },
             ),
             Spec(
                 key = HONOR_GITIGNORE,
@@ -423,6 +434,21 @@ internal object ProfileSettings {
         return n.toString()
     }
 
+    // `max_concurrent_transfers`: the range the config parser enforces (SyncConfig.kt's validateDaemonLimit
+    // call, 1..MAX_CONCURRENT_TRANSFERS_CEILING from SyncConfigLimits.kt), so a value this refuses and a
+    // value the parser refuses are the same set. Its own digits check instead of `nonNegative`: that one's
+    // refusal says "from 0", and this key's floor is 1, so every refusal here names the real bound.
+    private fun maxConcurrentTransfersToml(raw: String): String {
+        val n = raw.trim().takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.toLongOrNull()
+        if (n == null || n < 1 || n > MAX_CONCURRENT_TRANSFERS_CEILING.toLong()) {
+            throw ProfileCommandError(
+                "invalid_value",
+                "$MAX_CONCURRENT_TRANSFERS must be a whole number from 1 to $MAX_CONCURRENT_TRANSFERS_CEILING, got '$raw'",
+            )
+        }
+        return n.toString()
+    }
+
     private fun booleanToml(
         key: String,
         raw: String,
@@ -562,7 +588,7 @@ internal fun writeConfigAtomically(
     name = "set",
     description = [
         "Change one documented key of a profile in config.toml (label, sync_path, hydration_cache_max_bytes, " +
-            "daemon_poll_seconds, honor_gitignore, ignore_rules, trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, xtra_encryption, xtra_algorithm, authority_url, application_id). " +
+            "daemon_poll_seconds, max_concurrent_transfers, honor_gitignore, ignore_rules, trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, xtra_encryption, xtra_algorithm, authority_url, application_id). " +
             "ignore_rules takes its rules from standard input, " +
             "one per line (an empty input clears them), not from an argument. Credentials and fixed keys (type, mode, sync_root) are refused. " +
             "A running daemon does not reload the config: restart it.",
