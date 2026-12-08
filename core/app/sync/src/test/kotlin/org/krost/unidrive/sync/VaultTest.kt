@@ -15,6 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.krost.unidrive.testing.TestScratch
@@ -309,6 +310,59 @@ class VaultTest {
         assertFailsWith<IOException> { vault.write(pass, newData) }
         assertEquals(newData, Vault(path).read(pass), "the vault itself moved to sealing-off")
         assertTrue(Files.exists(path.marker()), "the stale marker stays: it over-locks, it never under-protects")
+        folder.toFile().deleteRecursively()
+    }
+
+    // The marker cleanup fails AFTER the replace: the new passphrase has already committed, so a rotation must be
+    // told it committed (with a warning), never that it failed.
+    private fun heldMarker(path: Path) {
+        Files.delete(path.marker())
+        Files.createDirectory(path.marker())
+        Files.createFile(path.marker().resolve("held"))
+    }
+
+    @Test
+    fun `a rotation whose marker cleanup fails reports committed with a warning and only the new passphrase opens the vault`() {
+        val folder = vaultFolder()
+        val path = folder.resolve("vault.enc")
+        val vault = Vault(path)
+        val oldPass = "old-passphrase".toCharArray()
+        val newPass = "new-passphrase".toCharArray()
+        vault.write(oldPass, oldData + sealOn)
+        heldMarker(path)
+
+        val outcome = vault.writeReporting(newPass, newData)
+
+        assertIs<VaultWriteOutcome.CommittedMarkerStale>(outcome)
+        assertEquals(newData, Vault(path).read(newPass), "the new passphrase opens the vault")
+        assertFailsWith<AEADBadTagException> { Vault(path).read(oldPass) }
+        folder.toFile().deleteRecursively()
+    }
+
+    @Test
+    fun `a rotation whose commit fails reports a failure and only the old passphrase opens the vault`() {
+        val folder = vaultFolder()
+        val path = folder.resolve("vault.enc")
+        val oldPass = "old-passphrase".toCharArray()
+        val newPass = "new-passphrase".toCharArray()
+        Vault(path).write(oldPass, oldData + sealOn)
+
+        assertFailsWith<IOException> { Vault(path) { throw IOException("simulated crash") }.writeReporting(newPass, newData) }
+
+        assertEquals(oldData + sealOn, Vault(path).read(oldPass), "the old passphrase still opens the vault")
+        assertFailsWith<AEADBadTagException> { Vault(path).read(newPass) }
+        folder.toFile().deleteRecursively()
+    }
+
+    @Test
+    fun `a rotation with a working marker reports a plain commit`() {
+        val folder = vaultFolder()
+        val path = folder.resolve("vault.enc")
+        val vault = Vault(path)
+        vault.write("old-passphrase".toCharArray(), oldData + sealOn)
+
+        assertEquals(VaultWriteOutcome.Committed, vault.writeReporting("new-passphrase".toCharArray(), newData))
+        assertFalse(Files.exists(path.marker()))
         folder.toFile().deleteRecursively()
     }
 

@@ -507,10 +507,13 @@ class VaultChangePassphraseCommand : java.util.concurrent.Callable<Int> {
         }
 
         // #1038: the vault writers serialize on the config lock; a write made while the prompts waited is kept.
-        ConfigFileTransaction.withLock(vaultCmd.parent.configBaseDir().resolve("config.toml")) {
-            vault.write(newPass1, vault.read(oldPass))
-        }
+        val outcome =
+            ConfigFileTransaction.withLock(vaultCmd.parent.configBaseDir().resolve("config.toml")) {
+                vault.writeReporting(newPass1, vault.read(oldPass))
+            }
         println("Vault passphrase changed.")
+        // Committed with a warning: the exit status stays 0, because the new passphrase is the one that opens the vault.
+        if (outcome is org.krost.unidrive.sync.VaultWriteOutcome.CommittedMarkerStale) System.err.println("Warning: $STALE_MARKER_WARNING.")
         return 0
     }
 }

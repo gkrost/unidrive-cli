@@ -171,6 +171,56 @@ class SealingMarkerTest {
     }
 
     @Test
+    fun `an unlock of a vault without a seal section ends the locked policy a stale marker published`() {
+        // An interrupted first enablement: the marker exists beside the previous vault, which has no seal section.
+        org.krost.unidrive.io.createOwnerOnlyFile(marker)
+        val main = lockedMain()
+        assertIs<DaemonVaultStart.Locked>(main.resolveDaemonVaultStart(profile(), RawGeneral()))
+        assertEquals(CredentialSeal.Snapshot(key = null, keyRequired = true), CredentialSeal.snapshot(), "the locked start follows the marker")
+
+        assertIs<VaultUnlockOutcome.Ok>(main.daemonUnlockVault(pass))
+
+        assertFalse(Files.exists(marker), "the unlock's read repaired the stale marker")
+        assertEquals(CredentialSeal.Snapshot(key = null, keyRequired = false), CredentialSeal.snapshot(), "key and policy come from the authenticated vault together")
+    }
+
+    @Test
+    fun `after locked start and successful unlock of a marker-only vault a credential write succeeds in the same process`() {
+        org.krost.unidrive.io.createOwnerOnlyFile(marker)
+        val main = lockedMain()
+        assertIs<DaemonVaultStart.Locked>(main.resolveDaemonVaultStart(profile(), RawGeneral()))
+        val inner = RecordingProtector()
+        val store = CredentialStore(dir.resolve("local"), "token.json", String.serializer(), { true }, KeyedCredentialProtector(inner))
+        assertFailsWith<CredentialLockedException> { store.save("while-locked") }
+
+        assertIs<VaultUnlockOutcome.Ok>(main.daemonUnlockVault(pass))
+
+        store.save("after-unlock")
+        assertEquals(1, inner.writes.size)
+    }
+
+    @Test
+    fun `an unlock of a sealing-on vault installs the key and a lock then requires it again`() {
+        sealOn(true)
+        val main = lockedMain()
+        assertIs<DaemonVaultStart.Locked>(main.resolveDaemonVaultStart(profile(), RawGeneral()))
+        assertIs<VaultUnlockOutcome.Ok>(main.daemonUnlockVault(pass))
+        assertEquals(true, CredentialSeal.current()?.enabled)
+        assertFalse(CredentialSeal.keyRequired())
+        main.dropVaultData()
+        assertEquals(CredentialSeal.Snapshot(key = null, keyRequired = true), CredentialSeal.snapshot())
+    }
+
+    @Test
+    fun `a wrong passphrase unlock leaves the locked policy standing`() {
+        org.krost.unidrive.io.createOwnerOnlyFile(marker)
+        val main = lockedMain()
+        main.resolveDaemonVaultStart(profile(), RawGeneral())
+        assertIs<VaultUnlockOutcome.BadPassphrase>(main.daemonUnlockVault("not-the-passphrase-123".toCharArray()))
+        assertEquals(CredentialSeal.Snapshot(key = null, keyRequired = true), CredentialSeal.snapshot())
+    }
+
+    @Test
     fun `a corrupt marker never stops a start`() {
         sealOn(true)
         Files.writeString(marker, "garbage \u0000 not empty")

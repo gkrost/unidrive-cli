@@ -6,6 +6,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.Vault
+import org.krost.unidrive.sync.VaultWriteOutcome
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.crypto.AEADBadTagException
@@ -28,6 +29,10 @@ private fun stdinLineOrNull(): CharArray? {
     val line = bytes.toString(Charsets.UTF_8).removeSuffix("\r")
     return if (line.isEmpty()) null else line.toCharArray()
 }
+
+/** The passphrase change committed, but the stale sealing marker beside the vault could not be removed. */
+internal const val STALE_MARKER_WARNING =
+    "the new passphrase is in effect (the old one no longer opens the vault), but the stale sealing marker beside the vault could not be removed; it stays until the next vault read repairs it"
 
 private fun requireStdinSecret(flag: String): CharArray =
     stdinLineOrNull() ?: throw LifecycleError("invalid_request", "$flag was given but standard input held no passphrase")
@@ -175,12 +180,19 @@ internal fun vaultChangePassphraseJson(
             val fresh = requireStdinSecret("--new-passphrase-stdin")
             newPass = fresh
             requireLongEnough(fresh)
-            badPassphraseAsRefusal {
-                ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
-                    vault.write(fresh, vault.read(oldPass))
+            val outcome =
+                badPassphraseAsRefusal {
+                    ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
+                        vault.writeReporting(fresh, vault.read(oldPass))
+                    }
+                }
+            buildJsonObject {
+                put("ok", true)
+                // Committed with a warning: the new passphrase already opens the vault (and the old one no longer does).
+                if (outcome is VaultWriteOutcome.CommittedMarkerStale) {
+                    putJsonArray("warnings") { add(JsonPrimitive(STALE_MARKER_WARNING)) }
                 }
             }
-            buildJsonObject { put("ok", true) }
         } finally {
             oldPass.fill('\u0000')
             newPass?.fill('\u0000')
