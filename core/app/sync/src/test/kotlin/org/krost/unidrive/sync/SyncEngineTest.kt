@@ -6,6 +6,7 @@ import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.*
 import org.krost.unidrive.engine.RemoteGather
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.audit.AuditLog
 import org.krost.unidrive.sync.model.ChangeState
 import org.krost.unidrive.sync.model.ConflictPolicy
@@ -2518,8 +2519,9 @@ class SyncEngineTest {
                 debugsWithThrowable.any { it.formattedMessage.contains("/flaky.txt") },
                 "the throwable must live on a DEBUG event for the failed item; got: ${debugsWithThrowable.map { it.formattedMessage }}",
             )
+            // #1161: the WARN names the failed item only as its LogPath hash; the clear name stays on the DEBUG line.
             assertTrue(
-                appender.list.filter { it.level.levelStr == "WARN" }.any { it.formattedMessage.contains("/flaky.txt") },
+                appender.list.filter { it.level.levelStr == "WARN" }.any { it.formattedMessage.contains(LogPath.of("/flaky.txt")) },
                 "the one WARN line must still name the failed item; got: ${appender.list.filter { it.level.levelStr == "WARN" }.map { it.formattedMessage }}",
             )
         }

@@ -282,6 +282,8 @@ open class SyncEngine(
     @Volatile
     private var uploadsHeldForRemoteSpace = false
 
+    private val standInsLeft = AtomicInteger(0) // 0-byte stand-ins written since the last summary (#1351)
+
     // Conflict copies this pass's deletes moved aside. A folder delete runs after its children, and the
     // child's row is already tombstoned, so the folder walk cannot see the copy. Cleared at each apply.
     private val editsKeptAside = mutableListOf<String>()
@@ -1799,6 +1801,7 @@ open class SyncEngine(
         reapEmptyRemoteDirs(actions, remoteDeletedPaths)
 
         val duration = System.currentTimeMillis() - startTime
+        standInsLeft.getAndSet(0).takeIf { it > 0 }?.let { appliedCounts.merge("stand-in", it, Int::plus) }
         reporter.onSyncComplete(
             downloaded.get(),
             uploaded.get(),
@@ -2042,12 +2045,12 @@ open class SyncEngine(
         e: Exception,
     ) {
         val text = what.replaceFirstChar { it.uppercaseChar() } + " failed for {}: {}: {}"
-        // archive#530: one WARN line, the stack trace at DEBUG.
-        log.warn(text, action.path, e.javaClass.simpleName, e.message)
+        val standIn = action is SyncAction.DownloadContent && restoreToPlaceholder(action.path, action.remoteItem)
+        // archive#530: one WARN line, the stack trace at DEBUG. #1161: the cloud path is named only as its LogPath hash.
+        log.warn(if (standIn) "$text — left a 0-byte stand-in at the path; the next pass retries" else text, LogPath.of(action.path), e.javaClass.simpleName, e.message)
         log.debug(text, action.path, e.javaClass.simpleName, e.message, e)
         reporter.onWarning("Failed: ${action.path} - ${e.message}")
         logFailure(action, e)
-        if (action is SyncAction.DownloadContent) restoreToPlaceholder(action.path, action.remoteItem)
     }
 
     private suspend fun publishPassListing(
@@ -4799,16 +4802,17 @@ open class SyncEngine(
     private fun restoreToPlaceholder(
         remotePath: String,
         item: CloudItem,
-    ) {
+    ): Boolean {
         try {
             // A failed download placed nothing: a file at the path still holds the bytes it had, the only good copy
             // when the row was hydrated, and stays. A stub only goes where there is no file.
-            if (!Files.exists(placeholder.resolveLocal(remotePath), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                withEchoSuppression(remotePath) {
-                    placeholder.createPlaceholder(remotePath, item.size, item.modified)
-                }
+            val wroteStub = !Files.exists(placeholder.resolveLocal(remotePath), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            if (wroteStub) {
+                withEchoSuppression(remotePath) { placeholder.createPlaceholder(remotePath, item.size, item.modified) }
+                standInsLeft.incrementAndGet()
             }
             restoreRowToPlaceholder(remotePath, item)
+            return wroteStub
         } catch (e: Exception) {
             // UD-253: class name + throwable for diagnostics.
             log.warn(
@@ -4818,6 +4822,7 @@ open class SyncEngine(
                 e.message,
                 e,
             )
+            return false
         }
     }
 
@@ -4956,16 +4961,13 @@ open class SyncEngine(
         reporter.onWarning("Permanent failure: ${action.path} - ${e.message}")
         logFailure(action, e)
         // A refusal by the name itself must not materialise the name: restoreToPlaceholder would write a 0-byte
-        // stub under the very path (or into the very folder) the local filesystem cannot hold (#287). A scheme
-        // refusal (#1352) is the server's property, not the bytes': the row is retried on the next pass, so it
-        // is not quarantined below. Every other refusal leaves the stub and quarantines. The cost of a retry:
-        // the guard sits after the drive metadata and the bridge-info call, so about two provider requests, one
-        // WARN and one journal line per pass per refused file — before the shard request, not before any request.
-        if (e is UnsupportedRemoteObjectDownloadException) {
-            restoreRowToPlaceholder(action.path, action.remoteItem)
-        } else {
-            restoreToPlaceholder(action.path, action.remoteItem)
-        }
+        // stub under the very path the local filesystem cannot hold (#287). A scheme refusal (#1352) is the server's
+        // property, not the bytes': retried on the next pass, it leaves a stand-in the next pass fills and is not
+        // quarantined below. Every other permanent failure writes no stand-in: nothing will fill one (#1351). The
+        // cost of a retry: the guard sits after the drive metadata and the bridge-info call, so about two provider
+        // requests, one WARN and one journal line per pass per refused file — before the shard request, not before
+        // any request.
+        if (lifts) restoreToPlaceholder(action.path, action.remoteItem) else restoreRowToPlaceholder(action.path, action.remoteItem)
         val remoteId = action.remoteItem.id
         if (!lifts && remoteId.isNotEmpty()) {
             db.setDownloadQuarantine(remoteId, Instant.now())
