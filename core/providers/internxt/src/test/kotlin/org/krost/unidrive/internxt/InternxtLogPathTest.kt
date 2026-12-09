@@ -874,7 +874,7 @@ class InternxtLogPathTest {
             }
         }
 
-    private fun trashedHolderBody(): String =
+    private val trashedHolderBody: String =
         """{"children":[],"files":[
             {"uuid":"dead","plainName":"report","type":"bin","size":"16","fileId":"bucket-entry-dead",
              "bucket":"6928426c1a2316b856c9ab81","folderUuid":"root-folder-uuid","status":"TRASHED",
@@ -884,7 +884,7 @@ class InternxtLogPathTest {
     @Test
     fun `a trashed holder of the name keeps both and names the path by hash`() =
         withDrive { drive, provider, tmp ->
-            drive.contentBody = { folder -> trashedHolderBody().takeIf { folder == "root-folder-uuid" } }
+            drive.contentBody = { folder -> trashedHolderBody.takeIf { folder == "root-folder-uuid" } }
             drive.createFault = { call, _ -> HttpStatusCode.Conflict.takeIf { call == 1 } }
 
             withProviderLog { appender ->
@@ -897,7 +897,7 @@ class InternxtLogPathTest {
     @Test
     fun `the trashed holder clear path is on the debug line`() =
         withDrive { drive, provider, tmp ->
-            drive.contentBody = { folder -> trashedHolderBody().takeIf { folder == "root-folder-uuid" } }
+            drive.contentBody = { folder -> trashedHolderBody.takeIf { folder == "root-folder-uuid" } }
             drive.createFault = { call, _ -> HttpStatusCode.Conflict.takeIf { call == 1 } }
 
             withProviderLog { appender ->
