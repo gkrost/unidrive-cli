@@ -1,5 +1,4 @@
 # Sites that name a path in a WARN or ERROR line, as <file>|<call>. Only ever shrinks.
-app/cli/src/main/kotlin/org/krost/unidrive/cli/StoragePermissions.kt|log.warn("Could not restrict {} to the current user: {}", path, outcome)
 app/core/src/main/kotlin/org/krost/unidrive/auth/CredentialStore.kt|log.warn( "Credential file at {} failed the validate() guard — discarding so caller refreshes", file, )
 app/core/src/main/kotlin/org/krost/unidrive/auth/CredentialStore.kt|log.warn( "Credential file at {} is not readable ({}); discarding so the caller refreshes", file, describeDecodeError(e), )
 app/core/src/main/kotlin/org/krost/unidrive/auth/CredentialStore.kt|log.warn("Could not remove a superseded protected credential version for {}", file)
