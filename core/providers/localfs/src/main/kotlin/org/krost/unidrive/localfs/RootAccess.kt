@@ -1,5 +1,6 @@
 package org.krost.unidrive.localfs
 
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.Files
@@ -35,20 +36,23 @@ internal object RootAccess {
         try {
             Files.createDirectories(root)
         } catch (e: IOException) {
-            log.warn("localfs root probe: cannot create {}: {}", root, e.message)
+            log.warn("localfs root probe: cannot create {}: {}", LogPath.of(root), e.javaClass.simpleName)
+            log.debug("localfs root probe: cannot create {}: {}", root, e.message)
             return "root_not_creatable"
         }
         try {
             Files.newDirectoryStream(root).use { }
         } catch (e: IOException) {
-            log.warn("localfs root probe: cannot read {}: {}", root, e.message)
+            log.warn("localfs root probe: cannot read {}: {}", LogPath.of(root), e.javaClass.simpleName)
+            log.debug("localfs root probe: cannot read {}: {}", root, e.message)
             return "root_not_readable"
         }
         try {
             val probe = Files.createTempFile(root, ".unidrive-write-probe", null)
             Files.deleteIfExists(probe)
         } catch (e: IOException) {
-            log.warn("localfs root probe: cannot write {}: {}", root, e.message)
+            log.warn("localfs root probe: cannot write {}: {}", LogPath.of(root), e.javaClass.simpleName)
+            log.debug("localfs root probe: cannot write {}: {}", root, e.message)
             return "root_not_writable"
         }
         return null
@@ -62,7 +66,8 @@ internal object RootAccess {
             Files.deleteIfExists(Files.createTempFile(ancestor, ".unidrive-write-probe", null))
             null
         } catch (e: IOException) {
-            log.warn("localfs root probe: cannot create {} under {}: {}", root, ancestor, e.message)
+            log.warn("localfs root probe: cannot create {} under {}: {}", LogPath.of(root), LogPath.of(ancestor), e.javaClass.simpleName)
+            log.debug("localfs root probe: cannot create {} under {}: {}", root, ancestor, e.message)
             "root_not_creatable"
         }
     }
