@@ -2030,7 +2030,10 @@ open class SyncEngine(
                 }
                 else -> "no space left in the cloud storage"
             }
-        log.warn("Deferred {} to the next pass: {} ({})", LogPath.of(action.path), reason, e.javaClass.simpleName)
+        // A remote-space refusal's figures (path-free by the exception's contract, gkrost/unidrive-cli#1375) join the
+        // reason; the line stays free of names and paths.
+        val figures = (e as? InsufficientRemoteSpaceException)?.detail
+        log.warn("Deferred {} to the next pass: {}{} ({})", LogPath.of(action.path), reason, figures?.let { "; $it" } ?: "", e.javaClass.simpleName)
         log.debug("Deferred {} to the next pass: {} ({})", action.path, reason, e.message)
         reporter.onWarning("Deferred: ${action.path} - $reason; retried on the next pass")
     }
