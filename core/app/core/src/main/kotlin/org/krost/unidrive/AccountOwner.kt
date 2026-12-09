@@ -1,6 +1,9 @@
 package org.krost.unidrive
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.nio.file.Files
@@ -27,6 +30,15 @@ object AccountOwner {
     private val log = org.slf4j.LoggerFactory.getLogger(AccountOwner::class.java)
 
     const val FILE_NAME = "account_id"
+
+    /**
+     * Written when the provider ANSWERED the identity call without an id (a drive with no owner user): the call is not
+     * repeated at every start but once per [NO_ID_RETRY_MS]. A timeout or a failed call never writes it. It takes no part
+     * in [verdict]: a sign-in still compares and records as before, and recording an id removes it.
+     */
+    const val NO_ID_FILE_NAME = "account_id_none"
+
+    const val NO_ID_RETRY_MS = 7L * 24 * 60 * 60 * 1000
 
     /** What a sign-in may do with the user it signed in, decided before anything is stored. */
     enum class Verdict {
@@ -111,6 +123,7 @@ object AccountOwner {
             val tmp = Files.createTempFile(profileDir, "$FILE_NAME.", ".tmp")
             Files.writeString(tmp, id, Charsets.UTF_8)
             Files.move(tmp, profileDir.resolve(FILE_NAME), StandardCopyOption.REPLACE_EXISTING)
+            Files.deleteIfExists(profileDir.resolve(NO_ID_FILE_NAME))
         } catch (_: IOException) {
             // The next sign-in adopts again; the credentials are stored either way.
         }
@@ -128,6 +141,13 @@ object AccountOwner {
 
     const val RECORD_TIMEOUT_MS = 10_000L
 
+    /** [recordIfMissing] in [scope]: the caller (a sync's or a daemon's start) never waits for the identity call. */
+    fun recordInBackground(
+        scope: CoroutineScope,
+        profileDir: Path,
+        provider: CloudProvider,
+    ): Job = scope.launch { recordIfMissing(profileDir, provider) }
+
     /**
      * For a profile signed in before ids were kept: asks [fetch] once for the id of the CURRENT credentials' user
      * and records it. Never at the cost of the start: a stored id means no call; a failed or slow (over
@@ -141,13 +161,21 @@ object AccountOwner {
         fetch: suspend () -> String?,
     ): Boolean {
         if (read(profileDir) != null) return false
+        if (NoIdNote.isFresh(profileDir)) return false
         val id =
             try {
-                withTimeoutOrNull(timeoutMs) { fetch() }
-                    ?: run {
-                        log.info("account id not recorded: the provider did not answer within {} ms or gave none; tried again at the next start", timeoutMs)
-                        return false
+                var answered = false
+                val got = withTimeoutOrNull(timeoutMs) { fetch().also { answered = true } }?.takeIf { it.isNotBlank() }
+                if (got == null) {
+                    if (answered) {
+                        NoIdNote.mark(profileDir)
+                        log.info("account id not recorded: the provider gave none; asked again in a week")
+                    } else {
+                        log.info("account id not recorded: the provider did not answer within {} ms; tried again at the next start", timeoutMs)
                     }
+                    return false
+                }
+                got
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -164,6 +192,25 @@ object AccountOwner {
 
     private fun shortHash(id: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(id.toByteArray(Charsets.UTF_8)), 0, 4)
+}
+
+/** The note [AccountOwner.AccountOwner.NO_ID_FILE_NAME]: a provider answered the identity call without an id. */
+private object NoIdNote {
+    fun isFresh(profileDir: Path): Boolean =
+        try {
+            System.currentTimeMillis() - Files.getLastModifiedTime(profileDir.resolve(AccountOwner.NO_ID_FILE_NAME)).toMillis() < AccountOwner.NO_ID_RETRY_MS
+        } catch (_: IOException) {
+            false
+        }
+
+    fun mark(profileDir: Path) {
+        try {
+            Files.createDirectories(profileDir)
+            Files.writeString(profileDir.resolve(AccountOwner.NO_ID_FILE_NAME), "1")
+        } catch (_: IOException) {
+            // Asked again at the next start, as before.
+        }
+    }
 }
 
 /** A sign-in as another user than the profile's [AccountOwner]; nothing was stored and the earlier credentials are intact. The message names no user or id. */

@@ -656,7 +656,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                     // A profile signed in before ids were kept has no account_id (AccountOwner): once per run, one bounded
                     // identity call with the credentials just authenticated records it. A failure never stops the run. A
                     // dry run leaves the profile folder alone.
-                    if (!dryRun) AccountOwner.recordIfMissing(parent.providerConfigDir(), rawProvider)
+                    if (!dryRun) AccountOwner.recordInBackground(this, parent.providerConfigDir(), rawProvider)
 
                     // Ensure webhook subscription if configured
                     val rpConfig = profile.rawProvider
