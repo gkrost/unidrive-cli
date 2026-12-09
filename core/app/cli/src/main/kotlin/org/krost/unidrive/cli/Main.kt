@@ -875,9 +875,9 @@ internal val cliExecutionExceptionHandler =
 fun main(rawArgs: Array<String>) {
     // archive#487: on Windows the arguments arrive in the ANSI code page; read them back from the UTF-16 command line.
     val args = WindowsArgv.recover(rawArgs)
-    // archive#391: choose stdout/stderr charsets before anything prints — redirected
-    // output must be UTF-8 so captured plan lines round-trip non-ASCII names.
+    // archive#391: choose stdout/stderr charsets before anything prints (redirected output must be UTF-8).
     CliEncoding.apply()
+    if (printVersionFastPath(args, System.out)) exitProcess(0)
     org.slf4j.MDC.put("build", BuildInfo.COMMIT)
     stampLogProperty("build", BuildInfo.COMMIT)
     org.krost.unidrive.ClientVersion.announce(BuildInfo.versionString())
