@@ -872,12 +872,31 @@ internal val cliExecutionExceptionHandler =
         if (ex is ConfigValueException) MountCommand.EX_CONFIG else 1
     }
 
+/**
+ * gkrost/unidrive-cli#1392: a bare `--version` / `-V` prints the one line [Main.VersionProvider] prints, without
+ * starting logback (the startup banner and its file appender), building picocli's reflective model of the whole
+ * command tree, or loading any extension. It reads no config and no vault. Any other argument list, including
+ * `-c <dir> --version`, takes the normal path. True when it printed.
+ */
+internal fun printVersionFastPath(
+    args: Array<String>,
+    out: java.io.PrintStream,
+): Boolean {
+    if (args.size != 1 || (args[0] != "--version" && args[0] != "-V")) return false
+    out.println(BuildInfoReport.versionLine())
+    return true
+}
+
 fun main(rawArgs: Array<String>) {
     // archive#487: on Windows the arguments arrive in the ANSI code page; read them back from the UTF-16 command line.
     val args = WindowsArgv.recover(rawArgs)
     // archive#391: choose stdout/stderr charsets before anything prints — redirected
     // output must be UTF-8 so captured plan lines round-trip non-ASCII names.
     CliEncoding.apply()
+    if (printVersionFastPath(args, System.out)) {
+        System.out.flush()
+        exitProcess(0)
+    }
     org.slf4j.MDC.put("build", BuildInfo.COMMIT)
     stampLogProperty("build", BuildInfo.COMMIT)
     org.krost.unidrive.ClientVersion.announce(BuildInfo.versionString())
