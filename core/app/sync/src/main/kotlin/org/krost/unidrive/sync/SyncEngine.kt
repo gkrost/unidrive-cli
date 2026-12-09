@@ -112,8 +112,7 @@ open class SyncEngine(
     // provider's audited cap. Applied at the guard below, clamped to the audited cap: the cap guards provider-side
     // races (Internxt's 2 guards the IV-pinning upload race), so a profile may narrow the budget, never widen it
     // past the audit. `unidrive sync` passes nothing and keeps the audited cap.
-    private val maxConcurrentTransfersOverride: Int? = null,
-    private val maxConcurrentLargeDownloadsOverride: Int? = null,
+    private val maxConcurrentTransfersOverride: Int? = null, private val maxConcurrentLargeDownloadsOverride: Int? = null,
     private val fastBootstrap: Boolean = false,
     // UD-113: optional structured audit log of mutations (Download/Upload/Delete/Move/
     // CreateRemoteFolder). Wired from CLI/MCP startup; null in tests that don't need it.
@@ -330,8 +329,7 @@ open class SyncEngine(
             verifyIntegrity = verifyIntegrity,
             providerId = providerId,
             maxBandwidthKbps = maxBandwidthKbps,
-            maxConcurrentTransfersOverride = maxConcurrentTransfersOverride,
-            maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,
+            maxConcurrentTransfersOverride = maxConcurrentTransfersOverride, maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,
             bulkReapGuard = bulkReapGuard,
             fastBootstrap = fastBootstrap,
             includeShared = includeShared,
