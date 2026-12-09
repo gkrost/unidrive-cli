@@ -1,6 +1,7 @@
 package org.krost.unidrive.http
 
 import java.io.FilterOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
@@ -9,6 +10,7 @@ import java.net.SocketAddress
 import java.net.SocketOption
 import java.nio.channels.SocketChannel
 import java.security.KeyStore
+import java.util.concurrent.atomic.AtomicReference
 import java.util.function.BiFunction
 import javax.net.ssl.HandshakeCompletedListener
 import javax.net.ssl.SSLContext
@@ -43,17 +45,31 @@ internal const val SEND_COALESCE_BYTES = 4 * TLS_RECORD_PAYLOAD_BYTES
 
 /**
  * Gathers writes into whole [size]-byte blocks before they reach [sink]; a write of a whole block or more goes on in
- * whole blocks without a copy. [flush] passes on what is gathered, then flushes [sink].
+ * whole blocks without a copy. [flush] passes on what is gathered, then flushes [sink]. While a write or flush is in
+ * flight, [writer] holds the calling thread, so a close can see a writer that a stalled peer has blocked (#1372); a
+ * stream built without [writer] skips that record.
  */
 internal class CoalescingOutputStream(
     sink: OutputStream,
     size: Int,
+    private val writer: AtomicReference<Thread?>? = null,
 ) : FilterOutputStream(sink) {
     private val buffer = ByteArray(size)
     private var count = 0
 
+    // The monitor of this stream already makes writes one at a time; the record lets a close on another thread tell
+    // an in-flight write from a finished one.
+    private inline fun writing(block: () -> Unit) {
+        writer?.set(Thread.currentThread())
+        try {
+            block()
+        } finally {
+            writer?.set(null)
+        }
+    }
+
     @Synchronized
-    override fun write(b: Int) {
+    override fun write(b: Int) = writing {
         buffer[count++] = b.toByte()
         if (count == buffer.size) drain()
     }
@@ -65,32 +81,34 @@ internal class CoalescingOutputStream(
         len: Int,
     ) {
         java.util.Objects.checkFromIndexSize(off, len, b.size)
-        var from = off
-        var left = len
-        while (left > 0) {
-            if (count == 0 && left >= buffer.size) {
-                val whole = left - left % buffer.size
-                out.write(b, from, whole)
-                from += whole
-                left -= whole
-                continue
+        writing {
+            var from = off
+            var left = len
+            while (left > 0) {
+                if (count == 0 && left >= buffer.size) {
+                    val whole = left - left % buffer.size
+                    out.write(b, from, whole)
+                    from += whole
+                    left -= whole
+                    continue
+                }
+                val n = minOf(left, buffer.size - count)
+                System.arraycopy(b, from, buffer, count, n)
+                count += n
+                from += n
+                left -= n
+                if (count == buffer.size) drain()
             }
-            val n = minOf(left, buffer.size - count)
-            System.arraycopy(b, from, buffer, count, n)
-            count += n
-            from += n
-            left -= n
-            if (count == buffer.size) drain()
         }
     }
 
     @Synchronized
-    override fun flush() {
+    override fun flush() = writing {
         drain()
         out.flush()
     }
 
-    // FilterOutputStream.close flushes, then closes the sink.
+    // FilterOutputStream.close flushes, then closes the sink: a blocked close reports itself through [writer] too.
 
     private fun drain() {
         if (count == 0) return
@@ -113,12 +131,16 @@ internal class CoalescingSslSocketFactory(
 
     override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
 
+    /**
+     * The layering OkHttp always uses (a connected plain socket, `autoClose` true). The wrapper keeps the plain
+     * socket, so that a close with a writer blocked in a send can cut the socket it sits on (see [CoalescingSslSocket]).
+     */
     override fun createSocket(
         s: Socket?,
         host: String?,
         port: Int,
         autoClose: Boolean,
-    ): Socket = wrap(delegate.createSocket(s, host, port, autoClose))
+    ): Socket = wrap(delegate.createSocket(s, host, port, autoClose), if (autoClose) s else null)
 
     override fun createSocket(
         host: String?,
@@ -144,7 +166,10 @@ internal class CoalescingSslSocketFactory(
         localPort: Int,
     ): Socket = wrap(delegate.createSocket(address, port, localAddress, localPort))
 
-    private fun wrap(socket: Socket): Socket = if (socket is SSLSocket) CoalescingSslSocket(socket) else socket
+    private fun wrap(
+        socket: Socket,
+        underlying: Socket? = null,
+    ): Socket = if (socket is SSLSocket) CoalescingSslSocket(socket, underlying) else socket
 
     companion object {
         /**
@@ -168,6 +193,11 @@ internal class CoalescingSslSocketFactory(
  * [delegate]'s own. The JDK makes every write to a TLS socket at least one record and one `send`, and the HTTP client
  * writes in 8 KiB segments.
  *
+ * [underlying] is the plain socket the factory layered [delegate] over, when the factory was given one and owns it
+ * (OkHttp's `createSocket(Socket, host, port, autoClose = true)` always does). It serves [close]: the JDK's TLS close
+ * waits for the output lock, which a writer blocked in a socket send - a peer that stopped reading - holds forever, so
+ * Okio's one watchdog thread would block inside that close and no other timeout of the process would fire (#1372).
+ *
  * [close] and [shutdownOutput] drop gathered bytes that were never flushed, as closing a socket drops what Okio's own
  * buffer above it holds; only a flush sends them. A caller that writes, does not flush and closes loses up to
  * [SEND_COALESCE_BYTES]. OkHttp never does that: it flushes the request head and the end of every body, closes only an
@@ -181,11 +211,16 @@ internal class CoalescingSslSocketFactory(
 @Suppress("TooManyFunctions") // a socket has that many; each one is the delegate's
 internal class CoalescingSslSocket(
     private val delegate: SSLSocket,
+    private val underlying: Socket? = null,
 ) : SSLSocket() {
     private var output: OutputStream? = null
 
+    // The thread whose write is in flight, or null between writes; only one write at a time (the stream's monitor).
+    private val writerThread = AtomicReference<Thread?>()
+
     @Synchronized
-    override fun getOutputStream(): OutputStream = output ?: CoalescingOutputStream(delegate.outputStream, SEND_COALESCE_BYTES).also { output = it }
+    override fun getOutputStream(): OutputStream =
+        output ?: CoalescingOutputStream(delegate.outputStream, SEND_COALESCE_BYTES, writerThread).also { output = it }
 
     override fun getInputStream(): InputStream = delegate.inputStream
 
@@ -335,7 +370,30 @@ internal class CoalescingSslSocket(
 
     override fun getReuseAddress(): Boolean = delegate.reuseAddress
 
-    override fun close() = delegate.close()
+    /**
+     * Closes the TLS socket; when a write is in flight on another thread, cuts the plain socket under it first, as
+     * OkHttp's cancel does: the blocked send fails at once, the writer lets the output lock go, and the close that a
+     * timeout thread came to make (Okio's watchdog) does not wait inside the JDK's TLS close forever (#1372). The
+     * close that then follows fails its own teardown write - the connection is being abandoned - and that failure is
+     * not rethrown; a close of an idle connection, with no writer in flight, behaves exactly as [delegate]'s.
+     */
+    override fun close() {
+        val writer = writerThread.get()
+        val underlying = this.underlying
+        val writerInFlight =
+            writer != null && writer !== Thread.currentThread() && writer.isAlive && underlying != null
+        if (!writerInFlight) {
+            delegate.close()
+            return
+        }
+        runCatching { underlying.close() }
+        try {
+            delegate.close()
+        } catch (_: IOException) {
+            // The cut send broke the TLS teardown's own write; the teardown is done. (The check above keeps the
+            // healthy close's failure - a socket the peer closed, a refused shutdown - rising as before.)
+        }
+    }
 
     override fun shutdownInput() = delegate.shutdownInput()
 

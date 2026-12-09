@@ -146,20 +146,10 @@ class TlsStalledUploadCutTest {
         buildUnidriveHttpClient(tls = LoopbackTls.clientTls, rawSockets = SmallBufferSocketFactory(KERNEL_BUFFER_BYTES)) {
             install(HttpTimeout) {
                 connectTimeoutMillis = 5_000
-                socketTimeoutMillis = UploadTimeoutPolicy.computeWatchedOuterLimitMs(
-                    UPLOAD_BODY_BYTES.toLong(),
-                    UploadTimeoutPolicy.DEFAULT_MIN_THROUGHPUT_BYTES_PER_SECOND,
-                    UploadTimeoutPolicy.UPLOAD_IDLE_WINDOW_MS,
-                    UploadTimeoutPolicy.RESPONSE_WAIT_FLOOR_MS,
-                )
-            }
-            engine {
-                // The configure lambda is star-projected; the engine instance is always the OkHttp one here.
-                (this as io.ktor.client.engine.okhttp.OkHttpConfig).config {
-                    // The short write timeout under test. Production uploads run on the OkHttp default (10 s)
-                    // through the same path; the defect does not depend on the value.
-                    writeTimeout(WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                }
+                // Ktor maps socketTimeoutMillis onto OkHttp's read AND write timeout (OkHttpEngine.setupTimeoutAttributes),
+                // which is how an upload's write timeout gets its value at all: a watched upload sets it to the outer
+                // limit; the test shortens it, so the write cut runs at test scale.
+                socketTimeoutMillis = WRITE_TIMEOUT_MS
             }
         }
 
