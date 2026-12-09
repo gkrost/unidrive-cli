@@ -205,8 +205,7 @@ const MIN_ADDED_BYTES = 2 * MIB;
 /** A gap of this size between the counter and the Drive's figure is a finding even when the trash and the purge behave. */
 const NOTICEABLE_GAP_BYTES = 8 * MIB;
 const ENVELOPE_TIMEOUT_MS = 180_000;
-/** One run of the numbers script waits for the Drive's usage cache to lapse before each reading: ten minutes each, up to three times. */
-const REPRO_TIMEOUT_MS = 3_600_000;
+const REPRO_TIMEOUT_MS = 1_800_000;
 
 const TRACER =
   "You trace data through two TypeScript code bases you have not seen before, the Internxt bridge and the Internxt drive server, and you report only what you read. You follow every call chain to its end and cite path:line for each claim; what the code cannot tell you, you name as open instead of guessing. You edit no file and you do not run docker.";
@@ -700,7 +699,529 @@ if (decide) {
       `${asFound} ${repro.numbers.line}. Uploads: ${JSON.stringify(repro.uploads)}. The reproducer read the run as: ${repro.script === null ? "" : repro.script.seen}`,
       `The numbers script: bash ${evalDir}/${REPRO_SCRIPT} --reset-counter, and with --probe-big for the 16 MiB upload. The stack before the run: ${before.healthy} of ${before.containers} running containers healthy, the bridge on ${before.bridgeImage}.`,
       "The plan's rules for this lane: only the bridge's image is rebuilt and no other container is removed or recreated (decision D4 covers the bridge's container and the throwaway account's counter); the trees under upstream/ stay as they are, the patch lives under patches/ and on a branch of a scratch clone; stop and report when the bridge image cannot be built from the pinned tree or the patch needs a schema change.",
-    ].join("\n\n"),
+    ].join("\n\n"), async () => {
+    // What the trace and the numbers decided: the bridge moves its counter exactly when its own removal
+    // routes are called, and the Drive's delete paths never call them. So the patch is a patch of the
+    // drive server, and the bridge stays as it is. The rule of this lane lets only the bridge's image be
+    // rebuilt, so the stack is not touched here: the proof is a unit gate that the script runs itself,
+    // on the pinned tree and on the patched one.
+
+    interface PatchTest {
+      /** Repository-relative path of the spec file the test is in, as from the clone's root: src/modules/file/....spec.ts. */
+      file: string;
+      /** The exact title given to it(...): the script finds the test in jest's output by it. */
+      title: string;
+      /** The invariant the test pins, in one sentence. */
+      pins: string;
+      /** The method the test belongs to, e.g. FileUseCases.deleteByUser. Every method of fixedPaths needs at least one red test. */
+      fixedPath: string;
+      /** "red" when the test fails on the pinned tree and passes with the patch; "guard" when it holds on both trees and pins what the fix must never do. */
+      kind: "red" | "guard";
+    }
+
+    interface PatchWork {
+      /** What the patch changes, in two to four sentences. */
+      summary: string;
+      /** Every production method the patch changes, e.g. FileUseCases.deleteByUser. */
+      fixedPaths: string[];
+      /** Every test of the patch. */
+      tests: PatchTest[];
+      /** What was not patched, one line per place: the path and why it stays as it is. */
+      left: string[];
+      /** Review findings that were not acted on, each with the reason. Empty until a review was answered. */
+      declined: string[];
+    }
+
+    interface ReviewFinding {
+      /** path:line in the clone. */
+      where: string;
+      /** One sentence: what would break, or what is missing. */
+      what: string;
+      /** The lines read, or the command and its output. */
+      evidence: string;
+      /** "high" when the patch can release the network file of a row that is not deleted, or fails a request that succeeds today; "medium" when a test pins less than it says or a path is handled wrongly; "low" for the rest. */
+      severity: "low" | "medium" | "high";
+    }
+
+    interface PatchReview {
+      findings: ReviewFinding[];
+      /** True only when no finding of severity high or medium stands. */
+      sound: boolean;
+      /** One or two sentences for the user. */
+      note: string;
+    }
+
+    interface JestAssertion {
+      title: string;
+      status: string;
+    }
+
+    interface JestSuite {
+      name: string;
+      status: string;
+      message: string;
+      assertionResults: JestAssertion[];
+    }
+
+    interface JestJson {
+      numPassedTests: number;
+      numFailedTests: number;
+      testResults: JestSuite[];
+    }
+
+    interface Gates {
+      ok: boolean;
+      feedback: string;
+      newTests: number;
+      changedTests: number;
+      redTests: number;
+      moduleTests: number;
+    }
+
+    const DRIVE_REPO = "drive-server-wip";
+    const BRANCH_NAME = "fix/release-network-files-of-deleted-files";
+    const MODULES = ["src/modules/file", "src/modules/thumbnail", "src/modules/trash"];
+    const GATE_TIMEOUT_MS = 1_200_000;
+    const scratch = `${evalDir}/state/l6`;
+    const clones = `${scratch}/clones`;
+    const clone = `${clones}/drive-server-wip`;
+    const pinnedTree = `${clones}/pinned`;
+    const verifyTree = `${clones}/verify`;
+    const outDir = `${scratch}/out`;
+    const patchDir = `${evalDir}/patches/${DRIVE_REPO}`;
+    const upstreamTree = `${evalDir}/upstream/${DRIVE_REPO}`;
+
+    const PATCHER =
+      "You are a senior TypeScript engineer who knows NestJS and Jest. You change exactly what your task names, in the clone your task names, and nothing else: no edit under upstream/, no docker compose, no container of the stack started, stopped, removed or recreated. You report only what you ran: a test you did not run is not green. If a check cannot be passed honestly, or your instructions contradict each other, escalate and say so plainly rather than working around it.";
+    const REVIEWER =
+      "You review a patch against the code it changes. You have not written it. You look first for the way it can lose a user's file, break a request that works today, or claim a test that pins nothing; you read every changed line and the code around it, and you cite path:line. Approving takes evidence. You edit no file.";
+    const LENSES = [
+      "Say what would break. Read for:",
+      "1. Data loss: is there a path on which a network file is released although the row that references it is not deleted by the same call: a file of another user, a row the statement skips, a call made before the statement has resolved? That is severity high.",
+      "2. A request that succeeds today and fails with the patch: a rejection that escapes, a changed return value, the favorites cleanup, the order of the checks in deleteFilePermanently, what the loop does on a rejection.",
+      "3. The tests: does each red test fail when the line it names is removed, or when the order of two calls is swapped? Does each test pin what its title says? Is an invariant missing that the change can break and no test would show?",
+      "4. The diff: anything outside the two concerns; any change to an SQL statement, to a module's providers or to a signature another module calls; anything a public repository should not carry (a local path, a host name, a person, an e-mail address).",
+      "5. The code: does it read like the code around it: naming, the Logger, the way errors are handled elsewhere in the class?",
+    ].join("\n");
+
+    function notPatched(summary: string): PatchOutcome {
+      return { state: "not patched", summary, patches: [], tests: [], bridgeImage: before.bridgeImage, numbers: repro.numbers.line };
+    }
+
+    /** The arguments of one throwaway container of the drive server's builder image, with a tree's sources mounted over the image's own. */
+    function dockerArgs(tree: string, command: string[]): string[] {
+      return [
+        "--context",
+        "rootless",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "-e",
+        "CRYPTO_SECRET=test",
+        "-e",
+        "CRYPTO_SECRET2=test",
+        "-v",
+        `${tree}/src:/usr/app/src:ro`,
+        "-v",
+        `${tree}/test:/usr/app/test:ro`,
+        "-v",
+        `${tree}/jest.setup.js:/usr/app/jest.setup.js:ro`,
+        "-v",
+        `${tree}/.prettierrc:/usr/app/.prettierrc:ro`,
+        "-v",
+        `${tree}/eslint.config.mjs:/usr/app/eslint.config.mjs:ro`,
+        "-v",
+        `${tree}/package.json:/usr/app/package.json:ro`,
+        "-v",
+        `${outDir}:/out`,
+        "-w",
+        "/usr/app",
+        `internxt-eval/${DRIVE_REPO}:builder-${pinned.slice(0, 12)}`,
+        ...command,
+      ];
+    }
+
+    function jestCommand(name: string, targets: string[]): string[] {
+      return ["npm", "test", "--", "--silent", "--json", `--outputFile=/out/${name}.json`, ...targets];
+    }
+
+    async function jestJson(name: string): Promise<JestJson | null> {
+      const file = await world.run("cat", [`${outDir}/${name}.json`], { output: "full" });
+      if (file.exitCode !== 0) return null;
+      try {
+        return JSON.parse(file.stdout) as JestJson;
+      } catch {
+        return null;
+      }
+    }
+
+    function statusOf(json: JestJson, file: string, title: string): string {
+      for (const suite of json.testResults) {
+        if (!suite.name.endsWith(`/${file}`)) continue;
+        for (const assertion of suite.assertionResults) {
+          if (assertion.title === title) return assertion.status;
+        }
+      }
+      return "absent";
+    }
+
+    /** Every test of a run, as "<suite path>|<title>": what the patched tree is compared to the pinned tree by. */
+    function titlesOf(json: JestJson): string[] {
+      const names: string[] = [];
+      for (const suite of json.testResults) {
+        for (const assertion of suite.assertionResults) names.push(`${suite.name}|${assertion.title}`);
+      }
+      return names;
+    }
+
+    /** How many times each test of a run occurs: a title repeats under it.each. */
+    function countsOf(titles: string[]): Map<string, number> {
+      const counts = new Map<string, number>();
+      for (const title of titles) counts.set(title, (counts.get(title) ?? 0) + 1);
+      return counts;
+    }
+
+    function failedOf(json: JestJson): string[] {
+      const names: string[] = [];
+      for (const suite of json.testResults) {
+        if (suite.status !== "passed" && suite.assertionResults.length === 0) names.push(`${suite.name.replace("/usr/app/", "")} did not run: ${tailOf(suite.message, 300)}`);
+        for (const assertion of suite.assertionResults) {
+          if (assertion.status === "failed") names.push(`${assertion.title} (${suite.name.replace("/usr/app/", "")})`);
+        }
+      }
+      return names;
+    }
+
+    function errorLines(text: string): string[] {
+      return text.split("\n").map((line) => line.trim()).filter((line) => line.includes("error TS"));
+    }
+
+    function slug(text: string): string {
+      return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+    }
+
+    /** The gates the script runs itself after each change of the branch. A non-zero exit is a value. */
+    async function runGates(draft: PatchWork, baselineErrors: string[], baselineTitles: string[]): Promise<Gates> {
+      const problems: string[] = [];
+      const status = await world.run("git", ["-C", clone, "status", "--porcelain"], { output: "full" });
+      if (status.exitCode !== 0 || status.stdout.trim().length > 0) problems.push(`the clone holds changes that are not committed: ${tailOf(status.stdout, 600)}`);
+
+      const changed = await world.run("git", ["-C", clone, "diff", "--name-only", pinned, "HEAD"], { output: "full" });
+      const files = changed.stdout.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+      const production = files.filter((file) => !file.endsWith(".spec.ts"));
+      const specs = files.filter((file) => file.endsWith(".spec.ts"));
+      if (files.length === 0) problems.push("the branch has no commit above the pinned commit");
+      for (const file of files) {
+        const allowed = file !== "package.json" && file !== "package-lock.json" && (file.startsWith("src/") || file.startsWith("test/"));
+        if (!allowed) problems.push(`${file} is changed; the patch changes files under src/ and test/ only, never package.json or package-lock.json`);
+      }
+      const listed = specs.length === 0 ? ["no-spec-file-of-this-patch"] : specs;
+
+      // The changed spec files are laid over the pinned tree, so the same tests run once without the fix.
+      if (specs.length > 0) {
+        const pack = await world.run("tar", ["-C", clone, "-cf", `${scratch}/spec-files.tar`, ...specs], { output: "full" });
+        const unpack = await world.run("tar", ["-C", pinnedTree, "-xf", `${scratch}/spec-files.tar`], { output: "full" });
+        if (pack.exitCode !== 0 || unpack.exitCode !== 0) problems.push(`the spec files could not be laid over the pinned tree: ${tailOf(`${pack.stderr}\n${unpack.stderr}`, 400)}`);
+      }
+
+      // A repair round needs every verdict at once, so the six runs are joined.
+      const [types, lint, format, greenRun, redRun, modulesRun] = await Promise.all([
+        world.run("docker", dockerArgs(clone, ["npx", "tsc", "--noEmit", "-p", "tsconfig.json"]), { timeoutMs: GATE_TIMEOUT_MS, output: { tail: 65_536 } }),
+        world.run("docker", dockerArgs(clone, ["npx", "eslint", "--quiet", ...(production.length === 0 ? ["src/modules/file/file.usecase.ts"] : production)]), { timeoutMs: GATE_TIMEOUT_MS, output: { tail: 16_384 } }),
+        world.run("docker", dockerArgs(clone, ["npx", "prettier", "--check", ...(files.length === 0 ? ["jest.setup.js"] : files)]), { timeoutMs: GATE_TIMEOUT_MS, output: { tail: 16_384 } }),
+        world.run("docker", dockerArgs(clone, jestCommand("green", listed)), { timeoutMs: GATE_TIMEOUT_MS, output: { tail: 32_768 } }),
+        world.run("docker", dockerArgs(pinnedTree, jestCommand("red", listed)), { timeoutMs: GATE_TIMEOUT_MS, output: { tail: 32_768 } }),
+        world.run("docker", dockerArgs(clone, jestCommand("modules", MODULES)), { timeoutMs: GATE_TIMEOUT_MS, output: { tail: 32_768 } }),
+      ]);
+
+      const newErrors = errorLines(`${types.stdout}\n${types.stderr}`).filter((line) => !baselineErrors.includes(line));
+      if (newErrors.length > 0) problems.push(`the type check has errors the pinned tree has not: ${newErrors.slice(0, 10).join(" | ")}`);
+      if (lint.exitCode !== 0) problems.push(`eslint is not clean on the changed production files: ${tailOf(`${lint.stdout}\n${lint.stderr}`, 1_500)}`);
+      if (format.exitCode !== 0) problems.push(`prettier is not clean on the changed files (npx prettier --write <files> formats them): ${tailOf(format.stdout, 800)}`);
+
+      const green = await jestJson("green");
+      const red = await jestJson("red");
+      const modules = await jestJson("modules");
+      if (green === null) problems.push(`the spec files did not run on the patched tree: exit ${greenRun.exitCode}; ${tailOf(`${greenRun.stdout}\n${greenRun.stderr}`, 1_500)}`);
+      if (red === null) problems.push(`the spec files did not run on the pinned tree: exit ${redRun.exitCode}; ${tailOf(`${redRun.stdout}\n${redRun.stderr}`, 1_500)}`);
+      if (modules === null) problems.push(`the existing suites did not run on the patched tree: exit ${modulesRun.exitCode}; ${tailOf(`${modulesRun.stdout}\n${modulesRun.stderr}`, 1_500)}`);
+
+      let newTests = 0;
+      let changedTests = 0;
+      let redTests = 0;
+      let moduleTests = 0;
+      if (green !== null && green.numFailedTests > 0) {
+        problems.push(`on the patched tree ${green.numFailedTests} test(s) of the changed spec files fail: ${failedOf(green).slice(0, 12).join("; ")}`);
+      }
+      if (green !== null && red !== null) {
+        for (const test of draft.tests) {
+          const patched = statusOf(green, test.file, test.title);
+          const pinnedStatus = statusOf(red, test.file, test.title);
+          if (patched !== "passed") problems.push(`"${test.title}" (${test.file}) is ${patched} on the patched tree`);
+          if (test.kind === "red" && pinnedStatus === "failed") redTests += 1;
+          if (test.kind === "red" && pinnedStatus !== "failed") problems.push(`"${test.title}" is called red but is ${pinnedStatus} on the pinned tree`);
+          if (test.kind === "guard" && pinnedStatus !== "passed") problems.push(`"${test.title}" is called a guard but is ${pinnedStatus} on the pinned tree`);
+          if (baselineTitles.includes(`/usr/app/${test.file}|${test.title}`)) changedTests += 1;
+          else newTests += 1;
+        }
+        for (const path of draft.fixedPaths) {
+          const hasRed = draft.tests.some((test) => test.fixedPath === path && test.kind === "red");
+          if (!hasRed) problems.push(`no red test pins ${path}`);
+        }
+      }
+      if (green !== null && red !== null && modules !== null) {
+        moduleTests = modules.numPassedTests;
+        if (modules.numFailedTests > 0) problems.push(`on the patched tree ${modules.numFailedTests} test(s) of the existing suites fail: ${failedOf(modules).slice(0, 12).join("; ")}`);
+        const modulesCounts = countsOf(titlesOf(modules));
+        const baselineCounts = countsOf(baselineTitles);
+        const gone: string[] = [];
+        let addedTests = 0;
+        for (const [title, count] of baselineCounts) {
+          const now = modulesCounts.get(title) ?? 0;
+          if (now < count) gone.push(title);
+        }
+        for (const [title, count] of modulesCounts) addedTests += Math.max(0, count - (baselineCounts.get(title) ?? 0));
+        if (gone.length > 0) problems.push(`existing test(s) are gone or renamed on the patched tree; an updated test keeps its title: ${gone.slice(0, 8).join("; ")}`);
+        if (addedTests !== newTests) problems.push(`the three modules hold ${addedTests} test(s) the pinned tree has not, and the answer lists ${newTests} as new: list every new test with its exact title and file`);
+      }
+      return { ok: problems.length === 0, feedback: problems.join("\n"), newTests, changedTests, redTests, moduleTests };
+    }
+
+    function patchAsk(): string {
+      return [
+        `Write a patch for Internxt's drive server: the tree upstream/${DRIVE_REPO}, the subject of ${REPO}#${ISSUE}. Work in the scratch clone ${clone}, on its branch ${BRANCH_NAME}, cut from the pinned commit ${pinned}. The branch may already hold commits from an earlier attempt at this very task, whose agent was stopped: read git -C ${clone} log --oneline ${pinned}..HEAD and git -C ${clone} status --porcelain before you change anything, and keep what is right.`,
+        "What the trace and the numbers showed (read, and not to be traced again): the bridge's space counter, totalUsedSpaceBytes on the user's document, moves only on the bridge's own removal routes. The Drive's trash and purge paths never call the bridge; they only set status DELETED on the file rows (src/modules/file/file.repository.ts:1473-1490, deleteFilesByUser, called from src/modules/file/file.usecase.ts:239 in deleteFilePermanently and :1102 in deleteByUser). So the counter keeps what a purge removed: three uploads of 4 MiB raised it by 12582912 bytes, and the purge gave back 0. The bridge needs no change: DELETE /buckets/:bucketId/files/:fileId removes the entry and subtracts its size (lib/core/bucketEntries/usecase.ts:59-100).",
+        "The patch, and nothing more:",
+        "1. FileUseCases, src/modules/file/file.usecase.ts: once the rows are marked deleted, the network files of exactly those rows are released through the bridge client the class already holds (this.network; BridgeService.deleteFile(user, bucket, fileId), src/externals/bridge/bridge.service.ts:161-190). Two methods: deleteByUser (:1100-1109) and deleteFilePermanently (:206-242). One private helper serves both.",
+        "   - Order: the repository statement first, a bridge call only after it resolved. When the statement rejects, nothing is released and the rejection propagates as today.",
+        "   - Which files: only those the statement can have marked deleted: file.userId === user.id, which is the statement's own predicate (file.repository.ts:1482-1487), and both file.bucket and file.fileId non-empty. DELETE /storage/trash/ hands over files of other users as well (they are loaded by uuid without an owner filter); the statement leaves them untouched, so nothing is released for them.",
+        "   - Failure: BridgeService.deleteFile rejects on a 500 and, with err.response undefined, on a network error. A rejection is caught, logged at error level with the file's uuid, and the loop goes on: the request still resolves. The favorites cleanup of deleteByUser stays as it is.",
+        "2. ThumbnailUseCases.deleteThumbnailByFileUuid, src/modules/thumbnail/thumbnail.usecase.ts:67-78: it passes thumbnail.bucket_id and thumbnail.bucket_file, but the repository's toDomain returns an object that holds bucketId and bucketFile (src/modules/thumbnail/thumbnail.repository.ts:70-82). Today the bridge is asked for /buckets/undefined/files/undefined and the thumbnail's entry is never released. Pass the two keys the object holds; when either is empty, skip the bridge call and still delete the row.",
+        "Not in this patch, on purpose; their code stays as it is: SQL statements (the empty-trash batch deleteUserTrashedFilesBatch, file.repository.ts:1492, and the trash-cleanup job), file versions, folders (a database trigger marks their files deleted), the cleanup jobs, backups, and the bridge. When you find the fix cannot be made without one of them, or needs a schema change, escalate and say so instead of widening the patch.",
+        "Unit tests, one named test per invariant, in new spec files under src/modules/file and src/modules/thumbnail, their names ending in .spec.ts. One existing spec file changes as well: two tests of src/modules/thumbnail/thumbnail.usecase.spec.ts, in its describe block deleteThumbnailByFileUuid (around lines 207 and 226), pin today's call on a fixture that has no bucket; the first asserts that the bridge is asked with undefined keys, the second expects the rejection of that call. Change exactly those two and no other existing test: give the fixture what it needs and make the first assert the call with the thumbnail's own bucket and file; keep both titles. List both among the tests, each with the kind you measured.",
+        "- red tests fail on the pinned tree and pass with the patch: the network file of each deleted file is released after the rows are deleted (deleteByUser); the same for deleteFilePermanently; the bridge is called only after the repository call (assert the order); one rejection does not stop the rest and the method resolves; the thumbnail's own bucket and file are what goes to the bridge; a thumbnail without a bucket sends nothing to the bridge (the pinned tree always calls).",
+        "- guard tests hold on both trees and pin what the fix must never do: nothing is released for a file of another user; nothing before the rows are deleted; nothing for a file without a network file (fileId null or empty); when the statement rejects there is no bridge call and the rejection propagates.",
+        "Build FileUseCases the way src/modules/file/file.usecase.spec.ts does (Test.createTestingModule with CryptoModule, useMocker(createMock)) or by construction with mocks, whichever makes the order and the arguments readable. A test must run on the pinned tree as it is, so it imports nothing the patch adds.",
+        "Rules:",
+        `- You edit only inside ${clone}. Never a file under ${evalDir}/upstream/. You change no existing spec file but the two tests named above (other spec files have type errors on the pinned tree; they are not yours), nor package.json or package-lock.json, and you install no package.`,
+        `- You run what you need only in throwaway containers, in this form: docker --context rootless run --rm --network none -e CRYPTO_SECRET=test -e CRYPTO_SECRET2=test -v ${clone}/src:/usr/app/src:ro -v ${clone}/test:/usr/app/test:ro -v ${clone}/jest.setup.js:/usr/app/jest.setup.js:ro -v ${clone}/.prettierrc:/usr/app/.prettierrc:ro -v ${clone}/eslint.config.mjs:/usr/app/eslint.config.mjs:ro -w /usr/app internxt-eval/${DRIVE_REPO}:builder-${pinned.slice(0, 12)} npm test -- <spec file>. The last words are the command: npx prettier --write <files> formats, npx eslint --quiet <files> lints. Without the two variables 227 tests of these modules fail for a missing crypto key. No docker compose, and no container of the stack is started, stopped, removed or recreated.`,
+        `- After you the script runs: your spec files on the patched tree and laid over the pinned tree; the existing suites of src/modules/file, src/modules/thumbnail and src/modules/trash on the patched tree (552 tests pass there on the pinned tree; all must still pass, and every test keeps its title: an updated test counts as the old one); npx tsc --noEmit -p tsconfig.json (the pinned tree has 7 errors in two spec files, and you add none); npx eslint --quiet and npx prettier --check on the files you changed. Run them yourself before you commit.`,
+        `- Commit on ${BRANCH_NAME}, one commit per concern (the file deletion funnel; the thumbnail keys with its two existing tests), messages in English that start with fix(file): or fix(thumbnail):. At the end git status --porcelain prints nothing. The branch is pushed nowhere.`,
+        "- Nothing local or personal in code, comments, tests or commit messages: no home path, host name, login, person's name or e-mail address. Where a test needs an address, one at example.com.",
+        stackRules(),
+        "Answer with the patch's summary, its fixed paths, every test (file, exact title, the invariant it pins, its method, and whether it is red or guard), and what you left as it is. Say plainly what you could not do.",
+      ].join("\n\n");
+    }
+
+    function repairAsk(feedback: string): string {
+      return [
+        `The script ran its gates on ${BRANCH_NAME} and not all of them held. This is what did not:`,
+        feedback,
+        `Fix it on the branch in ${clone}, by new commits or by rewriting yours, as the case needs. Same rules as before; at the end everything is committed. Answer as before, with the patch as it stands now.`,
+      ].join("\n\n");
+    }
+
+    function reviewBrief(draft: PatchWork): string {
+      return [
+        "What the patch is for: Internxt's bridge counts a user's space on a counter of its own, and its route DELETE /buckets/:bucketId/files/:fileId removes an entry and subtracts its size (lib/server/routes/buckets.js:1040, lib/core/bucketEntries/usecase.ts:59-100). The drive server never calls that route when it purges files; it only sets status DELETED (src/modules/file/file.repository.ts:1473-1490), so the counter keeps what a purge removed. The patch makes two methods of FileUseCases release the network files through BridgeService.deleteFile once the rows are marked deleted (src/modules/file/file.usecase.ts: deleteByUser, deleteFilePermanently), and makes ThumbnailUseCases.deleteThumbnailByFileUuid pass the thumbnail's real bucket and file (src/modules/thumbnail/thumbnail.usecase.ts). Two existing tests of src/modules/thumbnail/thumbnail.usecase.spec.ts pinned the old call on a thumbnail that has no bucket; the patch updates those two and no other existing test. Nothing else is meant to change. The bridge is not patched.",
+        `The author's account: ${JSON.stringify({ summary: draft.summary, fixedPaths: draft.fixedPaths, tests: draft.tests, left: draft.left, declined: draft.declined })}`,
+        "The script already ran, by itself: on the patched tree and on the pinned tree every test the author lists (a red one fails on the pinned tree, a guard passes on both), the existing 552 tests of src/modules/file, src/modules/thumbnail and src/modules/trash, the type check, eslint and prettier. Do not repeat that for its own sake.",
+      ].join("\n\n");
+    }
+
+    function reviewAsk(draft: PatchWork): string {
+      return [
+        `Review a patch you have not written. It is the branch ${BRANCH_NAME} in ${clone}, against the pinned commit ${pinned}: read it with git -C ${clone} log -p ${pinned}..HEAD, and read the code around each change in that clone. ${pinnedTree} is the pinned tree for comparison; spec files were laid over it for a test run, so trust no spec file there.`,
+        reviewBrief(draft),
+        LENSES,
+        `You edit no file. You may run the unit tests in a throwaway container, in this form and in no other way that touches docker: docker --context rootless run --rm --network none -e CRYPTO_SECRET=test -e CRYPTO_SECRET2=test -v ${clone}/src:/usr/app/src:ro -v ${clone}/test:/usr/app/test:ro -v ${clone}/jest.setup.js:/usr/app/jest.setup.js:ro -w /usr/app internxt-eval/${DRIVE_REPO}:builder-${pinned.slice(0, 12)} npm test -- <spec file>. No docker compose, and no container of the stack is started, stopped, removed or recreated.`,
+        "Cite path:line for every finding. sound is true only when no finding of severity high or medium stands; approving takes evidence.",
+      ].join("\n\n");
+    }
+
+    function answerAsk(openText: string): string {
+      return [
+        "A reviewer who did not write the patch found this:",
+        openText,
+        `For each finding: fix it on the branch when it is right (a new commit on ${BRANCH_NAME} in ${clone}), or decline it with the reason. Same rules as before: only that clone, no edit under upstream/, tests only in throwaway containers, everything committed at the end, nothing pushed. Answer as before; declined lists the findings you did not act on, each with its reason.`,
+      ].join("\n\n");
+    }
+
+    function finalAsk(openText: string, draft: PatchWork): string {
+      return [
+        `This patch was reviewed and changed since. Read the whole of it again as someone who has seen none of it: the branch ${BRANCH_NAME} in ${clone}, against the pinned commit ${pinned} (git -C ${clone} log -p ${pinned}..HEAD, and the code around each change in that clone).`,
+        reviewBrief(draft),
+        `The findings of the first review: ${openText}`,
+        "Is each finding answered: fixed, or declined for a reason that holds? Did the change add a problem?",
+        LENSES,
+        `You edit no file. You may run the unit tests in a throwaway container, in this form and in no other way that touches docker: docker --context rootless run --rm --network none -e CRYPTO_SECRET=test -e CRYPTO_SECRET2=test -v ${clone}/src:/usr/app/src:ro -v ${clone}/test:/usr/app/test:ro -v ${clone}/jest.setup.js:/usr/app/jest.setup.js:ro -w /usr/app internxt-eval/${DRIVE_REPO}:builder-${pinned.slice(0, 12)} npm test -- <spec file>. No docker compose, and no container of the stack is started, stopped, removed or recreated.`,
+        "Cite path:line for every finding. sound is true only when no finding of severity high or medium stands; approving takes evidence.",
+      ].join("\n\n");
+    }
+
+    phase("Make the scratch clones the patch is written in");
+    log("the patch goes into the drive server: the bridge keeps its image, and the stack is not touched");
+    const lock = await world.run("git", ["-C", evalDir, "show", "HEAD:upstream.lock"], { output: "full" });
+    let pinned = "";
+    if (lock.exitCode === 0) {
+      for (const line of lock.stdout.split("\n")) {
+        const fields = line.trim().split(/\s+/);
+        if (fields[0] === DRIVE_REPO) pinned = fields[1] === undefined ? "" : fields[1];
+      }
+    }
+    if (pinned.length !== 40) {
+      note({ where: "the pinned commit of the drive server", what: "upstream.lock does not name it, so no clone was made and nothing was patched", evidence: tailOf(lock.stderr, 300), status: "verified", severity: "high" });
+      return notPatched("the pinned commit of the drive server could not be read from upstream.lock, so nothing was patched");
+    }
+    const hasImage = await world.run("docker", ["--context", "rootless", "image", "inspect", `internxt-eval/${DRIVE_REPO}:builder-${pinned.slice(0, 12)}`, "--format", "{{.Id}}"], { output: "discard" });
+    const daemonHere = await world.run("docker", ["--context", "rootless", "info", "--format", "{{.Name}}"], { output: "full" });
+    if (hasImage.exitCode !== 0 || daemonHere.exitCode !== 0 || daemonHere.stdout.trim() !== host) {
+      note({ where: "the builder image of the drive server", what: "it is missing, or docker does not answer from this machine, so the patch has no gate to run", evidence: `image inspect exited ${hasImage.exitCode}; docker info printed "${daemonHere.stdout.trim()}", hostname ${host}`, status: "verified", severity: "high" });
+      return notPatched("the builder image of the drive server is missing or docker is not this machine's, so nothing was patched");
+    }
+    // A revision of this run finds the clones of the run it replaces, with the patcher's work on the branch: they are checked, not made again.
+    const free = await world.run("test", ["-e", clones], { output: "discard" });
+    if (free.exitCode === 0) {
+      const onBranch = await world.run("git", ["-C", clone, "rev-parse", "--abbrev-ref", "HEAD"], { output: "full" });
+      const descends = await world.run("git", ["-C", clone, "merge-base", "--is-ancestor", pinned, "HEAD"], { output: "discard" });
+      if (onBranch.stdout.trim() !== BRANCH_NAME || descends.exitCode !== 0) {
+        return notPatched(`${clones} exists from an earlier run and is not what this stage works with (its branch or its base); it was not touched, so nothing was patched`);
+      }
+      // The pinned tree is a throwaway clone: a run that got further laid spec files over it, so it is put back before the baselines.
+      await world.run("git", ["-C", pinnedTree, "reset", "--quiet", "--hard", pinned], { output: "discard" });
+      await world.run("git", ["-C", pinnedTree, "clean", "-fdq"], { output: "discard" });
+    } else {
+      const made = await world.run("git", ["clone", "--quiet", "--no-hardlinks", upstreamTree, clone], { output: "full" });
+      const branched = await world.run("git", ["-C", clone, "checkout", "--quiet", "-b", BRANCH_NAME, pinned], { output: "full" });
+      const named = await world.run("git", ["-C", clone, "config", "user.name", "Gernot"], { output: "discard" });
+      const mailed = await world.run("git", ["-C", clone, "config", "user.email", "685749+gkrost@users.noreply.github.com"], { output: "discard" });
+      const madePinned = await world.run("git", ["clone", "--quiet", "--no-hardlinks", upstreamTree, pinnedTree], { output: "full" });
+      const detached = await world.run("git", ["-C", pinnedTree, "checkout", "--quiet", "--detach", pinned], { output: "full" });
+      if ([made, branched, named, mailed, madePinned, detached].some((run) => run.exitCode !== 0)) {
+        return notPatched(`the scratch clones could not be made: ${tailOf(`${made.stderr}\n${branched.stderr}\n${madePinned.stderr}\n${detached.stderr}`, 600)}`);
+      }
+    }
+    const room = await world.run("mkdir", ["-p", outDir], { output: "discard" });
+
+    // The two baselines belong to the pristine pinned tree, so they are taken before any spec file is laid over it.
+    const [tscPinned, modulesPinned] = await Promise.all([
+      world.run("docker", dockerArgs(pinnedTree, ["npx", "tsc", "--noEmit", "-p", "tsconfig.json"]), { timeoutMs: GATE_TIMEOUT_MS, output: { tail: 65_536 } }),
+      world.run("docker", dockerArgs(pinnedTree, jestCommand("baseline", MODULES)), { timeoutMs: GATE_TIMEOUT_MS, output: { tail: 16_384 } }),
+    ]);
+    const baseline = await jestJson("baseline");
+    const baselineErrors = errorLines(`${tscPinned.stdout}\n${tscPinned.stderr}`);
+    if (baseline === null || baseline.numFailedTests > 0) {
+      note({ where: "the existing suites of the drive server", what: "they do not pass on the pinned tree in the builder image, so there is no baseline to hold the patch against", evidence: `exit ${modulesPinned.exitCode}; ${tailOf(`${modulesPinned.stdout}\n${modulesPinned.stderr}`, 800)}`, status: "verified", severity: "high" });
+      return notPatched("the existing suites of the drive server do not pass on the pinned tree, so nothing was patched");
+    }
+    const baselineTitles = titlesOf(baseline);
+
+    phase("Patch the Drive where it deletes without telling the bridge");
+    const patcher = agent("Patcher of the Drive's delete paths", PATCHER);
+    let draft = await patcher.ask<PatchWork>(patchAsk());
+
+    phase("Prove the patch red on the pinned tree and green on the patched one");
+    let gates = await runGates(draft, baselineErrors, baselineTitles);
+    for (let round = 1; round <= 3 && !gates.ok; round++) {
+      log(`the patch did not pass its gates; round ${round} goes back to the patcher`);
+      phase("Patch the Drive where it deletes without telling the bridge");
+      draft = await patcher.ask<PatchWork>(repairAsk(gates.feedback));
+      phase("Prove the patch red on the pinned tree and green on the patched one");
+      gates = await runGates(draft, baselineErrors, baselineTitles);
+    }
+    if (!gates.ok) {
+      note({ where: "the patch of the drive server", what: "it is written on its branch but did not pass the unit gates in three rounds, so it is not exported", evidence: tailOf(gates.feedback, 2_000), status: "verified", severity: "medium" });
+      return notPatched(`written on ${BRANCH_NAME} in ${clone} but not proved by its unit gates: ${tailOf(gates.feedback, 1_200)}`);
+    }
+
+    phase("Have the patch reviewed by someone who did not write it");
+    let review = await agent("Independent reviewer of the patch", REVIEWER).ask<PatchReview>(reviewAsk(draft));
+    let open = review.findings.filter((finding) => finding.severity !== "low");
+    if (open.length > 0) {
+      log(`${open.length} finding(s) of the review to answer; the patcher gets one round, then someone else reads the patch again`);
+      phase("Patch the Drive where it deletes without telling the bridge");
+      draft = await patcher.ask<PatchWork>(answerAsk(JSON.stringify(open)));
+      phase("Prove the patch red on the pinned tree and green on the patched one");
+      gates = await runGates(draft, baselineErrors, baselineTitles);
+      phase("Have the patch reviewed by someone who did not write it");
+      review = await agent("Final reviewer of the patch", REVIEWER).ask<PatchReview>(finalAsk(JSON.stringify(open), draft));
+      open = review.findings.filter((finding) => finding.severity !== "low");
+    }
+    for (const finding of open) {
+      note({ where: `the patch of the drive server: ${finding.where}`, what: `stands after review: ${finding.what}`, evidence: finding.evidence, status: "unconfirmed", severity: finding.severity });
+    }
+    if (open.length === 0 && review.findings.length > 0) {
+      note({ where: "the patch of the drive server", what: `the review found ${review.findings.length} point(s) of severity low and none higher: notes, not changes`, evidence: review.findings.map((finding) => `${finding.where}: ${finding.what}`).join("; ").slice(0, 2_000), status: "unconfirmed", severity: "low" });
+    }
+    const fatal = open.some((finding) => finding.severity === "high");
+    if (fatal || !gates.ok) {
+      return notPatched(`written on ${BRANCH_NAME} in ${clone}, but ${fatal ? "the review stands on a finding of severity high" : "the unit gates did not pass after the last change"}, so it is not exported: ${review.note}`);
+    }
+
+    phase("Put the patch under patches/ as files");
+    const roomForPatches = await world.run("mkdir", ["-p", patchDir], { output: "discard" });
+    const commits = await world.run("git", ["-C", clone, "log", "--reverse", "--format=%H%x09%s", `${pinned}..HEAD`], { output: "full" });
+    const patches: string[] = [];
+    let written = 0;
+    let index = 0;
+    for (const line of commits.stdout.split("\n")) {
+      const text = line.trim();
+      if (text.length === 0) continue;
+      const sha = text.split("\t")[0];
+      const subject = text.split("\t")[1] === undefined ? "change" : text.split("\t")[1];
+      index += 1;
+      const name = `${String(index).padStart(4, "0")}-${slug(subject)}.patch`;
+      const diff = await world.run("git", ["-C", clone, "diff", "--no-color", `--output=${patchDir}/${name}`, `${sha}^`, sha], { output: "full" });
+      if (diff.exitCode === 0) written += 1;
+      patches.push(`patches/${DRIVE_REPO}/${name}`);
+    }
+
+    // The files must reproduce the branch exactly when they are applied to a pristine clone of the pinned tree.
+    const fresh = await world.run("git", ["clone", "--quiet", "--no-hardlinks", upstreamTree, verifyTree], { output: "full" });
+    if (fresh.exitCode !== 0) {
+      // A revision of this run finds the clone of the run it replaced: a throwaway clone, put back to the pinned commit.
+      await world.run("git", ["-C", verifyTree, "reset", "--quiet", "--hard", pinned], { output: "discard" });
+      await world.run("git", ["-C", verifyTree, "clean", "-fdq"], { output: "discard" });
+    }
+    const atPinned = await world.run("git", ["-C", verifyTree, "checkout", "--quiet", "--detach", pinned], { output: "full" });
+    const applied = await world.run("git", ["-C", verifyTree, "apply", "--index", ...patches.map((patch) => `${evalDir}/${patch}`)], { output: "full" });
+    const treeVerified = await world.run("git", ["-C", verifyTree, "write-tree"], { output: "full" });
+    const treeBranch = await world.run("git", ["-C", clone, "rev-parse", "HEAD^{tree}"], { output: "full" });
+    const sameTree = roomForPatches.exitCode === 0 && written === patches.length && atPinned.exitCode === 0 && applied.exitCode === 0 && treeVerified.exitCode === 0 && treeBranch.exitCode === 0 && treeVerified.stdout.trim().length === 40 && treeVerified.stdout.trim() === treeBranch.stdout.trim();
+    if (!sameTree) {
+      note({ where: "the patch files", what: "they do not reproduce the branch when applied to a pristine clone, so they are not committed", evidence: `git apply exited ${applied.exitCode}: ${tailOf(applied.stderr, 600)}`, status: "verified", severity: "high" });
+      return notPatched(`the patch files under ${patchDir} do not reproduce the branch: ${tailOf(applied.stderr, 600)}`);
+    }
+    const added = await world.run("git", ["-C", evalDir, "add", `patches/${DRIVE_REPO}`], { output: "full" });
+    const committed = await world.run("git", ["-C", evalDir, "commit", "--quiet", "-m", `wip(patches): ${DRIVE_REPO}: the network files of deleted files are released once the rows are deleted (a proposal for Internxt, not proved on the stack)`], { output: "full" });
+    const tracked = await world.run("git", ["-C", evalDir, "status", "--porcelain", "--", `patches/${DRIVE_REPO}`], { output: "full" });
+    const kept = added.exitCode === 0 && tracked.exitCode === 0 && tracked.stdout.trim().length === 0;
+    if (!kept) {
+      note({ where: "the patch files", what: `they lie under ${patchDir} but are not committed in the evaluation repository`, evidence: `git add exited ${added.exitCode}, git commit ${committed.exitCode}: ${tailOf(committed.stderr, 500)}`, status: "verified", severity: "medium" });
+    }
+    note({ where: "the patch files", what: kept ? `${patches.length} file(s) under patches/${DRIVE_REPO}, committed on main; applied to a pristine clone of the pinned tree they reproduce the branch's tree` : `${patches.length} file(s) under patches/${DRIVE_REPO}, on disk`, evidence: patches.join(", "), status: "verified", severity: kept ? "low" : "medium" });
+    note({
+      where: "the Drive's other delete paths",
+      what: "not in this patch: emptying the trash in batches (its statement would have to return the rows it deletes), file versions, folders (a database trigger marks their files deleted), the cleanup jobs (that module holds no bridge client), backups; the bridge is not patched at all",
+      evidence: `the trace lists ${traced.trace === null ? 0 : traced.trace.rows.length} operations; the checker added the folder trigger mark_deleted_files_on_delete_v3 and the retention policy of a versionable file as paths without a row; ${draft.left.join(" ")}`,
+      status: "verified",
+      severity: "medium",
+    });
+    note({
+      where: "the patched drive server on the stack",
+      what: "the numbers script was not run against a patched drive server: the fix is in the drive server, and the rule of this lane lets only the bridge's image be rebuilt",
+      evidence: "one run needs the drive server's container replaced by an image built from the patched tree, scripts/repro-space-counter.sh --reset-counter, and the pinned image put back: the owner's word",
+      status: "verified",
+      severity: "medium",
+    });
+    const stackNow = await stackState();
+    const tests = draft.tests.map((test) => `${test.file}: ${test.title} (${test.kind})`);
+    const numbers = `No number was taken against the stack: the fix is in the drive server and the rule of this lane lets only the bridge's image be rebuilt. The unit gates, run by the script: ${gates.newTests} new test(s) and ${gates.changedTests} updated existing test(s) pass on the patched tree; ${gates.redTests} of the patch's tests fail on the pinned tree; the existing suites of src/modules/file, src/modules/thumbnail and src/modules/trash: ${gates.moduleTests} test(s) pass (the ${baseline.numPassedTests} of the pinned tree plus the new ones); the type check adds no error to the ${baselineErrors.length} of the pinned tree; eslint and prettier are clean on the changed files.`;
+    const summary = `${draft.summary} Review: ${review.note}${open.length > 0 ? ` Open after review: ${open.map((finding) => finding.what).join(" ")}` : ""}${draft.left.length > 0 ? ` Left as it is: ${draft.left.join(" ")}` : ""}`.slice(0, 2_500);
+    log(`the patch is proved by its unit gates and lies under patches/${DRIVE_REPO}; the stack keeps its pinned images`);
+    return { state: "patched, not verified on the stack", summary, patches, tests, bridgeImage: stackNow.bridgeImage, numbers };
+  },
   );
   note({
     where: `the patch for #${ISSUE}`,
