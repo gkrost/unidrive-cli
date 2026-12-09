@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeleteRequest
+import org.krost.unidrive.TypedDeleteProvider
 import org.krost.unidrive.sync.model.SyncAction
 import org.slf4j.LoggerFactory
 
@@ -14,7 +15,7 @@ import org.slf4j.LoggerFactory
  * answers one slot per item.
  *
  * Only the remote call moves: [prefetch] asks the provider for the next run of file deletes and keeps one answer per path;
- * [SyncEngine.applyDeleteRemote] then replays the answer where it would have called `deleteById`, so the audit entry, the
+ * [delete] then replays the answer where the engine would have called `deleteById`, so the audit entry, the
  * tombstone, the failure count, the failure journal and the already-gone handling stay the single-item code's own.
  *
  * What never goes into a run: a folder (its delete keeps the live listing proof of what lies below it, gkrost/unidrive-cli#451),
@@ -29,28 +30,44 @@ internal class BatchedRemoteDeletes(
     private val enabled = Capability.BatchDelete in provider.capabilities()
     private val answers = HashMap<String, Throwable?>()
     private var scannedTo = 0
+    private var pass: List<SyncAction>? = null
 
-    /** A pass's apply list starts over: no answer or scan position of an earlier pass counts. */
-    fun beginPass() {
-        answers.clear()
-        scannedTo = 0
+    /**
+     * The id-addressed delete of the file or folder at [pass1]`[idx]`, which is a DeleteRemote: the answer its run got from the
+     * provider's batch (thrown as the single delete would have thrown it), else the delete itself. [pass1] is the pass's apply
+     * list, [failedMoves] the move sources this pass failed (a path below one is held back and never joins a run).
+     */
+    suspend fun delete(
+        pass1: List<SyncAction>,
+        idx: Int,
+        failedMoves: List<String>,
+        remoteId: String,
+        remotePath: String,
+        isFolder: Boolean,
+    ) {
+        val path = (pass1[idx] as SyncAction.DeleteRemote).path
+        prefetch(pass1, idx) { held -> failedMoves.any { it == held || it.startsWith("$held/") } }
+        if (answers.containsKey(path)) {
+            answers.remove(path)?.let { throw it }
+        } else if (provider is TypedDeleteProvider) {
+            provider.deleteById(remoteId, remotePath, isFolder)
+        } else {
+            provider.deleteById(remoteId, remotePath)
+        }
     }
 
-    /** The answer for [path]: null when no run asked for it; else the run's error for it, or null inside when it was deleted. */
-    class Answer(
-        val error: Throwable?,
-    )
-
-    fun take(path: String): Answer? = if (answers.containsKey(path)) Answer(answers.remove(path)) else null
-
     @Suppress("TooGenericExceptionCaught") // a failed batch falls back to the item-by-item path, which reports its own failures
-    suspend fun prefetch(
+    private suspend fun prefetch(
         actions: List<SyncAction>,
         from: Int,
         heldBack: (String) -> Boolean,
     ) {
+        if (actions !== pass) {
+            pass = actions
+            answers.clear()
+            scannedTo = 0
+        }
         if (!enabled || from < scannedTo) return
-        if (actions[from] !is SyncAction.DeleteRemote) return
         val run = LinkedHashMap<String, DeleteRequest>()
         var i = from
         while (i < actions.size && run.size < MAX_RUN) {

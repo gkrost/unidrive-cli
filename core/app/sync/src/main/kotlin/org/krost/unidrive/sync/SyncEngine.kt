@@ -1549,7 +1549,6 @@ open class SyncEngine(
                 },
             )
         implicitFolders.plan(provider, actions, skipTransfers)
-        batchedDeletes.beginPass()
         db.beginBatch()
         var batchCommitted = false
         // gkrost/unidrive-cli#439: the batch is committed between actions once PASS1_COMMIT_INTERVAL_MS have passed
@@ -1629,7 +1628,6 @@ open class SyncEngine(
                     }
                     val action = head
                     val label = actionLabel(action)
-                    batchedDeletes.prefetch(sequentialActions, idx) { path -> failedMoveSources.any { it == path || it.startsWith("$path/") } }
                     // #742 finding 5: the needs-bytes check of the plan ran before Pass 1. A placeholder whose local file
                     // changed since then and that has to download now goes to Pass 2 as well, paced and permitted.
                     if (action is SyncAction.CreatePlaceholder && movesBytesInPassTwo(action)) {
@@ -1654,7 +1652,7 @@ open class SyncEngine(
                             is SyncAction.DeleteLocal -> applyDeleteLocal(action)
                             is SyncAction.DeleteRemote ->
                                 if (!deleteBlockedByFailedMove(action, failedMoveSources)) {
-                                    if (applyDeleteRemote(action)) remoteDeletedPaths += action.path
+                                    if (applyDeleteRemote(action, sequentialActions, idx, failedMoveSources)) remoteDeletedPaths += action.path
                                 } else {
                                     applied = false
                                 }
@@ -3967,22 +3965,8 @@ open class SyncEngine(
         return true
     }
 
-    // The id-addressed delete of one row: the answer a run of file deletes already got from the provider's batch (it throws what
-    // the single delete would have), else the delete itself.
-    private suspend fun deleteRemoteById(
-        path: String,
-        remoteId: String,
-        remotePath: String,
-        isFolder: Boolean,
-    ) {
-        val batched = batchedDeletes.take(path)
-        if (batched != null) batched.error?.let { throw it }
-        else if (provider is TypedDeleteProvider) provider.deleteById(remoteId, remotePath, isFolder)
-        else provider.deleteById(remoteId, remotePath)
-    }
-
     // True when the delete ran; false when a guard held it back (the row stays, the next pass plans it again).
-    private suspend fun applyDeleteRemote(action: SyncAction.DeleteRemote): Boolean {
+    private suspend fun applyDeleteRemote(action: SyncAction.DeleteRemote, pass1: List<SyncAction>, idx: Int, failedMoves: List<String>): Boolean {
         // UD-113: capture pre-delete row for the audit entry.
         val priorEntry = db.getEntry(action.path)
         // archive#115: DeleteRemote.path is real-local (DB lookup above keys on it).
@@ -4002,7 +3986,7 @@ open class SyncEngine(
                 // same-named siblings and could trash the wrong one. The row's kind
                 // rides along when the provider takes a typed delete (gkrost/unidrive-cli#634):
                 // a folder then skips the file-meta probe a folder can only answer 404.
-                deleteRemoteById(action.path, remoteId, remotePath, priorEntry.isFolder)
+                batchedDeletes.delete(pass1, idx, failedMoves, remoteId, remotePath, priorEntry.isFolder)
             } else {
                 if (refuseCollidedPath(action)) return false
                 provider.delete(remotePath)
