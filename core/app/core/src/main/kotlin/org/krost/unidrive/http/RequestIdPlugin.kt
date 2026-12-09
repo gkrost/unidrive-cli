@@ -1,6 +1,8 @@
 package org.krost.unidrive.http
 
 import io.ktor.client.call.HttpClientCall
+import io.ktor.client.content.ObservableContent
+import io.ktor.client.content.ProgressListener
 import io.ktor.client.plugins.api.Send
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.request.HttpRequestBuilder
@@ -10,6 +12,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Headers
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.contentLength
 import io.ktor.util.AttributeKey
 import io.ktor.util.date.GMTDate
@@ -39,6 +42,10 @@ private val QueuedMsKey: AttributeKey<Long> = AttributeKey("unidrive.requestQueu
 // The reply of this attempt whose size was unknown on arrival; its `←` line is logged once the count is final,
 // or at the attempt's end.
 private val CountedKey: AttributeKey<CountedReply> = AttributeKey("unidrive.countedReply")
+
+// The counted body of this request whose length the builder did not declare; the `←` line and the attempt
+// metrics read the bytes that actually left through it.
+private val CountedUpKey: AttributeKey<CountedUp> = AttributeKey("unidrive.countedUp")
 
 /** The correlation id of this request; `null` before the plugin has run or when it is not installed. */
 fun HttpRequestBuilder.requestId(): String? = attributes.getOrNull(RequestIdKey)
@@ -78,6 +85,22 @@ val RequestId =
             val retryKey = RetryTracker.keyOf(method + ' ' + request.url.buildString())
             val retryNo = retries.retryNo(retryKey, startNanos)
             val openRequest = inFlight?.started(endpointClass)
+            // A body whose size the builder did not declare is wrapped so the bytes that actually leave are
+            // counted (the request side of the CountedReply below). A request with no body at all and a
+            // protocol upgrade gain none.
+            val countedUp =
+                (request.body as? OutgoingContent)
+                    ?.takeIf {
+                        it.contentLength == null &&
+                            it !is OutgoingContent.NoContent &&
+                            it !is OutgoingContent.ProtocolUpgrade
+                    }
+                    ?.let { counted ->
+                        CountedUp(counted, request.executionContext).also {
+                            request.body = it.outgoing
+                            request.attributes.put(CountedUpKey, it)
+                        }
+                    }
 
             fun report(
                 outcome: AttemptOutcome,
@@ -126,14 +149,16 @@ val RequestId =
                 try {
                     proceed(request)
                 } catch (e: Throwable) {
-                    report(AttemptOutcome.ofFailure(e), headersMs = null, bytesUp = null, bytesDown = null, throttled = false)
+                    // No answer came; a counted upload still names the bytes that left (declared bodies stay null).
+                    report(AttemptOutcome.ofFailure(e), headersMs = null, bytesUp = countedUp?.bytesWritten(), bytesDown = null, throttled = false)
                     throw e
                 }
             val headersMs = nanosToMs(System.nanoTime() - startNanos)
             val response = call.response
             val status = response.status.value
             val throttled = status == HttpStatusCode.TooManyRequests.value || response.headers.contains(HttpHeaders.RetryAfter)
-            val bytesUp = call.request.content.contentLength
+            // The declared length, or — for a body without one — what actually left by the time the answer came.
+            val bytesUp = call.request.content.contentLength ?: countedUp?.bytesWritten()
             val counted = call.request.attributes.getOrNull(CountedKey)
             fun finish(cause: Throwable?) {
                 val outcome = if (cause == null) AttemptOutcome.ofStatus(status) else AttemptOutcome.ofFailure(cause)
@@ -176,7 +201,7 @@ val RequestId =
             // The profile is in the message because worker threads have no MDC. The server's request id rides
             // along for provider support. The up/dn byte segment follows `(Nms)` so regexes ending at `\d+ms\)`
             // still match. A reply without Content-Length is logged by the counting channel once its size is known.
-            val upBytes = request.content.contentLength
+            val upBytes = request.content.contentLength ?: request.attributes.getOrNull(CountedUpKey)?.bytesWritten()
             val dnBytes = response.contentLength() ?: return@onResponse
             val sizeSegment = formatSizeSegment(upBytes, dnBytes)
             val profileSegment = profile?.let { " [$it]" } ?: ""
@@ -218,7 +243,7 @@ val RequestId =
             val debug = log.isDebugEnabled
             val queuedMs = request.attributes.getOrNull(QueuedMsKey) ?: 0L
             val elapsedMs = response.responseTime.timestamp - response.requestTime.timestamp
-            val upBytes = request.content.contentLength
+            val upBytes = request.content.contentLength ?: request.attributes.getOrNull(CountedUpKey)?.bytesWritten()
             val id = request.attributes.getOrNull(RequestIdKey) ?: "--------"
             val counted =
                 CountedReply(response.rawContent) { dn ->
@@ -378,6 +403,33 @@ internal class CountingByteReadChannel(
     override fun cancel(cause: Throwable?) {
         delegate.cancel(cause)
         onProgress()
+    }
+}
+
+/**
+ * The request side of [CountedReply]: a body without a declared length is wrapped in Ktor's own observable
+ * content (the same wrapper `onUpload` installs), and [bytesWritten] names the bytes the transport pulled —
+ * final once the answer arrived, the count so far if it came while the body was still going.
+ */
+@OptIn(io.ktor.utils.io.InternalAPI::class) // ObservableContent is the engine's own upload-progress wrapper
+private class CountedUp(
+    delegate: OutgoingContent,
+    callContext: CoroutineContext,
+) : ProgressListener {
+    private val written = AtomicLong()
+    private val content = ObservableContent(delegate, callContext, this)
+
+    /** The body installed on the request in place of the delegate's. */
+    val outgoing: OutgoingContent get() = content
+
+    /** The bytes the transport pulled so far; 0 until it started pulling. */
+    fun bytesWritten(): Long = written.get()
+
+    override suspend fun onProgress(
+        bytesSentTotal: Long,
+        contentLength: Long?,
+    ) {
+        written.set(bytesSentTotal)
     }
 }
 

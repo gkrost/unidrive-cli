@@ -7,11 +7,14 @@ import ch.qos.logback.core.read.ListAppender
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.plugins.api.Send
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.request.get
 import io.ktor.client.request.prepareGet
+import io.ktor.client.request.put
 import io.ktor.client.request.request
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -20,6 +23,7 @@ import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.Job
@@ -35,6 +39,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -677,6 +682,134 @@ class RequestIdPluginTest {
                 )
             }
             assertEquals(seen.size, seen.toSet().size, "every request its own id")
+        }
+
+    // gkrost/unidrive-cli#1213: a body whose length the builder did not declare (a chunked storage PUT) is
+    // wrapped with a counting body, so the ← line names the bytes that actually left instead of ?. The mock
+    // drains the body first, as the OkHttp engine does when it writes it.
+    @Test
+    fun `a streamed upload logs the bytes that left instead of a question mark`() =
+        runTest {
+            val payload = "0123456789"
+            val engine =
+                MockEngine { request ->
+                    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+                    request.body.toByteArray() // the engine writes the body; the counter counts what it pulled
+                    respond("ok", HttpStatusCode.OK, headers = headersOf("Content-Type", "text/plain"))
+                }
+            val client = HttpClient(engine) { install(RequestId) }
+            val lines =
+                capturedLines {
+                    client.put("https://storage.example.invalid/shard") {
+                        setBody(ByteReadChannel(payload.encodeToByteArray()))
+                    }.bodyAsText()
+                }
+            client.close()
+            val close = lines.last { it.startsWith("←") }
+            assertTrue(" up=${payload.length} dn=" in close, "the counted upload is on the line: $close")
+            assertTrue(" up=?" !in close && " up=0 " !in close, "no question mark and no zero for a body that left: $close")
+        }
+
+    // gkrost/unidrive-cli#1213: the attempt metrics read the same counter, so a streamed upload's bytesUp is
+    // the volume that left, not null.
+    @Test
+    fun `the attempt metrics carry the counted upload for a body without a declared length`() =
+        runBlocking {
+            val payload = "0123456789"
+            val attempts = java.util.concurrent.CopyOnWriteArrayList<RequestAttempt>()
+            val tap = RequestMetricsTap().also { it.sink = RequestMetricsSink { attempts += it } }
+            val engine =
+                MockEngine { request ->
+                    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+                    request.body.toByteArray() // the engine writes the body; the counter counts what it pulled
+                    respond("ok", HttpStatusCode.OK, headers = headersOf("Content-Type", "text/plain"))
+                }
+            val client = HttpClient(engine) { install(RequestId) { metrics = tap } }
+            client.put("https://storage.example.invalid/shard") {
+                setBody(ByteReadChannel(payload.encodeToByteArray()))
+            }.bodyAsText()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (attempts.isEmpty() && System.nanoTime() < deadline) Thread.sleep(5)
+            client.close()
+            assertEquals(1, attempts.size, "one attempt recorded: $attempts")
+            assertEquals(payload.length.toLong(), attempts.single().bytesUp, "the counted upload: $attempts")
+        }
+
+    // gkrost/unidrive-cli#1213: the bytes that left are the volume even when no answer came — an attempt that
+    // fails after the body was written records the counted upload, not null.
+    @Test
+    fun `an upload that left but got no answer keeps its counted volume in the metrics`() =
+        runBlocking {
+            val payload = "0123456789"
+            val attempts = java.util.concurrent.CopyOnWriteArrayList<RequestAttempt>()
+            val tap = RequestMetricsTap().also { it.sink = RequestMetricsSink { attempts += it } }
+            val engine =
+                MockEngine { request ->
+                    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+                    request.body.toByteArray() // the whole body left
+                    throw java.io.IOException("the connection cut before an answer")
+                }
+            val client = HttpClient(engine) { install(RequestId) { metrics = tap } }
+            runCatching {
+                client.put("https://storage.example.invalid/shard") {
+                    setBody(ByteReadChannel(payload.encodeToByteArray()))
+                }.bodyAsText()
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (attempts.isEmpty() && System.nanoTime() < deadline) Thread.sleep(5)
+            client.close()
+            assertEquals(1, attempts.size, "one attempt recorded: $attempts")
+            val attempt = attempts.single()
+            assertEquals(payload.length.toLong(), attempt.bytesUp, "the counted upload survives the lost answer: $attempt")
+            assertTrue(attempt.outcome != AttemptOutcome.OK, "no answer arrived: $attempt")
+        }
+
+    // gkrost/unidrive-cli#1213: a body with a declared length is left alone — the engine sees the content the
+    // builder set, and the line keeps naming the declared length.
+    @Test
+    fun `a body with a declared length arrives at the engine unchanged and logs its declared up`() =
+        runTest {
+            val declared = object : io.ktor.http.content.OutgoingContent.WriteChannelContent() {
+                override val contentLength: Long = 4096L
+                override suspend fun writeTo(channel: io.ktor.utils.io.ByteWriteChannel) {
+                    channel.writeFully("x".repeat(4096).encodeToByteArray())
+                    channel.flushAndClose()
+                }
+            }
+            var seen: Any? = null
+            val engine =
+                MockEngine { request ->
+                    seen = request.body
+                    respond("ok", HttpStatusCode.OK, headers = headersOf("Content-Type", "text/plain"))
+                }
+            val client = HttpClient(engine) { install(RequestId) }
+            val lines =
+                capturedLines {
+                    client.put("https://storage.example.invalid/bucket/key") {
+                        setBody(declared)
+                    }.bodyAsText()
+                }
+            client.close()
+            assertTrue(seen === declared, "the declared body reaches the engine as itself: $seen")
+            val close = lines.last { it.startsWith("←") }
+            assertTrue(" up=4096 dn=" in close, "the declared length is on the line: $close")
+        }
+
+    // gkrost/unidrive-cli#1213: a request without a body must not gain one — wrapping EmptyContent would turn
+    // the GET into a chunked-body request.
+    @Test
+    fun `a request without a body arrives at the engine without one`() =
+        runTest {
+            var seen: Any? = null
+            val engine =
+                MockEngine { request ->
+                    seen = request.body
+                    respond("ok", HttpStatusCode.OK, headers = headersOf("Content-Type", "text/plain"))
+                }
+            val client = HttpClient(engine) { install(RequestId) }
+            client.get("https://example.invalid/a")
+            client.close()
+            assertTrue(seen is io.ktor.http.content.OutgoingContent.NoContent, "no body was added: $seen")
         }
 
     // The review of #571: the counter ids stay unique well past the lengths the old UUID draw covered.

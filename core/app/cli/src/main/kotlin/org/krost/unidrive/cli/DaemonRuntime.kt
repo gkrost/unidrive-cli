@@ -747,7 +747,8 @@ class DaemonRuntime(
                 }
 
                 // archive#891: one health line per interval (heap, GC, threads, enumeration, upload queue) so the
-                // memory a long scan needs is visible while it happens. Cancelled with the serve scope.
+                // memory a long scan needs is visible while it happens; every 10 s while a transfer or an
+                // enumeration runs (gkrost/unidrive-cli#1213). Cancelled with the serve scope.
                 if (healthIntervalMs > 0) {
                     DaemonHealthLine(
                         intervalMs = healthIntervalMs,
@@ -756,6 +757,7 @@ class DaemonRuntime(
                             mount.enumerationTracker.snapshot().let { it.state.name.lowercase() to it.items }
                         },
                         uploadQueueDepth = { hydration?.uploadHealthSnapshot()?.pending },
+                        activeIntervalMs = DaemonHealthCadence.ACTIVE_MS,
                     ).start()
                 }
 
