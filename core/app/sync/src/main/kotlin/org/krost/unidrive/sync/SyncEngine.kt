@@ -1770,6 +1770,7 @@ open class SyncEngine(
         } finally {
             // An Error (out of memory, stack overflow), or a commit that failed, rolls the transaction back.
             if (!batchCommitted) db.rollbackBatch()
+            batchedDeletes.endPass() // gkrost/unidrive-cli#1402: no pass's apply list or cached answers outlive it, batching provider or not
         }
 
         // UD-236: refresh-mode short-circuit. Pass 1 (metadata) is done; transfers

@@ -9,6 +9,7 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.sync.audit.AuditLog
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.EntryStatus
+import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -225,5 +226,25 @@ class BatchedRemoteDeletesTest {
             // The success behind them is settled like any dispatched delete.
             val row = db.getEntry(files.last())
             assertTrue(row == null || row.status == EntryStatus.TRASHED, "${files.last()} is settled: $row")
+        }
+
+    @Test
+    fun `the batch state does not outlive the pass`() =
+        runTest {
+            provider.batchDelete = true
+            val files = many.take(3)
+            trackedThenDeletedLocally(files)
+            val pass1 = files.map { SyncAction.DeleteRemote(it) }
+            val batcher = BatchedRemoteDeletes(provider, db)
+
+            batcher.delete(pass1, 0, emptyList(), "id-${files[0]}", files[0], isFolder = false)
+            assertEquals(1, provider.deleteManyBatches.size, "the run of the pass is dispatched")
+
+            batcher.endPass()
+
+            // Released, the same apply list dispatches again; a batcher that pinned the pass would hold the answers
+            // and the list until some later pass's first id-addressed delete, batching provider or not.
+            batcher.delete(pass1, 0, emptyList(), "id-${files[0]}", files[0], isFolder = false)
+            assertEquals(2, provider.deleteManyBatches.size, "a new pass starts over: ${provider.deleteManyBatches}")
         }
 }

@@ -24,8 +24,9 @@ import org.slf4j.LoggerFactory
  *
  * A run dispatched ahead of the loop outlives the row that asked for it: a pass that stops early (the hard failure cap, an
  * auth failure) holds answers for rows its loop never reached, and the provider has already deleted those files.
- * [settlePending] replays each through the engine's single-item path so the tombstone and the audit entry land anyway
- * (gkrost/unidrive-cli#1402).
+ * [settlePending] replays each through the engine's single-item path so the tombstone and the audit entry land anyway, and
+ * [endPass] — called when the pass's apply loop is over — drops the apply list and every cached answer, so no state outlives
+ * the pass, batching provider or not (gkrost/unidrive-cli#1402).
  */
 internal class BatchedRemoteDeletes(
     private val provider: CloudProvider,
@@ -76,8 +77,14 @@ internal class BatchedRemoteDeletes(
         pass1.forEachIndexed { idx, action ->
             if (action is SyncAction.DeleteRemote && answers.containsKey(action.path)) settleRow(action, idx)
         }
-        answers.clear()
+        endPass()
+    }
+
+    /** The pass's apply list and every cached answer outlive no pass — batching provider or not (gkrost/unidrive-cli#1402). */
+    fun endPass() {
         pass = null
+        answers.clear()
+        scannedTo = 0
     }
 
     @Suppress("TooGenericExceptionCaught") // a failed batch falls back to the item-by-item path, which reports its own failures
