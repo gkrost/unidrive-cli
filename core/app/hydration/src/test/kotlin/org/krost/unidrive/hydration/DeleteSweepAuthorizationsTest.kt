@@ -786,6 +786,23 @@ class DeleteSweepAuthorizationsTest {
     }
 
     @Test
+    fun `a_new_approval_for_an_item_whose_first_delete_landed_answers_unknown_path`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
+        val record = scratch().resolve("deletes.sweep")
+        val h = handler(env, storeOver(record, sealer = RefusingProtector(refuseOnCall = 4)))
+        val first = beginSealedOne(h, "/a.txt")
+        assertEquals("""{"ok":true}""", h.handle("conn", unlinkWith(first)).trim(), "the delete itself landed; only its mark failed to reach the disk")
+
+        // A restart: a fresh handler over the record the disk kept. The retry under the first sweep is refused, so the
+        // client asks for a new approval; the new sweep's delete of the same path finds no alive row.
+        val restarted = handler(env, storeOver(record))
+        assertEquals("""{"ok":false,"error":"sweep_item_not_landed"}""", restarted.handle("conn", unlinkWith(first)).trim())
+        val second = beginSealedOne(restarted, "/a.txt")
+        assertEquals("""{"ok":false,"error":"unknown_path"}""", restarted.handle("conn", unlinkWith(second)).trim())
+    }
+
+    @Test
     fun `a_stored_record_without_landed_marks_reads_its_spent_items_as_not_landed`() = runTest {
         val env = HydrationTestEnv()
         env.stateDb.insertUnhydratedEntry("/a.txt", remoteSize = 5)
