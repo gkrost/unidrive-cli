@@ -16,6 +16,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -65,15 +66,19 @@ class DropboxLogPathTest {
 
             assertFailsWith<ProviderException> { provider.moveById("id:1", "/Docs/a.txt", "/Docs/A.txt") }
 
-            val warn =
+            val warnEvent =
                 appender.list
                     .firstOrNull { it.level.levelStr == "WARN" && it.formattedMessage.startsWith("Dropbox case rename failed") }
-                    ?.formattedMessage
                     ?: error("no WARN of a failed case rename; got ${appender.list.map { "${it.level}: ${it.formattedMessage}" }}")
+            val warn = warnEvent.formattedMessage
             val parked = parkedPath()
             assertFalse(warn.contains(parked), warn)
             assertFalse(warn.contains("/Docs"), warn)
             assertTrue(warn.contains(LogPath.of(parked)), "the WARN carries the hash of the parking path: $warn")
+            // The rollback's message embeds the clear parked and original paths: no Throwable on the WARN,
+            // the kind instead (the Throwable and its message stay on the DEBUG twin).
+            assertTrue(warn.contains("Exception"), warn)
+            assertNull(warnEvent.throwableProxy, "the WARN must not carry the rollback Throwable: $warn")
         }
 
     @Test

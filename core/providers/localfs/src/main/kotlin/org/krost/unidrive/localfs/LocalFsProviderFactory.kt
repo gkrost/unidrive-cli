@@ -7,6 +7,7 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.ProviderFactory
 import org.krost.unidrive.ProviderMetadata
 import org.krost.unidrive.PromptSpec
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -66,8 +67,10 @@ class LocalFsProviderFactory : ProviderFactory {
             throw ConfigurationException(id, "${it.token}: ${it.message}")
         }
         if (root.parent == null) {
-            LoggerFactory.getLogger(LocalFsProviderFactory::class.java)
-                .warn("localfs: allow_drive_root is set; syncing the filesystem root '{}', system folders excluded by the walk", root)
+            val factoryLog = LoggerFactory.getLogger(LocalFsProviderFactory::class.java)
+            // The local root is the cloud path here: hashed at WARN, clear at DEBUG.
+            factoryLog.warn("localfs: allow_drive_root is set; syncing the filesystem root '{}', system folders excluded by the walk", LogPath.of(root))
+            factoryLog.debug("localfs: allow_drive_root is set; syncing the filesystem root '{}', system folders excluded by the walk", root)
         }
         return LocalFsProvider(root, rootSeen)
     }

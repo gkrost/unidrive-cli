@@ -9,6 +9,7 @@ import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -23,17 +24,20 @@ import kotlin.test.assertTrue
 class LocalFsLogPathTest {
     private lateinit var rootAccessAppender: ListAppender<ILoggingEvent>
     private lateinit var providerAppender: ListAppender<ILoggingEvent>
+    private lateinit var factoryAppender: ListAppender<ILoggingEvent>
 
     @BeforeTest
     fun setUp() {
         rootAccessAppender = attach(RootAccess::class.java)
         providerAppender = attach(LocalFsProvider::class.java)
+        factoryAppender = attach(LocalFsProviderFactory::class.java)
     }
 
     @AfterTest
     fun tearDown() {
         detach(RootAccess::class.java, rootAccessAppender)
         detach(LocalFsProvider::class.java, providerAppender)
+        detach(LocalFsProviderFactory::class.java, factoryAppender)
     }
 
     private fun attach(type: Class<*>): ListAppender<ILoggingEvent> {
@@ -342,4 +346,53 @@ class LocalFsLogPathTest {
                 locked.toFile().deleteRecursively()
             }
         }
+    // ── LocalFsProviderFactory: the allow_drive_root root warning ───────────────────────────
+
+    // The filesystem root is the only parentless path, and RootAccess's write probe refuses it for an
+    // unprivileged process, so create() cannot reach the warning here: this source pin carries the red
+    // check, the two execution twins below run where the OS lets a write probe onto the root.
+    @Test
+    fun `the drive root warning names the root only through LogPath with a clear twin at debug`() {
+        val core = repositoryCore()
+        val text = Files.readString(core.resolve("providers/localfs/src/main/kotlin/org/krost/unidrive/localfs/LocalFsProviderFactory.kt"))
+        val warnCall =
+            text.lineSequence().firstOrNull { ".warn(" in it && "allow_drive_root is set" in it }
+                ?: error("the drive root WARN call is gone from LocalFsProviderFactory.kt")
+        assertTrue("LogPath.of(root)" in warnCall, "the WARN must hash the root: $warnCall")
+        assertFalse(warnCall.trimEnd().endsWith("root)"), "the WARN must pass no bare root argument: $warnCall")
+        val debugCall =
+            text.lineSequence().firstOrNull { ".debug(" in it && "allow_drive_root is set" in it }
+                ?: error("no DEBUG twin beside the drive root WARN")
+        assertTrue("LogPath" !in debugCall && debugCall.trimEnd().endsWith("root)"), "the DEBUG twin must name the clear root: $debugCall")
+    }
+
+    private fun repositoryCore(): Path {
+        var d: Path? = Path.of(System.getProperty("user.dir")).toAbsolutePath()
+        while (d != null) {
+            if (Files.exists(d.resolve("settings.gradle.kts")) && Files.isDirectory(d.resolve("app"))) return d
+            d = d.parent
+        }
+        error("core/ not found above ${System.getProperty("user.dir")}")
+    }
+
+    @Test
+    fun `the drive root warning warns with the path hash and no clear path`() {
+        val root = java.nio.file.FileSystems.getDefault().rootDirectories.first()
+        org.junit.Assume.assumeTrue("this user cannot write onto the filesystem root, so the write probe refuses the profile before the warning", Files.isWritable(root))
+        LocalFsProviderFactory().create(mapOf("root_path" to root.toString(), "allow_drive_root" to "true"), TestScratch.directory("localfs-logpath-factory"))
+
+        val warn = line(factoryAppender, "WARN", "localfs: allow_drive_root is set")
+        assertTrue(warn.contains(LogPath.of(root)), warn)
+        assertFalse(warn.contains(root.toString()), warn)
+    }
+
+    @Test
+    fun `the drive root warning names the root at debug`() {
+        val root = java.nio.file.FileSystems.getDefault().rootDirectories.first()
+        org.junit.Assume.assumeTrue("this user cannot write onto the filesystem root, so the write probe refuses the profile before the warning", Files.isWritable(root))
+        LocalFsProviderFactory().create(mapOf("root_path" to root.toString(), "allow_drive_root" to "true"), TestScratch.directory("localfs-logpath-factory"))
+
+        val debug = line(factoryAppender, "DEBUG", "localfs: allow_drive_root is set")
+        assertTrue(debug.contains(root.toString()), debug)
+    }
 }

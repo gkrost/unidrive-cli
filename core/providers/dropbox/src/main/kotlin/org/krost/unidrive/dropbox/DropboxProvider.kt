@@ -599,8 +599,9 @@ class DropboxProvider(
                     try {
                         moveOnce(parked, fromPath)
                     } catch (rollback: Exception) {
-                        // The parking path embeds the parent folder's path; the clear path stays at DEBUG.
-                        log.warn("Dropbox case rename failed and the item could not be put back; it is left at '{}'", LogPath.of(parked), rollback)
+                        // The parking path embeds the parent folder's path and the rollback's message names it again;
+                        // the clear text and the Throwable stay on the DEBUG twin, the kind goes to the WARN.
+                        log.warn("Dropbox case rename failed and the item could not be put back; it is left at '{}' ({})", LogPath.of(parked), rollback.javaClass.simpleName)
                         log.debug("Dropbox case rename failed and the item could not be put back; it is left at '{}'", parked, rollback)
                     }
                 }
