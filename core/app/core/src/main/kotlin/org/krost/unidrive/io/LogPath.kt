@@ -78,10 +78,28 @@ public object LogPath {
     @Suppress("TooGenericExceptionCaught") // whatever goes wrong with the key, logging goes on with the process key
     private fun loadKey(keyFile: Path): ByteArray =
         try {
-            readKey(keyFile) ?: makeKey(keyFile) ?: readKey(keyFile) ?: fallback("it is not a key")
+            readKey(keyFile) ?: makeKey(keyFile) ?: readKey(keyFile)
+                ?: replaceUnusableKey(keyFile)
+                ?: fallback("it is not a key")
         } catch (e: Exception) {
             fallback(e.javaClass.simpleName)
         }
+
+    // A file that is not a key (empty, truncated) would fall back on every start, so the install never regains
+    // restart-stable hashes on its own. Replaced once through the same owner-only temp-and-link path a fresh key
+    // takes, with one WARN that says so. A folder in the key's place, or a file that cannot be deleted, falls
+    // back as before.
+    @Suppress("TooGenericExceptionCaught") // whatever goes wrong with the key, logging goes on with the process key
+    private fun replaceUnusableKey(keyFile: Path): ByteArray? {
+        if (!Files.isRegularFile(keyFile)) return null
+        try {
+            Files.deleteIfExists(keyFile)
+        } catch (_: IOException) {
+            return null
+        }
+        log.warn("The path hash key {} did not hold a key; it was replaced", KEY_FILE)
+        return makeKey(keyFile) ?: readKey(keyFile)
+    }
 
     private fun readKey(keyFile: Path): ByteArray? =
         if (Files.isRegularFile(keyFile)) Files.readAllBytes(keyFile).takeIf { it.size == KEY_BYTES } else null
