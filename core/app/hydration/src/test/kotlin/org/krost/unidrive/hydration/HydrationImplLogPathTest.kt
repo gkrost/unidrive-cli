@@ -12,6 +12,7 @@ import org.krost.unidrive.NameRefusedException
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -164,5 +165,22 @@ class HydrationImplLogPathTest {
         val debug = line(Level.DEBUG, "refused by the drive by its name")
         assertTrue(debug.contains(path), debug)
         assertTrue(debug.contains("similar_name"), debug)
+    }
+
+    // ── the staged upload copy a delete could not discard: the WARN is rendered in full ────────
+
+    @Test
+    fun `a_staged_copy_that_could_not_be_discarded_warns_with_its_hash_and_no_unfilled_placeholder`() = runTest {
+        val env = HydrationTestEnv()
+        env.stateDb.insertUnhydratedEntry("/pending.txt", remoteSize = 5, remoteId = null)
+        env.providerForTest.discardFailure = IOException("disk full")
+
+        env.hydration.unlink("/pending.txt")
+
+        val warn = line(Level.WARN, "could not discard the staged upload copy")
+        assertTrue(env.providerForTest.discardedStagedUploads.size == 1, "the discard was asked once")
+        assertTrue(warn.contains(LogPath.of("/pending.txt")), warn)
+        assertFalse(warn.contains("{}"), "every placeholder of the line is filled: $warn")
+        assertFalse(warn.contains("disk full"), warn)
     }
 }
