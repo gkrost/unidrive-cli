@@ -34,8 +34,10 @@ import java.nio.file.Path
  * Its `init` refreshes the trash and backups namespaces from state.db, so the profile's trash and backups
  * roots are known from the rows an earlier pass wrote, with no pass run.
  *
- * The exclude patterns' glob matcher and the compile step that validates a pattern stay in the mirror module
- * (the matcher's compiled-pattern cache is shared with the planner); they are injected. The two mirror
+ * The exclude patterns' glob matcher and the accept-or-drop rule for a configured pattern stay in the mirror
+ * module (the matcher's compiled-pattern cache is shared with the planner); they are injected. The mirror's
+ * own ignore rules are injected as [guardIgnore], so a mirror profile's guard asks them and delegates the
+ * built-in defaults to them, exactly as the engine did. The two mirror
  * callbacks of the [gather] (`localTopAliases`, `localFolderExists`) use the engine-core defaults (no aliases,
  * no local folders) unless the mirror passes its own.
  */
@@ -47,8 +49,8 @@ class EngineCoreHost(
     // (config sync_path). The same two lists the guard takes.
     private val syncPaths: List<String> = emptyList(),
     private val standingScope: List<String> = emptyList(),
-    // The profile's configured exclude_patterns, before the defaults are unioned in and the ones the
-    // matcher cannot compile are dropped ([compileExcludePattern]). Null-safe defaults for a bare host.
+    // The profile's configured exclude_patterns, before the defaults are unioned in and the caller's
+    // accept-or-drop rule is applied ([acceptExcludePatterns]). Empty default for a bare host.
     private val excludePatterns: List<String> = emptyList(),
     // Verify a hydration download against the remote hash.
     private val verifyIntegrity: Boolean = false,
@@ -67,6 +69,10 @@ class EngineCoreHost(
     private val includeShared: Boolean = false,
     // archive#660: the ignore rules of the mount's uploads, read from the hydration cache. Null = off.
     private val mountIgnore: IgnoreSettings? = null,
+    // The caller's ignore rules where the host builds none of its own: the mirror engine's rules over its
+    // sync root (#265 review: on a mirror profile the guard asks them and the built-in defaults are theirs,
+    // exactly as main built the guard). Null for a bare mount host.
+    private val guardIgnore: UploadIgnoreCheck? = null,
     // Root directory of the hydration cache; null = resolve via XDG_CACHE_HOME (or ~/.cache).
     private val cacheRoot: Path? = null,
     // Per-account namespace of the hydration cache subtree; distinct from [providerId] (the type).
@@ -103,10 +109,11 @@ class EngineCoreHost(
     // #22: whether the local sync root holds a folder at a remote path; the mirror supplies it. None means
     // no scope root is created.
     private val localFolderExists: (remotePath: String) -> Boolean = { false },
-    // The glob matcher of the exclude patterns and the compile step that validates one (they stay in the
-    // mirror module, whose planner shares the matcher's cache); the guard asks the matcher per row.
+    // The glob matcher of the exclude patterns (it stays in the mirror module, whose planner shares the
+    // matcher's cache) and the accept-or-drop rule for a configured pattern ([ExcludePatterns.accepted] on
+    // the mirror engine, with its warnings); the guard asks the matcher per row.
     private val matchesGlob: (path: String, pattern: String) -> Boolean,
-    private val compileExcludePattern: (pattern: String) -> Unit,
+    private val acceptExcludePatterns: (patterns: List<String>) -> List<String>,
     // The host's logger; the mirror engine passes its own so the moved log lines keep their logger name.
     val log: Logger = LoggerFactory.getLogger(EngineCoreHost::class.java),
 ) : MountHost,
@@ -181,26 +188,16 @@ class EngineCoreHost(
     private fun ignoreRuleFilesRoot(): Path =
         HydrationCacheLayout.ignoreRuleFilesRoot(cacheRoot ?: HydrationCacheLayout.defaultHydrationCacheRoot(), cacheKey)
 
-    // #218: the effective exclude patterns — the built-in defaults union the configured ones, minus the
-    // patterns the matcher cannot compile (warned about once each). The same set the mirror engine plans by.
+    // #218: the effective exclude patterns — the built-in defaults union the configured ones, accepted or
+    // dropped by the caller's rule ([ExcludePatterns.accepted] on the mirror engine: one implementation,
+    // one warn stream).
     private val effectiveExcludePatterns: List<String> =
-        (org.krost.unidrive.sync.DefaultExcludePatterns.PATTERNS + excludePatterns)
-            .distinct()
-            .filter { pattern ->
-                val failure =
-                    try {
-                        compileExcludePattern(pattern)
-                        null
-                    } catch (e: IllegalArgumentException) {
-                        e
-                    }
-                if (failure != null) {
-                    log.warn("Invalid exclude pattern '{}', skipping: {}", pattern, failure.message)
-                    false
-                } else {
-                    true
-                }
-            }
+        acceptExcludePatterns((org.krost.unidrive.sync.DefaultExcludePatterns.PATTERNS + excludePatterns).distinct())
+
+    // The rules the guard asks: the host's own (the mount's, over the hydration cache), else the caller's
+    // (the mirror's, over its sync root). The guard's exclude branch delegates the built-in defaults to
+    // them, exactly as main combined both into one uploadIgnore.
+    private val effectiveIgnore: UploadIgnoreCheck? = uploadIgnore ?: guardIgnore
 
     // The provider's audited limits, looked up by TYPE ([providerId]); null for a host that names none (a test, or a
     // caller that leaves providerId blank), which then runs at the conservative 4.
@@ -222,7 +219,7 @@ class EngineCoreHost(
             // archive#660: with the ignore rules on, the built-in defaults are theirs (overridable, `!.git`); the
             // profile's own exclude_patterns stay plain patterns, exactly as before.
             excludePatterns =
-                if (uploadIgnore == null) {
+                if (effectiveIgnore == null) {
                     effectiveExcludePatterns
                 } else {
                     effectiveExcludePatterns.filterNot { it in org.krost.unidrive.sync.DefaultExcludePatterns.PATTERNS }
@@ -233,7 +230,7 @@ class EngineCoreHost(
             // gkrost/unidrive-cli#392: the large-file width of the same budget; uploads keep maxConcurrentTransfers.
             maxConcurrentLargeDownloads = providerMetadata?.maxConcurrentLargeDownloads ?: 4,
             matchesGlob = matchesGlob,
-            ignore = uploadIgnore,
+            ignore = effectiveIgnore,
             bandwidth = maxBandwidthKbps?.let { BandwidthPacer(it.toLong() * 1024) },
             trash = trashNamespace,
             backups = backupsNamespace,

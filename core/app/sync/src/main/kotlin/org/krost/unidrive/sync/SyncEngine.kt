@@ -301,6 +301,17 @@ open class SyncEngine(
         placeholder.onFileKeptAside = { path, copy -> recordFileKeptAside(path, copy) }
     }
 
+    // archive#660: the mirror's own rules, read from the sync root (null on a mount profile, whose scan and plan
+    // keep the plain exclude patterns, and whose rules the shared core host builds over the hydration cache instead).
+    // Built before [coreHost]: the host's guard asks them (as its guardIgnore), exactly as main combined both.
+    private val mirrorUploadIgnore: org.krost.unidrive.sync.ignore.UploadIgnore? =
+        mirrorIgnore?.let { settings ->
+            org.krost.unidrive.sync.ignore.UploadIgnore(
+                org.krost.unidrive.sync.ignore.SyncRootIgnoreSource(syncRoot, ::ruleFileNotDownloaded) { !remoteListingReady },
+                settings,
+            )
+        }
+
     // #265 E2: the profile's shared core — the guard, the gather, the enumeration, the cache layout and the
     // mount's ignore rules — is the EngineCoreHost this engine runs on; the members below delegate to it, and
     // `mountWiring` hands the mount front-end the host's instances. The host's init refreshes the trash and
@@ -320,6 +331,7 @@ open class SyncEngine(
             fastBootstrap = fastBootstrap,
             includeShared = includeShared,
             mountIgnore = mountIgnore,
+            guardIgnore = mirrorUploadIgnore,
             cacheRoot = cacheRoot,
             cacheKey = cacheKey,
             localRoot = syncRoot,
@@ -338,7 +350,7 @@ open class SyncEngine(
             localTopAliases = { buildCanonicalToLocalTopMap(it) },
             localFolderExists = ::isLocalFolderAt,
             matchesGlob = Reconciler::matchesGlob,
-            compileExcludePattern = Reconciler::compileGlobOrThrow,
+            acceptExcludePatterns = ExcludePatterns::accepted,
             log = log,
         )
 
@@ -363,16 +375,6 @@ open class SyncEngine(
      */
     val uploadIgnore: org.krost.unidrive.sync.ignore.UploadIgnore?
         get() = coreHost.uploadIgnore ?: mirrorUploadIgnore
-
-    // archive#660: the mirror's own rules, read from the sync root (null on a mount profile, whose scan and plan
-    // keep the plain exclude patterns, and whose rules the shared core host builds over the hydration cache instead).
-    private val mirrorUploadIgnore: org.krost.unidrive.sync.ignore.UploadIgnore? =
-        mirrorIgnore?.let { settings ->
-            org.krost.unidrive.sync.ignore.UploadIgnore(
-                org.krost.unidrive.sync.ignore.SyncRootIgnoreSource(syncRoot, ::ruleFileNotDownloaded) { !remoteListingReady },
-                settings,
-            )
-        }
 
     // Same resolution as the mount's remotePathOf: the row's remote path, else the nearest ancestor whose remote
     // path differs from its path plus the local remainder, else the path itself. This module does not call the mount.

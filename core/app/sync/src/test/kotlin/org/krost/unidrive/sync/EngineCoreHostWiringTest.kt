@@ -109,7 +109,7 @@ class EngineCoreHostWiringTest {
             localRoot = syncRoot(),
             localFoldsCase = folds,
             matchesGlob = Reconciler::matchesGlob,
-            compileExcludePattern = Reconciler::compileGlobOrThrow,
+            acceptExcludePatterns = ExcludePatterns::accepted,
         )
 
     @Test
@@ -145,7 +145,7 @@ class EngineCoreHostWiringTest {
                     provider = provider,
                     db = db,
                     matchesGlob = { _, _ -> false },
-                    compileExcludePattern = { },
+                    acceptExcludePatterns = { it },
                 ).uploadIgnore,
                 "a host without ignore settings builds none",
             )
@@ -184,7 +184,7 @@ class EngineCoreHostWiringTest {
                 trashNamespace = hostTrash,
                 backupsNamespace = hostBackups,
                 matchesGlob = { _, _ -> false },
-                compileExcludePattern = { },
+                acceptExcludePatterns = { it },
             )
 
         // Roots known from state rows, with no pass run.
@@ -235,6 +235,28 @@ class EngineCoreHostWiringTest {
         )
         // ... and the kept-aside hook is wired (the default is null).
         assertNotNull(placeholder.onFileKeptAside, "the kept-aside hook of the mirror engine")
+    }
+
+    @Test
+    fun `a mirror profiles guard is built on the mirror ignore rules`() {
+        val root = Files.createDirectories(base.resolve("mirror-rules-root"))
+        val engine =
+            SyncEngine(
+                provider = provider,
+                db = db,
+                syncRoot = root,
+                mirrorIgnore = IgnoreSettings(accountRules = listOf("**/*.tmp", "!keep.tmp")),
+                reporter = ProgressReporter.Silent,
+            )
+        val guard = engine.mountWiring.guard
+
+        // The built-in defaults are the rules' now: no default pattern answers as the guard's own.
+        assertNull(guard.matchingExcludePattern("/x/Thumbs.db"), "the defaults are the mirror ignore rules'")
+
+        // The rules decide: an account rule matches, its `!`-override lifts the match, so the guard
+        // answers exactly what the upload path's rules answer.
+        assertTrue(guard.isExcludedPath("/other.tmp"), "the rule matches")
+        assertFalse(guard.isExcludedPath("/keep.tmp"), "the `!`-override lifts the rule")
     }
 
     private fun folderRow(

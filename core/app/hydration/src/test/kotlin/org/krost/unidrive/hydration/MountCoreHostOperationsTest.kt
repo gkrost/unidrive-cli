@@ -53,7 +53,7 @@ class MountCoreHostOperationsTest {
                     cacheRoot = base.resolve("cache"),
                     cacheKey = "profile",
                     matchesGlob = { _, _ -> false },
-                    compileExcludePattern = { },
+                    acceptExcludePatterns = { it },
                 )
             val mount = MountEngine.over(host)
 
