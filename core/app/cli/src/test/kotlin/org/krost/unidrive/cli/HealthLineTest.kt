@@ -191,4 +191,34 @@ class HealthLineTest {
             assertEquals(2, lines.size, "the second line comes a full minute after the first")
             job.cancelAndJoin()
         }
+
+    // gkrost/unidrive-cli#1213: the fill direction of the same decision rule — a transfer that starts mid-wait
+    // does not cut the running minute wait short; the line comes at the full interval and the NEXT wait is
+    // the 10 s active cadence.
+    @Test
+    fun `a queue that fills mid wait is not interrupted and the next wait holds the 10 s cadence`() =
+        runTest {
+            val lines = mutableListOf<String>()
+            var depth: Int? = 0
+            val job: Job =
+                DaemonHealthLine(
+                    intervalMs = 60_000,
+                    activeIntervalMs = DaemonHealthCadence.ACTIVE_MS,
+                    scope = backgroundScope,
+                    uploadQueueDepth = { depth },
+                    logLine = { lines += it },
+                ).start()
+            runCurrent() // the first wait is committed at the minute cadence: the queue is empty
+            depth = 3 // uploads start while the minute wait is running
+            advanceTimeBy(59_000)
+            runCurrent()
+            assertEquals(0, lines.size, "the running minute wait is not interrupted by the fill")
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(1, lines.size, "the line comes at the full interval even though the queue filled: $lines")
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(2, lines.size, "the next wait is the 10 s active cadence: $lines")
+            job.cancelAndJoin()
+        }
 }
