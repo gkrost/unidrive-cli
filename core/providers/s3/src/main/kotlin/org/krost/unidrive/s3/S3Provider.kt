@@ -52,6 +52,9 @@ import java.util.HexFormat
  *   longer window for another writer's object to be replaced; off by default).
  * - **Copies** (moves) above 5 GiB go through UploadPartCopy on every vendor.
  */
+// The class sits far over the function threshold on a detekt baseline; RequestStatusReporting (gkrost/unidrive-cli#1214)
+// moved the baseline key (it names the supertypes), so the rule is suppressed like InternxtProvider's instead of re-baselined.
+@Suppress("TooManyFunctions")
 class S3Provider(
     val config: S3Config,
     engine: HttpClientEngine? = null,

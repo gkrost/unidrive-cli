@@ -71,6 +71,9 @@ import java.time.temporal.ChronoUnit
  * - **Team spaces:** when the account's root namespace is not its home namespace, every call carries the root as its
  *   path root, so team folders are visible next to the member folder.
  */
+// The class sits far over the function threshold on a detekt baseline; RequestStatusReporting (gkrost/unidrive-cli#1214)
+// moved the baseline key (it names the supertypes), so the rule is suppressed like InternxtProvider's instead of re-baselined.
+@Suppress("TooManyFunctions")
 class DropboxProvider(
     internal val config: DropboxConfig,
     engine: HttpClientEngine? = null,

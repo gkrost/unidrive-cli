@@ -57,9 +57,6 @@ class GraphApiService(
     internal val baseUrl: String = "${OneDriveConfig.GRAPH_BASE_URL}/${OneDriveConfig.GRAPH_VERSION}",
     // Tests hand in a cache on their own clock and bounds; production uses the defaults.
     private val downloadUrls: DownloadUrlCache = DownloadUrlCache(System::currentTimeMillis),
-    // The attempts open now, for daemon.status's `requests` object (gkrost/unidrive-cli#1214); the client counts into
-    // it. A parameter so that a test can read the registry it drives.
-    private val requestInFlight: org.krost.unidrive.http.RequestInFlight = org.krost.unidrive.http.RequestInFlight(),
     // Tests hand in the clock behind delta_last_seen; production uses the wall clock.
     deltaSeenNow: () -> java.time.Instant = java.time.Instant::now,
     // [rejectedToken] names the token the refused request carried on a forced refresh (#215), so the
@@ -74,6 +71,9 @@ class GraphApiService(
 
     // The seam the daemon attaches its request-attempt recorder to; no sink, no metrics (see attachRequestMetrics).
     private val requestMetrics = RequestMetricsTap()
+
+    // The attempts open now, for daemon.status's `requests` object (gkrost/unidrive-cli#1214); the client counts into it.
+    private val requestInFlight = org.krost.unidrive.http.RequestInFlight()
 
     // archive#644: the token path's leaf is the profile name, so the request log lines carry the account.
     private val httpClient =

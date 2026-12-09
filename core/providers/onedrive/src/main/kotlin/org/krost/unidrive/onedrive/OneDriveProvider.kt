@@ -22,6 +22,9 @@ private const val MAX_FOLDER_CHAIN = 256
 // on the walk: a folder it no longer holds is asked for again).
 private const val MAX_KNOWN_FOLDERS = 100_000
 
+// The class sits far over the function threshold on a detekt baseline; RequestStatusReporting (gkrost/unidrive-cli#1214)
+// moved the baseline key (it names the supertypes), so the rule is suppressed like InternxtProvider's instead of re-baselined.
+@Suppress("TooManyFunctions")
 class OneDriveProvider(
     internal val config: OneDriveConfig = OneDriveConfig(),
     // Tests can inject a transport for both services or a Graph client with a fixed token.
