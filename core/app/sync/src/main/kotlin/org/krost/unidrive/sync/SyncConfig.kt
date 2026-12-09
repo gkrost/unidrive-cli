@@ -447,6 +447,7 @@ data class SyncConfig(
         val excludePatterns: List<String> = emptyList(),
         val hydrationCacheMaxBytes: Long? = null,
         val maxConcurrentTransfersOverride: Int? = null,
+        val maxPendingAttemptsOverride: Int? = null,
         val uploadQueueDepth: Int? = null,
         val cacheAccessGraceMs: Long? = null,
         val downloadStallTimeoutSeconds: Long? = null,
@@ -896,6 +897,7 @@ data class SyncConfig(
             val providerConfigs =
                 providers.mapValues { (name, rp) ->
                     validateDaemonLimit(name, "max_concurrent_transfers", rp.max_concurrent_transfers?.toLong(), 1, MAX_CONCURRENT_TRANSFERS.toLong())
+                    validateDaemonLimit(name, "max_pending_attempts", rp.max_pending_attempts?.toLong(), 1, MAX_PENDING_ATTEMPTS.toLong())
                     validateDaemonLimit(name, "upload_queue_depth", rp.upload_queue_depth?.toLong(), 1, MAX_UPLOAD_QUEUE_DEPTH.toLong())
                     validateDaemonLimit(name, "cache_access_grace_ms", rp.cache_access_grace_ms, 0, MAX_CACHE_ACCESS_GRACE_MS)
                     validateDaemonLimit(name, "download_stall_timeout", rp.download_stall_timeout, MIN_DOWNLOAD_STALL_TIMEOUT_SECONDS, MAX_DOWNLOAD_STALL_TIMEOUT_SECONDS)
@@ -910,6 +912,7 @@ data class SyncConfig(
                         excludePatterns = rp.exclude_patterns ?: emptyList(),
                         hydrationCacheMaxBytes = rp.hydration_cache_max_bytes,
                         maxConcurrentTransfersOverride = rp.max_concurrent_transfers,
+                        maxPendingAttemptsOverride = rp.max_pending_attempts,
                         uploadQueueDepth = rp.upload_queue_depth,
                         cacheAccessGraceMs = rp.cache_access_grace_ms,
                         downloadStallTimeoutSeconds = rp.download_stall_timeout,

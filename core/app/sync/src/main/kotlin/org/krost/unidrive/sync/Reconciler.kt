@@ -171,6 +171,10 @@ class Reconciler(
     var lastUnhydratedFolderDeletes: List<String> = emptyList()
         private set
 
+    // #1323 row 3: how many times an unapplied local change is re-planned before the reconciler stops retrying it.
+    // Set by the host (the engine's constructor argument); the constant is the default.
+    var maxPendingAttempts: Int = org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS
+
     private val unappliedRemoteChanges =
         UnappliedRemoteChanges(
             db,

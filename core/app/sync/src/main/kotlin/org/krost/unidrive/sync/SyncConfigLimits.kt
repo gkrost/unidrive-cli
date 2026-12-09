@@ -11,6 +11,9 @@ package org.krost.unidrive.sync
 /** The ceiling of `max_concurrent_transfers` as typed; the engine then clamps to the provider's audited cap. */
 const val MAX_CONCURRENT_TRANSFERS: Int = 16
 
+/** The ceiling of `max_pending_attempts`. The default itself is [org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS]. */
+const val MAX_PENDING_ATTEMPTS: Int = 100
+
 /**
  * The mount uploads' waiting-queue bound a profile without `upload_queue_depth` gets — the value
  * HydrationImpl's own DEFAULT_UPLOAD_QUEUE_DEPTH default runs at (:app:hydration does not depend on this
@@ -38,6 +41,14 @@ const val MAX_CACHE_ACCESS_GRACE_MS: Long = 3_600_000L
  */
 fun SyncConfig.maxConcurrentTransfersOverride(profileName: String): Int? =
     providers[profileName]?.maxConcurrentTransfersOverride
+
+/**
+ * #1323 row 3: how many times an unapplied local change of this profile (a delete, mkdir or move the engine could
+ * not apply; key `max_pending_attempts`) is re-planned before the reconciler stops retrying it. Bounds unapplied
+ * local changes, not transfers. [org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS] (8) when unset.
+ */
+fun SyncConfig.maxPendingAttempts(profileName: String): Int =
+    providers[profileName]?.maxPendingAttemptsOverride ?: org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS
 
 /**
  * issue#72: how many submitted-but-not-yet-running mount uploads this profile's daemon holds before

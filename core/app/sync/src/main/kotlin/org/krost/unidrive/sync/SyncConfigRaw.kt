@@ -215,6 +215,9 @@ data class RawProvider(
     // issue#72: the daemon's transfer budget (sync pass + mount uploads together); absent = the provider's audited
     // cap, clamped to it at the engine's guard, never past the audit. `unidrive sync` keeps the audited cap.
     val max_concurrent_transfers: Int? = null,
+    // #1323 row 3: how many times an unapplied local change (a delete, mkdir or move the engine could not apply)
+    // is re-planned before the reconciler stops retrying it; absent = PendingLocal.MAX_ATTEMPTS (8).
+    val max_pending_attempts: Int? = null,
     // issue#72: mount uploads waiting before open_write back-pressures; absent = 256. A mount profile only.
     val upload_queue_depth: Int? = null,
     // issue#72: how long a hydration-cache file stays un-evictable after its last use, in ms; absent = 60000. Mount only.

@@ -7,6 +7,9 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.krost.unidrive.sync.MAX_PENDING_ATTEMPTS
+import org.krost.unidrive.sync.SyncConfig
+import org.krost.unidrive.sync.maxPendingAttempts
 import org.krost.unidrive.testing.TestScratch
 import picocli.CommandLine
 import java.io.ByteArrayOutputStream
@@ -94,12 +97,15 @@ class ProfileSetPendingAttemptsTest {
         assertEquals(JsonNull, r.getValue("previous"), "unset before, so no made-up default")
         assertTrue(r.getValue("restart_required").jsonPrimitive.boolean, "the daemon reads it at start")
         assertEquals(withCap + "12\n", config())
+        // The engine reads back through the same parser that validates the key (#1323).
+        assertEquals(12, SyncConfig.parse(config(), "work").maxPendingAttempts("work"))
 
         assertEquals(0, run("profile", "set", "work", "max_pending_attempts", "20", "--json"), stderr())
         assertEquals(12, json().getValue("previous").jsonPrimitive.int)
 
         assertEquals(0, run("profile", "set", "work", "max_pending_attempts", "--unset", "--json"), stderr())
         assertEquals(oneProfile, config())
+        assertEquals(8, SyncConfig.parse(config(), "work").maxPendingAttempts("work"), "unset = the default 8")
     }
 
     @Test
@@ -107,7 +113,10 @@ class ProfileSetPendingAttemptsTest {
         writeConfig(oneProfile)
 
         assertEquals(0, run("profile", "set", "work", "max_pending_attempts", "1", "--json"), stderr())
-        assertEquals(0, run("profile", "set", "work", "max_pending_attempts", "100", "--json"), stderr())
+        assertEquals(0, run("profile", "set", "work", "max_pending_attempts", "1", "--json"), stderr())
+        assertEquals(1, SyncConfig.parse(config(), "work").maxPendingAttempts("work"))
+        assertEquals(0, run("profile", "set", "work", "max_pending_attempts", MAX_PENDING_ATTEMPTS.toString(), "--json"), stderr())
+        assertEquals(MAX_PENDING_ATTEMPTS, SyncConfig.parse(config(), "work").maxPendingAttempts("work"))
         assertEquals(withCap + "100\n", config())
     }
 

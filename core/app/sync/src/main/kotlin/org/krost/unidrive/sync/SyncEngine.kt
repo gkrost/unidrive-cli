@@ -113,6 +113,7 @@ open class SyncEngine(
     // races (Internxt's 2 guards the IV-pinning upload race), so a profile may narrow the budget, never widen it
     // past the audit. `unidrive sync` passes nothing and keeps the audited cap.
     private val maxConcurrentTransfersOverride: Int? = null,
+    private val maxPendingAttempts: Int = org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS,
     private val fastBootstrap: Boolean = false,
     // UD-113: optional structured audit log of mutations (Download/Upload/Delete/Move/
     // CreateRemoteFolder). Wired from CLI/MCP startup; null in tests that don't need it.
@@ -476,8 +477,10 @@ open class SyncEngine(
         // local file against the remote item with the provider's own content hash. Strict
         // (compare, not verify): a provider without a hash answers "cannot tell" (null), never "same".
         sameContent = { localFile, item -> HashVerifier.compare(localFile, item.hash, provider.hashAlgorithm()) },
+        maxPendingAttempts = maxPendingAttempts,
     ).also { r ->
         r.foldCase = caseFolds
+        r.maxPendingAttempts = maxPendingAttempts
         // archive#660: the mirror's ignore rules, applied wherever the exclude patterns are.
         if (mirrorRules != null) r.isIgnored = ::ignoredByRules
         // archive#503: the local names the last scan refused as an NFC clash, asked by the reconciler's folder walk
@@ -4770,7 +4773,7 @@ open class SyncEngine(
             // The same action failing again counts up; at PendingLocal.MAX_ATTEMPTS the reconciler stops planning it.
             val previous = db.pendingLocalMarkAt(path)
             val attempt = if (previous != null && PendingLocal.base(previous) == mark) PendingLocal.attempts(previous) + 1 else 1
-            if (attempt == PendingLocal.MAX_ATTEMPTS) log.warn("{} failed {} times; it is not retried again", action.path, attempt)
+            if (attempt == maxPendingAttempts) log.warn("{} failed {} times; it is not retried again", action.path, attempt)
             if (!db.setPendingLocal(path, PendingLocal.withAttempts(mark, attempt))) {
                 log.warn("Could not mark {} for a later retry: no alive row", action.path)
             }

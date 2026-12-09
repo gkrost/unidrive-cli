@@ -663,6 +663,27 @@ class SyncEngineTest {
             assertEquals(PendingLocal.MAX_ATTEMPTS, placeholder.deleteAttempts)
         }
 
+    // #1323 row 3: the retry count is the profile's `max_pending_attempts`, not the constant — here 2, so the
+    // always-failing delete is given up after two attempts.
+    @Test
+    fun `the profile's retry count bounds an unapplied change's re-planning, not the constant`() =
+        runTest {
+            val placeholder = FlakyPlaceholder(syncRoot, failDeletes = true)
+            val flaky = flakyEngine(placeholder, maxPendingAttempts = 2)
+            provider.files["/poison.txt"] = ByteArray(100)
+            provider.deltaItems = listOf(cloudItem("/poison.txt", size = 100))
+            flaky.syncOnce()
+            provider.deltaItems = listOf(cloudItem("/poison.txt", size = 100, deleted = true))
+            provider.deltaCursor = "cursor-2"
+            flaky.syncOnce()
+            for (i in 3..8) {
+                provider.deltaItems = emptyList()
+                provider.deltaCursor = "cursor-$i"
+                flaky.syncOnce()
+            }
+            assertEquals(2, placeholder.deleteAttempts, "the profile's retry count bounds the re-planning, not the constant's 8")
+        }
+
     @Test
     fun `review 336 - a retried remote delete never discards a local edit made after the failure`() =
         runTest {
@@ -5073,7 +5094,10 @@ class SyncEngineTest {
         mimeType = null,
     )
 
-    private fun flakyEngine(placeholder: PlaceholderManager) =
+    private fun flakyEngine(
+        placeholder: PlaceholderManager,
+        maxPendingAttempts: Int = PendingLocal.MAX_ATTEMPTS,
+    ) =
         SyncEngine(
             provider = provider,
             db = db,
@@ -5082,6 +5106,7 @@ class SyncEngineTest {
             reporter = ProgressReporter.Silent,
             useTrash = false,
             placeholder = placeholder,
+            maxPendingAttempts = maxPendingAttempts,
         )
 
     /** deleteLocal / moveLocal / createPlaceholder throw until their counters run out. useTrash must be false for deleteLocal to run. */

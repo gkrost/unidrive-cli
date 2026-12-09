@@ -91,6 +91,12 @@
             "minimum": 1,
             "maximum": 16
           },
+          "max_pending_attempts": {
+            "description": "How many times an unapplied local change of this profile (a delete, mkdir or move the engine could not apply) is re-planned before the reconciler stops retrying it. Bounds unapplied local changes, not transfers. Default 8.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
           "upload_queue_depth": {
             "description": "How many mount uploads may wait to run before an open_write is held back until a slot frees (back-pressure towards the client). Mount profiles only. Default 256.",
             "type": "integer",

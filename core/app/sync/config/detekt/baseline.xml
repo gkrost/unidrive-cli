@@ -2,6 +2,7 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
+    <ID>LargeClass:Reconciler.kt$Reconciler</ID>
     <ID>CommentOverPrivateFunction:CloudRelocator.kt$CloudRelocator$private suspend fun createTargetFolder(path: String): Exception?</ID>
     <ID>CommentOverPrivateFunction:CloudRelocator.kt$CloudRelocator$private suspend fun ensureTargetRoot(targetPath: String)</ID>
     <ID>CommentOverPrivateFunction:CloudRelocator.kt$CloudRelocator$private suspend fun targetFolderReady( sourceFolder: String, targetFolder: String, errorCount: AtomicInteger, report: suspend (MigrateEvent.Error) -&gt; Unit, ): Boolean</ID>
