@@ -654,9 +654,9 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                     ipcServer.start(this)
 
                     // A profile signed in before ids were kept has no account_id (AccountOwner): once per run, one bounded
-                    // identity call with the credentials just authenticated records it. A failure never stops the run. A
-                    // dry run leaves the profile folder alone.
-                    if (!dryRun) AccountOwner.recordIfMissing(parent.providerConfigDir(), rawProvider)
+                    // identity call with the credentials just authenticated records it. A failure never stops the run. A dry
+                    // run leaves the profile folder alone. The job is kept for the exit's bounded drain (gkrost/unidrive-cli#1400).
+                    val identityJob = if (!dryRun) AccountOwner.recordInBackground(this, parent.providerConfigDir(), rawProvider) else null
 
                     // Ensure webhook subscription if configured
                     val rpConfig = profile.rawProvider
@@ -876,14 +876,13 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                         requestTrace?.let { println(it.render()) }
                         System.out.flush()
                         System.err.flush()
+                        drainIdentityJob(identityJob, shutdown.stopRequested)
                         // Closes the IPC server, the provider, the subscription store and state.db, then releases the
                         // profile lock (SyncShutdown).
                         shutdown.release()
-                        // System.exit triggers JVM shutdown directly. The one shutdown
-                        // hook finds the run released and returns at once → halts within
-                        // milliseconds. Bypasses the runBlocking unwind that
-                        // would otherwise park forever on the AF_UNIX accept
-                        // loop the OS won't let us cancel.
+                        // System.exit triggers JVM shutdown directly. The one shutdown hook finds the run released and
+                        // returns at once → halts within milliseconds. Bypasses the runBlocking unwind that would
+                        // otherwise park forever on the AF_UNIX accept loop the OS won't let us cancel.
                         System.exit(exitCodeFor(failure, reporter.lastFailedCount))
                     }
                 } finally {

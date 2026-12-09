@@ -131,6 +131,9 @@ enum class IpcErrorTokens(
     AuthRequired("auth_required", false),
     AuthFailed("auth_failed", false),
     Forbidden("forbidden", false),
+    // gkrost/unidrive-cli#1119: a read-scope connection past its provider budget (sections 1a and 6). The wait rides in
+    // the reply's `retry_after_ms` member, never after ": ", so the token stays bare.
+    RateLimited("rate_limited", false),
     PresenceRequired("presence_required", false),
     PresenceInvalid("presence_invalid", false),
     PresenceExpired("presence_expired", false),

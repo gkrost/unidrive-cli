@@ -52,17 +52,22 @@ import java.util.HexFormat
  *   longer window for another writer's object to be replaced; off by default).
  * - **Copies** (moves) above 5 GiB go through UploadPartCopy on every vendor.
  */
+// The class sits far over the function threshold on a detekt baseline; RequestStatusReporting (gkrost/unidrive-cli#1214)
+// moved the baseline key (it names the supertypes), so the rule is suppressed like InternxtProvider's instead of re-baselined.
+@Suppress("TooManyFunctions")
 class S3Provider(
     val config: S3Config,
     engine: HttpClientEngine? = null,
     clock: () -> Instant = Instant::now,
     uploadWatchdog: org.krost.unidrive.http.UploadWatchdogLimits = org.krost.unidrive.http.UploadWatchdogLimits.DEFAULT,
-) : CloudProvider {
+) : CloudProvider, org.krost.unidrive.RequestStatusReporting {
     override val id = "s3"
     override val displayName = "S3 / S3-compatible"
 
     private val log = org.slf4j.LoggerFactory.getLogger(S3Provider::class.java)
-    private val api = S3Api(config, engine, clock, uploadWatchdog = uploadWatchdog)
+
+    // internal so tests can call the API service of a provider they built; nothing else outside this class uses it.
+    internal val api = S3Api(config, engine, clock, uploadWatchdog = uploadWatchdog)
     private val uploads = MultipartStore(config.tokenPath.resolve("s3-uploads"))
 
     // How many parts of one multipart upload are in flight at once. The daemon's --upload-concurrency sets it; the
@@ -101,6 +106,9 @@ class S3Provider(
         get() = ConditionalWrite(upload = if (config.vendor.conditionalWrites) WriteGuard.ATOMIC else WriteGuard.EMULATED, delete = WriteGuard.EMULATED)
 
     override fun attachRequestMetrics(sink: org.krost.unidrive.http.RequestMetricsSink?) = api.attachRequestMetrics(sink)
+
+    // gkrost/unidrive-cli#1214: the daemon reads this for daemon.status's `requests` object.
+    override fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot = api.requestStatus()
 
     /** The keys are the credential: one listing of a single key proves them against the bucket. */
     override suspend fun authenticate() {
