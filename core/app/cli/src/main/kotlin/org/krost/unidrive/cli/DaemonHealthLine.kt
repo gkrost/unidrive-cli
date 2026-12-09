@@ -97,7 +97,11 @@ class DaemonHealthLine(
  * active interval (review 6258046589 on gkrost/unidrive-cli#1398). A transfer that starts and ends between
  * two wakes — shorter than the grid itself — still gets none; seeing it needs the queue to push, which is
  * out of scope here. A deadline already armed at the active cadence runs its course once after a drain,
- * like any committed wait. A sample that throws reads as "nothing running" and costs the wake, not the loop.
+ * like any committed wait. Deadlines count wakes, not elapsed time: each wake takes one [pollMs] off the
+ * deadline, so a late wake stretches the interval between two lines (a line is late, never skipped or
+ * doubled), and an interval that is not a whole multiple of [pollMs] lands its line up to one poll late;
+ * the production intervals are whole multiples. A sample that throws reads as "nothing running" and costs
+ * the wake, not the loop.
  */
 class DaemonHealthCadence(
     private val intervalMs: Long,
