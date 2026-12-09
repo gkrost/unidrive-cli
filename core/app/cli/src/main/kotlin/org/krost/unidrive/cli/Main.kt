@@ -940,17 +940,6 @@ internal fun pinSqliteNativeDir(configDir: Path) {
 }
 
 /**
- * Runs the parsed command (picocli's default, [CommandLine.RunLast]) after [pinSqliteNativeDir]: after parsing, so
- * `-c` is honoured, and before any command can open a state.db. The daemon goes through `main` too (launcher,
- * autospawn, the Windows client), so this covers it.
- */
-internal fun pinSqliteNativeDirStrategy(main: Main): CommandLine.IExecutionStrategy =
-    CommandLine.IExecutionStrategy { parseResult ->
-        pinSqliteNativeDir(main.baseConfigDir)
-        CommandLine.RunLast().execute(parseResult)
-    }
-
-/**
  * Schedule a fallback `Runtime.halt()` after a grace period. Backstop for
  * non-daemon worker threads we don't own (socket.io v2.1.2's engine.io
  * dispatcher among them) that prevent `System.exit` from finishing cleanly.

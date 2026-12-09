@@ -30,6 +30,7 @@ import org.krost.unidrive.hydration.PauseGate
 import org.krost.unidrive.hydration.StateDbNameSpellingStore
 import org.krost.unidrive.hydration.provesProviderReachable
 import org.krost.unidrive.hydration.serialiseHydrationEvent
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.Os
 import org.krost.unidrive.ipc.DaemonStatusReply
 import org.krost.unidrive.ipc.StateRows
@@ -174,6 +175,10 @@ class DaemonRuntime(
     // gkrost/unidrive-cli#72: how long a stop waits for the uploads that are transferring before it cancels them
     // (HydrationImpl.UPLOAD_DRAIN_MS); a seam for tests, which need no ten-second waits.
     private val uploadDrainMs: Long = HydrationImpl.UPLOAD_DRAIN_MS,
+    // #1161: the per-install config folder the log-path key lives in. `daemon run` passes the base config folder, so the
+    // daemon hashes under the same key as the one-shot commands beside it; the default (the lock's profile folder) keeps
+    // a runtime a test builds self-contained.
+    private val configDir: Path = ipcTokenDir,
 ) {
     private val log = LoggerFactory.getLogger(DaemonRuntime::class.java)
 
@@ -280,8 +285,10 @@ class DaemonRuntime(
     /**
      * Runs the lifecycle until [close]. gkrost/unidrive-cli#225, #1121: the daemon's profile and build are logback properties ([stampDaemonLog]), so every
      * line of every thread carries them; the scope carries [PerScanMdc] for the `scan` id, the one key that changes.
+     * Also hands the per-install log-path key its config folder and this profile's sync root (#1161), so the daemon
+     * hashes under the key the one-shot commands of the install share.
      */
-    suspend fun start() = withContext(PerScanMdc) { stampDaemonLog(profileName); lifecycle() }
+    suspend fun start() = withContext(PerScanMdc) { stampDaemonLog(profileName); LogPath.use(configDir, listOf(syncRoot)); lifecycle() }
 
     private suspend fun lifecycle() {
         Files.createDirectories(lockFile.parent)
