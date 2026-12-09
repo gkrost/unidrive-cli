@@ -1159,16 +1159,16 @@ class RemoteGather(
         // A provider path (an S3 key, a name the server sends) that names another file than its text once resolved
         // (`/a/../victim.txt` is `<root>/victim.txt`) or holds a control character never reaches the state, the scope
         // or the ignore rules. A live item with one is refused; a tombstone with one reaps only the row of its own id.
-        val pathIssue = remotePathIssue(item.path)
-        if (pathIssue != null && !item.deleted) {
+        val refusal = remotePathIssue(item.path)
+        if (refusal != null && !item.deleted) {
             refusedPathIds.add(item.id)
-            log.warn("Refusing remote item id={} path='{}': {}; it is skipped until the provider names it otherwise", item.id, LogPath.of(item.path), pathIssue)
-            log.debug("Refusing remote item id={} path='{}': {}; it is skipped until the provider names it otherwise", item.id, item.path, pathIssue)
+            log.warn("Refusing remote item id={} path='{}': {}; it is skipped until the provider names it otherwise", item.id, LogPath.of(item.path), refusal)
+            log.debug("Refusing remote item id={} path='{}': {}; it is skipped until the provider names it otherwise", item.id, item.path, refusal)
             return null
         }
         // archive#171: canonicalize the remote path to NFC so it matches the NFC local key
         // in the reconciler (copy only when the form actually changes).
-        if (item.path != "/" && item.path.isNotEmpty() && pathIssue == null) {
+        if (item.path != "/" && item.path.isNotEmpty() && refusal == null) {
             if (refusedPathIds.isNotEmpty()) refusedPathIds.remove(item.id)
             val n = PathNormalizer.nfc(item.path)
             if (n == item.path) {
