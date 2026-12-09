@@ -161,10 +161,12 @@ class LogPathGuardTest {
 
     private val callStart = Regex("""(?:\b\w*(?:[Ll]og|[Ll]ogger|LOG)|getLogger\([^)]*\))\.(warn|error)\(""")
 
-    // A path word: whole word (lowercase, upper snake) or camelCase/snake_case component, optional plural s; plus the
-    // bare word `name`. Deliberately no `name` as a component (profileName) and no `key` — see the class KDoc.
+    // A path word: whole word (lowercase, capitalized, upper snake) or camelCase/snake_case component, optional
+    // plural s; plus the bare word `name`. Deliberately no `name` as a component (profileName) and no `key` — see
+    // the class KDoc.
     private val pathWord = Regex(
         """(?<![A-Za-z0-9])(?:path|dir|file|folder|root|target|trigger)s?(?![a-z0-9])|""" +
+            """(?<![A-Za-z0-9])(?:Path|Dir|File|Folder|Root|Target|Trigger)s?(?![a-z0-9])|""" +
             """(?<![A-Za-z0-9])(?:PATH|DIR|FILE|FOLDER|ROOT|TARGET|TRIGGER)(?![A-Za-z0-9])|""" +
             """(?<=[a-z0-9])(?:Path|Dir|File|Folder|Root|Target|Trigger)s?(?![a-z0-9])|""" +
             """(?<![A-Za-z0-9_])name(?![A-Za-z0-9_])""",
