@@ -63,8 +63,8 @@ internal fun Main.wrapWithXtra(
     // AES ones here, age-v1 and tink-aes-gcm inside their strategy).
     val strategy =
         when (algorithm) {
-            XtraAlgorithm.AES_GCM_SYM -> AesGcmStrategy.symmetric(lazy { XtraSymmetricKeyStore(keyPath).also { store -> withXtraPassphrase(store::load) } })
-            XtraAlgorithm.AES_GCM -> AesGcmStrategy(lazy { XtraKeyManager(keyPath).also { keys -> withXtraPassphrase(keys::load) } })
+            XtraAlgorithm.AES_GCM_SYM -> AesGcmStrategy.symmetric(lazy { XtraSymmetricKeyStore(keyPath).also { store -> withXtraPassphrase(use = store::load) } })
+            XtraAlgorithm.AES_GCM -> AesGcmStrategy(lazy { XtraKeyManager(keyPath).also { keys -> withXtraPassphrase(use = keys::load) } })
             XtraAlgorithm.AGE_V1 -> AgeV1Strategy(lazy { XtraAgeKeyStore(keyPath) }, this::xtraPassphrase)
             XtraAlgorithm.TINK_AES_GCM -> TinkStreamingStrategy(lazy { XtraTinkKeyStore(keyPath) }, this::xtraPassphrase)
         }
@@ -76,13 +76,31 @@ internal fun Main.wrapWithXtra(
 
 /**
  * Why the X-tra passphrase is needed, the first clause of the no-source refusal (issue#1363): a profile
- * with X-tra on is being opened — import-key asks before any profile exists and names its own reason
- * ([XTRA_PASSPHRASE_IMPORT_REASON]).
+ * with X-tra on is being opened. Every caller that resolves it before any profile exists names its own
+ * reason ([XTRA_PASSPHRASE_IMPORT_REASON], [XTRA_PASSPHRASE_INIT_REASON], [XTRA_PASSPHRASE_INIT_AGE_REASON],
+ * [XTRA_PASSPHRASE_EXPORT_AGE_REASON], [XTRA_PASSPHRASE_IMPORT_AGE_REASON], [XTRA_PASSPHRASE_INIT_TINK_REASON]).
  */
 internal const val XTRA_PASSPHRASE_PROFILE_REASON = "xtra_encryption is on"
 
-/** The import's own reason for needing the passphrase: it checks the imported key with it. */
+/** `xtra import-key`: the import checks the key with the passphrase. */
 internal const val XTRA_PASSPHRASE_IMPORT_REASON = "importing an X-tra key needs its passphrase to check it"
+
+/** `xtra init` (aes-gcm-sym): the fresh key is sealed under the installation's passphrase. */
+internal const val XTRA_PASSPHRASE_INIT_REASON = "generating an X-tra key needs a passphrase to seal it"
+
+/** `xtra init-age`: the fresh identity is sealed under the installation's passphrase. */
+internal const val XTRA_PASSPHRASE_INIT_AGE_REASON = "generating an age identity needs a passphrase to seal it"
+
+/** `xtra export-age`: the identity file opens only under the installation's passphrase. */
+internal const val XTRA_PASSPHRASE_EXPORT_AGE_REASON =
+    "exporting an age identity needs the installation's passphrase to decrypt it"
+
+/** `xtra import-age`: the imported identity is sealed into the installation's envelope. */
+internal const val XTRA_PASSPHRASE_IMPORT_AGE_REASON =
+    "importing an age identity needs the installation's passphrase to seal it"
+
+/** `xtra init-tink`: the fresh keyset is sealed under the installation's passphrase. */
+internal const val XTRA_PASSPHRASE_INIT_TINK_REASON = "generating a tink keyset needs a passphrase to seal it"
 
 /**
  * The X-tra passphrase, resolved through the same chain as the vault's: env, a systemd
@@ -137,9 +155,10 @@ internal fun Main.xtraPassphrase(sources: PassphraseSources, reason: String = XT
 /**
  * Resolves the X-tra passphrase through the chain for [use], its only use, and zeroes it once [use] answered — also
  * when it throws (#1322). Every source of the chain hands a fresh array, so the one zeroed is never a caller's copy.
+ * [reason] says why it is needed, in the refusal, as for [xtraPassphrase].
  */
-internal inline fun <T> Main.withXtraPassphrase(use: (CharArray) -> T): T {
-    val passphrase = xtraPassphrase()
+internal inline fun <T> Main.withXtraPassphrase(reason: String = XTRA_PASSPHRASE_PROFILE_REASON, use: (CharArray) -> T): T {
+    val passphrase = xtraPassphrase(reason)
     try {
         return use(passphrase)
     } finally {

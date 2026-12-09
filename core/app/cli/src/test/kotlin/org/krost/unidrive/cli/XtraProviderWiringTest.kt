@@ -56,13 +56,16 @@ class XtraProviderWiringTest {
     // ── #1363: the no-passphrase-source refusal names the caller's reason for needing the passphrase ──
 
     /**
-     * Runs `xtra import-key` against an empty config dir (no profile, no config.toml — the restore-on-a-new-machine
-     * case) with no passphrase source, capturing what the refusal prints. Returns exit code, stdout, stderr.
+     * Runs an `xtra` key verb against an empty config dir (no profile, no config.toml — the restore-on-a-new-machine
+     * case) with no passphrase source, capturing what the refusal prints. [setup] lays down the key files the verb
+     * needs and answers its arguments after "xtra". Returns exit code, stdout, stderr.
      */
-    private fun importKeyWithoutPassphraseSource(nonInteractive: Boolean): Triple<Int, String, String> {
-        val dir = TestScratch.directory("xtra-wiring-import-reason")
-        val input = Files.createDirectories(dir.resolve("backup"))
-        XtraSymmetricKeyStore(input.resolve("xtra-sym.key")).generate("importpass123".toCharArray())
+    private fun runVerbWithoutPassphraseSource(
+        nonInteractive: Boolean = false,
+        setup: (java.nio.file.Path) -> Array<String> = { emptyArray() },
+    ): Triple<Int, String, String> {
+        val dir = TestScratch.directory("xtra-wiring-verb-reason")
+        val verbArgs = setup(dir)
         val cfg = Files.createDirectories(dir.resolve("cfg"))
         val out = ByteArrayOutputStream()
         val err = ByteArrayOutputStream()
@@ -77,7 +80,7 @@ class XtraProviderWiringTest {
             }
             val cmd = CommandLine(main)
             cmd.executionExceptionHandler = cliExecutionExceptionHandler
-            cmd.execute("-c", cfg.toString(), "xtra", "import-key", "--input", input.toString())
+            cmd.execute("-c", cfg.toString(), "xtra", *verbArgs)
         } finally {
             System.setOut(originalOut)
             System.setErr(originalErr)
@@ -85,18 +88,29 @@ class XtraProviderWiringTest {
         return Triple(code, out.toString(Charsets.UTF_8), err.toString(Charsets.UTF_8))
     }
 
+    private fun importKeyWithoutPassphraseSource(nonInteractive: Boolean): Triple<Int, String, String> =
+        runVerbWithoutPassphraseSource(nonInteractive) { dir ->
+            val input = Files.createDirectories(dir.resolve("backup"))
+            XtraSymmetricKeyStore(input.resolve("xtra-sym.key")).generate("importpass123".toCharArray())
+            arrayOf("import-key", "--input", input.toString())
+        }
+
+    /** The refusal names the caller's reason, the sources as today, no doubled parenthesis; the hint line stays. */
+    private fun assertRefusalNamesItsReason(err: String, reason: String) {
+        assertContains(
+            err,
+            "Error: $reason but no passphrase is available: no passphrase source is available (an environment variable",
+        )
+        assertFalse(err.contains("xtra_encryption"), "nothing has xtra_encryption on: $err")
+        assertFalse(err.contains("))"), "the doubled parenthesis is gone: $err")
+        assertContains(err, "Configure UNIDRIVE_XTRA_PASS, a systemd credential named unidrive-xtra-pass")
+    }
+
     @Test
     fun `an import-key without a passphrase source blames the import, not a profile's xtra_encryption`() {
         val (code, _, err) = importKeyWithoutPassphraseSource(nonInteractive = false)
         assertEquals(1, code, err)
-        assertContains(
-            err,
-            "Error: importing an X-tra key needs its passphrase to check it but no passphrase is available: " +
-                "no passphrase source is available (an environment variable",
-        )
-        assertFalse(err.contains("xtra_encryption"), "nothing has xtra_encryption on: there is no profile: $err")
-        assertFalse(err.contains("))"), "the doubled parenthesis is gone: $err")
-        assertContains(err, "Configure UNIDRIVE_XTRA_PASS, a systemd credential named unidrive-xtra-pass")
+        assertRefusalNamesItsReason(err, "importing an X-tra key needs its passphrase to check it")
         assertContains(err, "Error: no X-tra passphrase available")
     }
 
@@ -111,6 +125,57 @@ class XtraProviderWiringTest {
         assertContains(err, "set UNIDRIVE_XTRA_PASS, a systemd credential named unidrive-xtra-pass")
         assertFalse(err.contains("xtra_encryption"), "nothing has xtra_encryption on: there is no profile: $err")
         assertFalse(err.contains("))"), "the doubled parenthesis is gone: $err")
+    }
+
+    @Test
+    fun `an init without a passphrase source names sealing the key, not xtra_encryption`() {
+        val (code, _, err) = runVerbWithoutPassphraseSource { arrayOf("init") }
+        assertEquals(1, code, err)
+        assertRefusalNamesItsReason(err, "generating an X-tra key needs a passphrase to seal it")
+        assertContains(err, "Error: no X-tra passphrase available")
+    }
+
+    @Test
+    fun `an init-age without a passphrase source names sealing the identity, not xtra_encryption`() {
+        val (code, _, err) = runVerbWithoutPassphraseSource { arrayOf("init-age") }
+        assertEquals(1, code, err)
+        assertRefusalNamesItsReason(err, "generating an age identity needs a passphrase to seal it")
+        assertContains(err, "Error: no X-tra passphrase available")
+    }
+
+    @Test
+    fun `an init-tink without a passphrase source names sealing the keyset, not xtra_encryption`() {
+        val (code, _, err) = runVerbWithoutPassphraseSource { arrayOf("init-tink") }
+        assertEquals(1, code, err)
+        assertRefusalNamesItsReason(err, "generating a tink keyset needs a passphrase to seal it")
+        assertContains(err, "Error: no X-tra passphrase available")
+    }
+
+    @Test
+    fun `an import-age without a passphrase source names sealing the identity, not xtra_encryption`() {
+        val (code, _, err) = runVerbWithoutPassphraseSource { dir ->
+            val input = Files.createDirectories(dir.resolve("backup"))
+            val store = XtraAgeKeyStore(input.resolve("xtra-age.key"))
+            store.generate("import-age-pass123".toCharArray())
+            Files.writeString(input.resolve("xtra-age-identity.txt"), store.exportIdentity("import-age-pass123".toCharArray()))
+            arrayOf("import-age", "--input", input.toString())
+        }
+        assertEquals(1, code, err)
+        assertRefusalNamesItsReason(err, "importing an age identity needs the installation's passphrase to seal it")
+        assertContains(err, "Error: no X-tra passphrase available")
+    }
+
+    @Test
+    fun `an export-age without a passphrase source names decrypting the identity, not xtra_encryption`() {
+        val (code, _, err) = runVerbWithoutPassphraseSource { dir ->
+            val cfg = Files.createDirectories(dir.resolve("cfg"))
+            XtraAgeKeyStore(cfg.resolve("xtra-age.key")).generate("export-age-pass1".toCharArray())
+            Files.createDirectories(dir.resolve("safe"))
+            arrayOf("export-age", "--output", dir.resolve("safe").toString())
+        }
+        assertEquals(1, code, err)
+        assertRefusalNamesItsReason(err, "exporting an age identity needs the installation's passphrase to decrypt it")
+        assertContains(err, "Error: no X-tra passphrase available")
     }
 
     @Test
