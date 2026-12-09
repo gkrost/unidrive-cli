@@ -169,7 +169,7 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
 - `share` — generate a shareable link for a file or folder
 - `trash` — trash emulation (`list`, `restore`, `purge`)
 - `versions` — versioned files (`list`, `restore`, `purge`)
-- `relocate` — migrate data between cloud providers (`--from`, `--to`, `--delete-source`; the delete pass removes only what the migration transferred, by id, and is refused after any failed or size-only-skipped file). A declined delete confirmation is not a failure: nothing is deleted and the command exits 0; whether a declined prompt should instead answer `cancelled` with exit 1 is still an open decision (gkrost/unidrive-cli#1377)
+- `relocate` — migrate data between cloud providers (`--from`, `--to`, `--delete-source`; the delete pass removes only what the migration transferred, by id, and is refused after any failed or size-only-skipped file). A declined delete confirmation is not a failure: nothing is deleted and the command exits 0 (gkrost/unidrive-cli#1377)
 - `vault` — credential vault (`init`, `encrypt`, `decrypt`, `change-passphrase`, `forget`, `seal-credentials`,
   `xtra-set`, `xtra-clear`, `internxt-password-set`, `internxt-password-clear`). Every subcommand takes `--json`: it
   prints the result, or the refusal with its error token, as one JSON object and never prompts. Passphrases and
