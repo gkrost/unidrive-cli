@@ -317,6 +317,8 @@ open class SyncEngine(
             maxBandwidthKbps = maxBandwidthKbps,
             maxConcurrentTransfersOverride = maxConcurrentTransfersOverride,
             bulkReapGuard = bulkReapGuard,
+            fastBootstrap = fastBootstrap,
+            includeShared = includeShared,
             mountIgnore = mountIgnore,
             cacheRoot = cacheRoot,
             cacheKey = cacheKey,
