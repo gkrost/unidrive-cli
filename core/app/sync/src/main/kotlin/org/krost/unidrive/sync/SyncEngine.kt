@@ -10,6 +10,7 @@ import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.Os
 import org.krost.unidrive.io.stagingSiblingName
 import org.krost.unidrive.DownloadReceipt
@@ -2031,7 +2032,8 @@ open class SyncEngine(
                 }
                 else -> "no space left in the cloud storage"
             }
-        log.warn("Deferred {} to the next pass: {} ({})", action.path, reason, e.message)
+        log.warn("Deferred {} to the next pass: {} ({})", LogPath.of(action.path), reason, e.javaClass.simpleName)
+        log.debug("Deferred {} to the next pass: {} ({})", action.path, reason, e.message)
         reporter.onWarning("Deferred: ${action.path} - $reason; retried on the next pass")
     }
 
@@ -4949,12 +4951,10 @@ open class SyncEngine(
         action: SyncAction.DownloadContent,
         e: PermanentDownloadFailureException,
     ) {
-        log.warn(
-            "Permanent download failure for {}: {}: {} — quarantining row",
-            action.path,
-            e.javaClass.simpleName,
-            e.message,
-        )
+        val reason =
+            if (e is org.krost.unidrive.RemoteContentRefusedDownloadException) e.reason else e.javaClass.simpleName
+        log.warn("Permanent download failure for {}: {} — quarantining row", LogPath.of(action.path), reason)
+        log.debug("Permanent download failure for {}: {}: {} — quarantining row", action.path, e.javaClass.simpleName, e.message)
         reporter.onWarning("Permanent failure: ${action.path} - ${e.message}")
         logFailure(action, e)
         // A refusal by the name itself must not materialise the name: restoreToPlaceholder would write a 0-byte
@@ -5005,12 +5005,10 @@ open class SyncEngine(
         if (e is org.krost.unidrive.NameRefusedException) {
             db.markNameBlocked(action.path, e.reason, e.sibling)
         }
-        log.warn(
-            "Permanent upload refusal for {}: {}{}",
-            action.path,
-            e.message,
-            if (recorded) " — will skip unchanged content" else " — could not persist refusal",
-        )
+        val warnReason = if (e is org.krost.unidrive.NameRefusedException) e.reason else e.javaClass.simpleName
+        val suffix = if (recorded) " — will skip unchanged content" else " — could not persist refusal"
+        log.warn("Permanent upload refusal for {}: {}{}", LogPath.of(action.path), warnReason, suffix)
+        log.debug("Permanent upload refusal for {}: {}{}", action.path, e.message, suffix)
         reporter.onWarning("Upload refused: ${action.path} - ${e.message}")
         logFailure(action, e)
     }
