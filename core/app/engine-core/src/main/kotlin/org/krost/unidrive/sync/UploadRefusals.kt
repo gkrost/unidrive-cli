@@ -63,6 +63,7 @@ object UploadRefusals {
     private fun isPlanLimitReason(reason: String): Boolean =
         reason == PlanLimitException.REASON || reason.startsWith("${PlanLimitException.REASON}: ")
 
-    private fun isDeadlineToken(reason: String): Boolean =
+    /** Whether [reason] is a refusal that carries a deadline and lifts at it (a plan refusal, or #1352's insecure shard URL). */
+    fun isDeadlineToken(reason: String): Boolean =
         isPlanLimitReason(reason) || reason == InsecureShardUrlUploadException.REASON
 }

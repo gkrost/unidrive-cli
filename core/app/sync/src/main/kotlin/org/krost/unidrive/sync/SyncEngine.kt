@@ -4958,7 +4958,9 @@ open class SyncEngine(
         // A refusal by the name itself must not materialise the name: restoreToPlaceholder would write a 0-byte
         // stub under the very path (or into the very folder) the local filesystem cannot hold (#287). A scheme
         // refusal (#1352) is the server's property, not the bytes': the row is retried on the next pass, so it
-        // is not quarantined below. Every other refusal leaves the stub and quarantines.
+        // is not quarantined below. Every other refusal leaves the stub and quarantines. The cost of a retry:
+        // the guard sits after the drive metadata and the bridge-info call, so about two provider requests, one
+        // WARN and one journal line per pass per refused file — before the shard request, not before any request.
         if (e is UnsupportedRemoteObjectDownloadException) {
             restoreRowToPlaceholder(action.path, action.remoteItem)
         } else {
