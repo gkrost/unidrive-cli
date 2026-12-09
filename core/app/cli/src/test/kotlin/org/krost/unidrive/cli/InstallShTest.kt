@@ -188,6 +188,24 @@ class InstallShTest {
         assertTrue(Files.exists(lib.resolve("unidrive-1.jar")), "the jar itself is still installed")
     }
 
+    // gkrost/unidrive-cli#1392: AutoCreateSharedArchive dumps the classes of the FIRST run after a jar change, so the
+    // install makes that run a representative one: a dry-run sync in a throwaway config dir, never the user's.
+    @Test
+    fun install_trains_the_startup_cache_with_a_sync_dry_run_in_a_throwaway_config_dir() {
+        val jdk = Files.createDirectories(dir.resolve("fakejdk"))
+        Files.writeString(jdk.resolve("release"), "JAVA_VERSION=\"25.0.1\"\n")
+        val fakeJava = Files.createDirectories(jdk.resolve("bin")).resolve("java")
+        val argsLog = dir.resolve("java-args.log")
+        Files.writeString(fakeJava, "#!/bin/sh\necho \"\$*\" >> '$argsLog'\n")
+        fakeJava.toFile().setExecutable(true)
+        install(path = jdk.resolve("bin"))
+        val trained = Files.readAllLines(argsLog).filter { it.contains("sync --dry-run") }
+        assertEquals(1, trained.size, "exactly one training run: ${Files.readAllLines(argsLog)}")
+        val configDir = Regex("""-c (\S+) sync --dry-run""").find(trained.single())?.groupValues?.get(1)
+        assertTrue(configDir != null && !configDir.startsWith(home.toString()), "the training config dir is not under the user's HOME: $trained")
+        assertTrue(!Files.exists(Path.of(configDir)), "the throwaway config dir is removed after the run")
+    }
+
     @Test
     fun active_unidrive_units_are_stopped_before_the_copy_and_started_again_after() {
         install()

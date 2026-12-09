@@ -208,6 +208,21 @@ sed -e "s|@STATIC_FLAGS_SH@|${STATIC_FLAGS% }|" -e "s|@JAR@|${INSTALL_LIB}/${CLI
 chmod +x "${INSTALL_BIN}/unidrive"
 echo "  ${INSTALL_BIN}/unidrive"
 
+# Training run for the startup cache (gkrost/unidrive-cli#1392). The launcher's AutoCreateSharedArchive writes
+# unidrive.jsa at the exit of the FIRST run after a jar change, holding only the classes THAT run loaded: a first
+# `--version` or `auth` leaves every later `ls` and `sync` loading the engine from the jar. Make the first run a
+# representative one: a one-shot dry-run sync of a localfs profile in a throwaway config dir (never the user's
+# config, vault or state). Measured (JDK 25, local): cache trained by --version vs by sync --dry-run, `sync
+# --dry-run` 0.75 s -> 0.58 s, `ls` 0.53 s -> 0.45 s. Best effort: a failed run just leaves the cache to the
+# first real command, as before.
+TRAIN_DIR="$(mktemp -d)"
+mkdir -p "${TRAIN_DIR}/cfg" "${TRAIN_DIR}/remote" "${TRAIN_DIR}/sync"
+echo train > "${TRAIN_DIR}/remote/a.txt"
+printf '[general]\ndefault_profile = "train"\n\n[providers.train]\ntype = "localfs"\nmode = "mirror"\nsync_root = "%s"\nroot_path = "%s"\n' \
+    "${TRAIN_DIR}/sync" "${TRAIN_DIR}/remote" > "${TRAIN_DIR}/cfg/config.toml"
+timeout 120 "${INSTALL_BIN}/unidrive" -c "${TRAIN_DIR}/cfg" sync --dry-run >/dev/null 2>&1 </dev/null || true
+rm -rf "${TRAIN_DIR}"
+
 # Log directory
 mkdir -p "${LOG_DIR}"
 
