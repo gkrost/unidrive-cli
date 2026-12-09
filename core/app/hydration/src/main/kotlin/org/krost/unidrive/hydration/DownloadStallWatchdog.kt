@@ -3,6 +3,7 @@ package org.krost.unidrive.hydration
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 
 /**
@@ -42,7 +43,8 @@ class DownloadStallWatchdog(
             } catch (e: DownloadStalledException) {
                 abandoned()
                 if (n >= attempts) throw e
-                log.warn("download of {} made no progress for {} s; abandoned and started again (attempt {} of {})", path, timeoutMs / 1000, n + 1, attempts)
+                log.warn("download of {} made no progress for {} s; abandoned and started again (attempt {} of {})", LogPath.of(path), timeoutMs / 1000, n + 1, attempts)
+                log.debug("download of {} made no progress for {} s; abandoned and started again (attempt {} of {})", path, timeoutMs / 1000, n + 1, attempts)
                 n++
             }
         }

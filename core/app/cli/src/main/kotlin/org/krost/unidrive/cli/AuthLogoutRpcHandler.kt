@@ -4,6 +4,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.auth.CredentialProtectionException
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.ipc.AuthLogoutReply
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.UploadsPendingReply
@@ -95,10 +96,12 @@ internal class AuthLogoutRpcHandler(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: CredentialProtectionException) {
-                log.warn("auth.logout: the credential marker of '{}' could not be removed from the secret store: {}", profileDir, e.message)
+                log.warn("auth.logout: the credential marker of '{}' could not be removed from the secret store: {}", LogPath.of(profileDir), e.javaClass.simpleName)
+                log.debug("auth.logout: the credential marker of '{}' could not be removed from the secret store: {}", profileDir, e.message)
                 return CREDENTIAL_PROTECTION
             } catch (e: Exception) {
-                log.warn("auth.logout: revoking the token of '{}' failed: {}", profileDir, e.javaClass.simpleName)
+                log.warn("auth.logout: revoking the token of '{}' failed: {}", LogPath.of(profileDir), e.javaClass.simpleName)
+                log.debug("auth.logout: revoking the token of '{}' failed: {}", profileDir, e.javaClass.simpleName)
                 Revocation.FAILED
             }
         // Before the files go: a refresh the daemon's instance still had under way stores nothing from now on, and one
