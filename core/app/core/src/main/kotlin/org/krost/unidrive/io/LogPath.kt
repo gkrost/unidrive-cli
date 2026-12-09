@@ -80,42 +80,20 @@ public object LogPath {
     @Suppress("TooGenericExceptionCaught") // whatever goes wrong with the key, logging goes on with the process key
     private fun loadKey(keyFile: Path): ByteArray =
         try {
-            readKey(keyFile) ?: makeKey(keyFile) ?: readKey(keyFile)
-                ?: replaceUnusableKey(keyFile)
-                ?: fallback("it is not a key")
+            readKey(keyFile) ?: makeKey(keyFile) ?: readKey(keyFile) ?: fallback("it is not a key")
         } catch (e: Exception) {
             fallback(e.javaClass.simpleName)
         }
-
-    // A file that is not a key (empty, truncated) would fall back on every start, so the install never regains
-    // restart-stable hashes on its own. Replaced once through the same owner-only temp-and-link path a fresh key
-    // takes, with one WARN that says so. A folder in the key's place, or a file that cannot be deleted, falls
-    // back as before.
-    @Suppress("TooGenericExceptionCaught") // whatever goes wrong with the key, logging goes on with the process key
-    private fun replaceUnusableKey(keyFile: Path): ByteArray? {
-        if (!Files.isRegularFile(keyFile)) return null
-        try {
-            Files.deleteIfExists(keyFile)
-        } catch (_: IOException) {
-            return null
-        }
-        log.warn("The path hash key {} did not hold a key; it was replaced", KEY_FILE)
-        return makeKey(keyFile) ?: readKey(keyFile)
-    }
-
-    private fun readKey(keyFile: Path): ByteArray? {
-        val bytes = if (Files.isRegularFile(keyFile)) Files.readAllBytes(keyFile).takeIf { it.size == KEY_BYTES } else null
-        if (bytes != null) tightenOwnerOnly(keyFile)
-        return bytes
-    }
 
     // Creation makes the key owner-only; a file an older version made wider is tightened when it is read, so the
     // decision's "owner-only in the config folder" holds for the file's whole life. Best effort: a failure to
     // tighten is a WARN, never a broken command. A file system without POSIX modes is left as it is.
     @Suppress("TooGenericExceptionCaught") // whatever goes wrong with the key, logging goes on with the process key
-    private fun tightenOwnerOnly(keyFile: Path) {
+    private fun readKey(keyFile: Path): ByteArray? {
+        val bytes = if (Files.isRegularFile(keyFile)) Files.readAllBytes(keyFile).takeIf { it.size == KEY_BYTES } else null
+        if (bytes == null) return null
         try {
-            if (!Files.getFileStore(keyFile).supportsFileAttributeView(PosixFileAttributeView::class.java)) return
+            if (!Files.getFileStore(keyFile).supportsFileAttributeView(PosixFileAttributeView::class.java)) return bytes
             if (Files.getPosixFilePermissions(keyFile) != OWNER_ONLY) {
                 Files.setPosixFilePermissions(keyFile, OWNER_ONLY)
                 log.warn("The path hash key {} was wider than owner-only; it was tightened", KEY_FILE)
@@ -123,6 +101,7 @@ public object LogPath {
         } catch (e: Exception) {
             log.warn("The path hash key {} could not be tightened to owner-only ({})", KEY_FILE, e.javaClass.simpleName)
         }
+        return bytes
     }
 
     // Written to an owner-only temp file and linked into place, so a second process never reads a half-written key.
@@ -134,7 +113,35 @@ public object LogPath {
             Files.createLink(keyFile, temp)
             return key
         } catch (_: FileAlreadyExistsException) {
-            return null
+            // A file in the key's place that is not a key (empty, truncated — an older version could leave it) would
+            // fall back on every start, so the install never regains restart-stable hashes on its own. It is replaced
+            // through this same owner-only temp-and-link path, with one WARN: the new bytes go to their own temp
+            // first, and the unusable file goes only once they are on disk. A folder in the key's place, or a file
+            // that cannot be deleted, stays as it is and the caller falls back. A file that already holds a key
+            // (another process won the creation) is kept, and the caller re-reads it.
+            val replaceable =
+                try {
+                    Files.isRegularFile(keyFile) && Files.size(keyFile) != KEY_BYTES.toLong()
+                } catch (_: IOException) {
+                    false
+                }
+            if (!replaceable) return null
+            val repairTemp = keyFile.resolveSibling("$KEY_FILE.${System.nanoTime()}.tmp")
+            try {
+                Files.write(createOwnerOnlyFile(repairTemp), key)
+                Files.deleteIfExists(keyFile)
+                Files.createLink(keyFile, repairTemp)
+                log.warn("The path hash key {} did not hold a key; it was replaced", KEY_FILE)
+                return key
+            } catch (_: FileAlreadyExistsException) {
+                return null // another process replaced it first; the caller re-reads its key
+            } finally {
+                try {
+                    Files.deleteIfExists(repairTemp)
+                } catch (_: IOException) {
+                    // the repair temp is owner-only; nothing more to do
+                }
+            }
         } finally {
             try {
                 Files.deleteIfExists(temp)

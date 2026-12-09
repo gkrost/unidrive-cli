@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 class LogPathTest {
     private val scratch = TestScratch.directory("log-path")
     // LogPath.KEY_BYTES is private; a change to the key's length must update this test on purpose.
-    private val KEY_SIZE = 32
+    private val expectedKeySize = 32
     private val twelveHex = Regex("[0-9a-f]{12}")
 
     private fun expectedUnder(
@@ -133,7 +133,7 @@ class LogPathTest {
 
         LogPath.use(dir)
 
-        assertTrue(Files.size(keyFile) == KEY_SIZE.toLong(), "a start must leave a key, not an empty file")
+        assertTrue(Files.size(keyFile) == expectedKeySize.toLong(), "a start must leave a key, not an empty file")
         assertEquals(expectedUnder(Files.readAllBytes(keyFile), "/Docs/report.pdf"), LogPath.of("/Docs/report.pdf"))
     }
 
@@ -145,7 +145,7 @@ class LogPathTest {
 
         LogPath.use(dir)
 
-        assertTrue(Files.size(keyFile) == KEY_SIZE.toLong(), "a start must leave a key, not a 3-byte file")
+        assertTrue(Files.size(keyFile) == expectedKeySize.toLong(), "a start must leave a key, not a 3-byte file")
         assertEquals(expectedUnder(Files.readAllBytes(keyFile), "/Docs/report.pdf"), LogPath.of("/Docs/report.pdf"))
     }
 
@@ -155,7 +155,7 @@ class LogPathTest {
         Files.write(dir.resolve(LogPath.KEY_FILE), ByteArray(0))
         val keyFile = dir.resolve(LogPath.KEY_FILE)
         LogPath.use(dir)
-        assertTrue(Files.size(keyFile) == KEY_SIZE.toLong(), "the repair must leave a key on disk")
+        assertTrue(Files.size(keyFile) == expectedKeySize.toLong(), "the repair must leave a key on disk")
         val afterRepair = LogPath.of("/Docs/report.pdf")
         assertEquals(expectedUnder(Files.readAllBytes(keyFile), "/Docs/report.pdf"), afterRepair)
 
