@@ -14,6 +14,5 @@
     <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun holdsListableKey( prefix: String, skipped: DotSegmentSkips, ): Boolean</ID>
     <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun keysWithEtags(prefix: String): Map&lt;String, String?&gt;</ID>
     <ID>TooManyFunctions:S3Api.kt$S3Api : AutoCloseable</ID>
-    <ID>TooManyFunctions:S3Provider.kt$S3Provider : CloudProvider</ID>
   </CurrentIssues>
 </SmellBaseline>
