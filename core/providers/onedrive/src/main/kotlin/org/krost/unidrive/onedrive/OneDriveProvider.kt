@@ -11,6 +11,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.withLocalIoRetry
 import org.krost.unidrive.io.withLocalIoRetryBlocking
 
@@ -432,6 +433,12 @@ class OneDriveProvider(
             log.warn(
                 "OneDrive refuses the name of '{}' as a similar name of an existing sibling; landing the local copy as '{}' " +
                     "instead (the local name is kept, the mapping is recorded by the engine).",
+                LogPath.of(remotePath),
+                LogPath.of(serverPath),
+            )
+            log.debug(
+                "OneDrive refuses the name of '{}' as a similar name of an existing sibling; landing the local copy as '{}' " +
+                    "instead (the local name is kept, the mapping is recorded by the engine).",
                 remotePath,
                 serverPath,
             )
@@ -458,6 +465,13 @@ class OneDriveProvider(
         // not a guarded replace). Routes distinctly from a 409 nameAlreadyExists.
         suspend fun keepBothBesideConcurrentEdit(): CloudItem {
             log.warn(
+                "#291: OneDrive replace of '{}' hit 412 Precondition Failed — a concurrent remote " +
+                    "edit landed since the engine planned this upload. Preserving the remote change " +
+                    "untouched and landing the local copy as a keep-both copy (conflictBehavior=rename) " +
+                    "rather than overwriting it.",
+                LogPath.of(remotePath),
+            )
+            log.debug(
                 "#291: OneDrive replace of '{}' hit 412 Precondition Failed — a concurrent remote " +
                     "edit landed since the engine planned this upload. Preserving the remote change " +
                     "untouched and landing the local copy as a keep-both copy (conflictBehavior=rename) " +
@@ -499,6 +513,11 @@ class OneDriveProvider(
                     log.warn(
                         "UD-307: OneDrive rejected '{}' with nameAlreadyExists on a replace. Sync continues; " +
                             "rename the source file to work around.",
+                        LogPath.of(remotePath),
+                    )
+                    log.debug(
+                        "UD-307: OneDrive rejected '{}' with nameAlreadyExists on a replace. Sync continues; " +
+                            "rename the source file to work around.",
                         remotePath,
                     )
                 }
@@ -520,6 +539,12 @@ class OneDriveProvider(
                 graphApi.refuseFoldedName(remotePath, e) ?: identicalRemoteAt(remotePath, source, fileSize)?.let { return it }
                 completeIntoEmptyItem(remotePath, fileSize) { behavior, etag -> put(behavior, etag) }?.let { return it }
                 log.warn(
+                    "UD-366: create-collision on '{}' — a different remote already exists at this path; " +
+                        "preserving it untouched and landing the local copy as a keep-both copy " +
+                        "(conflictBehavior=rename) rather than overwriting it.",
+                    LogPath.of(remotePath),
+                )
+                log.debug(
                     "UD-366: create-collision on '{}' — a different remote already exists at this path; " +
                         "preserving it untouched and landing the local copy as a keep-both copy " +
                         "(conflictBehavior=rename) rather than overwriting it.",
@@ -605,7 +630,8 @@ class OneDriveProvider(
             put("replace", eTag).toCloudItem()
         } catch (e: GraphApiException) {
             if (e.statusCode != 412) throw e
-            log.warn("The empty item at '{}' changed before the upload could complete into it; keeping both.", remotePath)
+            log.warn("The empty item at '{}' changed before the upload could complete into it; keeping both.", LogPath.of(remotePath))
+            log.debug("The empty item at '{}' changed before the upload could complete into it; keeping both.", remotePath)
             null
         }
     }
@@ -690,6 +716,13 @@ class OneDriveProvider(
         val serverName = OneDriveServerNames.disambiguate(name)
         val serverPath = (if (parent == "/") "" else parent) + "/" + serverName
         log.warn(
+            "OneDrive refuses the folder name '{}/{}' as a similar name of an existing sibling; creating '{}' instead " +
+                "(the local name is kept, the mapping is recorded by the engine).",
+            LogPath.of(parent),
+            LogPath.of(name),
+            LogPath.of(serverName),
+        )
+        log.debug(
             "OneDrive refuses the folder name '{}/{}' as a similar name of an existing sibling; creating '{}' instead " +
                 "(the local name is kept, the mapping is recorded by the engine).",
             parent,
@@ -999,7 +1032,8 @@ class OneDriveProvider(
         val itemId = remote?.id?.takeIf { it.isNotEmpty() }
         val driveId = (remote?.parentReference?.driveId ?: remote?.driveId)?.takeIf { it.isNotEmpty() }
         if (remote == null || itemId == null || driveId == null) {
-            log.warn("Skipping shared-with-me entry '{}': it names no remote drive and item, so it cannot be addressed", name ?: "(unnamed)")
+            log.warn("Skipping shared-with-me entry '{}': it names no remote drive and item, so it cannot be addressed", name?.let { LogPath.of(it) } ?: "(unnamed)")
+            log.debug("Skipping shared-with-me entry '{}': it names no remote drive and item, so it cannot be addressed", name ?: "(unnamed)")
             return null
         }
         val displayName = name ?: remote.name ?: "unnamed"
@@ -1078,7 +1112,8 @@ class OneDriveProvider(
             }
             val parentPath = folderPath(parentId, folders, resolved, 0)
             if (parentPath == null) {
-                log.warn("Delta item '{}' ({}) is below a folder that is gone; it is left out", item.name ?: "(unnamed)", item.id)
+                log.warn("Delta item '{}' ({}) is below a folder that is gone; it is left out", item.name?.let { LogPath.of(it) } ?: "(unnamed)", item.id)
+                log.debug("Delta item '{}' ({}) is below a folder that is gone; it is left out", item.name ?: "(unnamed)", item.id)
                 continue
             }
             placedItems += item.toCloudItem(parentPath)
