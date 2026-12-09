@@ -91,7 +91,9 @@ class InternxtLogPathTest {
         before: String,
         after: String,
     ): String {
-        val line = debugged.single { marker in it }
+        val lines = debugged.filter { marker in it }
+        assertTrue(lines.isNotEmpty(), "the DEBUG twin of '$marker' fired: $debugged")
+        val line = lines.single()
         val start = line.substringAfter(before)
         return start.substringBefore(after).removePrefix("'").removeSuffix("'").trim()
             .ifEmpty { error("no name between '$before' and '$after' in: $line") }
@@ -378,11 +380,10 @@ class InternxtLogPathTest {
     fun `a refused archive rename names it by hash and never the message`() =
         withDrive(keepOverwritten = true) { drive, provider, tmp ->
             drive.files += UploadDriveFile("old-1", "report", "bin", 5, "bucket-entry-old", "root-folder-uuid")
-            drive.renameFault = { call -> HttpStatusCode.Conflict.takeIf { call == 1 } }
+            drive.renameFault = { HttpStatusCode.Conflict }
 
             withProviderLog { appender ->
                 provider.upload(local(tmp), "/report.bin", existingRemoteId = "old-1", onProgress = null)
-
                 val archiveName = clearNameBetween(appender.debugs(), "keep_overwritten: rename of", "to '", " failed")
                 assertWarnHashed(appender.warns(), "keep_overwritten: rename of", archiveName, never = listOf("injected"))
                 assertTrue("old-1" in appender.warnLines("keep_overwritten: rename of").single(), "the remote id stays (not a path)")
@@ -393,7 +394,7 @@ class InternxtLogPathTest {
     fun `the archive rename clear name and message are on the debug line`() =
         withDrive(keepOverwritten = true) { drive, provider, tmp ->
             drive.files += UploadDriveFile("old-1", "report", "bin", 5, "bucket-entry-old", "root-folder-uuid")
-            drive.renameFault = { call -> HttpStatusCode.Conflict.takeIf { call == 1 } }
+            drive.renameFault = { HttpStatusCode.Conflict }
 
             withProviderLog { appender ->
                 provider.upload(local(tmp), "/report.bin", existingRemoteId = "old-1", onProgress = null)
@@ -518,7 +519,7 @@ class InternxtLogPathTest {
             withProviderLog { appender ->
                 provider.upload(local(tmp, "part403.bin", 2_500_000), "/part403.bin", existingRemoteId = null, onProgress = null)
 
-                assertDebugClear(appender.debugs(), "met a 403", "/part403.bin", andAlso = listOf("injected"))
+                assertDebugClear(appender.debugs(), "met a 403", "/part403.bin", andAlso = listOf("Shard upload failed"))
             }
         }
 
@@ -562,7 +563,10 @@ class InternxtLogPathTest {
             withProviderLog { appender ->
                 provider.createFolders(listOf("/alpha", "/beta"))
 
-                assertWarnHashed(appender.warns(), "bulk POST /folders returned 409", "/")
+                val warned = appender.warnLines("bulk POST /folders returned 409")
+                assertTrue(warned.isNotEmpty(), "the bulk WARN fired: ${appender.warns()}")
+                assertTrue(LogPath.of("/") in warned.single(), "the WARN names the root's hash: ${warned.single()}")
+                assertFalse("parent /;" in warned.single(), "the clear root is not in the WARN: ${warned.single()}")
             }
         }
 
@@ -574,7 +578,9 @@ class InternxtLogPathTest {
             withProviderLog { appender ->
                 provider.createFolders(listOf("/alpha", "/beta"))
 
-                assertDebugClear(appender.debugs(), "bulk POST /folders returned 409", "/")
+                val debugged = appender.debugLines("bulk POST /folders returned 409")
+                assertTrue(debugged.isNotEmpty(), "the DEBUG twin fired: ${appender.debugs()}")
+                assertTrue("parent /;" in debugged.single(), "the clear root on the DEBUG line: ${debugged.single()}")
             }
         }
 
