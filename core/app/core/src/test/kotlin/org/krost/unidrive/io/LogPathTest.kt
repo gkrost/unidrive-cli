@@ -161,8 +161,42 @@ class LogPathTest {
 
         LogPath.reset()
         LogPath.use(dir)
-
         assertEquals(afterRepair, LogPath.of("/Docs/report.pdf"))
+    }
+
+    @Test
+    fun `two starts racing over one corrupt key return the same bytes`() {
+        val dir = install("race")
+        val keyFile = dir.resolve(LogPath.KEY_FILE)
+        val attempts = 40
+        var fired = 0
+        var mismatches = 0
+        repeat(attempts) {
+            LogPath.reset()
+            Files.write(keyFile, ByteArray(0))
+            var otherStart: String? = null
+            // The hook plays the other start's real steps — a full LogPath.use of the same install, whose repair
+            // replaces the corrupt file with its own key — inside this start's repair window.
+            LogPath.onRepairTempWritten = {
+                LogPath.onRepairTempWritten = null
+                fired++
+                LogPath.reset()
+                LogPath.use(dir)
+                otherStart = LogPath.of("/Docs/report.pdf")
+            }
+            LogPath.use(dir)
+            LogPath.onRepairTempWritten = null
+            val disk = Files.readAllBytes(keyFile)
+            val thisStart = LogPath.of("/Docs/report.pdf")
+            if (otherStart == null || otherStart != thisStart || thisStart != expectedUnder(disk, "/Docs/report.pdf")) mismatches++
+        }
+        assertEquals(attempts, fired, "the hook must fire at every attempt's repair temp")
+        assertEquals(0, mismatches, "starts that raced over one corrupt key returned different bytes")
+    }
+
+    @AfterTest
+    fun clearHook() {
+        LogPath.onRepairTempWritten = null
     }
 
     @Test
