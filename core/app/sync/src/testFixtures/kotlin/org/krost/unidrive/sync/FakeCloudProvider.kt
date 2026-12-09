@@ -43,7 +43,18 @@ class FakeCloudProvider : CloudProvider {
             add(org.krost.unidrive.Capability.VerifyItem)
             if (supportsFastBootstrap) add(org.krost.unidrive.Capability.FastBootstrap)
             if (implicitFolders) add(org.krost.unidrive.Capability.ImplicitFolders)
+            if (batchDelete) add(org.krost.unidrive.Capability.BatchDelete)
         }
+
+    // Declares BatchDelete, as S3 does; every deleteMany call is recorded as its batch of (remoteId, remotePath) and each item still
+    // goes through the item's own deleteById, so deleteThrowByPath and the other delete knobs answer per item.
+    var batchDelete = false
+    val deleteManyBatches: MutableList<List<Pair<String, String>>> = java.util.Collections.synchronizedList(mutableListOf())
+
+    override suspend fun deleteMany(items: List<org.krost.unidrive.DeleteRequest>): List<Throwable?> {
+        deleteManyBatches.add(items.map { it.remoteId to it.remotePath })
+        return items.map { deleteOneCatching(it) }
+    }
 
     // #575: declares ImplicitFolders, as S3 does; implicitFolder answers without a request and is counted.
     var implicitFolders = false

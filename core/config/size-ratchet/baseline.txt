@@ -16,7 +16,7 @@ file:app/sync-tracking/src/main/kotlin/org/krost/unidrive/tracking/TrackingEngin
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt 1095
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/Reconciler.kt 2215
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncConfig.kt 1205
-file:app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt 5161
+file:app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt 5159
 file:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtApiService.kt 2254
 file:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt 6330
 file:providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt 2009
