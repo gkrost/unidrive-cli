@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.RenameIntent
 import org.slf4j.LoggerFactory
@@ -124,6 +125,11 @@ internal class RenameRollForward(
                             else -> {
                                 log.warn(
                                     "rename of {} to {}: the row at the old path carries no movable cloud id; the record stays and both names answer busy",
+                                    LogPath.of(intent.oldPath),
+                                    LogPath.of(intent.newPath),
+                                )
+                                log.debug(
+                                    "rename of {} to {}: the row at the old path carries no movable cloud id; the record stays and both names answer busy",
                                     intent.oldPath,
                                     intent.newPath,
                                 )
@@ -141,7 +147,8 @@ internal class RenameRollForward(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.warn("rename of {} to {} could not be finished yet ({}): {}", intent.oldPath, intent.newPath, e.javaClass.simpleName, e.message)
+                log.warn("rename of {} to {} could not be finished yet ({}): {}", LogPath.of(intent.oldPath), LogPath.of(intent.newPath), e.javaClass.simpleName)
+                log.debug("rename of {} to {} could not be finished yet ({}): {}", intent.oldPath, intent.newPath, e.javaClass.simpleName, e.message)
             }
         }
 
@@ -193,6 +200,12 @@ internal class RenameRollForward(
             moveCacheCopy(intent.oldPath, intent.newPath)
         } catch (e: Exception) {
             log.warn(
+                "rename of {} to {}: the cache copy could not follow yet ({}); it stays where it is and the move is tried again",
+                LogPath.of(intent.oldPath),
+                LogPath.of(intent.newPath),
+                e.javaClass.simpleName,
+            )
+            log.debug(
                 "rename of {} to {}: the cache copy could not follow yet ({}: {}); it stays where it is and the move is tried again",
                 intent.oldPath,
                 intent.newPath,

@@ -259,6 +259,27 @@ class EngineCoreHostWiringTest {
         assertFalse(guard.isExcludedPath("/keep.tmp"), "the `!`-override lifts the rule")
     }
 
+    // #1323 row 2: the profile's large-download cap narrows the audited budget and never widens it.
+    @Test
+    fun `the large-download cap narrows the audited budget and never widens it`() {
+        fun host(override: Int?) =
+            EngineCoreHost(
+                provider = provider,
+                db = db,
+                providerId = "test",
+                cacheRoot = cacheRoot(),
+                cacheKey = "profile",
+                localRoot = syncRoot(),
+                matchesGlob = Reconciler::matchesGlob,
+                acceptExcludePatterns = ExcludePatterns::accepted,
+                maxConcurrentLargeDownloadsOverride = override,
+            )
+
+        assertEquals(2, host(2).guard.maxConcurrentLargeDownloads, "the override narrows the audited cap")
+        assertEquals(4, host(99).guard.maxConcurrentLargeDownloads, "an override above the audit clamps to it")
+        assertEquals(4, host(null).guard.maxConcurrentLargeDownloads, "absent = the audited cap")
+    }
+
     private fun folderRow(
         path: String,
         remoteId: String,

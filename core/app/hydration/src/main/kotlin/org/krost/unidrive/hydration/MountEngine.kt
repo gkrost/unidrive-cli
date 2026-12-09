@@ -35,6 +35,7 @@ import org.krost.unidrive.engine.FileEventTally
 import org.krost.unidrive.engine.ViewCache
 import org.krost.unidrive.engine.ViewDirectory
 import org.krost.unidrive.engine.ViewNamespaces
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.EnumerationStatus
 import org.krost.unidrive.sync.EnumerationTracker
@@ -676,7 +677,8 @@ class MountEngine private constructor(
         untilVersionChanges: Boolean = false,
     ): PermanentDownloadFailureException {
         if (remoteIncomplete.remember(entry, refusal, untilVersionChanges)) {
-            log.warn("download of {} refused: {}", path, refusal.message)
+            log.warn("download of {} refused: {}", LogPath.of(path), refusal.javaClass.simpleName)
+            log.debug("download of {} refused: {}", path, refusal.message)
         } else {
             log.debug("download of {} refused again: {}", path, refusal.message)
         }
@@ -789,13 +791,13 @@ class MountEngine private constructor(
         history: TransferHandle?,
         tally: FileEventTally,
     ): HydratedCache {
-        val entry = db.getEntry(path)
-            ?: throw IllegalArgumentException("Unknown remote path: $path")
+        val entry = db.getEntry(path) ?: throw IllegalArgumentException("Unknown remote path: $path")
         val cachePath = resolveCachePath(path)
         // The edit nothing noted (see [editedBehindTheRow]): noted now, from the version the row records, so that every
         // later read, dehydrate and replay treats it as the edit it is.
         if (entry.editBase == null && editedBehindTheRow(entry, cachePath)) {
-            log.warn("{} was changed while the daemon was not watching it; its cache copy is kept as an unsynced edit", path)
+            log.warn("{} was changed while the daemon was not watching it; its cache copy is kept as an unsynced edit", LogPath.of(path))
+            log.debug("{} was changed while the daemon was not watching it; its cache copy is kept as an unsynced edit", path)
             db.markEdited(path, entry.writeToken.orEmpty())
             return HydratedCache(cachePath, fetched = false)
         }
@@ -1056,11 +1058,8 @@ class MountEngine private constructor(
             val atPath = provider.fileStandingInFor(remotePath, item.id, db, path, log)
             if (atPath !is AtPath.Replacement) throw db.unresolvedRow(path, item.id, e, (atPath as? AtPath.Unusable)?.reason, log)
             val live = atPath.item
-            log.warn(
-                "#796: {} is not found by the remote id its row keeps; reading the file the provider shows at its path, " +
-                    "whose id the row takes",
-                path,
-            )
+            log.warn("#796: {} is not found by the remote id its row keeps; reading the file the provider shows at its path, whose id the row takes", LogPath.of(path))
+            log.debug("#796: {} is not found by the remote id its row keeps; reading the file the provider shows at its path, whose id the row takes", path)
             // gkrost/unidrive-cli#414: the item is re-pointed at another id, so the row's stored object (the stale id's)
             // is dropped: a stored object seeds only the id whose answer named it. Its refusal is remembered under the row's old id, so for the TTL only (#1157).
             return Fetched(refusedForTtlOnly { Transfers.downloadByIdOrPathWithHash(provider, item.copy(id = live.id, size = live.size, storedObject = null), remotePath, staged, tally = tally, retryHistory = downloadEventRetries) }, live)
@@ -1528,10 +1527,8 @@ class MountEngine private constructor(
             // row here resurrected a deleted path in state.db. Skip the row write —
             // the next enumeration decides between adopting the remote item and
             // re-reaping it.
-            log.warn(
-                "uploadFromCache: row for {} vanished mid-upload; remote copy is current, skipping row write",
-                path,
-            )
+            log.warn("uploadFromCache: row for {} vanished mid-upload; remote copy is current, skipping row write", LogPath.of(path))
+            log.debug("uploadFromCache: row for {} vanished mid-upload; remote copy is current, skipping row write", path)
             return landedWithoutRow(path, size, prevHash, result, auditResult, wasSent, LandedWithoutRow(result, landedRemote, sent))
         }
         // archive#319: `existing` is non-null here (the vanished-row case returns above),
@@ -1567,7 +1564,8 @@ class MountEngine private constructor(
         val rebaselined = withSentHash(uploaded, cachePath, sent, result.sentSha256, tally, sentBytes = wasSent)
         rowWriteWindow()
         if (!writeIfRowStays(path, existing, rebaselined)) {
-            log.warn("uploadFromCache: row for {} moved while the upload was ending; the item landed at {} and is not written back", path, landedRemote)
+            log.warn("uploadFromCache: row for {} moved while the upload was ending; the item landed at {} and is not written back", LogPath.of(path), LogPath.of(landedRemote))
+            log.debug("uploadFromCache: row for {} moved while the upload was ending; the item landed at {} and is not written back", path, landedRemote)
             return landedWithoutRow(path, size, prevHash, result, auditResult, wasSent, LandedWithoutRow(result, landedRemote, sent))
         }
         FileEvents.event(FileEvents.Phase.UPLOAD_CONFIRMED, path, bytes = size, tally = tally, extra = listOf("sent" to wasSent))
@@ -1769,11 +1767,8 @@ class MountEngine private constructor(
         recordProviderContact()
         markRecentlyUploaded(copy.path)
         val copyPath = path.substringBeforeLast('/') + "/" + copy.name
-        log.warn(
-            "uploadFromCache: {} changed in the cloud after the edit began; the cloud version is kept and the edit landed as '{}'",
-            path,
-            copyPath,
-        )
+        log.warn("uploadFromCache: {} changed in the cloud after the edit began; the cloud version is kept and the edit landed as '{}'", LogPath.of(path), LogPath.of(copyPath))
+        log.debug("uploadFromCache: {} changed in the cloud after the edit began; the cloud version is kept and the edit landed as '{}'", path, copyPath)
         val size = sent?.second ?: Files.size(cachePath)
         val adopted = copyPath != path && db.getEntry(copyPath) == null && adoptKeptBothCopy(copyPath, cachePath, copy, sent)
         // gkrost/unidrive-cli#452: a write that landed on the cache copy while the upload ran is not in `copy`
@@ -1786,10 +1781,8 @@ class MountEngine private constructor(
         if (!adopted && !changedMidUpload) Files.deleteIfExists(cachePath)
         rebaseRowToCloud(path, remotePath, keepEdit = changedMidUpload)
         if (changedMidUpload) {
-            log.warn(
-                "uploadFromCache: {} was written while it was being uploaded; the bytes the kept copy does not hold stay in the cache as an unsynced edit",
-                path,
-            )
+            log.warn("uploadFromCache: {} was written while it was being uploaded; the bytes the kept copy does not hold stay in the cache as an unsynced edit", LogPath.of(path))
+            log.debug("uploadFromCache: {} was written while it was being uploaded; the bytes the kept copy does not hold stay in the cache as an unsynced edit", path)
         }
         auditLog?.emit(
             action = "Upload",
@@ -1849,7 +1842,8 @@ class MountEngine private constructor(
             org.krost.unidrive.io.ensureDirectory(target.parent)
             Files.move(cachePath, target)
         } catch (e: java.io.IOException) {
-            log.warn("uploadFromCache: the cache copy of the kept copy '{}' could not be moved there ({})", copyPath, e.message)
+            log.warn("uploadFromCache: the cache copy of the kept copy '{}' could not be moved there ({})", LogPath.of(copyPath), e.javaClass.simpleName)
+            log.debug("uploadFromCache: the cache copy of the kept copy '{}' could not be moved there ({})", copyPath, e.message)
             return false
         }
         val mtime = sent?.first ?: Files.getLastModifiedTime(target).toMillis()
@@ -1999,7 +1993,8 @@ class MountEngine private constructor(
         } catch (_: BlockedByParentException) {
             false
         } catch (e: Exception) {
-            log.warn("retry of the blocked folder {} failed: {}", path, e.message)
+            log.warn("retry of the blocked folder {} failed: {}", LogPath.of(path), e.javaClass.simpleName)
+            log.debug("retry of the blocked folder {} failed: {}", path, e.message)
             false
         }
 

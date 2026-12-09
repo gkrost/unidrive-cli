@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.ACCESS_TIME_PRECISION_MS
 import org.krost.unidrive.sync.HydrationStatsSummary
 import org.krost.unidrive.sync.StateDatabase
@@ -83,7 +84,8 @@ class HydrationStats(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("recording the placement of {} failed ({}); the next placement reports the row", path, e.toString())
+            log.warn("recording the placement of {} failed ({}); the next placement reports the row", LogPath.of(path), e.javaClass.simpleName)
+            log.debug("recording the placement of {} failed ({}); the next placement reports the row", path, e.toString())
         }
     }
 

@@ -5,6 +5,7 @@ import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.engine.CursorState
 import org.krost.unidrive.engine.RemoteErrors
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.Logger
@@ -195,7 +196,8 @@ internal class ContentIdBackfill(
         val recorded = db.getSyncState(STRIKES_KEY).orEmpty()
         val strikes = (if (recorded.substringAfter(' ') == dir) recorded.substringBefore(' ').toIntOrNull() ?: 0 else 0) + 1
         if (strikes >= MAX_STRIKES) {
-            log.warn("content ids: listing {} failed {} times ({}); its rows keep no content id until their items change", folder, strikes, reason)
+            log.warn("content ids: listing {} failed {} times ({}); its rows keep no content id until their items change", LogPath.of(folder), strikes, e.javaClass.simpleName)
+            log.debug("content ids: listing {} failed {} times ({}); its rows keep no content id until their items change", folder, strikes, reason)
             return passOver(dir)
         }
         db.setSyncState(STRIKES_KEY, "$strikes $dir")
