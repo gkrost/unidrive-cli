@@ -3192,7 +3192,7 @@ class HydrationImpl(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("#87: could not discard the staged upload copy of {}: {}: {}", LogPath.of(path), e.javaClass.simpleName)
+            log.warn("#87: could not discard the staged upload copy of {}: {}", LogPath.of(path), e.javaClass.simpleName)
             log.debug("#87: could not discard the staged upload copy of {}: {}: {}", path, e.javaClass.simpleName, e.message)
         }
     }
