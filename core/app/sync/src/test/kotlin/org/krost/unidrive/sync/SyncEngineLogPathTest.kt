@@ -107,6 +107,27 @@ class SyncEngineLogPathTest {
             assertFalse(warn.contains("Max space used"), warn)
         }
 
+    // #1375: a refusal that carries the provider's path-free figures (the drive's remaining room, the upload's size)
+    // has them said in the WARN line, still without a clear name or path anywhere in it.
+    @Test
+    fun `a_space_refusal_warns_with_the_provider_s_figures_and_no_clear_name`() =
+        runTest {
+            provider.deltaItems = emptyList()
+            Files.writeString(syncRoot.resolve("spaced.bin"), "content")
+            provider.uploadThrowByPath["/spaced.bin"] = InsufficientRemoteSpaceException(
+                "Internxt refused the upload of /spaced.bin: the account's storage is full (420: Max space used)",
+                detail = "(420: Max space used) the drive reports 135741824 bytes free; this upload needs 7 bytes",
+            )
+            engine().syncOnce()
+
+            val warn = warnLine("Deferred")
+            assertTrue(warn.contains(LogPath.of("/spaced.bin")), warn)
+            assertTrue(warn.contains("the drive reports 135741824 bytes free"), "the remaining figure is said: $warn")
+            assertTrue(warn.contains("this upload needs 7 bytes"), "the upload's size is said: $warn")
+            assertFalse(warn.contains("/spaced.bin"), warn)
+            assertFalse(warn.contains("spaced.bin"), warn)
+        }
+
     @Test
     fun `the_clear_path_and_the_full_message_are_logged_at_debug_beside_each_warn`() =
         runTest {

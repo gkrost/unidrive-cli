@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.engine.RemoteErrors
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.Logger
@@ -74,6 +75,11 @@ internal fun StateDatabase.unresolvedRow(
 ): Exception {
     setDownloadQuarantine(staleId, Instant.now())
     log.warn(
+        "#40: {} is listed but its remote id is gone and {}; run 'unidrive refresh' (see 'unidrive doctor')",
+        LogPath.of(path),
+        reason ?: "nothing is at its path in the cloud",
+    )
+    log.debug(
         "#40: {} is listed but its remote id is gone and {}; run 'unidrive refresh' (see 'unidrive doctor')",
         path,
         reason ?: "nothing is at its path in the cloud",

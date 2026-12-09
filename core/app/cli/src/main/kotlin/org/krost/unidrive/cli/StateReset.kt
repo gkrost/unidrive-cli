@@ -1,5 +1,6 @@
 package org.krost.unidrive.cli
 
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.sync.StateDatabase
 import org.slf4j.LoggerFactory
@@ -26,6 +27,9 @@ internal object StateReset {
 
     /** A yes/no question on an interactive terminal, or null when there is none. Test seam; production never reassigns it. */
     var console: () -> ((String) -> Boolean)? = { systemConsoleConfirm() }
+
+    /** What restriction the backup's copy gets. Test seam; production never reassigns it. */
+    internal var restrictFile: (Path) -> OwnerOnly.Outcome = OwnerOnly::restrictFile
 
     /**
      * Null when the reset may go ahead: [yes] was given, or the operator answered yes. Otherwise the line that says
@@ -70,8 +74,11 @@ internal object StateReset {
             throw IOException(e.message, e)
         }
         // The copy lists every path of the drive, like state.db. SQLite creates it with its default mode.
-        val outcome = OwnerOnly.restrictFile(target)
-        if (!outcome.restricted) log.warn("Could not restrict {} to the current user: {}", target, outcome)
+        val outcome = restrictFile(target)
+        if (!outcome.restricted) {
+            log.warn("Could not restrict {} to the current user: {}", LogPath.of(target), outcome.javaClass.simpleName)
+            log.debug("Could not restrict {} to the current user: {}", target, outcome)
+        }
         return target
     }
 }

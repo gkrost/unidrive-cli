@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.debug.DebugProbes
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.io.PrintStream
 import java.nio.file.Files
@@ -167,7 +168,8 @@ object CoroutineDebug {
                 dumpCoroutines(dir)
                 runCatching { Files.deleteIfExists(trigger) }
                     .onFailure {
-                        log.warn("could not delete the dump trigger {}: {}", trigger, it.message)
+                        log.warn("could not delete the dump trigger {}: {}", LogPath.of(trigger), it.javaClass.simpleName)
+                        log.debug("could not delete the dump trigger {}: {}", trigger, it.message)
                         reportFailure("delete trigger", it)
                     }
             }
