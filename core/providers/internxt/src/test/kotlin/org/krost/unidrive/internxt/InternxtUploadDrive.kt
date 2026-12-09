@@ -130,6 +130,10 @@ internal class UploadDrive(
     /** Answers a `POST /files` with this status instead (null lets it through); [call] counts from 1. */
     @Volatile var createFault: ((call: Int, plainName: String) -> HttpStatusCode?)? = null
 
+    /** Throws from a `POST /files` instead of answering (null lets it through); [call] counts from 1. */
+    @Volatile var createThrow: ((call: Int) -> Throwable?)? = null
+    private val createThrowCalls = AtomicInteger()
+
     /** The body [createFault]'s answer carries instead of the generic one. */
     @Volatile var createFaultBody: String? = null
 
@@ -138,6 +142,16 @@ internal class UploadDrive(
 
     /** Answers a replace (`PUT /files/{uuid}`) with this status instead (null lets it through); [call] counts from 1. */
     @Volatile var replaceFault: ((call: Int) -> HttpStatusCode?)? = null
+
+    /** Answers an archive rename (`PUT /files/{uuid}/meta`) with this status instead (null lets it through); [call] counts from 1. */
+    @Volatile var renameFault: ((call: Int) -> HttpStatusCode?)? = null
+
+    /** Throws from an archive rename (`PUT /files/{uuid}/meta`) instead of answering (null lets it through); [call] counts from 1. */
+    @Volatile var renameThrow: ((call: Int) -> Throwable?)? = null
+    private val renameCalls = AtomicInteger()
+
+    /** Answers a batch `POST /folders` with this status instead (null lets it through). */
+    @Volatile var foldersBatchFault: HttpStatusCode? = null
 
     /** The replace is stored although [replaceFault] answers an error. */
     @Volatile var storeBeforeReplaceFault: Boolean = false
@@ -170,6 +184,12 @@ internal class UploadDrive(
 
     /** Answers every cursor listing of a folder's children with this status instead (null lets it through). */
     @Volatile var pagedListingFault: HttpStatusCode? = null
+
+    /** Answers the combined folder-content listing with this status instead (null lets it through). */
+    @Volatile var contentFault: HttpStatusCode? = null
+
+    /** Replaces the combined folder-content listing's body for a folder (null keeps the stored rows). */
+    @Volatile var contentBody: ((folderUuid: String) -> String?)? = null
 
     /** Runs before every single `POST /folders` is answered; [call] counts from 1. A test changes the drive from here. */
     @Volatile var onFolderCreate: ((call: Int) -> Unit)? = null
@@ -231,8 +251,20 @@ internal class UploadDrive(
                     respond(startRefusal!!.second, startRefusal!!.first, jsonHeaders)
                 url.contains("/v2/buckets/") && url.contains("/files/start") -> {
                     // A session of its own per start, as the bridge allocates one; the shard rides in the URL's query.
+                    // A multipart start (multiparts=N) answers one descriptor with N presigned part URLs and an uploadId.
                     val n = startCalls.get()
-                    respond("""{"uploads":[{"index":0,"uuid":"shard-uuid-$n","url":"$shardUrl?shard=shard-uuid-$n"}]}""", HttpStatusCode.OK, jsonHeaders)
+                    val parts = request.url.parameters["multiparts"]?.toIntOrNull()
+                    val body =
+                        if (parts != null && parts > 1) {
+                            val urls =
+                                (0 until parts).joinToString(prefix = "\"urls\":[", postfix = "]") { i ->
+                                    "\"$shardUrl?shard=shard-uuid-$n-part-$i\""
+                                }
+                            """{"uploads":[{"index":0,"uuid":"shard-uuid-$n","UploadId":"upload-$n",$urls}]}"""
+                        } else {
+                            """{"uploads":[{"index":0,"uuid":"shard-uuid-$n","url":"$shardUrl?shard=shard-uuid-$n"}]}"""
+                        }
+                    respond(body, HttpStatusCode.OK, jsonHeaders)
                 }
                 url.startsWith(shardUrl) -> {
                     shardPutLengths += request.body.contentLength ?: -1L
@@ -253,7 +285,7 @@ internal class UploadDrive(
                         val (uuid, bytes) = landedLate.poll()!!
                         shardContents[uuid] = bytes
                     }
-                    respond("", shardPutFault?.invoke(call) ?: HttpStatusCode.OK)
+                    respond("", shardPutFault?.invoke(call) ?: HttpStatusCode.OK, headersOf("ETag", "\"etag-$call\""))
                 }
                 request.method == HttpMethod.Get && Regex("/buckets/[^/]+/files/([^/]+)/info").containsMatchIn(path) -> {
                     val id = Regex("/files/([^/]+)/info").find(path)!!.groupValues[1]
@@ -281,6 +313,7 @@ internal class UploadDrive(
                     val folder = b.getValue("folderUuid").jsonPrimitive.content
                     createBodies += plain to type
                     createSizes += b.getValue("size").jsonPrimitive.content.toLong()
+                    createThrow?.invoke(createThrowCalls.incrementAndGet())?.let { throw it }
                     val fault = createFault?.invoke(createCalls.incrementAndGet(), plain)
                     val clash = files.any { it.folderUuid == folder && it.plainName == plain && it.type == type }
                     val stored =
@@ -319,7 +352,12 @@ internal class UploadDrive(
                     } else {
                         val made = names.map { UploadDriveFolder("folder-${folders.size + 1 + names.indexOf(it)}", it, parent) }
                         folders += made
-                        respond(batchAnswerOrder(made).joinToString(",", "{\"result\":[", "]}") { folderJson(it) }, HttpStatusCode.OK, jsonHeaders)
+                        val fault = foldersBatchFault
+                        if (fault != null) {
+                            respond("""{"statusCode":${fault.value},"message":"injected"}""", fault, jsonHeaders)
+                        } else {
+                            respond(batchAnswerOrder(made).joinToString(",", "{\"result\":[", "]}") { folderJson(it) }, HttpStatusCode.OK, jsonHeaders)
+                        }
                     }
                 }
                 request.method == HttpMethod.Post && path.endsWith("/storage/trash/add") -> {
@@ -358,10 +396,14 @@ internal class UploadDrive(
                     val b = body()
                     val plain = b.getValue("plainName").jsonPrimitive.content
                     val type = b["type"]?.jsonPrimitive?.contentOrNull?.ifEmpty { null }
+                    val renameCall = renameCalls.incrementAndGet()
+                    renameThrow?.invoke(renameCall)?.let { throw it }
                     renames += Triple(uuid, plain, type)
                     val old = files.firstOrNull { it.uuid == uuid }
                     when {
                         old == null -> notFound()
+                        renameFault?.invoke(renameCall) != null ->
+                            respond("""{"statusCode":${renameFault!!.invoke(renameCall)!!.value},"message":"injected"}""", renameFault!!.invoke(renameCall)!!, jsonHeaders)
                         files.any { it.uuid != uuid && it.folderUuid == old.folderUuid && it.plainName == plain && it.type == type } ->
                             respond("""{"message":"File already exists","error":"Conflict","statusCode":409}""", HttpStatusCode.Conflict, jsonHeaders)
                         else -> {
@@ -392,6 +434,10 @@ internal class UploadDrive(
                 }
                 request.method == HttpMethod.Get && "/drive/folders/content/" in url -> {
                     val folder = path.substringAfterLast('/')
+                    contentBody?.invoke(folder)?.let { return@MockEngine respond(it, HttpStatusCode.OK, jsonHeaders) }
+                    contentFault?.let { fault ->
+                        return@MockEngine respond("""{"statusCode":${fault.value},"message":"injected"}""", fault, jsonHeaders)
+                    }
                     val children = listedFolders(folder).joinToString(",") { folderJson(it) }
                     val listed = files.filter { it.folderUuid == folder }.joinToString(",") { fileJson(it) }
                     respond("""{"children":[$children],"files":[$listed]}""", HttpStatusCode.OK, jsonHeaders)
