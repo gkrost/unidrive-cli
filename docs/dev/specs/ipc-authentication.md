@@ -37,13 +37,27 @@ sides show an HMAC over nonces from both sides instead.
   the slots reserved for the full scope (`IpcClientSlots`), so an unauthenticated or read-only client cannot lock a
   mount or `daemon stop` out.
 - **Budget.** A read-scope connection cannot make the daemon call the provider without bound (gkrost/unidrive-cli#1119):
-  `IpcReadBudget` counts, per connection, at most 600 `hydration.locate` ids per minute (one id is one provider call) and
-  30 `hydration.open_read` per minute (a download into the cache). Past the budget the gate refuses the request with
-  `{"ok":false,"error":"rate_limited","retry_after_ms":N}` — N is the rest of the connection's 60 s window — and the
-  connection stays open. `scope.get {list_excluded:true}` keeps its own bound of one root listing per 10 s and is never
-  counted; a full-scope connection (the mount, `daemon stop`) is never counted either, so one client over its budget
-  waits alone and cannot spend another connection's or slow the mount. The numbers are the security plan's default
-  (decision D2) and wait for the owner's recorded decision.
+  `IpcReadBudget` holds a 60 s window per connection **and one for the daemon's read token** (decision D2, per connection
+  and per token — a reconnect shares the token's windows, so dropping the socket and re-handshaking buys no fresh
+  budget; a restarted daemon has a new token and a fresh budget), and refuses a counted verb past them with
+  `{"ok":false,"error":"rate_limited","retry_after_ms":N}` — N is the rest of that window; the connection stays open and
+  a refused request spends nothing. The counted verbs and their window budgets:
+
+  | read verb | provider reach | bound |
+  |---|---|---|
+  | `hydration.locate` | one provider call per remote id (`remote_ids`) | 600 ids a window |
+  | `hydration.open_read` | a download into the cache | 30 a window |
+  | `trash.list` | the provider's whole trash, listed and folder-resolved per request (`limit` bounds only the reply page) | 30 a window |
+  | `scope.get {list_excluded:true}` | one listing of the cloud root | the handler's 10 s cache, unchanged and never counted |
+  | `hydration.list` of a view's folder, `view.page` | a view's listing | the view's cache: one request in flight per view, no new one within its TTL (section 4) |
+  | `daemon.status` | a quota fetch when its monitor is cold | the monitor is single-flight and TTL-bound |
+  | every other read verb | none | they answer from local state (state.db, history, metrics, ignore rules, handles, events) |
+
+  600 and 30 are the security plan's defaults (decision D2) and wait for the owner's recorded decision; the
+  `trash.list` number has no plan default — 30 is the slice's conservative choice, not the owner's. A full-scope
+  connection (the mount, `daemon stop`) is never counted, so one client over its budget cannot slow the mount; for a
+  single read token the token's window is the wire-visible bound of its connections, and each connection keeps its own
+  window beside it.
 
 ## 2. Token files
 
@@ -129,10 +143,11 @@ on another verb than the one checked. `hello` and `hello.proof` after authentica
 **Observing is not working.** A `hydration.subscribe` on a `read` connection is accepted with the same reply
 (`{"ok":true}`) and delivers events, but it never starts the enumerate that a `full` connection's subscribe
 triggers after its reply: an observer (a status UI) cannot make the daemon scan the remote. Of the read
-class, two verbs do work: `hydration.open_read` downloads and caches the file's content, so a front-end that
-only observes must not call it; and `hydration.locate` resolves the remote ids it is given, one provider call
-each — both are budgeted (section 1a: at most 30 `open_read` and 600 `locate` ids a minute per read connection,
-past them `rate_limited` with `retry_after_ms`). The other read verbs (`daemon.status`, `hydration.list`,
+class, three verbs do work: `hydration.open_read` downloads and caches the file's content, so a front-end that
+only observes must not call it; `hydration.locate` resolves the remote ids it is given, one provider call
+each; and `trash.list` lists the provider's whole trash per request — all three are budgeted (section 1a: at
+most 30 `open_read`, 600 `locate` ids and 30 `trash.list` a minute per read connection and per read token, past
+them `rate_limited` with `retry_after_ms`). The other read verbs (`daemon.status`, `hydration.list`,
 `hydration.stat`, `hydration.handle_status`, `hydration.last_synced`, `sync.subscribe`, `metrics.query`, `ignore.explain`) answer from state the daemon already holds.
 Two may ask the provider for a view's list (ipc-write-protocol.md section 4.2): `hydration.list` of a view's folder and
 `view.page`. Both are bounded by the view's cache: one request in flight per view, and no new request within its time to live
@@ -355,7 +370,7 @@ Interactive input uses the console's character reader and encoding for every fie
 | `auth_required` | any verb other than `hello`, `hello.proof`, `daemon.status` before authentication |
 | `auth_failed` | a refused handshake step (after a 250 ms wait; the third closes the connection). From `auth.complete` or `auth.login` (and the CLI's `auth complete` / `auth login`) it is a refused sign-in step instead: the provider refused the sign-in without a more specific reason, nothing was stored, and the connection stays open and authenticated |
 | `forbidden` | a verb outside the connection's scope (with `"scope":"read"`) |
-| `rate_limited` | a read-scope request past its connection's provider budget, with `"retry_after_ms":N` (the rest of the connection's 60 s window; section 1a). The connection stays open and its spent window is not changed by the refused request |
+| `rate_limited` | a read-scope request past its provider budget — the connection's window or the read token's (section 1a) — with `"retry_after_ms":N` (the rest of that 60 s window). The connection stays open and a refused request spends nothing |
 | `presence_required`, `presence_invalid`, `presence_expired` | a guarded verb without a valid presence proof (section 4a) |
 | `handler_threw` | the verb's handler failed (with `"verb"`); only a `full` connection also gets `"message"`, the exception text with URL queries redacted. The daemon log has the detail. |
 

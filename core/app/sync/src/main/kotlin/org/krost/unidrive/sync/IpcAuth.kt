@@ -85,6 +85,11 @@ class IpcAuth(
     private val minimalStatus =
         MinimalStatusReply(protocolVersion = PROTOCOL_VERSION, engineVersion = engineVersion).encode()
 
+    // gkrost/unidrive-cli#1119: the read token's own provider-budget windows, held by the daemon beside the tokens
+    // (decision D2: per connection and per token). Every connection that authenticated with the read token spends
+    // them, reconnects included; a restarted daemon has a new token and a fresh holder.
+    private val readTokenSpend = IpcReadBudget.Connection(nanoTime)
+
     /**
      * gkrost/unidrive-cli#798: the presence check of the guarded verbs, run after the scope check of an authenticated
      * connection; null = no verb needs a proof. The daemon sets it before its socket listens.
@@ -156,11 +161,16 @@ class IpcAuth(
             line: String,
         ): Reply? {
             // gkrost/unidrive-cli#1119: the read scope's provider budget ([IpcReadBudget]), checked after [checkScope]
-            // and before the presence gate. A full-scope connection is never counted; past the budget the reply is
-            // `rate_limited` with `retry_after_ms`.
+            // and before the presence gate, per connection and per token (decision D2). A full-scope connection is
+            // never counted; past either window the reply is `rate_limited` with `retry_after_ms`, and a refused
+            // request spends nothing on any window.
             if (granted != Scope.READ) return null
-            val retryAfterMs = readSpend.over(verb, line) ?: return null
-            return Reply(RateLimitedReply(retryAfterMs = retryAfterMs).encode())
+            val connWait = readSpend.check(verb, line)
+            if (connWait != null) return Reply(RateLimitedReply(retryAfterMs = connWait).encode())
+            val tokenWait = readTokenSpend.trySpend(verb, line)
+            if (tokenWait != null) return Reply(RateLimitedReply(retryAfterMs = tokenWait).encode())
+            readSpend.spend(verb, line)
+            return null
         }
 
         private fun checkScope(
