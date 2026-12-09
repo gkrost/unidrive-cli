@@ -101,6 +101,17 @@ class NotificationsChannelStatusTest {
         assertFalse(socket.closed, "the socket stays for socket.io's backoff")
     }
 
+    @Test
+    fun `a_dropped_live_channel_reads_connecting_until_the_next_event`() {
+        val socket = FakeSocket()
+        val client = newClient(socket)
+        client.connect("token")
+        socket.emit("connect")
+        socket.emit("disconnect")
+
+        assertEquals(RemoteChangeChannelStatus.State.CONNECTING, client.channelStatus().state, "a dropped live channel is in socket.io's back-off, not connected")
+    }
+
     // ── the provider answers daemon.status behind the existing remoteChangeChannelStatus member ──
 
     private fun writeValidCredentials(dir: java.nio.file.Path) {

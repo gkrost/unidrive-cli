@@ -180,6 +180,9 @@ internal class NotificationsClient(
         on(Socket.EVENT_CONNECT) { onConnected(socket) }
 
         on(Socket.EVENT_DISCONNECT) { args ->
+            // gkrost/unidrive-cli#1300 review: a dropped live channel must not read connected for the
+            // back-off window until socket.io's next event; the only reader is channelStatus().
+            socketConnected = false
             log.debug("Internxt notifications WS disconnected: {}", args.firstOrNull())
         }
 
