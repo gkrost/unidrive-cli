@@ -11,6 +11,9 @@ package org.krost.unidrive.sync
 /** The ceiling of `max_concurrent_transfers` as typed; the engine then clamps to the provider's audited cap. */
 const val MAX_CONCURRENT_TRANSFERS: Int = 16
 
+/** The ceiling of `max_concurrent_large_downloads` as typed; the engine then clamps to the provider's audited cap. */
+const val MAX_CONCURRENT_LARGE_DOWNLOADS: Int = 16
+
 /**
  * The mount uploads' waiting-queue bound a profile without `upload_queue_depth` gets — the value
  * HydrationImpl's own DEFAULT_UPLOAD_QUEUE_DEPTH default runs at (:app:hydration does not depend on this
@@ -40,12 +43,12 @@ fun SyncConfig.maxConcurrentTransfersOverride(profileName: String): Int? =
     providers[profileName]?.maxConcurrentTransfersOverride
 
 /**
- * #1323 row 4a: whether this profile hash-checks transferred files against the cloud's recorded hash
- * (key `verify_integrity`). The profile's key when set, else [SyncConfig.verifyIntegrity] (the `[general]`
- * value, default false) — the general key stays the default, so unset profiles behave exactly as today.
+ * #1323 row 2: this profile's configured large-file download width (key `max_concurrent_large_downloads`), or
+ * null for the provider's audited cap ([org.krost.unidrive.ProviderMetadata.maxConcurrentLargeDownloads],
+ * fallback 4). The engine clamps the value to the audited cap; `unidrive sync` does not read it.
  */
-fun SyncConfig.verifyIntegritySetting(profileName: String): Boolean =
-    providers[profileName]?.verifyIntegrityOverride ?: verifyIntegrity
+fun SyncConfig.maxConcurrentLargeDownloadsOverride(profileName: String): Int? =
+    providers[profileName]?.maxConcurrentLargeDownloadsOverride
 
 /**
  * issue#72: how many submitted-but-not-yet-running mount uploads this profile's daemon holds before
@@ -104,6 +107,10 @@ const val MAX_TOMBSTONE_RETENTION_DAYS: Int = 3650
  */
 fun SyncConfig.tombstoneRetentionDays(profileName: String): Int =
     providers[profileName]?.tombstoneRetentionDays ?: DEFAULT_TOMBSTONE_RETENTION_DAYS
+
+/** Whether this profile verifies downloaded files with a comparable provider hash, inherited from [SyncConfig.verifyIntegrity] when unset. */
+fun SyncConfig.verifyIntegritySetting(profileName: String): Boolean =
+    providers[profileName]?.verifyIntegrityOverride ?: verifyIntegrity
 
 /** issue#72: an out-of-range daemon-limit key is refused naming the section, key and range (the CLI exits 78). */
 internal fun validateDaemonLimit(

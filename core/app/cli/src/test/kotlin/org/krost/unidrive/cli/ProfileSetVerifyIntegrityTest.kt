@@ -21,8 +21,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * `profile set verify_integrity` (#1323, row 4a): hash-checking every transferred file of this profile
- * against the cloud's recorded hash becomes a settable key. Every test drives the real command line
+ * `profile set verify_integrity` controls download checks against the provider's recorded hash.
+ * Every test drives the real command line
  * against a temp config directory with no console; the fixture holds no credential, so the written
  * file is read back as-is.
  */
@@ -103,6 +103,29 @@ class ProfileSetVerifyIntegrityTest {
         assertEquals(0, run("profile", "set", "work", "verify_integrity", "--unset", "--json"), stderr())
         assertEquals(oneProfile, config())
         assertEquals(false, SyncConfig.parse(config(), "work").verifyIntegritySetting("work"), "unset = the [general] default (false here)")
+    }
+
+    @Test
+    fun `a profile can disable verification and then inherit the enabled general setting again`() {
+        writeConfig("[general]\nverify_integrity = true\n\n" + oneProfile + "\n" + oneProfile.replace("work", "other"))
+
+        assertEquals(0, run("profile", "set", "work", "verify_integrity", "false", "--json"), stderr())
+        val overridden = SyncConfig.parse(config(), "work")
+        assertEquals(false, overridden.verifyIntegritySetting("work"))
+        assertEquals(true, overridden.verifyIntegritySetting("other"))
+
+        assertEquals(0, run("profile", "set", "work", "verify_integrity", "--unset", "--json"), stderr())
+        val inherited = SyncConfig.parse(config(), "work")
+        assertEquals(true, inherited.verifyIntegritySetting("work"))
+        assertEquals(true, inherited.verifyIntegritySetting("other"))
+    }
+
+    @Test
+    fun `set help explains the download check and general default`() {
+        assertEquals(0, run("profile", "set", "--help"), stderr())
+        val help = out.toString(Charsets.UTF_8).replace(Regex("\\s+"), " ")
+        assertTrue("checks downloaded files against the provider's recorded hash when available" in help, help)
+        assertTrue("inherits [general].verify_integrity, which defaults to false" in help, help)
     }
 
     @Test

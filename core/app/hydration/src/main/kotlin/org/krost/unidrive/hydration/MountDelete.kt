@@ -6,6 +6,7 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeleteRequest
 import org.krost.unidrive.TypedDeleteProvider
 import org.krost.unidrive.engine.RemoteGather
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
@@ -76,7 +77,8 @@ internal class MountDelete(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("#948: the decomposed object of {} could not be deleted after its NFC upload landed: {}", path, e.javaClass.simpleName)
+            log.warn("#948: the decomposed object of {} could not be deleted after its NFC upload landed: {}", LogPath.of(path), e.javaClass.simpleName)
+            log.debug("#948: the decomposed object of {} could not be deleted after its NFC upload landed: {}", path, e.javaClass.simpleName)
             false
         }
     }

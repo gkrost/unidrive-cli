@@ -447,7 +447,7 @@ data class SyncConfig(
         val excludePatterns: List<String> = emptyList(),
         val hydrationCacheMaxBytes: Long? = null,
         val maxConcurrentTransfersOverride: Int? = null,
-        val verifyIntegrityOverride: Boolean? = null,
+        val maxConcurrentLargeDownloadsOverride: Int? = null,
         val uploadQueueDepth: Int? = null,
         val cacheAccessGraceMs: Long? = null,
         val downloadStallTimeoutSeconds: Long? = null,
@@ -469,6 +469,7 @@ data class SyncConfig(
         val showBackups: ShowBackups? = null,
         // True when sync_path names a subtree. Absent, empty, and "/" (the whole drive) are not.
         val hasSyncPath: Boolean = false,
+        val verifyIntegrityOverride: Boolean? = null,
     )
 
     companion object {
@@ -897,6 +898,7 @@ data class SyncConfig(
             val providerConfigs =
                 providers.mapValues { (name, rp) ->
                     validateDaemonLimit(name, "max_concurrent_transfers", rp.max_concurrent_transfers?.toLong(), 1, MAX_CONCURRENT_TRANSFERS.toLong())
+                    validateDaemonLimit(name, "max_concurrent_large_downloads", rp.max_concurrent_large_downloads?.toLong(), 1, MAX_CONCURRENT_LARGE_DOWNLOADS.toLong())
                     validateDaemonLimit(name, "upload_queue_depth", rp.upload_queue_depth?.toLong(), 1, MAX_UPLOAD_QUEUE_DEPTH.toLong())
                     validateDaemonLimit(name, "cache_access_grace_ms", rp.cache_access_grace_ms, 0, MAX_CACHE_ACCESS_GRACE_MS)
                     validateDaemonLimit(name, "download_stall_timeout", rp.download_stall_timeout, MIN_DOWNLOAD_STALL_TIMEOUT_SECONDS, MAX_DOWNLOAD_STALL_TIMEOUT_SECONDS)
@@ -911,7 +913,7 @@ data class SyncConfig(
                         excludePatterns = rp.exclude_patterns ?: emptyList(),
                         hydrationCacheMaxBytes = rp.hydration_cache_max_bytes,
                         maxConcurrentTransfersOverride = rp.max_concurrent_transfers,
-                        verifyIntegrityOverride = rp.verify_integrity,
+                        maxConcurrentLargeDownloadsOverride = rp.max_concurrent_large_downloads,
                         uploadQueueDepth = rp.upload_queue_depth,
                         cacheAccessGraceMs = rp.cache_access_grace_ms,
                         downloadStallTimeoutSeconds = rp.download_stall_timeout,
@@ -932,6 +934,7 @@ data class SyncConfig(
                         backupsFolderName = rp.backups_folder_name,
                         showBackups = rp.show_backups,
                         hasSyncPath = rp.sync_path?.let { SyncScope.normalize(it).isNotEmpty() } == true,
+                        verifyIntegrityOverride = rp.verify_integrity,
                     )
                 }
             val pollInt = general.poll_interval ?: 60

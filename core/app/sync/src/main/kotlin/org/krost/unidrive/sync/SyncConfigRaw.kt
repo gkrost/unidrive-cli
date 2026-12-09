@@ -215,9 +215,9 @@ data class RawProvider(
     // issue#72: the daemon's transfer budget (sync pass + mount uploads together); absent = the provider's audited
     // cap, clamped to it at the engine's guard, never past the audit. `unidrive sync` keeps the audited cap.
     val max_concurrent_transfers: Int? = null,
-    // #1323 row 4a: hash-check every transferred file against the cloud's recorded hash; absent = the
-    // [RawGeneral.verify_integrity] value, which stays the default (false).
-    val verify_integrity: Boolean? = null,
+    // #1323 row 2: the large-file width of the downloads' budget; absent = the provider's audited
+    // maxConcurrentLargeDownloads, clamped to it at the engine's guard, never past the audit.
+    val max_concurrent_large_downloads: Int? = null,
     // issue#72: mount uploads waiting before open_write back-pressures; absent = 256. A mount profile only.
     val upload_queue_depth: Int? = null,
     // issue#72: how long a hydration-cache file stays un-evictable after its last use, in ms; absent = 60000. Mount only.
@@ -226,6 +226,7 @@ data class RawProvider(
     val download_stall_timeout: Long? = null,
     // gkrost/unidrive-cli#863: days a DELETED tombstone row is kept in state.db before the daemon's start purges it; absent = 90, 0 = keep.
     val tombstone_retention_days: Int? = null,
+    val verify_integrity: Boolean? = null,
 )
 
 @Serializable

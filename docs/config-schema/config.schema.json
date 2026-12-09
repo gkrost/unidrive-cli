@@ -80,6 +80,10 @@
               { "type": "array", "items": { "type": "string", "pattern": "^/" } }
             ]
           },
+          "verify_integrity": {
+            "description": "Check downloaded files against the provider's recorded hash when available. An unset profile inherits [general].verify_integrity, which defaults to false.",
+            "type": "boolean"
+          },
           "hydration_cache_max_bytes": {
             "description": "Budget of this profile's hydration cache in bytes (the copies reads and writes through the mount leave under ~/.cache/unidrive/hydration/<profile>). Least recently used copies that hold nothing the cloud or the sync root does not are evicted after each close, after each upload and at daemon start. 0 means unlimited. Default 21474836480 (20 GiB).",
             "type": "integer",
@@ -91,9 +95,11 @@
             "minimum": 1,
             "maximum": 16
           },
-          "verify_integrity": {
-            "description": "Hash-check every transferred file of this profile against the cloud's recorded hash. Default: the [general] verify_integrity value (false).",
-            "type": "boolean"
+          "max_concurrent_large_downloads": {
+            "description": "The large-file width of the downloads' budget (files at or above the small-file threshold run here instead of the shared pool). Default: the provider's audited maxConcurrentLargeDownloads (Internxt 4; 4 for a provider that declares none); a value above the cap is clamped to it, and `unidrive sync` always runs at the cap.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
           },
           "upload_queue_depth": {
             "description": "How many mount uploads may wait to run before an open_write is held back until a slot frees (back-pressure towards the client). Mount profiles only. Default 256.",

@@ -113,7 +113,7 @@ class DaemonRuntime(
     // issue#72: the profile's configured transfer budget (key `max_concurrent_transfers`); null = the provider's audited
     // cap, clamped at the engine's guard (daemon.status `transfer_budget`, the download width, is unaffected).
     private val maxConcurrentTransfersOverride: Int? = null,
-    private val verifyIntegrity: Boolean = false,
+    private val maxConcurrentLargeDownloadsOverride: Int? = null,
     // issue#72: the mount uploads' waiting-queue bound before open_write back-pressures (profile key `upload_queue_depth`).
     private val uploadQueueDepth: Int = HydrationImpl.DEFAULT_UPLOAD_QUEUE_DEPTH,
     // issue#72: how long a hydration-cache file stays un-evictable after its last use (profile key `cache_access_grace_ms`).
@@ -180,6 +180,7 @@ class DaemonRuntime(
     // daemon hashes under the same key as the one-shot commands beside it; the default (the lock's profile folder) keeps
     // a runtime a test builds self-contained.
     private val configDir: Path = ipcTokenDir,
+    private val verifyIntegrity: Boolean = false,
 ) {
     private val log = LoggerFactory.getLogger(DaemonRuntime::class.java)
 
@@ -401,9 +402,10 @@ class DaemonRuntime(
                     // gkrost/unidrive-cli#392: the provider TYPE the engine looks its audited limits up by (transfer cap,
                     // download budget). Left blank before, every daemon ran at the fallback of 4 whatever the provider.
                     providerId = cloud.id,
+                    verifyIntegrity = verifyIntegrity,
                     maxBandwidthKbps = maxBandwidthKib,
                     maxConcurrentTransfersOverride = maxConcurrentTransfersOverride,
-                    verifyIntegrity = verifyIntegrity,
+                    maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,
                     standingScope = syncPaths, excludePatterns = excludePatterns, trashNamespace = trash, viewNamespaces = viewNamespaces,
                     backupsNamespace = backups,
                     mountIgnore = ignoreSettings.takeIf { profileMode == ProfileMode.MOUNT },

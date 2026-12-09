@@ -6,6 +6,7 @@ import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
@@ -42,6 +43,16 @@ public object LogPath {
     }
 
     @Volatile private var state: State? = null
+
+    // A seam for the repair-race tests, reporting a repair's phases in order: TEMP_WRITTEN once the repair temp
+    // holds its bytes, VERIFIED once the verify re-read has passed (right before the move), MOVED once the move
+    // has replaced the file (before the adopt re-read). Each phase fires at most once per repair, on the thread
+    // that called [use], so a test can play another start's steps in exactly the window it pins. A hook must not
+    // throw: a throw is not caught here — it leaves makeKey through loadKey's catch, and the start falls back to
+    // the process key with a WARN. Acceptable for a test seam, whose own assertions then fail. Null in production.
+    @Volatile internal var onRepairPhase: ((RepairPhase) -> Unit)? = null
+
+    internal enum class RepairPhase { TEMP_WRITTEN, VERIFIED, MOVED }
 
     /** Reads or makes the key in [configDir] and remembers [roots] (sync roots, mount roots) for [message]. */
     public fun use(
@@ -115,26 +126,37 @@ public object LogPath {
         } catch (_: FileAlreadyExistsException) {
             // A file in the key's place that is not a key (empty, truncated — an older version could leave it) would
             // fall back on every start, so the install never regains restart-stable hashes on its own. It is replaced
-            // through this same owner-only temp-and-link path, with one WARN: the new bytes go to their own temp
-            // first, and the unusable file goes only once they are on disk. A folder in the key's place, or a file
-            // that cannot be deleted, stays as it is and the caller falls back. A file that already holds a key
-            // (another process won the creation) is kept, and the caller re-reads it.
-            val replaceable =
+            // with one atomic move, with one WARN. Two starts that race over one corrupt file: the file is re-read
+            // right before it is replaced, and it is replaced only while it still holds exactly the unusable bytes
+            // just read — a key another start wrote meanwhile is kept, and this start adopts it (loadKey re-reads);
+            // after the move the key on disk is adopted as well. What does not hold: the window between the verify
+            // re-read and the move — a start that loses it keeps its own key until it restarts, and the install's
+            // next start converges on the file's bytes; closing that window would take a file lock. A folder in the
+            // key's place, or a file that cannot be replaced, stays as it is and the caller falls back.
+            val unusable =
                 try {
-                    Files.isRegularFile(keyFile) && Files.size(keyFile) != KEY_BYTES.toLong()
+                    Files.readAllBytes(keyFile).takeIf { it.size != KEY_BYTES }
                 } catch (_: IOException) {
-                    false
-                }
-            if (!replaceable) return null
+                    null
+                } ?: return null
             val repairTemp = keyFile.resolveSibling("$KEY_FILE.${System.nanoTime()}.tmp")
             try {
                 Files.write(createOwnerOnlyFile(repairTemp), key)
-                Files.deleteIfExists(keyFile)
-                Files.createLink(keyFile, repairTemp)
+                onRepairPhase?.invoke(RepairPhase.TEMP_WRITTEN)
+                val stillUnusable =
+                    try {
+                        Files.readAllBytes(keyFile).contentEquals(unusable)
+                    } catch (_: IOException) {
+                        false
+                    }
+                if (!stillUnusable) return null // a key another start wrote meanwhile: keep it, adopt it
+                onRepairPhase?.invoke(RepairPhase.VERIFIED)
+                Files.move(repairTemp, keyFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
                 log.warn("The path hash key {} did not hold a key; it was replaced", KEY_FILE)
-                return key
+                onRepairPhase?.invoke(RepairPhase.MOVED)
+                return readKey(keyFile) ?: key // adopt the key on disk; ours if no other start moved after us
             } catch (_: FileAlreadyExistsException) {
-                return null // another process replaced it first; the caller re-reads its key
+                return null // another start replaced it first; the caller re-reads its key
             } finally {
                 try {
                     Files.deleteIfExists(repairTemp)
