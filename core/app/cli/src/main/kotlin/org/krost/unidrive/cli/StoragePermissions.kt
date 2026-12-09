@@ -1,6 +1,7 @@
 package org.krost.unidrive.cli
 
 import org.krost.unidrive.AccountName
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.OwnerOnly
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
@@ -100,7 +101,10 @@ internal object StoragePermissions {
         val ms = (System.nanoTime() - started) / 1_000_000
         when {
             outcome == OwnerOnly.Outcome.Changed -> log.info("Restricted {} to the current user ({} ms)", path, ms)
-            !outcome.restricted -> log.warn("Could not restrict {} to the current user: {}", path, outcome)
+            !outcome.restricted -> {
+                log.warn("Could not restrict {} to the current user: {}", LogPath.of(path), outcome.javaClass.simpleName)
+                log.debug("Could not restrict {} to the current user: {}", path, outcome)
+            }
         }
     }
 }
