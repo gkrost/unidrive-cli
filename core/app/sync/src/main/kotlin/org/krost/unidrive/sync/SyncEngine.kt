@@ -25,6 +25,7 @@ import org.krost.unidrive.currentTransferMeter
 import org.krost.unidrive.http.Priority
 import org.krost.unidrive.engine.AuditSink
 import org.krost.unidrive.engine.CursorState
+import org.krost.unidrive.engine.EngineCoreHost
 import org.krost.unidrive.engine.EnumerationEntryPoint
 import org.krost.unidrive.engine.FileEventTally
 import org.krost.unidrive.engine.FileEvents
@@ -298,67 +299,78 @@ open class SyncEngine(
         // are in the cloud. Otherwise PlaceholderManager keeps it as a conflict copy, recorded here.
         placeholder.fileInTheWayGuard = CloudCopyProof(db, provider.hashAlgorithm()) { passRemoteChanges }
         placeholder.onFileKeptAside = { path, copy -> recordFileKeptAside(path, copy) }
-        // The trash and backups namespaces exist as rows in state.db from an earlier pass: their roots are known from the start.
-        trashNamespace.refresh(db)
-        backupsNamespace.refresh(db)
     }
 
+    // #265 E2: the profile's shared core — the guard, the gather, the enumeration, the cache layout and the
+    // mount's ignore rules — is the EngineCoreHost this engine runs on; the members below delegate to it, and
+    // `mountWiring` hands the mount front-end the host's instances. The host's init refreshes the trash and
+    // backups namespaces from state.db; the two mirror-only lines above stay here.
+    private val coreHost =
+        EngineCoreHost(
+            provider = provider,
+            db = db,
+            syncPaths = syncPaths,
+            standingScope = standingScope,
+            excludePatterns = excludePatterns,
+            verifyIntegrity = verifyIntegrity,
+            providerId = providerId,
+            maxBandwidthKbps = maxBandwidthKbps,
+            maxConcurrentTransfersOverride = maxConcurrentTransfersOverride,
+            bulkReapGuard = bulkReapGuard,
+            mountIgnore = mountIgnore,
+            cacheRoot = cacheRoot,
+            cacheKey = cacheKey,
+            localRoot = syncRoot,
+            localFoldsCase = localFoldsCase,
+            trashNamespace = trashNamespace,
+            viewNamespaces = viewNamespaces,
+            backupsNamespace = backupsNamespace,
+            enumerationTracker = enumerationTracker,
+            viewInvalidationSink = viewInvalidationSink,
+            uploadInFlight = uploadInFlight,
+            auditLog = auditLog?.let(::auditSink),
+            onTransferProgress = { path, transferred, total -> reporter.onTransferProgress(path, transferred, total) },
+            onScanProgress = { count -> reporter.onScanProgress("remote", count) },
+            onWarning = { message -> reporter.onWarning(message) },
+            onSkippedOp = { label, path, reason, dryRun -> logSkippedOp(label, path, reason, dryRun) },
+            localTopAliases = { buildCanonicalToLocalTopMap(it) },
+            localFolderExists = ::isLocalFolderAt,
+            matchesGlob = Reconciler::matchesGlob,
+            compileExcludePattern = Reconciler::compileGlobOrThrow,
+            log = log,
+        )
+
+    /** The engine's audit log as the shared core host's [AuditSink]. */
+    private fun auditSink(audit: org.krost.unidrive.sync.audit.AuditLog): AuditSink =
+        object : AuditSink {
+            override fun emit(
+                action: String,
+                path: String,
+                result: String,
+                size: Long?,
+                oldHash: String?,
+                newHash: String?,
+            ) = audit.emit(action = action, path = path, result = result, size = size, oldHash = oldHash, newHash = newHash)
+        }
+
     /**
-     * archive#660: the ignore rules of the profile, or null when both [mountIgnore] and [mirrorIgnore] are off. The mount's
-     * rule files are read from the hydration cache. One the cloud holds (a file row with a remote id) that the cache
-     * does not is downloaded on purpose, capped at [org.krost.unidrive.sync.ignore.IgnoreSettings.maxRuleFileBytes],
-     * into [ignoreRuleFilesRoot]. A larger one, one whose size is not positive, or one whose download fails or is not
-     * the cloud's copy, holds its folder back. The mirror's are read from the sync root: one the cloud holds that is
-     * not downloaded yet is downloaded before the plan ([downloadCloudOnlyRuleFiles]); one that cannot be holds its
-     * folder back until the sync downloads it.
+     * archive#660: the ignore rules of the profile, or null when both [mountIgnore] and [mirrorIgnore] are off. The
+     * mount's rules are the shared core host's, built over the hydration cache. The mirror's are read from the sync
+     * root: one the cloud holds that is not downloaded yet is downloaded before the plan ([downloadCloudOnlyRuleFiles]);
+     * one that cannot be holds its folder back until the sync downloads it.
      */
-    val uploadIgnore: org.krost.unidrive.sync.ignore.UploadIgnore? =
-        mountIgnore?.let { settings ->
-            // gkrost/unidrive-cli#1167: the rule files' rows are read once per scan, not once per folder and name at each probe.
-            val ruleRows = org.krost.unidrive.sync.ignore.RuleFileRows.of(db)
-            org.krost.unidrive.sync.ignore.UploadIgnore(
-                org.krost.unidrive.sync.ignore.CacheIgnoreSource(
-                    hydrationCacheRoot(cacheRoot ?: defaultHydrationCacheRoot(), cacheKey),
-                    rows = ruleRows,
-                    inCloud = ruleRows::inCloud,
-                    // gkrost/unidrive-cli#775: a never-uploaded row that says its bytes are here; its rule file is kept outside the cache.
-                    lost = ruleRows::lost,
-                    kept = org.krost.unidrive.sync.ignore.LocalRuleFiles.under(ignoreRuleFilesRoot(cacheRoot ?: defaultHydrationCacheRoot(), cacheKey), db, settings.maxRuleFileBytes),
-                    fetched =
-                        org.krost.unidrive.sync.ignore.CloudRuleFiles(
-                            dir = ignoreRuleFilesRoot(cacheRoot ?: defaultHydrationCacheRoot(), cacheKey),
-                            lookup = ::cloudRuleFile,
-                            download = { id, remotePath, destination -> provider.downloadById(id, remotePath, destination) },
-                            // archive#778: no download while paused, and each takes a permit (the guard is built below).
-                            transfers = { guard.ruleFileTransfers },
-                            maxBytes = settings.maxRuleFileBytes,
-                            // The row's hash uses the provider's algorithm. A provider with none, or a hash this
-                            // verifier cannot check, is skipped (it returns true) rather than hashed as something else.
-                            contentMatches = { file, hash -> HashVerifier.verify(file, hash, provider.hashAlgorithm()) },
-                        ),
-                ),
-                settings,
-            )
-        } ?: mirrorIgnore?.let { settings ->
+    val uploadIgnore: org.krost.unidrive.sync.ignore.UploadIgnore?
+        get() = coreHost.uploadIgnore ?: mirrorUploadIgnore
+
+    // archive#660: the mirror's own rules, read from the sync root (null on a mount profile, whose scan and plan
+    // keep the plain exclude patterns, and whose rules the shared core host builds over the hydration cache instead).
+    private val mirrorUploadIgnore: org.krost.unidrive.sync.ignore.UploadIgnore? =
+        mirrorIgnore?.let { settings ->
             org.krost.unidrive.sync.ignore.UploadIgnore(
                 org.krost.unidrive.sync.ignore.SyncRootIgnoreSource(syncRoot, ::ruleFileNotDownloaded) { !remoteListingReady },
                 settings,
             )
         }
-
-    /** archive#660: the cloud's copy of the rule file [path], from its row; null when the cloud holds no such file. */
-    private fun cloudRuleFile(path: String): org.krost.unidrive.sync.ignore.CloudRuleFile? {
-        val row = db.getEntry(path) ?: return null
-        val id = row.remoteId ?: return null
-        if (row.isFolder) return null
-        return org.krost.unidrive.sync.ignore.CloudRuleFile(
-            remoteId = id,
-            remotePath = remotePathOf(path, row),
-            size = row.remoteSize,
-            stamp = "$id|${row.remoteSize}|${row.remoteModified}|${row.remoteHash}",
-            contentHash = row.remoteHash,
-        )
-    }
 
     // Same resolution as the mount's remotePathOf: the row's remote path, else the nearest ancestor whose remote
     // path differs from its path plus the local remainder, else the path itself. This module does not call the mount.
@@ -417,52 +429,11 @@ open class SyncEngine(
         return !Files.exists(local)
     }
 
-    // archive#560 U2: scope, excludes and the transfer budget live in :app:engine-core's
-    // RemoteOperationGuard, shared by the sync pass and the mount front-end (MountEngine,
-    // through [mountWiring], archive#560 U3).
-    //
-    // UD-263: per-provider transfer concurrency cap, computed once at
-    // construction. Audit values flow from docs/providers/<id>-robustness.md
-    // §5 → ProviderMetadata → here. One daemon-wide semaphore shared by the
-    // sync pass (Pass 2 + streaming-gather executor) and the hydration upload
-    // path, so an Explorer copy burst through the mount can never exceed the
-    // provider's cap (Internxt allows 2) no matter which path the transfers
-    // come from. Memory-pressure protection on big files is delegated to the
-    // provider's HttpRetryBudget (UD-232).
-    // The provider's audited limits, looked up by TYPE ([providerId]); null for a host that names none (a test, or a
-    // caller that leaves providerId blank), which then runs at the conservative 4.
-    private val providerMetadata = org.krost.unidrive.ProviderRegistry.getMetadata(providerId)
-
-    // issue#72: the transfer budget the guard runs at: the profile's `max_concurrent_transfers` narrowed to the
-    // provider's audited cap (a profile may lower the budget, never widen it past the audit — the throttle fallback
-    // and the sync pass share this semaphore), else the audited cap.
-    private val effectiveTransferBudget: Int =
-        minOf(maxConcurrentTransfersOverride?.coerceAtLeast(1) ?: Int.MAX_VALUE, providerMetadata?.maxConcurrentTransfers ?: 4)
-
-    private val guard =
-        org.krost.unidrive.engine.RemoteOperationGuard(
-            standingScope = standingScope,
-            syncPaths = syncPaths,
-            // archive#660: with the ignore rules on, the built-in defaults are theirs (overridable, `!.git`); the
-            // profile's own exclude_patterns stay plain patterns, exactly as before.
-            excludePatterns =
-                if (uploadIgnore == null) {
-                    effectiveExcludePatterns
-                } else {
-                    effectiveExcludePatterns.filterNot { it in SyncConfig.DEFAULT_EXCLUDE_PATTERNS }
-                },
-            maxConcurrentTransfers = effectiveTransferBudget,
-            // gkrost/unidrive-cli#392: the small-file width of the hydration downloads' budget (the guard's downloadBudget).
-            maxConcurrentSmallDownloads = providerMetadata?.maxConcurrentSmallDownloads ?: 4,
-            // gkrost/unidrive-cli#392: the large-file width of the same budget; uploads keep maxConcurrentTransfers.
-            maxConcurrentLargeDownloads = providerMetadata?.maxConcurrentLargeDownloads ?: 4,
-            matchesGlob = { path, pattern -> Reconciler.matchesGlob(path, pattern) },
-            ignore = uploadIgnore,
-            bandwidth = maxBandwidthKbps?.let { BandwidthPacer(it.toLong() * 1024) },
-            trash = trashNamespace,
-            backups = backupsNamespace,
-            views = viewNamespaces,
-        )
+    // archive#560 U2 / #265 E2: scope, excludes and the transfer budget live in the shared core host's
+    // RemoteOperationGuard, shared by the sync pass and the mount front-end (MountEngine, through
+    // [mountWiring], archive#560 U3). One daemon-wide semaphore, whatever path the transfers come from;
+    // the budget is the profile's `max_concurrent_transfers` narrowed to the provider's audited cap.
+    private val guard: org.krost.unidrive.engine.RemoteOperationGuard get() = coreHost.guard
 
     // Remote paths state.db tracks: the standing scope plus any per-run --sync-path,
     // and the folders leading to them. Empty = the whole drive.
@@ -488,8 +459,8 @@ open class SyncEngine(
         )
 
     // archive#309: the profile's case policy: names that differ only in case are one name where the provider or the sync
-    // root's file system folds case. The planner and the remote gather both decide by it.
-    private val caseFolds: Boolean = NameKey.foldsCase(provider.caseSensitivity, localFoldsCase)
+    // root's file system folds case. The shared core host computes it once; the planner and the remote gather decide by it.
+    internal val caseFolds: Boolean get() = coreHost.caseFolds
 
     private val reconciler = Reconciler(
         db, syncRoot, conflictPolicy, conflictOverrides, planExcludePatterns,
@@ -550,98 +521,23 @@ open class SyncEngine(
     private val scopeState = ScopeState(db)
     private val scanTimings = ScanTimings(db)
 
-    // archive#560 U2b: the remote gather — delta paging, the scan staging and the cursor, the
-    // archive#401 collision rule, the absence sweep, the tracked-scope transition and the
-    // commit into sync_entries — lives in :app:engine-core's RemoteGather, and the
-    // mount's enumeration in RemoteEnumeration. Both take what they used to read from
-    // this engine's fields explicitly; the private wrappers below keep the sync pass's
-    // call sites as they were.
-    private val remoteGather =
-        RemoteGather(
-            provider = provider,
-            db = db,
-            guard = guard,
-            options =
-                RemoteGather.Options(
-                    providerId = providerId,
-                    fastBootstrap = fastBootstrap,
-                    includeShared = includeShared,
-                ),
-            listener =
-                object : RemoteGather.Listener {
-                    override fun onScanProgress(count: Int) = reporter.onScanProgress("remote", count)
+    // archive#560 U2b / #265 E2: the remote gather — delta paging, the scan staging and the cursor, the
+    // archive#401 collision rule, the absence sweep, the tracked-scope transition and the commit into
+    // sync_entries — is the shared core host's, and so is the mount's enumeration (RemoteEnumeration).
+    // The private wrappers below keep the sync pass's call sites as they were.
+    private val remoteGather: RemoteGather get() = coreHost.gather
 
-                    override fun onWarning(message: String) = reporter.onWarning(message)
-
-                    override fun onSkippedOp(
-                        label: String,
-                        path: String,
-                        reason: String,
-                        dryRun: Boolean,
-                    ) = logSkippedOp(label, path, reason, dryRun)
-
-                    override fun onViewInvalidated(
-                        changedPaths: Set<String>,
-                        full: Boolean,
-                        moved: List<RemoteMerge.Move>,
-                    ) = viewInvalidationSink(changedPaths, full, moved)
-                },
-            localTopAliases = { buildCanonicalToLocalTopMap(it) },
-            log = log,
-            foldGatherKeys = caseFolds,
-            localFolderExists = ::isLocalFolderAt,
-        )
-
-    private val enumeration =
-        RemoteEnumeration(
-            gather = remoteGather,
-            db = db,
-            tracker = enumerationTracker,
-            reapGuards =
-                RemoteEnumeration.ReapGuards(
-                    uploadInFlight = uploadInFlight,
-                    cachePathOf = { resolveCachePath(it) },
-                ),
-            log = log,
-            bulkReapGuard = bulkReapGuard,
-        )
+    private val enumeration: RemoteEnumeration get() = coreHost.enumeration
 
     /**
-     * archive#560 U3: what the mount front-end (`MountEngine`, :app:hydration) runs on: this engine's guard,
-     * gather and enumeration (shared, not copied), its cache layout, its audit log, progress reporter,
-     * logger and the late-bound [uploadInFlight]. archive#560 U6: the mount touches no sync root — the
-     * `SyncRootBridge` of the coordinated model is gone, and the sync root, its name rules, its scanner
-     * and the mirror's executors stay mirror-only here. Built once per engine. The view invalidation
-     * reaches [viewInvalidationSink] through the gather's listener, as for the enumeration and the
-     * scope transition.
+     * archive#560 U3: what the mount front-end (`MountEngine`, :app:hydration) runs on: the shared core host's
+     * guard, gather and enumeration (shared, not copied), its cache layout, its audit log, progress hooks,
+     * logger and the late-bound [uploadInFlight] (#265 E2). archive#560 U6: the mount touches no sync root —
+     * the sync root, its name rules, its scanner and the mirror's executors stay mirror-only here. The view
+     * invalidation reaches [viewInvalidationSink] through the gather's listener, as for the enumeration and
+     * the scope transition.
      */
-    override val mountWiring: MountWiring by lazy {
-        MountWiring(
-            provider = provider,
-            db = db,
-            guard = guard,
-            gather = remoteGather,
-            enumeration = enumeration,
-            cachePathOf = { resolveCachePath(it) },
-            options = MountWiring.Options(syncPaths = syncPaths, verifyIntegrity = verifyIntegrity, localRoot = syncRoot),
-            auditLog =
-                auditLog?.let { audit ->
-                    object : AuditSink {
-                        override fun emit(
-                            action: String,
-                            path: String,
-                            result: String,
-                            size: Long?,
-                            oldHash: String?,
-                            newHash: String?,
-                        ) = audit.emit(action = action, path = path, result = result, size = size, oldHash = oldHash, newHash = newHash)
-                    }
-                },
-            onTransferProgress = { path, transferred, total -> reporter.onTransferProgress(path, transferred, total) },
-            uploadInFlight = uploadInFlight,
-            log = log,
-        )
-    }
+    override val mountWiring: MountWiring get() = coreHost.mountWiring
 
     private fun markRecentlyUploaded(path: String) = remoteGather.markRecentlyUploaded(path)
 
@@ -789,11 +685,7 @@ open class SyncEngine(
      * ([org.krost.unidrive.engine.CachePaths.resolveInside]). The verbs answer it with
      * `invalid_path`; the passes over rows skip the row's cache side.
      */
-    fun resolveCachePath(path: String): Path =
-        org.krost.unidrive.engine.CachePaths.resolveInside(
-            hydrationCacheRoot(cacheRoot ?: defaultHydrationCacheRoot(), cacheKey),
-            path,
-        )
+    fun resolveCachePath(path: String): Path = coreHost.resolveCachePath(path)
 
     // archive#560 U2: the classification lives in :app:engine-core (RemoteErrors), shared with the mount.
     // A delete is idempotent only on the typed signal ([org.krost.unidrive.engine.RemoteErrors.isAlreadyGone]): a bare
@@ -825,9 +717,9 @@ open class SyncEngine(
      * archive#560 U3: the mount front-end (MountEngine) runs the same [RemoteEnumeration]; this entry
      * point stays for the mount-routed `refresh.run` (RefreshRpcHandler, reworked in U4).
      */
-    override suspend fun enumerateRemoteIntoState(reset: Boolean): EnumerateResult = enumeration.enumerate(reset)
+    override suspend fun enumerateRemoteIntoState(reset: Boolean): EnumerateResult = coreHost.enumerateRemoteIntoState(reset)
 
-    override suspend fun enumerateOrJoin(reset: Boolean): EnumerateResult = enumeration.enumerate(reset, RemoteEnumeration.JOIN_MAX_WAIT_MS)
+    override suspend fun enumerateOrJoin(reset: Boolean): EnumerateResult = coreHost.enumerateOrJoin(reset)
 
     // Thread confinement (concurrency audit): one sync pass keeps its run state in PLAIN collections —
     // `changes`, `safeAccumulator` and `deferredSlices` in the streaming gather, `appliedCounts` in the
