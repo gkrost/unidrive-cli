@@ -252,7 +252,9 @@ class TlsStalledUploadCutTest {
     @Test
     fun `a_healthy_close_sends_what_was_flushed`() {
         // The guard for the healthy path: a close that finds no writer blocked must send what was flushed and must
-        // not fail. The server reads only after the client closed, so the close cannot hide behind the write.
+        // not fail. The server reads only after the client closed, so the close cannot hide behind the write. Like
+        // the blocked-close test, the client's write, flush and close run on a daemon thread behind a bounded latch,
+        // so even a regression that hangs the healthy close fails the guard instead of wedging the test worker.
         LateReaderServer(FLUSHED_BYTES).use { server ->
             val factory = CoalescingSslSocketFactory(LoopbackTls.clientTls.socketFactory, LoopbackTls.trustAll)
             val plain = SmallBufferSocketFactory(KERNEL_BUFFER_BYTES).createSocket()
@@ -260,18 +262,30 @@ class TlsStalledUploadCutTest {
             val wrapped = factory.createSocket(plain, "127.0.0.1", server.port, true) as SSLSocket
             wrapped.startHandshake()
             val payload = ByteArray(FLUSHED_BYTES) { it.toByte() }
+            val closed = CountDownLatch(1)
+            val clientFailure = AtomicReference<Throwable?>(null)
+            thread(isDaemon = true, name = "healthy-writer-closer") {
+                try {
+                    val out = wrapped.outputStream
+                    out.write(payload)
+                    out.flush()
+                    wrapped.close()
+                } catch (e: Throwable) {
+                    clientFailure.set(e)
+                } finally {
+                    closed.countDown()
+                }
+            }
             try {
-                val out = wrapped.outputStream
-                out.write(payload)
-                out.flush()
-                wrapped.close()
+                assertTrue(closed.await(CLOSE_BOUND_MS, TimeUnit.MILLISECONDS), "the healthy write, flush and close did not return")
+                assertEquals(null, clientFailure.get(), "a healthy write, flush and close must not fail: ${clientFailure.get()}")
                 server.openReading()
                 assertTrue(server.awaitRead(READ_BOUND_MS), "the server did not finish reading: ${server.failure.get()}")
                 assertEquals(null, server.failure.get(), "the server failed: ${server.failure.get()}")
                 assertEquals(payload.toList(), server.received.get()?.toList(), "the flushed bytes were lost at the close")
                 assertTrue(server.sawEof.get(), "the server did not see the peer's close")
             } finally {
-                runCatching { wrapped.close() }
+                runCatching { plain.close() }
             }
         }
     }

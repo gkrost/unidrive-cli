@@ -380,13 +380,24 @@ internal class CoalescingSslSocket(
     override fun close() {
         val writer = writerThread.get()
         val underlying = this.underlying
+        // Best effort, not a reservation: the record is cleared in the writer's finally, so a close can read a
+        // still-set record for a write whose send has just returned, or miss one about to start. That is sound
+        // because every in-process close that can race a write is an abandonment of the connection: OkHttp's
+        // watchdog close follows a fired timeout, its cancel closes the raw socket itself, pool eviction needs an
+        // idle connection (no exchange, no writer), and OkHttp never overlaps writers on one connection. A writer
+        // that returns between this check and the cut has its tail deliberately treated as abandoned; nothing here
+        // may be read as an atomic writer-exclusion.
         val writerInFlight =
             writer != null && writer !== Thread.currentThread() && writer.isAlive && underlying != null
         if (!writerInFlight) {
             delegate.close()
             return
         }
-        runCatching { underlying.close() }
+        try {
+            underlying.close()
+        } catch (_: IOException) {
+            // As below: Socket.close throws IOException at most; anything else must not be swallowed.
+        }
         try {
             delegate.close()
         } catch (_: IOException) {
