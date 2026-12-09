@@ -1346,11 +1346,11 @@ class InternxtProvider(
             } catch (e: InternxtApiException) {
                 if (isParentFolderNotFound(e)) refuseOrRetryAfterParentNotFound(e, remotePath, folderCache, authService.getValidCredentials().rootFolderId, ::resolveFolderAfresh)
                 if (isMaxSpaceUsed(e)) {
-                    throw org.krost.unidrive.InsufficientRemoteSpaceException(
-                        "Internxt refused the upload of $remotePath: the account's storage is full (${e.statusCode}: ${serverSentence(e.message) ?: e.message})",
-                        cause = e,
-                        requestId = e.requestId,
-                    )
+                    throw maxSpaceRefusal(
+                        source.length,
+                        remotePath,
+                        e,
+                    ) { api.getQuota() }
                 }
                 if (e.statusCode == PLAN_LIMIT_STATUS) {
                     throw org.krost.unidrive.PlanLimitException(

@@ -20,6 +20,36 @@ internal fun isSameFileIdRefusal(e: InternxtApiException): Boolean =
 internal fun isMaxSpaceUsed(e: InternxtApiException): Boolean =
     e.statusCode == MAX_SPACE_STATUS && e.message.orEmpty().contains("Max space used", ignoreCase = true)
 
+// #1375: the 420 refuses by the bridge's own counter, which can run above what the drive's usage shows. On it, the
+// drive's usage is read once ([readQuota]); when the read answers, the refusal carries a path-free [detail] - the
+// status and its sentence, the bytes the drive still reports free, the bytes this upload needs - so the engine's
+// space-deferral WARN names both figures while its line stays free of names and paths. A read that fails proves
+// nothing about space: the refusal keeps its shape ([detail] null) and the deferral keeps its timing.
+@Suppress("TooGenericExceptionCaught")
+internal suspend fun maxSpaceRefusal(
+    uploadBytes: Long,
+    remotePath: String,
+    e: InternxtApiException,
+    readQuota: suspend () -> org.krost.unidrive.QuotaInfo,
+): org.krost.unidrive.InsufficientRemoteSpaceException {
+    val status = listOfNotNull(e.statusCode.toString(), InternxtProvider.serverSentence(e.message)).joinToString(": ")
+    val detail =
+        try {
+            val quota = readQuota()
+            "($status) the drive reports ${quota.remaining} bytes free; this upload needs $uploadBytes bytes"
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            null
+        }
+    return org.krost.unidrive.InsufficientRemoteSpaceException(
+        "Internxt refused the upload of $remotePath: the account's storage is full (${e.statusCode}: ${InternxtProvider.serverSentence(e.message) ?: e.message})",
+        detail = detail,
+        cause = e,
+        requestId = e.requestId,
+    )
+}
+
 private const val ENCRYPT_BUFFER_BYTES = 256 * 1024
 
 /** The free space an upload leaves on the staging volume beyond its staged copy (#441). */
