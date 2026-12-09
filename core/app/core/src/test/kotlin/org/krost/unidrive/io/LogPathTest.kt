@@ -1,5 +1,6 @@
 package org.krost.unidrive.io
 
+import org.junit.Assume.assumeTrue
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -17,7 +18,17 @@ import kotlin.test.assertTrue
 
 class LogPathTest {
     private val scratch = TestScratch.directory("log-path")
+    // LogPath.KEY_BYTES is private; a change to the key's length must update this test on purpose.
+    private val expectedKeySize = 32
     private val twelveHex = Regex("[0-9a-f]{12}")
+
+    private fun expectedUnder(
+        key: ByteArray,
+        path: String,
+    ): String {
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }
+        return mac.doFinal(path.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }.take(12)
+    }
 
     @AfterTest
     fun resetKey() = LogPath.reset()
@@ -67,6 +78,21 @@ class LogPathTest {
     }
 
     @Test
+    fun `a key file wider than owner only is tightened when it is read`() {
+        val dir = install("wide")
+        val keyFile = dir.resolve(LogPath.KEY_FILE)
+        val key = ByteArray(32) { (it * 3 + 5).toByte() }
+        Files.write(keyFile, key)
+        assumeTrue("owner-only is a POSIX property", Files.getFileStore(keyFile).supportsFileAttributeView("posix"))
+        Files.setPosixFilePermissions(keyFile, PosixFilePermissions.fromString("rw-r--r--"))
+
+        LogPath.use(dir)
+
+        assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(keyFile))
+        assertEquals(expectedUnder(key, "/Docs/report.pdf"), LogPath.of("/Docs/report.pdf"))
+    }
+
+    @Test
     fun `a path never appears in its hashed form`() {
         LogPath.use(install("clear"))
         val hashed = LogPath.of("/Private/taxes-2025.pdf")
@@ -93,16 +119,50 @@ class LogPathTest {
         LogPath.use(scratch.resolve("no-such-folder"))
         assertTrue(twelveHex.matches(LogPath.of("/Docs/report.pdf")))
 
-        val truncated = install("truncated")
-        Files.write(truncated.resolve(LogPath.KEY_FILE), byteArrayOf(1, 2, 3))
-        LogPath.use(truncated)
-        assertTrue(twelveHex.matches(LogPath.of("/Docs/report.pdf")))
-        assertEquals(3L, Files.size(truncated.resolve(LogPath.KEY_FILE)))
-
         val folderInPlace = install("folder")
         Files.createDirectories(folderInPlace.resolve(LogPath.KEY_FILE))
         LogPath.use(folderInPlace)
         assertTrue(twelveHex.matches(LogPath.of("/Docs/report.pdf")))
+    }
+
+    @Test
+    fun `an empty key file is replaced with a working key after a start`() {
+        val dir = install("empty")
+        val keyFile = dir.resolve(LogPath.KEY_FILE)
+        Files.write(keyFile, ByteArray(0))
+
+        LogPath.use(dir)
+
+        assertTrue(Files.size(keyFile) == expectedKeySize.toLong(), "a start must leave a key, not an empty file")
+        assertEquals(expectedUnder(Files.readAllBytes(keyFile), "/Docs/report.pdf"), LogPath.of("/Docs/report.pdf"))
+    }
+
+    @Test
+    fun `a short key file is replaced with a working key after a start`() {
+        val dir = install("short")
+        val keyFile = dir.resolve(LogPath.KEY_FILE)
+        Files.write(keyFile, byteArrayOf(1, 2, 3))
+
+        LogPath.use(dir)
+
+        assertTrue(Files.size(keyFile) == expectedKeySize.toLong(), "a start must leave a key, not a 3-byte file")
+        assertEquals(expectedUnder(Files.readAllBytes(keyFile), "/Docs/report.pdf"), LogPath.of("/Docs/report.pdf"))
+    }
+
+    @Test
+    fun `the hash is stable across two starts after a repair`() {
+        val dir = install("repair")
+        Files.write(dir.resolve(LogPath.KEY_FILE), ByteArray(0))
+        val keyFile = dir.resolve(LogPath.KEY_FILE)
+        LogPath.use(dir)
+        assertTrue(Files.size(keyFile) == expectedKeySize.toLong(), "the repair must leave a key on disk")
+        val afterRepair = LogPath.of("/Docs/report.pdf")
+        assertEquals(expectedUnder(Files.readAllBytes(keyFile), "/Docs/report.pdf"), afterRepair)
+
+        LogPath.reset()
+        LogPath.use(dir)
+
+        assertEquals(afterRepair, LogPath.of("/Docs/report.pdf"))
     }
 
     @Test
