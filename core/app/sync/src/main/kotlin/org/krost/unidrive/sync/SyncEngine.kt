@@ -102,11 +102,9 @@ open class SyncEngine(
     private val versionManager: VersionManager? = null,
     private val maxVersions: Int = 5,
     private val versionRetentionDays: Int = 90,
-    // The engine-level byte-rate cap (config `max_bandwidth_kbps`): one shared
-    // budget bounds the AGGREGATE rate of every concurrent transfer the pass
-    // dispatches, not each transfer on its own. Null = uncapped. The wait the
-    // budget adds runs before a transfer takes a permit of the transfer budget
-    // ([transferBudget]), so pacing never idles a concurrency slot.
+    // The engine-level byte-rate cap (config `max_bandwidth_kbps`): one shared budget bounds the AGGREGATE rate of
+    // every concurrent transfer the pass dispatches, not each alone. Null = uncapped. The wait the budget adds runs
+    // before a transfer takes a permit of the transfer budget ([transferBudget]), so pacing never idles a slot.
     private val maxBandwidthKbps: Int? = null,
     // issue#72: the profile's configured transfer budget (key `max_concurrent_transfers`), or null for the
     // provider's audited cap. Applied at the guard below, clamped to the audited cap: the cap guards provider-side
