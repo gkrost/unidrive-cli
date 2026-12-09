@@ -103,7 +103,6 @@ app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt|log.warn("Upload 
 app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt|log.warn("ignore rule file {} cannot be downloaded before the plan ({}): its folder waits for it", path, e.toString())
 app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt|log.warn("ignore rule file {} does not match the cloud copy after its download: its folder waits for it", path)
 app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt|log.warn("{} failed {} times; it is not retried again", action.path, attempt)
-app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt|log.warn(text, action.path, e.javaClass.simpleName, e.message)
 app/sync/src/main/kotlin/org/krost/unidrive/sync/Trash.kt|log.warn("Failed to trash {}: {}", path, e.message)
 app/sync/src/main/kotlin/org/krost/unidrive/sync/UnappliedRemoteChanges.kt|log.warn( "The move of {} to {} failed {} times; fetching the renamed item instead", fromPath, entry.path, PendingLocal.attempts(mark), )
 app/sync/src/main/kotlin/org/krost/unidrive/sync/UnappliedRemoteChanges.kt|log.warn("Giving up on the unapplied remote change of {}: it failed {} times", entry.path, PendingLocal.attempts(mark))
