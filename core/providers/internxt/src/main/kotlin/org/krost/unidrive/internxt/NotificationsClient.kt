@@ -3,6 +3,7 @@ package org.krost.unidrive.internxt
 import io.socket.client.Socket
 import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.MdcSnapshot
+import org.krost.unidrive.RemoteChangeChannelStatus
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -87,6 +88,11 @@ internal class NotificationsClient(
     private val running = AtomicBoolean(false)
     private val socketRef = AtomicReference<NotificationsSocket?>(null)
 
+    // gkrost/unidrive-cli#1300: the change-channel reading for daemon.status `notifications`. An endpoint that
+    // cannot be the notifications server stops the client for the process (running=false); the reading must
+    // say so (off) instead of staying silent, so status and doctor can name that changes arrive by the walk.
+    @Volatile private var socketConnected = false
+
     // Outage and refresh bookkeeping, all guarded by [lock]. socket.io calls the
     // listeners on its own event thread; refreshes run on [scheduler]'s thread.
     private val lock = Any()
@@ -117,6 +123,7 @@ internal class NotificationsClient(
             log.debug("connect() called while already running; ignoring")
             return
         }
+        socketConnected = false
         try {
             currentToken = token
             val socket = buildSocket(token)
@@ -148,6 +155,20 @@ internal class NotificationsClient(
         synchronized(lock) { socketRef.getAndSet(null)?.close() }
     }
 
+    /**
+     * The change-channel reading behind `daemon.status` `notifications` (gkrost/unidrive-cli#1300), the provider's
+     * answer to `CloudProvider.remoteChangeChannelStatus`. Read-only, no provider call, nothing retried by it.
+     * A client the endpoint stopped for the process is not running and says off — changes arrive by the timed
+     * walk only; a temporary failure (connecting, backing off, parked, probing) stays connecting, a connect
+     * says connected.
+     */
+    internal fun channelStatus(): RemoteChangeChannelStatus =
+        when {
+            !running.get() -> RemoteChangeChannelStatus(RemoteChangeChannelStatus.State.OFF)
+            socketConnected -> RemoteChangeChannelStatus(RemoteChangeChannelStatus.State.CONNECTED)
+            else -> RemoteChangeChannelStatus(RemoteChangeChannelStatus.State.CONNECTING)
+        }
+
     private fun buildSocket(token: String): NotificationsSocket {
         val socket = socketFactory.create(notificationsUrl, token)
 
@@ -159,6 +180,9 @@ internal class NotificationsClient(
         on(Socket.EVENT_CONNECT) { onConnected(socket) }
 
         on(Socket.EVENT_DISCONNECT) { args ->
+            // gkrost/unidrive-cli#1300 review: a dropped live channel must not read connected for the
+            // back-off window until socket.io's next event; the only reader is channelStatus().
+            socketConnected = false
             log.debug("Internxt notifications WS disconnected: {}", args.firstOrNull())
         }
 
@@ -173,6 +197,7 @@ internal class NotificationsClient(
 
     private fun onConnected(socket: NotificationsSocket) {
         if (socketRef.get() !== socket) return // superseded by a rebuild
+        socketConnected = true
         val recovery =
             synchronized(lock) {
                 val summary =
@@ -206,6 +231,7 @@ internal class NotificationsClient(
         error: Any?,
     ) {
         if (!running.get() || socketRef.get() !== socket) return // disconnected, or superseded by a rebuild
+        socketConnected = false
         val description = describe(error)
         var attempt = 0
         var firstOfOutage = false

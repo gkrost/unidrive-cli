@@ -517,7 +517,7 @@ The reading is taken when the reply is built; it never blocks and never asks the
 
 | field | meaning |
 |---|---|
-| `state` | `connected`: the channel's socket is connected to a valid endpoint. `connecting`: fetching an endpoint, connecting, or waiting in the back-off (1 s doubling to 60 s) after a failure. `off`: the provider has a channel but it is not open (the profile set `remote_notifications = false`, nothing asked for hints yet, or signed out). `unsupported`: the provider reports no channel (today every provider but OneDrive, including Internxt and Dropbox, whose channels do not report a state yet) |
+| `state` | `connected`: the channel's socket is connected to a valid endpoint. `connecting`: fetching an endpoint, connecting, or waiting in the back-off (1 s doubling to 60 s) after a failure. `off`: the provider has a channel but it is not open (the profile set `remote_notifications = false` or the Internxt switch `INTERNXT_NOTIFICATIONS=off`, nothing asked for hints yet, signed out, or the client stopped itself for the process because the endpoint cannot be the notifications server — a TLS identity failure or an upgrade answered with a non-upgrade status; changes then arrive by the timed walk only, gkrost/unidrive-cli#1300). `unsupported`: the provider reports no channel (today Dropbox, whose channel does not report a state yet) |
 | `last_hint_at_ms` | epoch ms of the last hint the channel gave; `null` before the first |
 | `hints` | hints since the provider was created: a notification, a rotation, a (re)connect |
 | `expires_at_ms` | epoch ms at which the current endpoint expires (OneDrive: 30 minutes after it was fetched); `null` when off, while connecting, or when the provider gave none |
