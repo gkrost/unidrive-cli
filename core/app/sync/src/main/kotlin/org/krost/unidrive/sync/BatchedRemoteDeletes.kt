@@ -21,6 +21,11 @@ import org.slf4j.LoggerFactory
  * What never goes into a run: a folder (its delete keeps the live listing proof of what lies below it, gkrost/unidrive-cli#451),
  * a row without a remote id (the path-addressed delete and its collision refusal), and a path a failed move holds back.
  * A run is cut at [MAX_RUN] items so the window between the provider's delete and the rows' tombstones stays small.
+ *
+ * A run dispatched ahead of the loop outlives the row that asked for it: a pass that stops early (the hard failure cap, an
+ * auth failure) holds answers for rows its loop never reached, and the provider has already deleted those files.
+ * [settlePending] replays each through the engine's single-item path so the tombstone and the audit entry land anyway
+ * (gkrost/unidrive-cli#1402).
  */
 internal class BatchedRemoteDeletes(
     private val provider: CloudProvider,
@@ -54,6 +59,25 @@ internal class BatchedRemoteDeletes(
         } else {
             provider.deleteById(remoteId, remotePath)
         }
+    }
+
+    /**
+     * The answers a stopped pass left behind, handed to [settleRow] in pass order: the engine settles each at the row's own
+     * index through [delete], whose replay is the answer alone — the row sits behind the scan, so the prefetch there is a
+     * no-op and nothing new is asked of the provider, and a row the loop already settled has no cached answer left, so it is
+     * never settled twice. What the caller records for a settled row must not feed the failure streak that stopped the pass.
+     * A pass whose apply list is not the one runs were dispatched for has nothing to settle.
+     */
+    suspend fun settlePending(
+        pass1: List<SyncAction>,
+        settleRow: suspend (SyncAction.DeleteRemote, Int) -> Unit,
+    ) {
+        if (pass1 !== pass) return
+        pass1.forEachIndexed { idx, action ->
+            if (action is SyncAction.DeleteRemote && answers.containsKey(action.path)) settleRow(action, idx)
+        }
+        answers.clear()
+        pass = null
     }
 
     @Suppress("TooGenericExceptionCaught") // a failed batch falls back to the item-by-item path, which reports its own failures

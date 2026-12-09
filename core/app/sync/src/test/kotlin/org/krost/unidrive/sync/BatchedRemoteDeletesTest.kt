@@ -1,9 +1,14 @@
 package org.krost.unidrive.sync
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.sync.audit.AuditLog
 import org.krost.unidrive.sync.model.ConflictPolicy
+import org.krost.unidrive.sync.model.EntryStatus
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -12,6 +17,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -36,7 +42,7 @@ class BatchedRemoteDeletesTest {
     @AfterTest
     fun tearDown() = db.close()
 
-    private fun engine() =
+    private fun engine(auditLog: AuditLog? = null) =
         SyncEngine(
             provider = provider,
             db = db,
@@ -45,7 +51,15 @@ class BatchedRemoteDeletesTest {
             reporter = ProgressReporter.Silent,
             syncDirection = SyncDirection.UPLOAD,
             propagateDeletes = true,
+            auditLog = auditLog,
         )
+
+    /** The result of every Delete audit entry [path] got, in order — empty when none was written. */
+    private fun deleteAuditResults(audit: AuditLog, path: String): List<String> =
+        Files.readAllLines(audit.pathForToday())
+            .map { Json.parseToJsonElement(it).jsonObject }
+            .filter { it["action"]!!.jsonPrimitive.content == "Delete" && it["path"]!!.jsonPrimitive.content == path }
+            .map { it["result"]!!.jsonPrimitive.content }
 
     private fun firstSyncEngine() = SyncEngine(provider = provider, db = db, syncRoot = syncRoot, conflictPolicy = ConflictPolicy.KEEP_BOTH, reporter = ProgressReporter.Silent)
 
@@ -154,7 +168,62 @@ class BatchedRemoteDeletesTest {
             engine().syncOnce(forceDelete = true)
             for (path in files) {
                 val row = db.getEntry(path)
-                assertTrue(row == null || row.status == org.krost.unidrive.sync.model.EntryStatus.TRASHED, "$path is settled: $row")
+                assertTrue(row == null || row.status == EntryStatus.TRASHED, "$path is settled: $row")
             }
+        }
+
+    // gkrost/unidrive-cli#1402: the run is dispatched ahead of the loop, so a streak of refusals at its front stops the
+    // pass with answers still cached for rows behind it — the provider has already deleted those files.
+
+    @Test
+    fun `a pass the failure streak stops settles the successes its dispatched run already got`() =
+        runTest {
+            provider.batchDelete = true
+            val cap = SyncEngine.CONSECUTIVE_SYNC_FAILURE_HARD_CAP
+            val files = many.take(cap + 4)
+            trackedThenDeletedLocally(files)
+            files.take(cap).forEach { provider.deleteThrowByPath[it] = ProviderException("S3 refused this key") }
+            val audit = AuditLog(TestScratch.directory("unidrive-batched-del-audit"), profileName = "p")
+
+            val stop = assertFailsWith<ProviderException> { engine(audit).syncOnce(forceDelete = true) }
+            assertTrue(stop.message!!.contains("Stopping sync after $cap"), stop.message)
+
+            // The 4 deletes behind the stop that the run already dispatched are settled like the loop's own: each
+            // got its tombstone and its audit entry, and the next pass does not plan them again.
+            files.takeLast(4).forEach { path ->
+                val row = db.getEntry(path)
+                assertTrue(row == null || row.status == EntryStatus.TRASHED, "$path is settled: $row")
+                assertEquals(listOf("success"), deleteAuditResults(audit, path), "$path has its audit entry")
+            }
+            provider.deleteManyBatches.clear()
+            assertFailsWith<ProviderException> { engine().syncOnce(forceDelete = true) }
+            val redone = provider.deleteManyBatches.flatten().map { it.second }
+            assertTrue(files.takeLast(4).none { it in redone }, "the settled files are not re-deleted next pass: $redone")
+        }
+
+    @Test
+    fun `a refusal behind the stop settles into its failure record exactly once and extends nothing`() =
+        runTest {
+            provider.batchDelete = true
+            val cap = SyncEngine.CONSECUTIVE_SYNC_FAILURE_HARD_CAP
+            val files = many.take(cap + 3) // the streak's 20 refusals, 2 more refusals behind it, 1 success
+            trackedThenDeletedLocally(files)
+            files.take(cap + 2).forEach { provider.deleteThrowByPath[it] = ProviderException("S3 refused this key") }
+            val audit = AuditLog(TestScratch.directory("unidrive-batched-del-audit"), profileName = "p")
+
+            val stop = assertFailsWith<ProviderException> { engine(audit).syncOnce(forceDelete = true) }
+            assertEquals("Stopping sync after $cap consecutive failures", stop.message, "settled outcomes extend nothing")
+
+            // The 2 refusals behind the stop carry the loop's own failure record — the audit line exactly once
+            // each — and keep their rows with their remote ids, so the next pass plans the delete again.
+            files.takeLast(3).dropLast(1).forEach { path ->
+                assertEquals(listOf("failed:ProviderException: S3 refused this key"), deleteAuditResults(audit, path), path)
+                val row = db.getEntry(path)
+                assertEquals(EntryStatus.EXISTS, row?.status, "$path is planned again next pass")
+                assertTrue(row?.remoteId != null, path)
+            }
+            // The success behind them is settled like any dispatched delete.
+            val row = db.getEntry(files.last())
+            assertTrue(row == null || row.status == EntryStatus.TRASHED, "${files.last()} is settled: $row")
         }
 }
