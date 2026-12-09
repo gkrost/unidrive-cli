@@ -40,6 +40,14 @@ fun SyncConfig.maxConcurrentTransfersOverride(profileName: String): Int? =
     providers[profileName]?.maxConcurrentTransfersOverride
 
 /**
+ * #1323 row 4a: whether this profile hash-checks transferred files against the cloud's recorded hash
+ * (key `verify_integrity`). The profile's key when set, else [SyncConfig.verifyIntegrity] (the `[general]`
+ * value, default false) — the general key stays the default, so unset profiles behave exactly as today.
+ */
+fun SyncConfig.verifyIntegritySetting(profileName: String): Boolean =
+    providers[profileName]?.verifyIntegrityOverride ?: verifyIntegrity
+
+/**
  * issue#72: how many submitted-but-not-yet-running mount uploads this profile's daemon holds before
  * open_write back-pressures (HydrationImpl.uploadQueueDepth); [DEFAULT_UPLOAD_QUEUE_DEPTH] when unset.
  */

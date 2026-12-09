@@ -54,6 +54,7 @@ internal object ProfileSettings {
     const val HYDRATION_CACHE_MAX_BYTES = "hydration_cache_max_bytes"
     const val DAEMON_POLL_SECONDS = "daemon_poll_seconds"
     const val MAX_CONCURRENT_TRANSFERS = "max_concurrent_transfers"
+    const val VERIFY_INTEGRITY = "verify_integrity"
     const val HONOR_GITIGNORE = "honor_gitignore"
     const val IGNORE_RULES = "ignore_rules"
     const val TRASH_FOLDER_NAME = "trash_folder_name"
@@ -131,6 +132,13 @@ internal object ProfileSettings {
                 needsDaemonRestart = true,
                 toToml = { _, raw -> nonNegative(DAEMON_POLL_SECONDS, raw, Int.MAX_VALUE.toLong()).toString() },
                 read = { rp -> rp.daemon_poll_seconds?.let(::JsonPrimitive) ?: JsonNull },
+            ),
+            Spec(
+                key = VERIFY_INTEGRITY,
+                description = "hash-check every transferred file of this profile against the cloud's recorded hash: true or false (default false = the [general] verify_integrity value)",
+                needsDaemonRestart = true,
+                toToml = { _, raw -> booleanToml(VERIFY_INTEGRITY, raw) },
+                read = { rp -> rp.verify_integrity?.let(::JsonPrimitive) ?: JsonNull },
             ),
             Spec(
                 key = MAX_CONCURRENT_TRANSFERS,
@@ -588,7 +596,7 @@ internal fun writeConfigAtomically(
     name = "set",
     description = [
         "Change one documented key of a profile in config.toml (label, sync_path, hydration_cache_max_bytes, " +
-            "daemon_poll_seconds, max_concurrent_transfers, honor_gitignore, ignore_rules, trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, xtra_encryption, xtra_algorithm, authority_url, application_id). " +
+            "daemon_poll_seconds, max_concurrent_transfers, verify_integrity, honor_gitignore, ignore_rules, trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, xtra_encryption, xtra_algorithm, authority_url, application_id). " +
             "ignore_rules takes its rules from standard input, " +
             "one per line (an empty input clears them), not from an argument. Credentials and fixed keys (type, mode, sync_root) are refused. " +
             "A running daemon does not reload the config: restart it.",

@@ -91,6 +91,10 @@
             "minimum": 1,
             "maximum": 16
           },
+          "verify_integrity": {
+            "description": "Hash-check every transferred file of this profile against the cloud's recorded hash. Default: the [general] verify_integrity value (false).",
+            "type": "boolean"
+          },
           "upload_queue_depth": {
             "description": "How many mount uploads may wait to run before an open_write is held back until a slot frees (back-pressure towards the client). Mount profiles only. Default 256.",
             "type": "integer",

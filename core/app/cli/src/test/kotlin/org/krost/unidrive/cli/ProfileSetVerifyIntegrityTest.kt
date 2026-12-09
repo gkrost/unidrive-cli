@@ -6,6 +6,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.krost.unidrive.sync.SyncConfig
+import org.krost.unidrive.sync.verifyIntegritySetting
 import org.krost.unidrive.testing.TestScratch
 import picocli.CommandLine
 import java.io.ByteArrayOutputStream
@@ -92,12 +94,15 @@ class ProfileSetVerifyIntegrityTest {
         assertEquals(JsonNull, r.getValue("previous"), "unset before, so no made-up default")
         assertTrue(r.getValue("restart_required").jsonPrimitive.boolean, "the daemon reads it at start")
         assertEquals(withKey + "true\n", config())
+        // The engine reads back through the same parser that validates the key (#1323).
+        assertEquals(true, SyncConfig.parse(config(), "work").verifyIntegritySetting("work"))
 
         assertEquals(0, run("profile", "set", "work", "verify_integrity", "false", "--json"), stderr())
         assertTrue(json().getValue("previous").jsonPrimitive.boolean)
 
         assertEquals(0, run("profile", "set", "work", "verify_integrity", "--unset", "--json"), stderr())
         assertEquals(oneProfile, config())
+        assertEquals(false, SyncConfig.parse(config(), "work").verifyIntegritySetting("work"), "unset = the [general] default (false here)")
     }
 
     @Test
