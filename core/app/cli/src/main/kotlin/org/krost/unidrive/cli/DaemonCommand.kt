@@ -236,6 +236,7 @@ class DaemonRunCommand : Runnable {
             profileName = profile.name,
             lockFile = lockFile,
             dbPath = dbPath,
+            configDir = parent.configBaseDir(), // #1161: the log-path key lives in the base config folder, the one-shot commands' folder
             syncRoot = config.syncRoot,
             socketPath = socketPath,
             providerFactory = { parent.createProvider() },
