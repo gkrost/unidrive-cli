@@ -834,8 +834,9 @@ deletes.sweep_cancel{sweep_id}                          -> {"ok":true}
   nothing runs: the client must not settle a delete that never ran, it asks the user for a new approval
   (gkrost/unidrive-cli#1356). A landed mark that could not be written leaves the item not landed after a restart, and
   a stored record of an older engine, which has no landed marks, reads its spent items as not landed: both ask again
-  rather than settle. The new approval's delete of the same path answers `unknown_path` when the first delete landed
-  after all — the delete is done, the client settles it (gkrost/unidrive-cli#1376). Giving a refused item back is
+  rather than settle. The new approval's delete of the same path answers `unknown_path` while the row is still
+  absent — the first delete landed after all, the delete is done, and the client settles it
+  (gkrost/unidrive-cli#1376). Giving a refused item back is
   written to the stored record before the refusal is
   answered; if that write fails the item stays spent and the reply is
   `{"ok":false,"error":"sweep_unspend_failed","refused":"<the refusal's token>","reply":{<the refusal this reply replaces>}}` —
@@ -1227,7 +1228,7 @@ The token list, with each token's wire form, is generated from the engine's regi
 
 | Token | Raised by | Meaning |
 |---|---|---|
-| `unknown_path` | row-lookup verbs, a delete (unlink, rmdir) | no such row (ENOENT); a re-approved delete whose first attempt landed answers it — the delete is done, the client settles it |
+| `unknown_path` | row-lookup verbs, a delete (unlink, rmdir) | no such row (ENOENT); a re-approved delete whose first attempt landed answers it while the row is still absent — the delete is done, the client settles it |
 | `parent_not_found` | create, mkdir | parent row missing or not a folder (with `create_parents` on create, or `parents` on mkdir, only where the cloud has no folder to make it in) |
 | `path_exists` | create, mkdir without `parents`, a refused name | row already exists (EEXIST) |
 | `new_path_exists` | rename | destination exists and replace was not asked, or it was asked and the destination or the source is a folder (replace overwrites a file with a file only); also when the provider refuses the move with HTTP 409 (the name is taken in the cloud although no row stood at it), where an older engine answered the provider's free text |

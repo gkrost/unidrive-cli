@@ -235,8 +235,8 @@ against a stolen token, and the engine has no mass-delete ceiling of its own (`m
    was lost; a new file at that path must not be deleted) — only when its delete landed ok. A spent item whose delete
    did not land (a failure, a crash between the spend and the delete) is refused `sweep_item_not_landed`: nothing runs,
    and the client asks for a new approval instead of settling a delete that never ran (gkrost/unidrive-cli#1356). The
-   new approval's delete of the same path answers `unknown_path` when the first delete landed after all — the delete
-   is done, the client settles it (gkrost/unidrive-cli#1376).
+   new approval's delete of the same path answers `unknown_path` while the row is still absent — the first delete
+   landed after all, the delete is done, and the client settles it (gkrost/unidrive-cli#1376).
 5. `daemon.status` `delete_sweep`: the sealed sweep starts `DeleteSweepProgress` with `total = count` and reports the
    begin's `sweep_id` instead of a fresh UUID (`DeleteSweepProgress.kt:69`); remaining and the quiet expiry are unchanged.
    Its completions count by `sweep_id`, never by a mark's total: a bare `sweep_total` mark keeps a bar of its own, so an

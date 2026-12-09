@@ -797,9 +797,20 @@ class DeleteSweepAuthorizationsTest {
         // A restart: a fresh handler over the record the disk kept. The retry under the first sweep is refused, so the
         // client asks for a new approval; the new sweep's delete of the same path finds no alive row.
         val restarted = handler(env, storeOver(record))
-        assertEquals("""{"ok":false,"error":"sweep_item_not_landed"}""", restarted.handle("conn", unlinkWith(first)).trim())
+        assertEquals(
+            """{"ok":false,"error":"sweep_item_not_landed"}""",
+            restarted.handle("conn", unlinkWith(first)).trim(),
+            "the old sweep's retry asks: did this delete land? the disk cannot prove it, so nothing runs " +
+                "and the client must ask for a new approval",
+        )
         val second = beginSealedOne(restarted, "/a.txt")
-        assertEquals("""{"ok":false,"error":"unknown_path"}""", restarted.handle("conn", unlinkWith(second)).trim())
+        assertEquals(
+            """{"ok":false,"error":"unknown_path"}""",
+            restarted.handle("conn", unlinkWith(second)).trim(),
+            "the fresh approval asks a different question: what does its delete find at the path now? " +
+                "While the row is still absent it answers unknown_path — the first delete landed after all, " +
+                "the delete is done, and the client settles it",
+        )
     }
 
     @Test
