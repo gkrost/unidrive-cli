@@ -75,7 +75,7 @@ class DropboxProvider(
     internal val config: DropboxConfig,
     engine: HttpClientEngine? = null,
     uploadWatchdog: UploadWatchdogLimits = UploadWatchdogLimits.DEFAULT,
-) : CloudProvider {
+) : CloudProvider, org.krost.unidrive.RequestStatusReporting {
     override val id = "dropbox"
     override val displayName = "Dropbox"
 
@@ -86,7 +86,9 @@ class DropboxProvider(
     override val allowsDuplicateNames: Boolean get() = false
 
     private val log = org.slf4j.LoggerFactory.getLogger(DropboxProvider::class.java)
-    private val api: DropboxApi = DropboxApi(config, { force, rejected -> auth.accessToken(force, rejected) }, engine, uploadWatchdog = uploadWatchdog)
+
+    // internal so tests can call the API service of a provider they built; nothing else outside this class uses it.
+    internal val api: DropboxApi = DropboxApi(config, { force, rejected -> auth.accessToken(force, rejected) }, engine, uploadWatchdog = uploadWatchdog)
 
     // archive#867: upload sessions in flight, so an interrupted big upload resumes at the committed offset.
     private val sessionStore = DropboxSessionStore(config.tokenPath)
@@ -141,6 +143,9 @@ class DropboxProvider(
     override val conditionalWrite: ConditionalWrite get() = ConditionalWrite(upload = WriteGuard.ATOMIC, delete = WriteGuard.ATOMIC)
 
     override fun attachRequestMetrics(sink: org.krost.unidrive.http.RequestMetricsSink?) = api.attachRequestMetrics(sink)
+
+    // gkrost/unidrive-cli#1214: the daemon reads this for daemon.status's `requests` object.
+    override fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot = api.requestStatus()
 
     // archive#1240: one users/get_space_usage with the stored grant; never the browser sign-in of signIn().
     override suspend fun checkCredentials(): CredentialProof {

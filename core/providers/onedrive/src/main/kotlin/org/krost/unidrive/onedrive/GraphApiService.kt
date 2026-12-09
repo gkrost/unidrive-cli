@@ -57,6 +57,9 @@ class GraphApiService(
     internal val baseUrl: String = "${OneDriveConfig.GRAPH_BASE_URL}/${OneDriveConfig.GRAPH_VERSION}",
     // Tests hand in a cache on their own clock and bounds; production uses the defaults.
     private val downloadUrls: DownloadUrlCache = DownloadUrlCache(System::currentTimeMillis),
+    // The attempts open now, for daemon.status's `requests` object (gkrost/unidrive-cli#1214); the client counts into
+    // it. A parameter so that a test can read the registry it drives.
+    private val requestInFlight: org.krost.unidrive.http.RequestInFlight = org.krost.unidrive.http.RequestInFlight(),
     // Tests hand in the clock behind delta_last_seen; production uses the wall clock.
     deltaSeenNow: () -> java.time.Instant = java.time.Instant::now,
     // [rejectedToken] names the token the refused request carried on a forced refresh (#215), so the
@@ -74,11 +77,25 @@ class GraphApiService(
 
     // archive#644: the token path's leaf is the profile name, so the request log lines carry the account.
     private val httpClient =
-        httpClient ?: graphHttpClient(requestMetrics, config.userAgent, engine, profile = config.tokenPath.fileName.toString())
+        httpClient ?: graphHttpClient(requestMetrics, config.userAgent, engine, profile = config.tokenPath.fileName.toString(), inFlight = requestInFlight)
 
     fun attachRequestMetrics(sink: RequestMetricsSink?) {
         requestMetrics.sink = sink
     }
+
+    /**
+     * The service's own account of its requests, for daemon.status's `requests` object (gkrost/unidrive-cli#1214): calls in
+     * flight per endpoint class with the oldest's age, and the free and reserved slots of the throttle budget (graph).
+     * Reads state only. The budget paces its calls without a permit (see [HttpRetryBudget.withPermit]), so the free slots
+     * move only when a throttle storm has halved the bound.
+     */
+    fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot =
+        org.krost.unidrive.http.RequestStatusSnapshot(
+            requestInFlight.snapshot(),
+            mapOf("graph" to throttleBudget.freeSlots()),
+            requestInFlight.totals(),
+            mapOf("graph" to throttleBudget.reservedSlots),
+        )
 
     internal val json = org.krost.unidrive.UnidriveJson
     private val sessionStore = UploadSessionStore(config.tokenPath)
@@ -1645,18 +1662,6 @@ class GraphApiService(
         }
     }
 
-    // Same origin (scheme, host, port) as [baseUrl], which is the Graph host over https; a test points it at a loopback server.
-    private fun isGraphUrl(url: String): Boolean =
-        try {
-            val target = java.net.URI(url)
-            val graph = java.net.URI(baseUrl)
-            target.scheme.equals(graph.scheme, ignoreCase = true) &&
-                target.host.equals(graph.host, ignoreCase = true) &&
-                target.port == graph.port
-        } catch (_: java.net.URISyntaxException) {
-            false
-        }
-
     // [what] names the operation in the message of a write ("Upload failed: ..."); without it the message is "API error: ...".
     // Either way the Graph request id rides on the exception and the error body is cut.
     private suspend fun requireSuccess(
@@ -1684,24 +1689,6 @@ class GraphApiService(
         }
         return response
     }
-
-    /**
-     * UD-203: pull the Microsoft Graph server-side request id off a response.
-     *
-     * Graph sets two correlation headers per response: `request-id` (the
-     * server-side trace id, surfaced in Microsoft support tickets and
-     * Graph's own logs) and `client-request-id` (echoed from the request if
-     * the client supplied one). We prefer `request-id` when both are
-     * present; fall back to `client-request-id` so a missing server header
-     * still gives the user something to grep on.
-     *
-     * Returns null when neither header is present, e.g. for synthetic
-     * responses (MockEngine, captive-portal HTML pages) or pre-flight
-     * failures that never reached Graph's edge.
-     */
-    private fun extractRequestId(response: HttpResponse): String? =
-        response.headers["request-id"]
-            ?: response.headers["client-request-id"]
 
     /**
      * Recognise the exception [assertNotHtml] raises when a CDN edge

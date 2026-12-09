@@ -27,7 +27,7 @@ class OneDriveProvider(
     // Tests can inject a transport for both services or a Graph client with a fixed token.
     engine: io.ktor.client.engine.HttpClientEngine? = null,
     graphApi: GraphApiService? = null,
-) : CloudProvider, org.krost.unidrive.EntrySkipReporting {
+) : CloudProvider, org.krost.unidrive.EntrySkipReporting, org.krost.unidrive.RequestStatusReporting {
     override val id = "onedrive"
     override val displayName = "Microsoft OneDrive"
 
@@ -131,6 +131,9 @@ class OneDriveProvider(
     }
 
     override fun attachRequestMetrics(sink: org.krost.unidrive.http.RequestMetricsSink?) = graphApi.attachRequestMetrics(sink)
+
+    // gkrost/unidrive-cli#1214: the daemon reads this for daemon.status's `requests` object.
+    override fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot = graphApi.requestStatus()
 
     override fun close() {
         synchronized(channelLock) { closed = true }
