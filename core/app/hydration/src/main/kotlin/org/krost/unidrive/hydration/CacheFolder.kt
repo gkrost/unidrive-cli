@@ -1,6 +1,7 @@
 package org.krost.unidrive.hydration
 
 import org.krost.unidrive.engine.CachePaths
+import org.krost.unidrive.io.LogPath
 import org.slf4j.Logger
 import java.nio.file.Path
 
@@ -30,6 +31,11 @@ internal fun refusedOutsideCache(
     log: Logger,
 ): OpenResult {
     log.warn(
+        "open_write of '{}' refused: its cache path '{}' is not inside the profile's hydration cache",
+        LogPath.of(path),
+        LogPath.of(cachePath),
+    )
+    log.debug(
         "open_write of '{}' refused: its cache path '{}' is not inside the profile's hydration cache",
         CachePaths.forLog(path),
         CachePaths.forLog(cachePath.toString()),

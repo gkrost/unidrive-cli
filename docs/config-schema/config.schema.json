@@ -91,6 +91,12 @@
             "minimum": 1,
             "maximum": 16
           },
+          "max_concurrent_large_downloads": {
+            "description": "The large-file width of the downloads' budget (files at or above the small-file threshold run here instead of the shared pool). Default: the provider's audited maxConcurrentLargeDownloads (Internxt 4; 4 for a provider that declares none); a value above the cap is clamped to it, and `unidrive sync` always runs at the cap.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          },
           "upload_queue_depth": {
             "description": "How many mount uploads may wait to run before an open_write is held back until a slot frees (back-pressure towards the client). Mount profiles only. Default 256.",
             "type": "integer",

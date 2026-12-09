@@ -60,6 +60,7 @@ class EngineCoreHost(
     private val maxBandwidthKbps: Int? = null,
     // The profile's configured transfer budget (key `max_concurrent_transfers`), narrowed to the audited cap.
     private val maxConcurrentTransfersOverride: Int? = null,
+    private val maxConcurrentLargeDownloadsOverride: Int? = null,
     // The remote enumeration's bulk-disappearance corroboration guard (profile key `bulk_reap_guard`).
     private val bulkReapGuard: Boolean = true,
     // UD-223: on a first sync, adopt the remote's current cursor without listing (the gather's and so the
@@ -228,7 +229,13 @@ class EngineCoreHost(
             // gkrost/unidrive-cli#392: the small-file width of the hydration downloads' budget (the guard's downloadBudget).
             maxConcurrentSmallDownloads = providerMetadata?.maxConcurrentSmallDownloads ?: 4,
             // gkrost/unidrive-cli#392: the large-file width of the same budget; uploads keep maxConcurrentTransfers.
-            maxConcurrentLargeDownloads = providerMetadata?.maxConcurrentLargeDownloads ?: 4,
+            // #1323 row 2: the profile's large-file width narrowed to the provider's audited cap (a profile
+            // may lower it, never widen it past the audit), else the audited cap.
+            maxConcurrentLargeDownloads =
+                minOf(
+                    maxConcurrentLargeDownloadsOverride?.coerceAtLeast(1) ?: Int.MAX_VALUE,
+                    providerMetadata?.maxConcurrentLargeDownloads ?: 4,
+                ),
             matchesGlob = matchesGlob,
             ignore = effectiveIgnore,
             bandwidth = maxBandwidthKbps?.let { BandwidthPacer(it.toLong() * 1024) },

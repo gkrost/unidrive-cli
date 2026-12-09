@@ -3,6 +3,7 @@ package org.krost.unidrive.hydration
 import kotlinx.coroutines.CancellationException
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.NameRefusedException
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.PathNormalizer
 import org.slf4j.Logger
 
@@ -96,7 +97,8 @@ internal class ScopeRootCreator(
             if (outcome is Outcome.Failed) {
                 val count = failures.merge(root, 1, Int::plus) ?: 1
                 if (count >= MAX_CONSECUTIVE_FAILURES) {
-                    log.warn("#22: the scope root {} failed {} enumerations in a row; not tried again until the next start", root, count)
+                    log.warn("#22: the scope root {} failed {} enumerations in a row; not tried again until the next start", LogPath.of(root), count)
+                    log.debug("#22: the scope root {} failed {} enumerations in a row; not tried again until the next start", root, count)
                 }
             } else {
                 failures.remove(root)
@@ -131,7 +133,8 @@ internal class ScopeRootCreator(
             throw e
         } catch (e: Exception) {
             val message = e.message ?: e.javaClass.simpleName
-            log.warn("#22: the scope root {} could not be created; tried again after the next enumeration: {}", root, message)
+            log.warn("#22: the scope root {} could not be created; tried again after the next enumeration: {}", LogPath.of(root), e.javaClass.simpleName)
+            log.debug("#22: the scope root {} could not be created; tried again after the next enumeration: {}", root, message)
             Outcome.Failed(message)
         }
     }
@@ -169,7 +172,8 @@ internal class ScopeRootCreator(
             null
         } catch (e: NameRefusedException) {
             ops.recordRefused(level, e.reason, e.sibling)
-            log.warn("#22: the drive refuses the scope root folder {} by its name ({}); nothing is created", level, e.reason)
+            log.warn("#22: the drive refuses the scope root folder {} by its name ({}); nothing is created", LogPath.of(level), e.reason)
+            log.debug("#22: the drive refuses the scope root folder {} by its name ({}); nothing is created", level, e.reason)
             LevelResult.Stop(Outcome.Refused(level, e.reason))
         } catch (e: CancellationException) {
             throw e
@@ -190,7 +194,8 @@ internal class ScopeRootCreator(
         level: String,
         remoteName: String,
     ): LevelResult {
-        log.warn("#22: the scope root folder {} is not created: its parent in the cloud holds '{}' under that name", level, remoteName)
+        log.warn("#22: the scope root folder {} is not created: its parent in the cloud holds '{}' under that name", LogPath.of(level), LogPath.of(remoteName))
+        log.debug("#22: the scope root folder {} is not created: its parent in the cloud holds '{}' under that name", level, remoteName)
         return LevelResult.Stop(Outcome.NameTaken(level, remoteName))
     }
 
