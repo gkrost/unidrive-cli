@@ -1,5 +1,6 @@
 package org.krost.unidrive.cli
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -39,7 +40,14 @@ class DaemonHealthLine(
             cadence.arm()
             while (isActive) {
                 delayMs(pollMs)
-                if (cadence.lineDue()) logLine(render())
+                try {
+                    if (cadence.lineDue()) logLine(render())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // a render whose suppliers throw costs the line, not the loop; the deadline decision
+                    // already reads a throwing sample as "nothing running" (busy)
+                }
             }
         }
 
@@ -78,13 +86,18 @@ class DaemonHealthLine(
  * the upload queue holds pending uploads, or the enumeration the line renders is `running` — and [intervalMs]
  * otherwise, so heap, GC and the queue depth can be laid under a throughput curve while a transfer happens.
  * Neither interval is a client setting: the daemon starts the line itself, or not at all (interval 0 starts none).
+ * [activeMs] must be above zero and not above [intervalMs]: a shorter one spins the wake grid, a longer one
+ * inverts the cadence — rarer lines while busy than idle. Documented only: the value is a constant here and a
+ * hard-coded interval in production, and this repository adds no runtime check for a state that cannot be reached.
  *
  * The line loop wakes on [pollMs] — the shorter of the two cadences — instead of sleeping a whole wait, and
  * [lineDue] decides per wake whether a line is due. A deadline is armed from the state at [arm] and re-armed
  * from the state at each line, but a wait is never lengthened: work discovered inside a committed idle wait
- * pulls the deadline to [activeMs], so a transfer that starts just after an idle check and finishes within
- * the interval still gets its line (review 6258046589 on gkrost/unidrive-cli#1398). A deadline already armed
- * at the active cadence runs its course once after a drain, like any committed wait.
+ * pulls the deadline to [activeMs], so work that is still running at a later wake gets its line within one
+ * active interval (review 6258046589 on gkrost/unidrive-cli#1398). A transfer that starts and ends between
+ * two wakes — shorter than the grid itself — still gets none; seeing it needs the queue to push, which is
+ * out of scope here. A deadline already armed at the active cadence runs its course once after a drain,
+ * like any committed wait. A sample that throws reads as "nothing running" and costs the wake, not the loop.
  */
 class DaemonHealthCadence(
     private val intervalMs: Long,
@@ -130,7 +143,15 @@ class DaemonHealthCadence(
         return true
     }
 
-    internal suspend fun busy(): Boolean = enumeration()?.first == "running" || (uploadQueueDepth() ?: 0) > 0
+    internal suspend fun busy(): Boolean =
+        try {
+            enumeration()?.first == "running" || (uploadQueueDepth() ?: 0) > 0
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // a sample that throws reads as "nothing running": the deadline decision must not die with the supplier
+            false
+        }
 
     companion object {
         /** The cadence while a transfer or an enumeration runs. */

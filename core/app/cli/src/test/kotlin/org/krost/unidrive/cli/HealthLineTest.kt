@@ -331,4 +331,68 @@ class HealthLineTest {
             assertEquals(enumerationCalls, depthCalls, "both suppliers are sampled together, once per wake")
             job.cancelAndJoin()
         }
+
+    // gkrost/unidrive-cli#1213, review 6260377211: the limit, pinned so a reader sees it is a documented
+    // limit, not a promise — a transfer shorter than the wake grid that starts and ends between two wakes
+    // is never seen busy: no wake pulls the deadline, so no line marks it. Seeing it needs the queue to
+    // push, which is out of scope here.
+    @Test
+    fun `a transfer that starts and ends between two wakes gets no line, a documented limit`() =
+        runTest {
+            val lines = mutableListOf<String>()
+            var depth: Int? = 0
+            val job: Job =
+                DaemonHealthLine(
+                    intervalMs = 60_000,
+                    activeIntervalMs = DaemonHealthCadence.ACTIVE_MS,
+                    scope = backgroundScope,
+                    uploadQueueDepth = { depth },
+                    logLine = { lines += it },
+                ).start()
+            runCurrent() // the minute deadline is armed with the queue empty
+            advanceTimeBy(1_000)
+            runCurrent()
+            depth = 3 // a transfer runs from 1 s to 9 s, entirely between the wakes at 0 s and 10 s
+            advanceTimeBy(8_000)
+            runCurrent()
+            depth = 0
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(0, lines.size, "no wake saw the transfer busy, so no deadline was pulled and no line marks it: $lines")
+            advanceTimeBy(50_000)
+            runCurrent()
+            assertEquals(1, lines.size, "only the idle line the arm committed arrives: $lines")
+            job.cancelAndJoin()
+        }
+
+    // gkrost/unidrive-cli#1213, review 6260377211: the heartbeat survives a throwing supplier — a sample
+    // that throws reads as "nothing running" for the deadline decision, and a render whose suppliers throw
+    // costs the line, not the loop. No counters, no retries, no new log line: the daemon's own suppliers
+    // are non-throwing by construction; this pins the loop against one that is not.
+    @Test
+    fun `a supplier that throws does not end the health line`() =
+        runTest {
+            val lines = mutableListOf<String>()
+            var depthCalls = 0
+            val job: Job =
+                DaemonHealthLine(
+                    intervalMs = 60_000,
+                    activeIntervalMs = DaemonHealthCadence.ACTIVE_MS,
+                    scope = backgroundScope,
+                    uploadQueueDepth = {
+                        depthCalls++
+                        if (depthCalls in 2..6) error("queue read failed")
+                        0
+                    },
+                    logLine = { lines += it },
+                ).start()
+            runCurrent() // the arm reads the queue fine (call 1) and arms the idle minute
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(1, lines.size, "the queue read throws through the five wakes (calls 2 to 6), the armed line at 60 s still comes: $lines")
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(2, lines.size, "the loop is alive: the next idle line comes too: $lines")
+            job.cancelAndJoin()
+        }
 }
