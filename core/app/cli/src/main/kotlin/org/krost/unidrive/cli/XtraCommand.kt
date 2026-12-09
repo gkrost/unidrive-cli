@@ -239,7 +239,7 @@ class XtraInitCommand : Callable<Int> {
         if (algorithm == XtraAlgorithm.AES_GCM_SYM) {
             // The master key's passphrase comes from the same chain the daemon loads it with, so what is generated
             // here decrypts there by construction (as for init-age and init-tink).
-            xtraCmd.parent.withXtraPassphrase { XtraSymmetricKeyStore(keyPath).generate(it) }
+            xtraCmd.parent.withXtraPassphrase(XTRA_PASSPHRASE_INIT_REASON) { XtraSymmetricKeyStore(keyPath).generate(it) }
             println("Symmetric master key generated at $keyPath")
             return true
         }
@@ -355,7 +355,9 @@ class XtraImportCommand : Callable<Int> {
         val data = Files.readAllBytes(src)
         // The passphrase the imported key must work under is this installation's — the daemon loads the imported
         // key with xtraPassphrase(), so it is resolved here, before the probe, where its own error stands.
-        val passphrase = xtraCmd.parent.xtraPassphrase()
+        // With or without a profile, it is the import that asks: the refusal names the import, never a
+        // profile's xtra_encryption (#1363).
+        val passphrase = xtraCmd.parent.xtraPassphrase(reason = XTRA_PASSPHRASE_IMPORT_REASON)
         // Prove the import is a key before it can replace one: it must load from a temp path, so a wrong file
         // fails here with the installation's key untouched.
         var probe: Path? = null
@@ -450,7 +452,7 @@ class XtraInitAgeCommand : Callable<Int> {
         }
         // The identity's passphrase comes from the same chain the daemon loads it with, so what is generated here
         // decrypts there by construction — this is the first content operation's silent generate, made explicit.
-        if (!refusesLostRace { xtraCmd.parent.withXtraPassphrase { XtraAgeKeyStore(keyPath).generate(it) } }) return 1
+        if (!refusesLostRace { xtraCmd.parent.withXtraPassphrase(XTRA_PASSPHRASE_INIT_AGE_REASON) { XtraAgeKeyStore(keyPath).generate(it) } }) return 1
         println("Age identity generated at $keyPath")
         println()
         println("WARNING: If you lose this identity, age-encrypted files CANNOT be recovered.")
@@ -484,7 +486,7 @@ class XtraExportAgeCommand : Callable<Int> {
         if (!guardExport(xtraCmd.parent, "xtra.export_age", Paths.get(output), XtraAlgorithm.AGE_V1.configName)) return 1
         // The export is the identity itself — the file 'age -d -i' takes — so it is written owner-only and atomically,
         // like the installation's own copy, and as a create-new (#1066).
-        val identity = xtraCmd.parent.withXtraPassphrase { XtraAgeKeyStore(keyPath).exportIdentity(it) }
+        val identity = xtraCmd.parent.withXtraPassphrase(XTRA_PASSPHRASE_EXPORT_AGE_REASON) { XtraAgeKeyStore(keyPath).exportIdentity(it) }
         if (!exportExclusively(dest, identity.toByteArray())) return 1
         println("Age identity exported to $dest")
         println("WARNING: this file decrypts everything the identity encrypts — store it accordingly.")
@@ -518,7 +520,7 @@ class XtraImportAgeCommand : Callable<Int> {
         val encoded = Files.readString(src).trim()
         // The identity string carries no passphrase; the envelope it lands in uses this installation's — resolved
         // here, before the probe, where its own error stands.
-        val passphrase = xtraCmd.parent.xtraPassphrase()
+        val passphrase = xtraCmd.parent.xtraPassphrase(reason = XTRA_PASSPHRASE_IMPORT_AGE_REASON)
         // #1322: the install is the passphrase's last use; zeroed once it answered, on every exit.
         try {
             val store = XtraAgeKeyStore(keyPath)
@@ -584,7 +586,7 @@ class XtraInitTinkCommand : Callable<Int> {
         }
         // The keyset's passphrase comes from the same chain the daemon loads it with, so what is generated here
         // decrypts there by construction — the same up-front generate the other algorithms' init verbs make.
-        if (!refusesLostRace { xtraCmd.parent.withXtraPassphrase { XtraTinkKeyStore(keyPath).generate(it) } }) return 1
+        if (!refusesLostRace { xtraCmd.parent.withXtraPassphrase(XTRA_PASSPHRASE_INIT_TINK_REASON) { XtraTinkKeyStore(keyPath).generate(it) } }) return 1
         println("Tink keyset generated at $keyPath")
         println()
         println("WARNING: If you lose this keyset, tink-encrypted files CANNOT be recovered.")
