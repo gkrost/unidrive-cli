@@ -51,6 +51,7 @@ import org.krost.unidrive.dropbox.DropboxItems.Companion.apiPath
 import org.krost.unidrive.http.UploadWatchdogLimits
 import org.krost.unidrive.http.progressTrackingSourceRangeBody
 import org.krost.unidrive.http.progressTrackingSourceBody
+import org.krost.unidrive.io.LogPath
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -598,7 +599,10 @@ class DropboxProvider(
                     try {
                         moveOnce(parked, fromPath)
                     } catch (rollback: Exception) {
-                        log.warn("Dropbox case rename failed and the item could not be put back; it is left at '{}'", parked, rollback)
+                        // The parking path embeds the parent folder's path and the rollback's message names it again;
+                        // the clear text and the Throwable stay on the DEBUG twin, the kind goes to the WARN.
+                        log.warn("Dropbox case rename failed and the item could not be put back; it is left at '{}' ({})", LogPath.of(parked), rollback.javaClass.simpleName)
+                        log.debug("Dropbox case rename failed and the item could not be put back; it is left at '{}'", parked, rollback)
                     }
                 }
                 throw e

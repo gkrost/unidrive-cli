@@ -8,6 +8,7 @@ import org.krost.unidrive.DeltaCursorExpiredException
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.foldersBeforeUpload
 import org.krost.unidrive.io.LinkedEntries
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.engineKey
 import org.krost.unidrive.io.fileSha256Hex
 import org.krost.unidrive.sync.ConflictLog
@@ -306,7 +307,8 @@ class TrackingEngine(
                     // A stop is not a failure of this action: no failure count, log line or failure-log entry.
                     throw e
                 } catch (e: Exception) {
-                    log.warn("Apply failed for ${action.path}: ${e.message}")
+                    log.warn("Apply failed for {}: {}", LogPath.of(action.path), e.javaClass.simpleName)
+                    log.debug("Apply failed for {}: {}", action.path, e.message)
                     AppliedAction(action, ApplyOutcome.FAILED, e.message)
                 }
             out += applied
@@ -721,7 +723,8 @@ class TrackingEngine(
                     log.debug("Remote directory {} already gone, nothing to reap", dir)
                     trackingSet.removePendingReap(dir)
                 } else {
-                    log.warn("Failed to reap empty directory {}: {}", dir, e.message)
+                    log.warn("Failed to reap empty directory {}: {}", LogPath.of(dir), e.javaClass.simpleName)
+                    log.debug("Failed to reap empty directory {}: {}", dir, e.message)
                     trackingSet.addPendingReap(dir)
                 }
             }
@@ -799,7 +802,8 @@ class TrackingEngine(
             syncRoot,
             onUnobserved = { p ->
                 val rel = relativeOf(p)
-                log.warn("Not observing {}: it leads out of the sync root or cannot be read; its tracked files are left as they are", rel)
+                log.warn("Not observing {}: it leads out of the sync root or cannot be read; its tracked files are left as they are", LogPath.of(rel))
+                log.debug("Not observing {}: it leads out of the sync root or cannot be read; its tracked files are left as they are", rel)
                 unobserved += rel
             },
         ) { p, attrs ->
@@ -937,14 +941,9 @@ class TrackingEngine(
                     // tracking store is frozen; the standing detector is the guard.
                     val prior = out[item.path]?.takeIf { it.exists }
                     if (prior != null && prior.remoteFileId != item.id) {
-                        log.warn(
-                            "#401: two live remote items share the path {} (ids {} and {}); " +
-                                "marking this pass incomplete so deletes stay suppressed. " +
-                                "Resolve the duplicate in the cloud.",
-                            item.path,
-                            prior.remoteFileId,
-                            item.id,
-                        )
+                        val collision = "#401: two live remote items share the path {} (ids {} and {}); marking this pass incomplete so deletes stay suppressed. Resolve the duplicate in the cloud."
+                        log.warn(collision, LogPath.of(item.path), prior.remoteFileId, item.id)
+                        log.debug(collision, item.path, prior.remoteFileId, item.id)
                         complete = false
                         continue
                     }
