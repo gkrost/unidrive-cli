@@ -146,7 +146,21 @@ class CoalescingSslSocketTest {
     fun `closing the socket drops gathered bytes that were never flushed`() {
         // The documented contract of CoalescingSslSocket.close: only a flush sends them (OkHttp always flushes).
         assertEquals(0, bytesTheServerReads(flushFirst = false))
-        assertEquals(5, bytesTheServerReads(flushFirst = true), "the control: a flushed write arrives")
+    }
+
+    @Test
+    fun `a flush passes the gathered bytes on`() {
+        // The control for the drop above, off the loopback: the JDK's TLS 1.3 server sends post-handshake tickets
+        // that this client never reads, so its close runs over unread inbound data and is abortive there — a reset,
+        // not a finish (#1159, nightly 48081443893 on Windows: the server read nothing of the flushed record; on
+        // Linux the same shape with the reset forced reads 0 round after round). Whether a flushed write survives a
+        // close is TCP close semantics, not this contract; the contract is direct on the sink:
+        val sink = RecordingSink()
+        val out = CoalescingOutputStream(sink, SEND_COALESCE_BYTES)
+        out.write("hello".toByteArray(), 0, 5)
+        assertEquals(emptyList<Int>(), sink.writes, "the gathered bytes wait for the flush")
+        out.flush()
+        assertEquals(listOf(5), sink.writes, "the control: a flushed write arrives")
     }
 
     private fun loopbackTlsServer(): ServerSocket =
