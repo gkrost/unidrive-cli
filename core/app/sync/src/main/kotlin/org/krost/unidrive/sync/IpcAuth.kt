@@ -15,6 +15,7 @@ import org.krost.unidrive.ipc.HelloProofReply
 import org.krost.unidrive.ipc.HelloStepReply
 import org.krost.unidrive.ipc.IpcErrorTokens
 import org.krost.unidrive.ipc.MinimalStatusReply
+import org.krost.unidrive.ipc.RateLimitedReply
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.Files
@@ -84,6 +85,11 @@ class IpcAuth(
     private val minimalStatus =
         MinimalStatusReply(protocolVersion = PROTOCOL_VERSION, engineVersion = engineVersion).encode()
 
+    // gkrost/unidrive-cli#1119: the read token's own provider-budget windows, held by the daemon beside the tokens
+    // (decision D2: per connection and per token). Every connection that authenticated with the read token spends
+    // them, reconnects included; a restarted daemon has a new token and a fresh holder.
+    private val readTokenSpend = IpcReadBudget.Connection(nanoTime)
+
     /**
      * gkrost/unidrive-cli#798: the presence check of the guarded verbs, run after the scope check of an authenticated
      * connection; null = no verb needs a proof. The daemon sets it before its socket listens.
@@ -105,6 +111,9 @@ class IpcAuth(
     /** The authentication state of one connection. Its reader writes it; the read-slot count reads every session's scope (no locking). */
     inner class Session internal constructor() {
         private val openedAt = nanoTime()
+
+        // gkrost/unidrive-cli#1119: this connection's provider-budget windows; only a read-scope session ever counts.
+        private val readSpend = IpcReadBudget.Connection(nanoTime)
         private var pending: Pending? = null
         private var failures = 0
 
@@ -134,13 +143,34 @@ class IpcAuth(
             line: String,
         ): Reply? {
             val granted = scope
-            if (granted != null) return checkScope(granted, verb, line) ?: presence?.gate(verb, line)?.let { Reply(it) }
+            if (granted != null) {
+                val refused = checkScope(granted, verb, line) ?: readBudgetRefusal(granted, verb, line)
+                return refused ?: presence?.gate(verb, line)?.let { Reply(it) }
+            }
             return when (verb) {
                 HELLO -> hello(line)
                 HELLO_PROOF -> proof(line)
                 "daemon.status" -> Reply(minimalStatus)
                 else -> Reply(AUTH_REQUIRED)
             }
+        }
+
+        private fun readBudgetRefusal(
+            granted: Scope,
+            verb: String?,
+            line: String,
+        ): Reply? {
+            // gkrost/unidrive-cli#1119: the read scope's provider budget ([IpcReadBudget]), checked after [checkScope]
+            // and before the presence gate, per connection and per token (decision D2). A full-scope connection is
+            // never counted; past either window the reply is `rate_limited` with `retry_after_ms`, and a refused
+            // request spends nothing on any window.
+            if (granted != Scope.READ) return null
+            val connWait = readSpend.check(verb, line)
+            if (connWait != null) return Reply(RateLimitedReply(retryAfterMs = connWait).encode())
+            val tokenWait = readTokenSpend.trySpend(verb, line)
+            if (tokenWait != null) return Reply(RateLimitedReply(retryAfterMs = tokenWait).encode())
+            readSpend.spend(verb, line)
+            return null
         }
 
         private fun checkScope(
