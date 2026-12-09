@@ -192,11 +192,12 @@ class HealthLineTest {
             job.cancelAndJoin()
         }
 
-    // gkrost/unidrive-cli#1213: the fill direction of the same decision rule — a transfer that starts mid-wait
-    // does not cut the running minute wait short; the line comes at the full interval and the NEXT wait is
-    // the 10 s active cadence.
+    // gkrost/unidrive-cli#1213, review 6258046589: a fill mid-wait is discovered at the next wake of the short
+    // grid, and from then on the work holds the 10 s cadence — the old rule (the idle wait runs its course,
+    // the active cadence starts after the interval line) hid a whole transfer that started just after the
+    // idle check, so the committed idle deadline now yields to the active one.
     @Test
-    fun `a queue that fills mid wait is not interrupted and the next wait holds the 10 s cadence`() =
+    fun `a queue that fills mid wait is discovered at the next wake and holds the 10 s cadence`() =
         runTest {
             val lines = mutableListOf<String>()
             var depth: Int? = 0
@@ -208,17 +209,126 @@ class HealthLineTest {
                     uploadQueueDepth = { depth },
                     logLine = { lines += it },
                 ).start()
-            runCurrent() // the first wait is committed at the minute cadence: the queue is empty
-            depth = 3 // uploads start while the minute wait is running
-            advanceTimeBy(59_000)
-            runCurrent()
-            assertEquals(0, lines.size, "the running minute wait is not interrupted by the fill")
-            advanceTimeBy(1_000)
-            runCurrent()
-            assertEquals(1, lines.size, "the line comes at the full interval even though the queue filled: $lines")
+            runCurrent() // the minute deadline is armed at the minute cadence: the queue is empty
+            depth = 3 // uploads start while the minute deadline is running
             advanceTimeBy(10_000)
             runCurrent()
-            assertEquals(2, lines.size, "the next wait is the 10 s active cadence: $lines")
+            assertEquals(0, lines.size, "the wake that discovers the fill only pulls the deadline, no line yet")
+            advanceTimeBy(50_000)
+            runCurrent()
+            assertEquals(5, lines.size, "from the pulled active deadline a line every 10 s while the queue holds work: $lines")
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(6, lines.size, "the cadence holds while the work lasts: $lines")
+            job.cancelAndJoin()
+        }
+
+    // gkrost/unidrive-cli#1213, review 6258046589: a transfer that starts inside a committed idle wait and
+    // finishes before the minute is out must still be visible — at least one line while it runs. The old
+    // wait-once cadence produced zero lines while busy: the 60 s sleep swallowed the whole transfer.
+    @Test
+    fun `a transfer that starts and ends inside one idle wait gets a line while it runs`() =
+        runTest {
+            val lines = mutableListOf<String>()
+            var depth: Int? = 0
+            val job: Job =
+                DaemonHealthLine(
+                    intervalMs = 60_000,
+                    activeIntervalMs = DaemonHealthCadence.ACTIVE_MS,
+                    scope = backgroundScope,
+                    uploadQueueDepth = { depth },
+                    logLine = { lines += it },
+                ).start()
+            runCurrent() // the minute deadline is armed with the queue empty
+            advanceTimeBy(1_000)
+            runCurrent()
+            depth = 3 // a transfer starts one second into the idle wait
+            advanceTimeBy(19_000)
+            runCurrent()
+            assertEquals(1, lines.size, "a line comes at the pulled active deadline while the transfer still runs: $lines")
+            advanceTimeBy(6_000)
+            runCurrent()
+            depth = 0 // it finishes 26 s in, before the minute is out
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(2, lines.size, "the line the transfer armed still comes after the drain: $lines")
+            advanceTimeBy(53_000)
+            runCurrent()
+            assertEquals(2, lines.size, "nothing further before the full minute has passed: $lines")
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(3, lines.size, "the next line waits a full minute after the last: $lines")
+            job.cancelAndJoin()
+        }
+
+    // gkrost/unidrive-cli#1213: a transfer that spans several active intervals gets a line per active
+    // interval while it runs, plus the one line its last active arm had already committed.
+    @Test
+    fun `a transfer spanning several active intervals gets a line per active interval`() =
+        runTest {
+            val lines = mutableListOf<String>()
+            var depth: Int? = 0
+            val job: Job =
+                DaemonHealthLine(
+                    intervalMs = 60_000,
+                    activeIntervalMs = DaemonHealthCadence.ACTIVE_MS,
+                    scope = backgroundScope,
+                    uploadQueueDepth = { depth },
+                    logLine = { lines += it },
+                ).start()
+            runCurrent()
+            advanceTimeBy(1_000)
+            runCurrent()
+            depth = 3 // the transfer runs from 1 s to 45 s: four active intervals on the 10 s grid
+            advanceTimeBy(19_000)
+            runCurrent()
+            assertEquals(1, lines.size, "the first active line at 20 s: $lines")
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(2, lines.size, "the second active line at 30 s: $lines")
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(3, lines.size, "the third active line at 40 s, all while the transfer runs: $lines")
+            advanceTimeBy(5_000)
+            runCurrent()
+            depth = 0 // drained at 45 s
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(4, lines.size, "the line the last active arm committed still comes after the drain: $lines")
+            advanceTimeBy(54_000)
+            runCurrent()
+            assertEquals(4, lines.size, "then the idle cadence: nothing before the full minute: $lines")
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(5, lines.size, "the next line a full minute after the last: $lines")
+            job.cancelAndJoin()
+        }
+
+    // gkrost/unidrive-cli#1213: the cost of the wake grid — one sample of each supplier per 10 s wake,
+    // plus the arm before the loop and the rendered line itself; both suppliers are sampled the same
+    // number of times. Seven samples per supplier per steady-state minute while idle (six wakes, one
+    // render), eight in the first (the arm); all in-process reads, no new state.db traffic while idle.
+    @Test
+    fun `the wake grid samples the suppliers once per wake plus the arm and the rendered line`() =
+        runTest {
+            var enumerationCalls = 0
+            var depthCalls = 0
+            val lines = mutableListOf<String>()
+            val job: Job =
+                DaemonHealthLine(
+                    intervalMs = 60_000,
+                    activeIntervalMs = DaemonHealthCadence.ACTIVE_MS,
+                    scope = backgroundScope,
+                    enumeration = { enumerationCalls++; "idle" to null },
+                    uploadQueueDepth = { depthCalls++; 0 },
+                    logLine = { lines += it },
+                ).start()
+            runCurrent() // the arm
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(1, lines.size, "one line in the idle minute")
+            assertEquals(8, enumerationCalls, "the arm, six wakes, the rendered line")
+            assertEquals(enumerationCalls, depthCalls, "both suppliers are sampled together, once per wake")
             job.cancelAndJoin()
         }
 }

@@ -35,9 +35,11 @@ class DaemonHealthLine(
     fun start(): Job =
         scope.launch {
             val cadence = DaemonHealthCadence(intervalMs, activeIntervalMs ?: intervalMs, enumeration, uploadQueueDepth)
+            val pollMs = cadence.pollMs()
+            cadence.arm()
             while (isActive) {
-                delayMs(cadence.waitMs())
-                logLine(render())
+                delayMs(pollMs)
+                if (cadence.lineDue()) logLine(render())
             }
         }
 
@@ -76,6 +78,13 @@ class DaemonHealthLine(
  * the upload queue holds pending uploads, or the enumeration the line renders is `running` — and [intervalMs]
  * otherwise, so heap, GC and the queue depth can be laid under a throughput curve while a transfer happens.
  * Neither interval is a client setting: the daemon starts the line itself, or not at all (interval 0 starts none).
+ *
+ * The line loop wakes on [pollMs] — the shorter of the two cadences — instead of sleeping a whole wait, and
+ * [lineDue] decides per wake whether a line is due. A deadline is armed from the state at [arm] and re-armed
+ * from the state at each line, but a wait is never lengthened: work discovered inside a committed idle wait
+ * pulls the deadline to [activeMs], so a transfer that starts just after an idle check and finishes within
+ * the interval still gets its line (review 6258046589 on gkrost/unidrive-cli#1398). A deadline already armed
+ * at the active cadence runs its course once after a drain, like any committed wait.
  */
 class DaemonHealthCadence(
     private val intervalMs: Long,
@@ -85,8 +94,41 @@ class DaemonHealthCadence(
     /** The same supplier the line renders the queue from; an unknown depth is not work in flight. */
     private val uploadQueueDepth: (suspend () -> Int?) = { null },
 ) {
-    /** The wait before the next line: [activeMs] while something runs, [intervalMs] otherwise. */
-    suspend fun waitMs(): Long = if (busy()) activeMs else intervalMs
+    private var dueInMs = 0L
+
+    private var dueAtActiveCadence = false
+
+    /** The wake grid: the shorter cadence, so work inside a wait is seen within one active interval. */
+    fun pollMs(): Long = minOf(intervalMs, activeMs)
+
+    /**
+     * Samples the signals once before the loop and arms the first deadline — the sample the old one-shot
+     * cadence made when the first wait began. No line.
+     */
+    suspend fun arm() {
+        val busy = busy()
+        dueInMs = if (busy) activeMs else intervalMs
+        dueAtActiveCadence = busy
+    }
+
+    /**
+     * One wake after [pollMs]: samples the signals once and answers whether a line is due now. Busy work
+     * discovered while an idle deadline runs pulls it to [activeMs] (shorter only); otherwise the deadline
+     * runs down one wake. At a due deadline the line is due and the next deadline arms from the state now.
+     */
+    suspend fun lineDue(): Boolean {
+        val busy = busy()
+        if (busy && !dueAtActiveCadence) {
+            dueAtActiveCadence = true
+            dueInMs = minOf(dueInMs, activeMs)
+        } else {
+            dueInMs -= pollMs()
+        }
+        if (dueInMs > 0) return false
+        dueInMs = if (busy) activeMs else intervalMs
+        dueAtActiveCadence = busy
+        return true
+    }
 
     internal suspend fun busy(): Boolean = enumeration()?.first == "running" || (uploadQueueDepth() ?: 0) > 0
 
