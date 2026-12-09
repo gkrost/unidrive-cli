@@ -15,7 +15,7 @@ file:app/hydration/src/main/kotlin/org/krost/unidrive/hydration/MountEngine.kt 2
 file:app/sync-tracking/src/main/kotlin/org/krost/unidrive/tracking/TrackingEngine.kt 1094
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt 1095
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/Reconciler.kt 2215
-file:app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncConfig.kt 1205
+file:app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncConfig.kt 990
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt 5159
 file:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtApiService.kt 2254
 file:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt 6330
