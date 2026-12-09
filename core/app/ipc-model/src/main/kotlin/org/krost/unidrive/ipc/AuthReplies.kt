@@ -50,6 +50,20 @@ data class ForbiddenReply(
 }
 
 /**
+ * `rate_limited`: a read-scope connection past its provider budget (gkrost/unidrive-cli#1119, ipc-authentication.md
+ * sections 1a and 6). [retryAfterMs] is how long until the budget takes the verb again; it rides in its own member,
+ * never after `": "`, so [IpcErrorTokens.RateLimited] stays bare.
+ */
+@Serializable
+data class RateLimitedReply(
+    @EncodeDefault val ok: Boolean = false,
+    @EncodeDefault val error: String = IpcErrorTokens.RateLimited.token,
+    @SerialName("retry_after_ms") val retryAfterMs: Long,
+) : IpcLine {
+    override fun encode(): String = IpcWire.encode(serializer(), this)
+}
+
+/**
  * A refusal of the presence gate or of `presence.enroll` that names the [verb] it stopped. [enrolled] is written only
  * on a `presence_required` refusal, where it tells whether an anchor exists; absent otherwise.
  */

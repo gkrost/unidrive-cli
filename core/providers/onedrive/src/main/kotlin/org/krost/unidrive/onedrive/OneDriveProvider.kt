@@ -22,12 +22,15 @@ private const val MAX_FOLDER_CHAIN = 256
 // on the walk: a folder it no longer holds is asked for again).
 private const val MAX_KNOWN_FOLDERS = 100_000
 
+// The class sits far over the function threshold on a detekt baseline; RequestStatusReporting (gkrost/unidrive-cli#1214)
+// moved the baseline key (it names the supertypes), so the rule is suppressed like InternxtProvider's instead of re-baselined.
+@Suppress("TooManyFunctions")
 class OneDriveProvider(
     internal val config: OneDriveConfig = OneDriveConfig(),
     // Tests can inject a transport for both services or a Graph client with a fixed token.
     engine: io.ktor.client.engine.HttpClientEngine? = null,
     graphApi: GraphApiService? = null,
-) : CloudProvider, org.krost.unidrive.EntrySkipReporting {
+) : CloudProvider, org.krost.unidrive.EntrySkipReporting, org.krost.unidrive.RequestStatusReporting {
     override val id = "onedrive"
     override val displayName = "Microsoft OneDrive"
 
@@ -131,6 +134,9 @@ class OneDriveProvider(
     }
 
     override fun attachRequestMetrics(sink: org.krost.unidrive.http.RequestMetricsSink?) = graphApi.attachRequestMetrics(sink)
+
+    // gkrost/unidrive-cli#1214: the daemon reads this for daemon.status's `requests` object.
+    override fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot = graphApi.requestStatus()
 
     override fun close() {
         synchronized(channelLock) { closed = true }

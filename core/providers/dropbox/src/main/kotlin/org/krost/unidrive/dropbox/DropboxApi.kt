@@ -90,12 +90,15 @@ class DropboxApi(
     engine: HttpClientEngine? = null,
     private val budget: HttpRetryBudget = HttpRetryBudget(maxConcurrency = MAX_CONCURRENCY),
     private val uploadWatchdog: UploadWatchdogLimits = UploadWatchdogLimits.DEFAULT,
+    // The attempts open now, for daemon.status's `requests` object (gkrost/unidrive-cli#1214); the client counts into
+    // it. A parameter so that a test can read the registry it drives.
+    private val requestInFlight: org.krost.unidrive.http.RequestInFlight = org.krost.unidrive.http.RequestInFlight(),
 ) : AutoCloseable {
     private val log = org.slf4j.LoggerFactory.getLogger(DropboxApi::class.java)
     private val json = org.krost.unidrive.UnidriveJson
     private val metrics = RequestMetricsTap()
 
-    val httpClient: HttpClient = dropboxHttpClient(metrics, config.userAgent, engine, profile = config.tokenPath.fileName.toString())
+    val httpClient: HttpClient = dropboxHttpClient(metrics, config.userAgent, engine, profile = config.tokenPath.fileName.toString(), inFlight = requestInFlight)
 
     /**
      * The `Dropbox-API-Path-Root` header value, set at sign-in when the account's root namespace is not its home
@@ -107,6 +110,20 @@ class DropboxApi(
     fun attachRequestMetrics(sink: RequestMetricsSink?) {
         metrics.sink = sink
     }
+
+    /**
+     * The api's own account of its requests, for daemon.status's `requests` object (gkrost/unidrive-cli#1214): calls in
+     * flight per endpoint class with the oldest's age, and the free and reserved slots of the throttle budget (api).
+     * Reads state only. The budget paces its calls without a permit (see [HttpRetryBudget.withPermit]), so the free
+     * slots move only when a throttle storm has halved the bound.
+     */
+    fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot =
+        org.krost.unidrive.http.RequestStatusSnapshot(
+            requestInFlight.snapshot(),
+            mapOf("api" to budget.freeSlots()),
+            requestInFlight.totals(),
+            mapOf("api" to budget.reservedSlots),
+        )
 
     override fun close() = httpClient.close()
 
@@ -419,6 +436,7 @@ internal fun dropboxHttpClient(
     userAgent: String,
     engine: HttpClientEngine? = null,
     profile: String? = null,
+    inFlight: org.krost.unidrive.http.RequestInFlight? = null,
 ): HttpClient {
     val configure: HttpClientConfig<*>.() -> Unit = {
         install(HttpTimeout) {
@@ -428,8 +446,10 @@ internal fun dropboxHttpClient(
         }
         install(UserAgent) { agent = userAgent }
         // archive#644: the token path's leaf is the profile name; Dropbox maps no server request id header.
+        // gkrost/unidrive-cli#1214: the attempts open now are counted for daemon.status's `requests` object.
         install(RequestId) {
             metrics = tap
+            this.inFlight = inFlight
             provider = "dropbox"
             endpoints = DropboxEndpoints.classifier
             this.profile = profile

@@ -30,6 +30,7 @@ import org.krost.unidrive.RemoteConflictException
 import org.krost.unidrive.http.EndpointClassifier
 import org.krost.unidrive.http.HttpRetryBudget
 import org.krost.unidrive.http.RequestId
+import org.krost.unidrive.http.RequestInFlight
 import org.krost.unidrive.http.RetryOutcome
 import org.krost.unidrive.http.RequestMetricsSink
 import org.krost.unidrive.http.RequestMetricsTap
@@ -136,6 +137,9 @@ class S3Api(
     private val downloadBodyTimeoutMs: (declaredBytes: Long?) -> Long = ::defaultDownloadBodyTimeoutMs,
     // The read-idle limit of every call: the only watchdog of a GET while its headers are awaited. A test passes a short one.
     socketTimeoutMs: Long = HttpDefaults.SOCKET_TIMEOUT_MS,
+    // The attempts open now, for daemon.status's `requests` object (gkrost/unidrive-cli#1214); the client counts into
+    // it. A parameter so that a test can read the registry it drives.
+    private val requestInFlight: RequestInFlight = RequestInFlight(),
 ) : AutoCloseable {
 
     private val log = org.slf4j.LoggerFactory.getLogger(S3Api::class.java)
@@ -146,12 +150,26 @@ class S3Api(
     private var clockOffsetMs: Long = 0L
     private val signer = SigV4Signer(config.accessKey, config.secretKey, config.region) { clock().plusMillis(clockOffsetMs) }
     private val metrics = RequestMetricsTap()
-    private val httpClient: HttpClient = s3HttpClient(metrics, config, engine, socketTimeoutMs)
+    private val httpClient: HttpClient = s3HttpClient(metrics, config, engine, socketTimeoutMs, inFlight = requestInFlight)
     private val base = config.endpoint.trimEnd('/')
 
     fun attachRequestMetrics(sink: RequestMetricsSink?) {
         metrics.sink = sink
     }
+
+    /**
+     * The api's own account of its requests, for daemon.status's `requests` object (gkrost/unidrive-cli#1214): calls in
+     * flight per endpoint class with the oldest's age, and the free and reserved slots of the throttle budget (s3).
+     * Reads state only. The budget paces its calls without a permit (see [HttpRetryBudget.withPermit]), so the free
+     * slots move only when a throttle storm has halved the bound.
+     */
+    fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot =
+        org.krost.unidrive.http.RequestStatusSnapshot(
+            requestInFlight.snapshot(),
+            mapOf("s3" to budget.freeSlots()),
+            requestInFlight.totals(),
+            mapOf("s3" to budget.reservedSlots),
+        )
 
     override fun close() = httpClient.close()
 
@@ -833,6 +851,7 @@ internal fun s3HttpClient(
     config: S3Config,
     engine: HttpClientEngine?,
     socketTimeoutMs: Long = HttpDefaults.SOCKET_TIMEOUT_MS,
+    inFlight: RequestInFlight? = null,
 ): HttpClient {
     val configure: HttpClientConfig<*>.() -> Unit = {
         install(HttpTimeout) {
@@ -842,8 +861,10 @@ internal fun s3HttpClient(
         }
         // Every path segment is a bucket or a key, so every one becomes {id}: nothing identifying reaches the metrics.
         // archive#644: the token path's leaf is the profile name; S3 answers x-amz-request-id.
+        // gkrost/unidrive-cli#1214: the attempts open now are counted for daemon.status's `requests` object.
         install(RequestId) {
             metrics = tap
+            this.inFlight = inFlight
             provider = "s3"
             endpoints = EndpointClassifier(setOf(java.net.URI(config.endpoint).host ?: ""), emptySet())
             profile = config.tokenPath.fileName.toString()

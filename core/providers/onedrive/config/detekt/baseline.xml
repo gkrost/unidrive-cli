@@ -2,7 +2,6 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:GraphApiService.kt$GraphApiService$private fun extractRequestId(response: HttpResponse): String?</ID>
     <ID>CommentOverPrivateFunction:GraphApiService.kt$GraphApiService$private fun isHtmlBodyFailure(e: Throwable): Boolean</ID>
     <ID>CommentOverPrivateFunction:GraphApiService.kt$GraphApiService$private suspend fun resolveUploadSession( source: org.krost.unidrive.UploadSource, target: UploadTarget, fileSize: Long, fileSystemInfo: FileSystemInfo? = null, conflictBehavior: String = "replace", ifMatchETag: String? = null, ): Pair&lt;String, Long&gt;</ID>
     <ID>CommentOverPrivateFunction:GraphApiService.kt$GraphApiService$private suspend fun uploadChunkWithRetry( uploadUrl: String, source: org.krost.unidrive.UploadSource, offset: Long, endByte: Long, fileSize: Long, ): ChunkUploadResult</ID>
@@ -39,7 +38,6 @@
     <ID>TooGenericExceptionCaught:OneDriveProviderFactory.kt$OneDriveProviderFactory$e: Exception</ID>
     <ID>TooGenericExceptionCaught:TokenManager.kt$TokenManager$e: Exception</ID>
     <ID>TooManyFunctions:GraphApiService.kt$GraphApiService : AutoCloseable</ID>
-    <ID>TooManyFunctions:OneDriveProvider.kt$OneDriveProvider : CloudProviderEntrySkipReporting</ID>
     <ID>UseCheckOrError:CancellationPropagationTest.kt$CancellationPropagationTest$throw IllegalStateException("sibling-1 failed — cancelling scope")</ID>
   </CurrentIssues>
 </SmellBaseline>
