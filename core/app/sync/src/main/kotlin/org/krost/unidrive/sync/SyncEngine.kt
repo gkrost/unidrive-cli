@@ -524,6 +524,7 @@ open class SyncEngine(
     private val cursorState = CursorState(db)
     private val scopeState = ScopeState(db)
     private val scanTimings = ScanTimings(db)
+    private val batchedDeletes = BatchedRemoteDeletes(provider, db)
 
     // archive#560 U2b / #265 E2: the remote gather — delta paging, the scan staging and the cursor, the
     // archive#401 collision rule, the absence sweep, the tracked-scope transition and the commit into
@@ -1209,13 +1210,8 @@ open class SyncEngine(
         // Streaming reconciliation already ran resolveSlice per page; finalize against the streamed safe-now +
         // deferred actions and the local changes no page carried, so the recovery loops, case-collision
         // detection, move detection, and final sort run exactly once against the full action set.
-        // Completeness gate: an incomplete full inventory cannot distinguish a
-        // genuinely new local path from an un-enumerated remote object, and cannot
-        // establish that a locally deleted path is absent remotely. Defer both
-        // directions until a complete full inventory. Incremental deltas remain
-        // complete for ordinary local creates/deletes unless a prior incomplete
-        // gather forces this run to retry the full listing.
-        // apply mode (skipRemoteGather) has no fresh listing, so it is never gated.
+        // archive#200(b) completeness gate: an incomplete full inventory cannot tell a genuinely new local path from an
+        // un-enumerated one, nor prove a deleted one remote-absent; the Reconciler defers both until it is complete.
         val enumerationComplete =
             skipRemoteGather || (cursorState.pendingComplete.strict ?: true)
         val reconciledActionsAll =
@@ -1337,8 +1333,7 @@ open class SyncEngine(
         if (scanner.lastScopeSkipped > 0) reporter.onScopeSkipped(scanner.lastScopeSkipped)
 
         if (actions.isEmpty()) {
-            // UD-260: promote pending cursor (see promotePendingCursor for the
-            // best-effort cursor-advance semantic on incomplete gathers).
+            // UD-260: promote pending cursor (best-effort semantic on incomplete gathers: see promotePendingCursor).
             promotePendingCursor()
             val duration = System.currentTimeMillis() - startTime
             reporter.onSyncComplete(0, 0, 0, duration)
@@ -1394,19 +1389,14 @@ open class SyncEngine(
                 tallyDryRun(actions, ::actionLabel, downloaded, uploaded, conflicts) { index, label, action ->
                     reporter.onActionProgress(index, actions.size, label, displayPath(action))
                 }
-            // UD-260: promote pending cursor (see promotePendingCursor for the
-            // best-effort cursor-advance semantic on incomplete gathers).
+            // UD-260: promote pending cursor (best-effort semantic on incomplete gathers: see promotePendingCursor).
             promotePendingCursor()
             val duration = System.currentTimeMillis() - startTime
             reporter.onSyncComplete(downloaded.get(), uploaded.get(), conflicts.get(), duration, counts)
             return
         }
 
-        // perProviderConcurrency + transferBudget are declared at
-        // construction so the streaming-gather executor, Pass 2 and the
-        // hydration upload path all share one concurrency budget. The
-        // per-provider audit values (docs/providers/<id>-robustness.md §5
-        // → ProviderMetadata) still drive the cap.
+        // One budget with the streaming-gather executor and Pass 2 (UD-263 above); the per-provider audit values still drive the cap.
         log.info(
             "Pass 2 transfer semaphore: provider={} maxConcurrentTransfers={}",
             providerId.ifBlank { "<unknown>" },
@@ -1451,6 +1441,16 @@ open class SyncEngine(
         // unwinding (an Error, a killed process) then loses at most that much, not every row since beginBatch.
         var lastCommitAt = pass1CommitClock()
         var uncommittedActions = 0
+        // gkrost/unidrive-cli#1402: one settled row of a stopped pass, applied exactly as the loop would have — the single-item
+        // path's tombstone + audit for what the provider already deleted, or the refusal's audit + the journal line its catch
+        // would have left. No streak, no counters: the stop is decided, and a settled outcome must not restart or extend it.
+        suspend fun settleDispatchedDelete(action: SyncAction.DeleteRemote, idx: Int) {
+            try {
+                applyDeleteRemote(action, sequentialActions, idx, failedMoveSources)
+            } catch (e: Exception) {
+                logFailure(action, e)
+            }
+        }
         try {
             withContext(Priority.Foreground) {
                 // A copy kept aside on an earlier pass must not defer this pass's folder deletes.
@@ -1547,7 +1547,7 @@ open class SyncEngine(
                             is SyncAction.DeleteLocal -> applyDeleteLocal(action)
                             is SyncAction.DeleteRemote ->
                                 if (!deleteBlockedByFailedMove(action, failedMoveSources)) {
-                                    if (applyDeleteRemote(action)) remoteDeletedPaths += action.path
+                                    if (applyDeleteRemote(action, sequentialActions, idx, failedMoveSources)) remoteDeletedPaths += action.path
                                 } else {
                                     applied = false
                                 }
@@ -1655,6 +1655,10 @@ open class SyncEngine(
             // changed the cloud and the disk, so their rows are kept: a rollback would leave state.db describing the
             // world before them, and the next pass would re-derive every one as a new, moved or conflicting item.
             // The failed action's own writes are no different from those of a failure the pass continues past.
+            // gkrost/unidrive-cli#1402: the stop leaves dispatched answers unreplayed — the provider already deleted those
+            // files; settle each through the single-item path, into the transaction the commit below keeps.
+            runCatching { batchedDeletes.settlePending(sequentialActions, ::settleDispatchedDelete) }
+                .onFailure { e.addSuppressed(it) }
             runCatching { db.commitBatch() }
                 .onSuccess { batchCommitted = true }
                 .onFailure { e.addSuppressed(it) }
@@ -1662,6 +1666,7 @@ open class SyncEngine(
         } finally {
             // An Error (out of memory, stack overflow), or a commit that failed, rolls the transaction back.
             if (!batchCommitted) db.rollbackBatch()
+            batchedDeletes.endPass() // gkrost/unidrive-cli#1402: no pass's apply list or cached answers outlive it, batching provider or not
         }
 
         // UD-236: refresh-mode short-circuit. Pass 1 (metadata) is done; transfers
@@ -1680,10 +1685,7 @@ open class SyncEngine(
             actions.filter {
                 it is SyncAction.DownloadContent || it is SyncAction.Upload || it in bytesInPassTwo
             }
-        // transferFailures + authFailure are now declared at the top of
-        // doSyncOnce so the streaming-gather executor (gatherStreamingChanges)
-        // can share them. On the non-streaming path nothing else mutates
-        // them before this point, so the move is behaviour-preserving.
+        // Shared with the streaming-gather executor (both counters are declared at the top of doSyncOnce).
         // The Pass 1 actions run here (bytesInPassTwo) keep Pass 1's stop rule; Pass 1's streak carries over.
         val deferredStreak = DeferredFailureStreak(consecutiveFailures, CONSECUTIVE_SYNC_FAILURE_HARD_CAP)
         try {
@@ -1791,11 +1793,7 @@ open class SyncEngine(
             promotePendingCursor()
         }
 
-        // Reap remote directories emptied by this pass's remote file deletions.
-        // The reconciler's folder-delete is gated by the never-hydrated-folder
-        // guard, so an emptied remote directory is otherwise left behind. This
-        // deletes only directories verified empty via listChildren, so it never
-        // removes content the guard exists to protect.
+        // Reap remote directories emptied by this pass's file deletions (why, and how safely: [reapEmptyRemoteDirs]).
         implicitFolders.keepEmptied(provider, actions, db, placeholder)
         reapEmptyRemoteDirs(actions, remoteDeletedPaths)
 
@@ -3861,7 +3859,7 @@ open class SyncEngine(
     }
 
     // True when the delete ran; false when a guard held it back (the row stays, the next pass plans it again).
-    private suspend fun applyDeleteRemote(action: SyncAction.DeleteRemote): Boolean {
+    private suspend fun applyDeleteRemote(action: SyncAction.DeleteRemote, pass1: List<SyncAction>, idx: Int, failedMoves: List<String>): Boolean {
         // UD-113: capture pre-delete row for the audit entry.
         val priorEntry = db.getEntry(action.path)
         // archive#115: DeleteRemote.path is real-local (DB lookup above keys on it).
@@ -3881,8 +3879,7 @@ open class SyncEngine(
                 // same-named siblings and could trash the wrong one. The row's kind
                 // rides along when the provider takes a typed delete (gkrost/unidrive-cli#634):
                 // a folder then skips the file-meta probe a folder can only answer 404.
-                if (provider is TypedDeleteProvider) provider.deleteById(remoteId, remotePath, priorEntry.isFolder)
-                else provider.deleteById(remoteId, remotePath)
+                batchedDeletes.delete(pass1, idx, failedMoves, remoteId, remotePath, priorEntry.isFolder)
             } else {
                 if (refuseCollidedPath(action)) return false
                 provider.delete(remotePath)
