@@ -14,6 +14,7 @@ import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.ScanContext
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.EnumerationStatus
 import org.krost.unidrive.sync.EnumerationTracker
@@ -2183,9 +2184,16 @@ class RemoteEnumerationTest {
                 val warned = restoreWarnings(capture)
                 assertEquals(1, warned.size, "one aggregated line for the pass, not one per item or per poll")
                 assertTrue(warned.single().formattedMessage.contains("2 item(s)"))
-                assertTrue(warned.single().formattedMessage.contains("/a.txt"))
-                assertTrue(warned.single().formattedMessage.contains("/b.txt"))
+                // #1161: the WARN names the paths only as hashes; the clear paths stay on the DEBUG line beside it.
+                assertTrue(warned.single().formattedMessage.contains(LogPath.of("/a.txt")))
+                assertTrue(warned.single().formattedMessage.contains(LogPath.of("/b.txt")))
+                assertFalse(warned.single().formattedMessage.contains("/a.txt"))
                 assertTrue(warned.single().formattedMessage.contains("listing-lag window (2h)"))
+                val debug =
+                    capture.appender.list
+                        .filter { it.level == Level.DEBUG && it.message.contains("#1220") }
+                        .map { it.formattedMessage }
+                assertTrue(debug.single().contains("/a.txt") && debug.single().contains("/b.txt"), debug.single())
 
                 capture.appender.list.clear()
                 enumeration.enumerate(reset = true) // the same episode: the listing still lags, the latch holds
