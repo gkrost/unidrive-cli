@@ -105,7 +105,7 @@ class Reconciler(
     // remote hash, no provider algorithm); the both-new branch adopts on null, the both-modified one keeps the conflict.
     private val sameContent: ((localFile: java.nio.file.Path, remoteItem: CloudItem) -> Boolean?)? = null,
 
-    // #1323 row 3: how many times an unapplied local change is re-planned before the reconciler stops retrying it.
+    // The limit includes the original attempt, before the pending queue can replay the change.
     private val maxPendingAttempts: Int = org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS,
     // archive#439: SHA-256 of a local file, compared against a delete row's recorded localHash (archive#396)
     // before a DeleteRemote+Upload pair is converted into a file MoveRemote. Null when the file

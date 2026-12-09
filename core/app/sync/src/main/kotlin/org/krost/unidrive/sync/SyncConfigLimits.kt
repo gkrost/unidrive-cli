@@ -11,7 +11,10 @@ package org.krost.unidrive.sync
 /** The ceiling of `max_concurrent_transfers` as typed; the engine then clamps to the provider's audited cap. */
 const val MAX_CONCURRENT_TRANSFERS: Int = 16
 
-/** The ceiling of `max_pending_attempts`. The default itself is [org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS]. */
+/** The ceiling of `max_concurrent_large_downloads` as typed; the engine then clamps to the provider's audited cap. */
+const val MAX_CONCURRENT_LARGE_DOWNLOADS: Int = 16
+
+/** The ceiling of `max_pending_attempts`. */
 const val MAX_PENDING_ATTEMPTS: Int = 100
 
 /**
@@ -43,12 +46,12 @@ fun SyncConfig.maxConcurrentTransfersOverride(profileName: String): Int? =
     providers[profileName]?.maxConcurrentTransfersOverride
 
 /**
- * #1323 row 3: how many times an unapplied local change of this profile (a delete, mkdir or move the engine could
- * not apply; key `max_pending_attempts`) is re-planned before the reconciler stops retrying it. Bounds unapplied
- * local changes, not transfers. [org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS] (8) when unset.
+ * #1323 row 2: this profile's configured large-file download width (key `max_concurrent_large_downloads`), or
+ * null for the provider's audited cap ([org.krost.unidrive.ProviderMetadata.maxConcurrentLargeDownloads],
+ * fallback 4). The engine clamps the value to the audited cap; `unidrive sync` does not read it.
  */
-fun SyncConfig.maxPendingAttempts(profileName: String): Int =
-    providers[profileName]?.maxPendingAttemptsOverride ?: org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS
+fun SyncConfig.maxConcurrentLargeDownloadsOverride(profileName: String): Int? =
+    providers[profileName]?.maxConcurrentLargeDownloadsOverride
 
 /**
  * issue#72: how many submitted-but-not-yet-running mount uploads this profile's daemon holds before
@@ -56,6 +59,10 @@ fun SyncConfig.maxPendingAttempts(profileName: String): Int =
  */
 fun SyncConfig.uploadQueueDepth(profileName: String): Int =
     providers[profileName]?.uploadQueueDepth ?: DEFAULT_UPLOAD_QUEUE_DEPTH
+
+/** The total attempts to apply a remote change locally, counting its first attempt. */
+fun SyncConfig.maxPendingAttempts(profileName: String): Int =
+    providers[profileName]?.maxPendingAttemptsOverride ?: org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS
 
 /**
  * issue#72: how long a hydration-cache file of this profile stays un-evictable after its last use, in ms

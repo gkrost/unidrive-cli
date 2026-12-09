@@ -6,6 +6,7 @@ import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.*
 import org.krost.unidrive.engine.RemoteGather
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.audit.AuditLog
 import org.krost.unidrive.sync.model.ChangeState
 import org.krost.unidrive.sync.model.ConflictPolicy
@@ -666,23 +667,31 @@ class SyncEngineTest {
     // #1323 row 3: the retry count is the profile's `max_pending_attempts`, not the constant — here 2, so the
     // always-failing delete is given up after two attempts.
     @Test
-    fun `the profile's retry count bounds an unapplied change's re-planning, not the constant`() =
-        runTest {
-            val placeholder = FlakyPlaceholder(syncRoot, failDeletes = true)
-            val flaky = flakyEngine(placeholder, maxPendingAttempts = 2)
-            provider.files["/poison.txt"] = ByteArray(100)
-            provider.deltaItems = listOf(cloudItem("/poison.txt", size = 100))
+    fun `a pending attempt limit of two allows one retry`() = runTest {
+        assertPendingDeleteAttempts(limit = 2)
+    }
+
+    @Test
+    fun `a pending attempt limit of one allows no retries`() = runTest {
+        assertPendingDeleteAttempts(limit = 1)
+    }
+
+    private suspend fun assertPendingDeleteAttempts(limit: Int) {
+        val placeholder = FlakyPlaceholder(syncRoot, failDeletes = true)
+        val flaky = flakyEngine(placeholder, maxPendingAttempts = limit)
+        provider.files["/poison.txt"] = ByteArray(100)
+        provider.deltaItems = listOf(cloudItem("/poison.txt", size = 100))
+        flaky.syncOnce()
+        provider.deltaItems = listOf(cloudItem("/poison.txt", size = 100, deleted = true))
+        provider.deltaCursor = "cursor-2"
+        flaky.syncOnce()
+        for (i in 3..8) {
+            provider.deltaItems = emptyList()
+            provider.deltaCursor = "cursor-$i"
             flaky.syncOnce()
-            provider.deltaItems = listOf(cloudItem("/poison.txt", size = 100, deleted = true))
-            provider.deltaCursor = "cursor-2"
-            flaky.syncOnce()
-            for (i in 3..8) {
-                provider.deltaItems = emptyList()
-                provider.deltaCursor = "cursor-$i"
-                flaky.syncOnce()
-            }
-            assertEquals(2, placeholder.deleteAttempts, "the profile's retry count bounds the re-planning, not the constant's 8")
         }
+        assertEquals(limit, placeholder.deleteAttempts)
+    }
 
     @Test
     fun `review 336 - a retried remote delete never discards a local edit made after the failure`() =
@@ -2539,8 +2548,9 @@ class SyncEngineTest {
                 debugsWithThrowable.any { it.formattedMessage.contains("/flaky.txt") },
                 "the throwable must live on a DEBUG event for the failed item; got: ${debugsWithThrowable.map { it.formattedMessage }}",
             )
+            // #1161: the WARN names the failed item only as its LogPath hash; the clear name stays on the DEBUG line.
             assertTrue(
-                appender.list.filter { it.level.levelStr == "WARN" }.any { it.formattedMessage.contains("/flaky.txt") },
+                appender.list.filter { it.level.levelStr == "WARN" }.any { it.formattedMessage.contains(LogPath.of("/flaky.txt")) },
                 "the one WARN line must still name the failed item; got: ${appender.list.filter { it.level.levelStr == "WARN" }.map { it.formattedMessage }}",
             )
         }

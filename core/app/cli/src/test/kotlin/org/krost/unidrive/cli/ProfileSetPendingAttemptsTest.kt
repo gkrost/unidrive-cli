@@ -109,10 +109,17 @@ class ProfileSetPendingAttemptsTest {
     }
 
     @Test
+    fun `help explains that the initial attempt counts toward the limit`() {
+        assertEquals(0, run("profile", "set", "--help"), stderr())
+        val help = out.toString(Charsets.UTF_8).replace(Regex("\\s+"), " ")
+        assertTrue("including the first attempt" in help)
+        assertTrue("A value of 1 allows zero retries." in help)
+    }
+
+    @Test
     fun `set max_pending_attempts takes exactly the range the parser allows, 1 to the ceiling`() {
         writeConfig(oneProfile)
 
-        assertEquals(0, run("profile", "set", "work", "max_pending_attempts", "1", "--json"), stderr())
         assertEquals(0, run("profile", "set", "work", "max_pending_attempts", "1", "--json"), stderr())
         assertEquals(1, SyncConfig.parse(config(), "work").maxPendingAttempts("work"))
         assertEquals(0, run("profile", "set", "work", "max_pending_attempts", MAX_PENDING_ATTEMPTS.toString(), "--json"), stderr())

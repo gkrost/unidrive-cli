@@ -113,7 +113,7 @@ class DaemonRuntime(
     // issue#72: the profile's configured transfer budget (key `max_concurrent_transfers`); null = the provider's audited
     // cap, clamped at the engine's guard (daemon.status `transfer_budget`, the download width, is unaffected).
     private val maxConcurrentTransfersOverride: Int? = null,
-    private val maxPendingAttempts: Int = org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS,
+    private val maxConcurrentLargeDownloadsOverride: Int? = null,
     // issue#72: the mount uploads' waiting-queue bound before open_write back-pressures (profile key `upload_queue_depth`).
     private val uploadQueueDepth: Int = HydrationImpl.DEFAULT_UPLOAD_QUEUE_DEPTH,
     // issue#72: how long a hydration-cache file stays un-evictable after its last use (profile key `cache_access_grace_ms`).
@@ -176,10 +176,9 @@ class DaemonRuntime(
     // gkrost/unidrive-cli#72: how long a stop waits for the uploads that are transferring before it cancels them
     // (HydrationImpl.UPLOAD_DRAIN_MS); a seam for tests, which need no ten-second waits.
     private val uploadDrainMs: Long = HydrationImpl.UPLOAD_DRAIN_MS,
-    // #1161: the per-install config folder the log-path key lives in. `daemon run` passes the base config folder, so the
-    // daemon hashes under the same key as the one-shot commands beside it; the default (the lock's profile folder) keeps
-    // a runtime a test builds self-contained.
+    // The base config folder shares the log-path key with one-shot commands. The default keeps test runtimes self-contained.
     private val configDir: Path = ipcTokenDir,
+    private val maxPendingAttempts: Int = org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS,
 ) {
     private val log = LoggerFactory.getLogger(DaemonRuntime::class.java)
 
@@ -398,11 +397,10 @@ class DaemonRuntime(
                 // invalidation event originates outside the per-path hydration lifecycle.
                 val engine = SyncEngine(
                     provider, db!!, syncRoot = syncRoot, cacheKey = profileName, syncPaths = syncPaths, maxDeletePercentage = deleteGuards.maxDeletePercentage, maxDeleteAbsolute = deleteGuards.maxDeleteAbsolute, maxDeletePerSubtreePercent = deleteGuards.maxDeletePerSubtreePercent, maxDeleteMajority = deleteGuards.maxDeleteMajority, ignoreTopLevelGuard = deleteGuards.ignoreTopLevelGuard, bulkReapGuard = deleteGuards.bulkReapGuard,
-                    // gkrost/unidrive-cli#392: the provider TYPE the engine looks its audited limits up by (transfer cap,
-                    // download budget). Left blank before, every daemon ran at the fallback of 4 whatever the provider.
-                    providerId = cloud.id,
+                    providerId = cloud.id, // The engine looks up audited transfer limits by provider type.
                     maxBandwidthKbps = maxBandwidthKib,
                     maxConcurrentTransfersOverride = maxConcurrentTransfersOverride,
+                    maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,
                     maxPendingAttempts = maxPendingAttempts,
                     standingScope = syncPaths, excludePatterns = excludePatterns, trashNamespace = trash, viewNamespaces = viewNamespaces,
                     backupsNamespace = backups,

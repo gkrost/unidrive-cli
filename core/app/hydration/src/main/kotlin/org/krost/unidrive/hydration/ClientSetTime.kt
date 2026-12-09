@@ -1,6 +1,7 @@
 package org.krost.unidrive.hydration
 
 import org.krost.unidrive.engine.CachePaths
+import org.krost.unidrive.io.LogPath
 import org.slf4j.Logger
 import java.nio.file.Files
 import java.nio.file.Path
@@ -43,6 +44,12 @@ internal fun carryClientSetTime(
         Files.setLastModifiedTime(cachePath, FileTime.fromMillis(mtimeMillis))
     } catch (e: Exception) {
         log.warn(
+            "open_write of '{}' could not carry the client's set time ({} ms) on its cache copy: {}",
+            LogPath.of(path),
+            mtimeMillis,
+            e.javaClass.simpleName,
+        )
+        log.debug(
             "open_write of '{}' could not carry the client's set time ({} ms) on its cache copy: {}",
             CachePaths.forLog(path),
             mtimeMillis,

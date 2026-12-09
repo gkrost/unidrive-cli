@@ -224,10 +224,13 @@ open class InsufficientLocalSpaceException(
 /**
  * The provider refuses an upload because the account's storage is full (Internxt: HTTP 420 "Max space used"
  * on the upload start, even while the drive's usage still shows some space free). Nothing was stored. Not
- * permanent: a caller defers the item and does not retry in a tight loop.
+ * permanent: a caller defers the item and does not retry in a tight loop. [detail] is path-free - figures and
+ * fixed words only, never a file name, a path, or a provider sentence that could carry one: the sync engine's
+ * deferral WARN prints it, and that line names no path.
  */
 open class InsufficientRemoteSpaceException(
     message: String,
+    val detail: String? = null,
     cause: Throwable? = null,
     requestId: String? = null,
 ) : ProviderException(message, cause, requestId)

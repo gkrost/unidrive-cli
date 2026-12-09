@@ -172,7 +172,8 @@ class DeleteSweepAuthorizations(
             try {
                 persistLocked()
             } catch (e: SweepStoreUnavailable) {
-                log.warn("deletes.sweep: the page of {} cannot be written: {}", current.sweepId, e.cause)
+                log.warn("deletes.sweep: the page of {} cannot be written: {}", current.sweepId, e.cause?.javaClass?.simpleName)
+                log.debug("deletes.sweep: the page of {} cannot be written: {}", current.sweepId, e.cause)
                 return dropAndReply(SWEEP_STORE_FAILED)
             }
             return SweepAddedReply(sealed = false, received = current.items.size).encode()
@@ -184,7 +185,8 @@ class DeleteSweepAuthorizations(
             persistLocked()
         } catch (e: SweepStoreUnavailable) {
             // The sealed sweep must not stay live in memory over a record that says sealed=false on disk.
-            log.warn("deletes.sweep: the sealed record of {} cannot be written: {}", current.sweepId, e.cause)
+            log.warn("deletes.sweep: the sealed record of {} cannot be written: {}", current.sweepId, e.cause?.javaClass?.simpleName)
+            log.debug("deletes.sweep: the sealed record of {} cannot be written: {}", current.sweepId, e.cause)
             return dropAndReply(SWEEP_STORE_FAILED)
         }
         deleteSweep?.beginSealed(current.sweepId, current.count)
@@ -318,7 +320,8 @@ class DeleteSweepAuthorizations(
             persistLocked()
             true
         } catch (e: SweepStoreUnavailable) {
-            log.warn("deletes.sweep: the record of {} cannot be written: {}", current.sweepId, e.cause)
+            log.warn("deletes.sweep: the record of {} cannot be written: {}", current.sweepId, e.cause?.javaClass?.simpleName)
+            log.debug("deletes.sweep: the record of {} cannot be written: {}", current.sweepId, e.cause)
             false
         }
 
@@ -336,7 +339,10 @@ class DeleteSweepAuthorizations(
     private fun dropLocked() {
         sweep?.let(::dropBar)
         sweep = null
-        runCatching { Files.deleteIfExists(file) }.onFailure { log.warn("deletes.sweep: the stored sweep cannot be removed: {}", it.message) }
+        runCatching { Files.deleteIfExists(file) }.onFailure {
+            log.warn("deletes.sweep: the stored sweep cannot be removed: {}", it.javaClass.simpleName)
+            log.debug("deletes.sweep: the stored sweep cannot be removed: {}", it.message)
+        }
     }
 
     // gkrost/unidrive-cli#1330: a dropped sealed sweep can run nothing: the released-hold bar its seal started goes with it.
@@ -382,9 +388,23 @@ class DeleteSweepAuthorizations(
             OwnerOnlyAtomicWrite.replace(file, (stored + "\n").toByteArray(StandardCharsets.UTF_8))
         } catch (e: java.io.IOException) {
             runCatching { sealer.discard(file.toString(), stored) }
-                .onFailure { d -> log.warn("deletes.sweep: the superseded reference of {} cannot be discarded: {}", current.sweepId, d.message) }
+                .onFailure { d ->
+                    log.warn("deletes.sweep: the superseded reference of {} cannot be discarded: {}", current.sweepId, d.javaClass.simpleName)
+                    log.debug("deletes.sweep: the superseded reference of {} cannot be discarded: {}", current.sweepId, d.message)
+                }
             throw SweepStoreUnavailable(e)
         }
+    }
+
+    // The stored-sweep WARN lines of [load] and [dropLocked]: at WARN the sweep file is named only as its `LogPath`
+    // hash (#1161), the clear path and the detail stay at DEBUG beside it. [detail] rides on both lines; a null one
+    // fills no placeholder.
+    private fun sweepStoreWarn(
+        template: String,
+        detail: Any? = null,
+    ) {
+        log.warn(template, LogPath.of(file), detail)
+        log.debug(template, file, detail)
     }
 
     /** The sweep of the stored record, or null (no file, an unreadable one, a record this engine cannot trust). */
@@ -394,7 +414,7 @@ class DeleteSweepAuthorizations(
             try {
                 Files.readString(file, StandardCharsets.UTF_8).trim()
             } catch (_: java.io.IOException) {
-                log.warn("deletes.sweep: {} cannot be read; no sweep is resumed", file)
+                sweepStoreWarn("deletes.sweep: {} cannot be read; no sweep is resumed")
                 return null
             }
         val record =
@@ -402,23 +422,23 @@ class DeleteSweepAuthorizations(
                 sealer.decode(file.toString(), stored).plaintext
             } catch (e: CredentialProtectionException) {
                 // Sealed under the vault key with the vault locked (or a damaged file): no sweep is resumed, fail closed.
-                log.warn("deletes.sweep: {} does not open ({}); no sweep is resumed", file, e.javaClass.simpleName)
+                sweepStoreWarn("deletes.sweep: {} does not open ({}); no sweep is resumed", e.javaClass.simpleName)
                 return null
             }
-        val body = (runCatching { Json.parseToJsonElement(record) }.getOrNull() as? JsonObject) ?: return null.also { log.warn("deletes.sweep: {} holds no record", file) }
-        if ((body["version"] as? JsonPrimitive)?.let { !it.isString && it.content == "1" } != true) return null.also { log.warn("deletes.sweep: {} holds an unknown record version", file) }
-        val sweepId = body.stringOf("sweep_id") ?: return null.also { log.warn("deletes.sweep: {} holds no sweep id", file) }
-        val count = body.countOf("count")?.takeIf { it in 1..DeleteSweepProgress.SWEEP_TOTAL_MAX } ?: return null.also { log.warn("deletes.sweep: {} holds no usable count", file) }
-        val itemsHash = body.stringOf("items_hash")?.takeIf { decodeHash(it) != null } ?: return null.also { log.warn("deletes.sweep: {} holds no usable items hash", file) }
+        val body = (runCatching { Json.parseToJsonElement(record) }.getOrNull() as? JsonObject) ?: return null.also { sweepStoreWarn("deletes.sweep: {} holds no record") }
+        if ((body["version"] as? JsonPrimitive)?.let { !it.isString && it.content == "1" } != true) return null.also { sweepStoreWarn("deletes.sweep: {} holds an unknown record version") }
+        val sweepId = body.stringOf("sweep_id") ?: return null.also { sweepStoreWarn("deletes.sweep: {} holds no sweep id") }
+        val count = body.countOf("count")?.takeIf { it in 1..DeleteSweepProgress.SWEEP_TOTAL_MAX } ?: return null.also { sweepStoreWarn("deletes.sweep: {} holds no usable count") }
+        val itemsHash = body.stringOf("items_hash")?.takeIf { decodeHash(it) != null } ?: return null.also { sweepStoreWarn("deletes.sweep: {} holds no usable items hash") }
         val lastActivityMs = (body["last_activity_ms"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
         val spent = (body["spent"] as? JsonArray)?.map { (it as? JsonPrimitive)?.booleanOrNull == true }
-        val parsed = body.items() ?: return null.also { log.warn("deletes.sweep: {} holds no usable items", file) }
-        if (parsed.size > count) return null.also { log.warn("deletes.sweep: {} holds more items than its count", file) }
-        if (spent != null && spent.size != parsed.size) return null.also { log.warn("deletes.sweep: {} holds a spent array of another length", file) }
+        val parsed = body.items() ?: return null.also { sweepStoreWarn("deletes.sweep: {} holds no usable items") }
+        if (parsed.size > count) return null.also { sweepStoreWarn("deletes.sweep: {} holds more items than its count") }
+        if (spent != null && spent.size != parsed.size) return null.also { sweepStoreWarn("deletes.sweep: {} holds a spent array of another length") }
         val loaded = Sweep(sweepId, count, itemsHash, parsed.map { it.first }.toMutableList(), parsed.map { it.second }.toMutableList(), sealed = body.boolOf("sealed"), lastActivityMs = lastActivityMs)
         spent?.forEachIndexed { i, s -> loaded.items[i].spent = s }
-        if (!loaded.takeLanded(body["landed"] as? JsonArray)) return null.also { log.warn("deletes.sweep: {} holds a landed array of another length", LogPath.of(file)) }
-        if (loaded.sealed && itemsHashOf(loaded.raw) != itemsHash) return null.also { log.warn("deletes.sweep: {} fails its own items hash", file) }
+        if (!loaded.takeLanded(body["landed"] as? JsonArray)) return null.also { sweepStoreWarn("deletes.sweep: {} holds a landed array of another length") }
+        if (loaded.sealed && itemsHashOf(loaded.raw) != itemsHash) return null.also { sweepStoreWarn("deletes.sweep: {} fails its own items hash") }
         return loaded
     }
 

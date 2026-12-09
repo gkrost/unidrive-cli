@@ -17,6 +17,7 @@ import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.cacheAccessGraceMs
 import org.krost.unidrive.sync.downloadStallTimeout
 import org.krost.unidrive.sync.tombstoneRetentionDays
+import org.krost.unidrive.sync.maxConcurrentLargeDownloadsOverride
 import org.krost.unidrive.sync.maxConcurrentTransfersOverride
 import org.krost.unidrive.sync.maxPendingAttempts
 import org.krost.unidrive.sync.uploadQueueDepth
@@ -255,11 +256,12 @@ class DaemonRunCommand : Runnable {
             hydrationCacheMaxBytes = config.hydrationCacheMaxBytes(profile.name),
             // issue#72: the profile's transfer budget, upload queue depth and cache access grace.
             maxConcurrentTransfersOverride = config.maxConcurrentTransfersOverride(profile.name),
-            maxPendingAttempts = config.maxPendingAttempts(profile.name),
+            maxConcurrentLargeDownloadsOverride = config.maxConcurrentLargeDownloadsOverride(profile.name),
             uploadQueueDepth = config.uploadQueueDepth(profile.name), downloadStallTimeout = config.downloadStallTimeout(profile.name), // #508
             cacheAccessGraceMs = config.cacheAccessGraceMs(profile.name), tombstoneRetentionDays = config.tombstoneRetentionDays(profile.name),
             deleteGuards = deleteGuardsFor(config, profile.name),
             profileMode = mode,
+            maxPendingAttempts = config.maxPendingAttempts(profile.name),
             // archive#655: the quota snapshot's TTL (profile config quota_refresh_minutes, default 15
             // min, 0 = off) and whether the provider reports an ACCOUNT quota at all (localfs
             // probes machine storage — daemon.status carries no quota field for it).

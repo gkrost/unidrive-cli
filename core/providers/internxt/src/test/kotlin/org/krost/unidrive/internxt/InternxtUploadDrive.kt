@@ -153,6 +153,12 @@ internal class UploadDrive(
     @Volatile var startRefusal: Pair<HttpStatusCode, String>? = null
     val startCalls = AtomicInteger()
 
+    /**
+     * The account's usage in bytes, used to total; when set, `GET /users/usage` and `GET /users/limit` answer (the
+     * quota read). Null keeps both endpoints refused, so a quota read over this drive fails.
+     */
+    @Volatile var quota: Pair<Long, Long>? = null
+
     /** The stored objects the bridge holds (its file info answers); null: every object exists. */
     @Volatile var bridgeObjects: MutableSet<String>? = null
 
@@ -404,6 +410,10 @@ internal class UploadDrive(
                         }
                     respond(rows.joinToString(",", "[", "]"), HttpStatusCode.OK, jsonHeaders)
                 }
+                quota != null && request.method == HttpMethod.Get && path.endsWith("/users/usage") ->
+                    respond("""{"drive":${quota!!.first}}""", HttpStatusCode.OK, jsonHeaders)
+                quota != null && request.method == HttpMethod.Get && path.endsWith("/users/limit") ->
+                    respond("""{"maxSpaceBytes":${quota!!.second}}""", HttpStatusCode.OK, jsonHeaders)
                 serverClock != null && request.method == HttpMethod.Get && path.endsWith("/users/usage") ->
                     respond("""{"drive":0}""", HttpStatusCode.OK, jsonHeaders)
                 else -> error("unexpected request in UploadDrive: ${request.method.value} $url")

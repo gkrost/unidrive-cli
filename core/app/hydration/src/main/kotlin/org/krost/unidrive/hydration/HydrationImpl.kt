@@ -44,6 +44,7 @@ import org.krost.unidrive.engine.RemoteEnumeration
 import org.krost.unidrive.engine.RemoteErrors
 import org.krost.unidrive.engine.Transfers
 import org.krost.unidrive.io.LinkedEntries
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.engineKey
 import org.krost.unidrive.io.moveFile
 import org.krost.unidrive.sync.HydrationStatsSummary
@@ -796,7 +797,8 @@ class HydrationImpl(
             runCatching { mount.uploadFromCache(path, cachePath) }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
-                    log.warn("keep-local watermark update failed for {}: {}", path, e.message)
+                    log.warn("keep-local watermark update failed for {}: {}", LogPath.of(path), e.javaClass.simpleName)
+                    log.debug("keep-local watermark update failed for {}: {}", path, e.message)
                 }
             stampingEvents.emit(HydrationEvent.Skipped(path))
             stampingEvents.emit(
@@ -1158,7 +1160,8 @@ class HydrationImpl(
             oldHash = outcome.oldHash,
             newHash = outcome.newHash,
         )
-        log.warn("upload of {} met a newer cloud version: both are kept, the edit as {}", path, copyPath)
+        log.warn("upload of {} met a newer cloud version: both are kept, the edit as {}", LogPath.of(path), LogPath.of(copyPath))
+        log.debug("upload of {} met a newer cloud version: both are kept, the edit as {}", path, copyPath)
         stampingEvents.emit(HydrationEvent.Dehydrated(path))
         stampingEvents.emit(HydrationEvent.ViewInvalidated(paths = listOf(path, copyPath)))
         return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = true)
@@ -1290,13 +1293,12 @@ class HydrationImpl(
                     )
                     backOff(slot, tx, backoffMs)
                 } else if (gone) {
-                    log.warn("upload of {} abandoned: its row or cache copy is gone ({}), not retrying", path, e.message)
+                    log.warn("upload of {} abandoned: its row or cache copy is gone ({}), not retrying", LogPath.of(path), e.javaClass.simpleName)
+                    log.debug("upload of {} abandoned: its row or cache copy is gone ({}), not retrying", path, e.message)
                     break
                 } else {
-                    log.warn(
-                        "upload failed for {} after {} attempts, leaving the row failed (offered again in this process, or by a daemon restart): {}",
-                        path, maxUploadAttempts, e.message ?: "upload failed",
-                    )
+                    log.warn("upload failed for {} after {} attempts, leaving the row failed (offered again in this process, or by a daemon restart): {}", LogPath.of(path), maxUploadAttempts, e.javaClass.simpleName)
+                    log.debug("upload failed for {} after {} attempts, leaving the row failed (offered again in this process, or by a daemon restart): {}", path, maxUploadAttempts, e.message ?: "upload failed")
                     offerExhaustedUploadAgain(path)
                 }
             }
@@ -1338,7 +1340,8 @@ class HydrationImpl(
         if (copy == null) runCatching { stateDb.markUploadFailed(path, java.time.Instant.now()) }
         stampingEvents.emit(HydrationEvent.Failed(path, HydrationError.Conflict, retryScheduled = false))
         copy?.let { stampingEvents.emit(HydrationEvent.ViewInvalidated(paths = listOf(path, it))) }
-        log.warn("upload of {} hit a remote conflict, not retrying ({}): {}", path, copy?.let { "the edit is kept as $it" } ?: "the edit stays", e.message ?: "conflict")
+        log.warn("upload of {} hit a remote conflict, not retrying ({}): {}", LogPath.of(path), if (copy == null) "the edit stays" else "the edit is kept as a conflict copy", e.javaClass.simpleName)
+        log.debug("upload of {} hit a remote conflict, not retrying ({}): {}", path, copy?.let { "the edit is kept as $it" } ?: "the edit stays", e.message ?: "conflict")
         tx?.finish(TransferResult.CONFLICT, errorClass = e.javaClass.simpleName, message = copy?.let { "the edit is kept as $it" } ?: e.message)
         return HydrationEvent.Completed(
             path = path,
@@ -1360,7 +1363,8 @@ class HydrationImpl(
         runCatching { stateDb.markNameBlocked(path, e.reason, e.sibling) }
         val err = HydrationError.NameRefused(e.reason, e.sibling)
         stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
-        log.warn("upload of {} refused by the drive by its name, blocked ({}): {}", path, err.message, e.message ?: "name refused")
+        log.warn("upload of {} refused by the drive by its name, blocked ({}): {}", LogPath.of(path), err.javaClass.simpleName, e.javaClass.simpleName)
+        log.debug("upload of {} refused by the drive by its name, blocked ({}): {}", path, err.message, e.message ?: "name refused")
         return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
     }
 
@@ -1398,7 +1402,8 @@ class HydrationImpl(
             runCatching { stateDb.markUploadRefused(path, "$stamp|$retryAt|$reason", keepCloudBaseline = true) }
         }
         stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
-        log.warn("upload of {} refused by the provider, not retrying ({}): {}", path, err.message, e.message ?: "upload refused")
+        log.warn("upload of {} refused by the provider, not retrying ({}): {}", LogPath.of(path), err.javaClass.simpleName, e.javaClass.simpleName)
+        log.debug("upload of {} refused by the provider, not retrying ({}): {}", path, err.message, e.message ?: "upload refused")
         tombstoneIfGone(err, path)
         tx?.finishRefused(reason, errorClass = e.javaClass.simpleName, message = e.message, spaceReason = (err as? HydrationError.SpaceDeferred)?.message)
         return HydrationEvent.Completed(
@@ -1759,7 +1764,8 @@ class HydrationImpl(
                     error = HydrationError.Conflict,
                 ),
             )
-            log.warn("replay of {} not sent: the cloud copy changed after the edit began; the edit stays in the cache", path)
+            log.warn("replay of {} not sent: the cloud copy changed after the edit began; the edit stays in the cache", LogPath.of(path))
+            log.debug("replay of {} not sent: the cloud copy changed after the edit began; the edit stays in the cache", path)
             presetTx?.finish(TransferResult.FAILED, errorClass = "conflict", attempted = false)
             return false
         }
@@ -1826,10 +1832,12 @@ class HydrationImpl(
             try {
                 pass.resolveInside(path)
             } catch (_: SecurityException) {
-                log.warn("#526: not replaying pending upload with an invalid local name: {}", path)
+                log.warn("#526: not replaying pending upload with an invalid local name: {}", LogPath.of(path))
+                log.debug("#526: not replaying pending upload with an invalid local name: {}", path)
                 return null
             } catch (_: InvalidPathException) {
-                log.warn("#526: not replaying pending upload with an invalid local name: {}", path)
+                log.warn("#526: not replaying pending upload with an invalid local name: {}", LogPath.of(path))
+                log.debug("#526: not replaying pending upload with an invalid local name: {}", path)
                 return null
             }
         return if (Files.exists(cachePath)) cachePath else null
@@ -1860,7 +1868,8 @@ class HydrationImpl(
         val waitMs = exhaustedRetryDelaysMs.getOrNull(round - 1)
         if (waitMs == null) {
             if (exhaustedRetryDelaysMs.isNotEmpty()) {
-                log.warn("upload of {} failed in {} rounds; only a daemon restart offers it again", failedPath, round - 1)
+                log.warn("upload of {} failed in {} rounds; only a daemon restart offers it again", LogPath.of(failedPath), round - 1)
+                log.debug("upload of {} failed in {} rounds; only a daemon restart offers it again", failedPath, round - 1)
             }
             return
         }
@@ -1908,7 +1917,8 @@ class HydrationImpl(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.warn("#580: the folder {} gone in the cloud was not reconciled: {}", folder, e.message ?: e.javaClass.simpleName)
+                log.warn("#580: the folder {} gone in the cloud was not reconciled: {}", LogPath.of(folder), e.javaClass.simpleName)
+                log.debug("#580: the folder {} gone in the cloud was not reconciled: {}", folder, e.message ?: e.javaClass.simpleName)
             }
         }
     }
@@ -2966,7 +2976,8 @@ class HydrationImpl(
                     (e as? org.krost.unidrive.NameRefusedException)?.sibling,
                 )
                 stampingEvents.emit(HydrationEvent.Failed(normalised, blockedBy, retryScheduled = false))
-                log.warn("mkdir of {} refused by the drive by its name, kept locally and blocked: {}", normalised, blockedBy.message)
+                log.warn("mkdir of {} refused by the drive by its name, kept locally and blocked: {}", LogPath.of(normalised), blockedBy.javaClass.simpleName)
+                log.debug("mkdir of {} refused by the drive by its name, kept locally and blocked: {}", normalised, blockedBy.message)
                 return@getOrElse MkdirResult.Ok
             }
             val msg = e.message ?: ""
@@ -3030,10 +3041,11 @@ class HydrationImpl(
                     "mkdir attempt {}/{} failed for {}: {}; retrying in {} ms",
                     attempt,
                     mkdirRetryDelaysMs.size + 1,
-                    path,
-                    e.message,
+                    LogPath.of(path),
+                    e.javaClass.simpleName,
                     waitMs,
                 )
+                log.debug("mkdir attempt {}/{} failed for {}: {}; retrying in {} ms", attempt, mkdirRetryDelaysMs.size + 1, path, e.message, waitMs)
                 delay(waitMs)
                 attempt++
             }
@@ -3180,7 +3192,8 @@ class HydrationImpl(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("#87: could not discard the staged upload copy of {}: {}: {}", path, e.javaClass.simpleName, e.message)
+            log.warn("#87: could not discard the staged upload copy of {}: {}: {}", LogPath.of(path), e.javaClass.simpleName)
+            log.debug("#87: could not discard the staged upload copy of {}: {}: {}", path, e.javaClass.simpleName, e.message)
         }
     }
 
@@ -3759,7 +3772,8 @@ class HydrationImpl(
             // A rename stopped after its cloud move keeps its record and stands (archive#1040 M4): the name is the source's now,
             // and the next start deletes the parked file once that rename is finished.
             if (renames.owedByOldPath[oldNorm] != null) {
-                log.warn("replace of {}: the source moved but did not finish; the old file stays at {}", CachePaths.forLog(newNorm), CachePaths.forLog(parking))
+                log.warn("replace of {}: the source moved but did not finish; the old file stays at {}", LogPath.of(newNorm), LogPath.of(parking))
+                log.debug("replace of {}: the source moved but did not finish; the old file stays at {}", CachePaths.forLog(newNorm), CachePaths.forLog(parking))
             } else if (restoreParked(parking, newNorm, owedPark = null)) {
                 stateDb.clearReplaceIntent(parking)
             }
@@ -3788,7 +3802,8 @@ class HydrationImpl(
         val row = stateDb.getEntry(parking)
         val back = if (row == null) null else moveEntry(parking, path, row)
         if (back != RenameResult.Ok) {
-            log.warn("replace of {} failed and the old file could not move back; it stays at {} ({})", CachePaths.forLog(path), CachePaths.forLog(parking), back)
+            log.warn("replace of {} failed and the old file could not move back; it stays at {} ({})", LogPath.of(path), LogPath.of(parking), back?.javaClass?.simpleName)
+            log.debug("replace of {} failed and the old file could not move back; it stays at {} ({})", CachePaths.forLog(path), CachePaths.forLog(parking), back)
             return false
         }
         owedPark?.let { renames.abandon(it) }
@@ -3812,7 +3827,8 @@ class HydrationImpl(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("replace: the old file could not be deleted and stays at {} ({})", CachePaths.forLog(parking), e.message)
+            log.warn("replace: the old file could not be deleted and stays at {} ({})", LogPath.of(parking), e.javaClass.simpleName)
+            log.debug("replace: the old file could not be deleted and stays at {} ({})", CachePaths.forLog(parking), e.message)
             return false
         }
         return true
@@ -3841,7 +3857,8 @@ class HydrationImpl(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.warn("replace of {} could not be settled yet ({}): {}", CachePaths.forLog(record.destPath), e.javaClass.simpleName, e.message)
+                log.warn("replace of {} could not be settled yet ({}): {}", LogPath.of(record.destPath), e.javaClass.simpleName)
+                log.debug("replace of {} could not be settled yet ({}): {}", CachePaths.forLog(record.destPath), e.javaClass.simpleName, e.message)
                 unsettled += record
             }
         }
@@ -3868,7 +3885,8 @@ class HydrationImpl(
             }
             atSource != null && atDest == null -> undoReplace(record, atSource, parked)
             else -> {
-                log.warn("replace of {}: neither finished nor undone; the old file stays at {}", CachePaths.forLog(record.destPath), CachePaths.forLog(record.parkingPath))
+                log.warn("replace of {}: neither finished nor undone; the old file stays at {}", LogPath.of(record.destPath), LogPath.of(record.parkingPath))
+                log.debug("replace of {}: neither finished nor undone; the old file stays at {}", CachePaths.forLog(record.destPath), CachePaths.forLog(record.parkingPath))
                 true
             }
         }
@@ -3902,9 +3920,10 @@ class HydrationImpl(
         if (cacheCopyPresent(record.destPath)) {
             log.warn(
                 "replace of {}: a copy the record does not explain is at the name; the parked file stays at {} until it is resolved",
-                CachePaths.forLog(record.destPath),
-                CachePaths.forLog(record.parkingPath),
+                LogPath.of(record.destPath),
+                LogPath.of(record.parkingPath),
             )
+            log.debug("replace of {}: a copy the record does not explain is at the name; the parked file stays at {} until it is resolved", CachePaths.forLog(record.destPath), CachePaths.forLog(record.parkingPath))
             return false
         }
         log.info("replace of {}: the source had not moved before the daemon stopped; the old file moves back", CachePaths.forLog(record.destPath))
@@ -4178,12 +4197,14 @@ class HydrationImpl(
         val stale = caseRenamedFrom.remove(PathNormalizer.nfc(path)) ?: return
         try {
             if (mount.trashStaleSpelling(stale, path, landedId)) {
-                log.warn("{} reached the cloud under its old spelling {} as well; the old one went to the trash", CachePaths.forLog(path), CachePaths.forLog(stale))
+                log.warn("{} reached the cloud under its old spelling {} as well; the old one went to the trash", LogPath.of(path), LogPath.of(stale))
+                log.debug("{} reached the cloud under its old spelling {} as well; the old one went to the trash", CachePaths.forLog(path), CachePaths.forLog(stale))
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("the cloud was not cleared of the old spelling {} of {}: {}", CachePaths.forLog(stale), CachePaths.forLog(path), e.message)
+            log.warn("the cloud was not cleared of the old spelling {} of {}: {}", LogPath.of(stale), LogPath.of(path), e.javaClass.simpleName)
+            log.debug("the cloud was not cleared of the old spelling {} of {}: {}", CachePaths.forLog(stale), CachePaths.forLog(path), e.message)
         }
     }
 
