@@ -24,8 +24,9 @@ internal fun isMaxSpaceUsed(e: InternxtApiException): Boolean =
 // drive's usage is read once ([readQuota]); when the read answers, the refusal carries a path-free [detail] - the
 // status and its sentence, the bytes the drive still reports free, the bytes this upload needs - so the engine's
 // space-deferral WARN names both figures while its line stays free of names and paths. A read that fails proves
-// nothing about space: the refusal keeps its shape ([detail] null) and the deferral keeps its timing.
-@Suppress("TooGenericExceptionCaught")
+// nothing about space: the refusal keeps its shape ([detail] null) and the deferral keeps its timing. The failed
+// read's own error is swallowed on purpose: it says nothing about the upload, and the WARN must not quote it.
+@Suppress("TooGenericExceptionCaught", "SwallowedException")
 internal suspend fun maxSpaceRefusal(
     uploadBytes: Long,
     remotePath: String,
