@@ -107,7 +107,7 @@ class IpcAuth(
     inner class Session internal constructor() {
         private val openedAt = nanoTime()
 
-        /** gkrost/unidrive-cli#1119: this connection's provider-budget windows; only a read-scope session ever counts. */
+        // gkrost/unidrive-cli#1119: this connection's provider-budget windows; only a read-scope session ever counts.
         private val readSpend = IpcReadBudget.Connection(nanoTime)
         private var pending: Pending? = null
         private var failures = 0
@@ -150,16 +150,14 @@ class IpcAuth(
             }
         }
 
-        /**
-         * gkrost/unidrive-cli#1119: the read scope's provider budget ([IpcReadBudget]), checked after [checkScope] and
-         * before the presence gate. A full-scope connection is never counted; past the budget the reply is
-         * `rate_limited` with `retry_after_ms`.
-         */
         private fun readBudgetRefusal(
             granted: Scope,
             verb: String?,
             line: String,
         ): Reply? {
+            // gkrost/unidrive-cli#1119: the read scope's provider budget ([IpcReadBudget]), checked after [checkScope]
+            // and before the presence gate. A full-scope connection is never counted; past the budget the reply is
+            // `rate_limited` with `retry_after_ms`.
             if (granted != Scope.READ) return null
             val retryAfterMs = readSpend.over(verb, line) ?: return null
             return Reply(RateLimitedReply(retryAfterMs = retryAfterMs).encode())

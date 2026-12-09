@@ -26,7 +26,7 @@ internal object IpcReadBudget {
 
     /** The spend window; a counter older than this restarts empty. */
     const val WINDOW_MS = 60_000L
-    private val WINDOW_NANOS = WINDOW_MS * 1_000_000L
+    private const val WINDOW_NANOS = WINDOW_MS * 1_000_000L
 
     private const val LOCATE = "hydration.locate"
     private const val OPEN_READ = "hydration.open_read"
