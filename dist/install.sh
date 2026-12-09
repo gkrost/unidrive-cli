@@ -214,14 +214,21 @@ echo "  ${INSTALL_BIN}/unidrive"
 # representative one: a one-shot dry-run sync of a localfs profile in a throwaway config dir (never the user's
 # config, vault or state). Measured (JDK 25, local): cache trained by --version vs by sync --dry-run, `sync
 # --dry-run` 0.75 s -> 0.58 s, `ls` 0.53 s -> 0.45 s. Best effort: a failed run just leaves the cache to the
-# first real command, as before.
-TRAIN_DIR="$(mktemp -d)"
-mkdir -p "${TRAIN_DIR}/cfg" "${TRAIN_DIR}/remote" "${TRAIN_DIR}/sync"
-echo train > "${TRAIN_DIR}/remote/a.txt"
-printf '[general]\ndefault_profile = "train"\n\n[providers.train]\ntype = "localfs"\nmode = "mirror"\nsync_root = "%s"\nroot_path = "%s"\n' \
-    "${TRAIN_DIR}/sync" "${TRAIN_DIR}/remote" > "${TRAIN_DIR}/cfg/config.toml"
-timeout 120 "${INSTALL_BIN}/unidrive" -c "${TRAIN_DIR}/cfg" sync --dry-run >/dev/null 2>&1 </dev/null || true
-rm -rf "${TRAIN_DIR}"
+# first real command, as before — and that holds for EVERY step of the operation, not only the training command:
+# an unwritable or full temp directory (failing mktemp) or a failing scratch write used to abort the whole
+# install after the jar and launcher were replaced and before the systemd units (gkrost/unidrive-cli#1401). The
+# subshell contains any such failure: every step is && chained (the || guard suspends errexit inside its left
+# operand, so set -e alone would keep running), the EXIT trap removes the scratch dir on every path that got
+# one, and the guard prints one warning while the install continues.
+(
+    TRAIN_DIR="$(mktemp -d)" &&
+    trap 'rm -rf "${TRAIN_DIR}"' EXIT &&
+    mkdir -p "${TRAIN_DIR}/cfg" "${TRAIN_DIR}/remote" "${TRAIN_DIR}/sync" &&
+    echo train > "${TRAIN_DIR}/remote/a.txt" &&
+    printf '[general]\ndefault_profile = "train"\n\n[providers.train]\ntype = "localfs"\nmode = "mirror"\nsync_root = "%s"\nroot_path = "%s"\n' \
+        "${TRAIN_DIR}/sync" "${TRAIN_DIR}/remote" > "${TRAIN_DIR}/cfg/config.toml" &&
+    { timeout 120 "${INSTALL_BIN}/unidrive" -c "${TRAIN_DIR}/cfg" sync --dry-run >/dev/null 2>&1 </dev/null || true; }
+) || echo "WARNING: startup-cache training failed; the first real unidrive command trains the cache instead" >&2
 
 # Log directory
 mkdir -p "${LOG_DIR}"
