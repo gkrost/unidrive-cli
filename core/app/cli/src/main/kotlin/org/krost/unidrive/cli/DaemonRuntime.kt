@@ -113,6 +113,7 @@ class DaemonRuntime(
     // issue#72: the profile's configured transfer budget (key `max_concurrent_transfers`); null = the provider's audited
     // cap, clamped at the engine's guard (daemon.status `transfer_budget`, the download width, is unaffected).
     private val maxConcurrentTransfersOverride: Int? = null,
+    private val maxConcurrentLargeDownloadsOverride: Int? = null,
     // issue#72: the mount uploads' waiting-queue bound before open_write back-pressures (profile key `upload_queue_depth`).
     private val uploadQueueDepth: Int = HydrationImpl.DEFAULT_UPLOAD_QUEUE_DEPTH,
     // issue#72: how long a hydration-cache file stays un-evictable after its last use (profile key `cache_access_grace_ms`).
@@ -402,6 +403,7 @@ class DaemonRuntime(
                     providerId = cloud.id,
                     maxBandwidthKbps = maxBandwidthKib,
                     maxConcurrentTransfersOverride = maxConcurrentTransfersOverride,
+                    maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,
                     standingScope = syncPaths, excludePatterns = excludePatterns, trashNamespace = trash, viewNamespaces = viewNamespaces,
                     backupsNamespace = backups,
                     mountIgnore = ignoreSettings.takeIf { profileMode == ProfileMode.MOUNT },
