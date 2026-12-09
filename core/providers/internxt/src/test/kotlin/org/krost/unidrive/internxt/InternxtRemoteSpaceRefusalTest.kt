@@ -114,4 +114,27 @@ class InternxtRemoteSpaceRefusalTest {
             assertTrue(drive.requests.any { it.endsWith("/users/usage") }, "the drive's usage was read on the refusal: ${drive.requests}")
             assertEquals(1, drive.startCalls.get(), "the refused start is not repeated")
         }
+
+    // #1418 review F1: the sentence is printed only when it is the expected fixed one. A bridge variant whose message
+    // carries a name must not put the name (or that sentence) into `detail` - the text the deferral WARN prints
+    // verbatim; the status digits stand alone. The user-facing message keeps the provider's answer, as on main.
+    @Test
+    fun `a_max_space_refusal_s_detail_carries_the_fixed_sentence_only`() =
+        withDrive { drive, provider, tmp ->
+            drive.startRefusal = HttpStatusCode(420, "Enhance Your Calm") to """{"message":"Max space used: hostage.bin"}"""
+            drive.quota = 938_000_000L to 1_073_741_824L
+
+            val failure = assertFailsWith<InsufficientRemoteSpaceException> { provider.upload(local(tmp), "/f.txt", existingRemoteId = null, onProgress = null) }
+
+            val detail = failure.detail ?: error("the refusal carries no figures: ${failure.message}")
+            assertFalse(detail.contains("hostage.bin"), detail)
+            assertFalse(detail.contains("Max space used: hostage.bin"), detail)
+            assertTrue(detail.startsWith("(420) the drive reports 135741824 bytes free"), detail)
+            assertTrue(detail.contains("needs 11 bytes"), detail)
+            assertEquals(
+                "Internxt refused the upload of /f.txt: the account's storage is full (420: Max space used: hostage.bin)",
+                failure.message,
+                "the message shown to the user keeps the provider's answer",
+            )
+        }
 }
