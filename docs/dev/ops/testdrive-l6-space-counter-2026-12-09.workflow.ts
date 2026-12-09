@@ -205,7 +205,8 @@ const MIN_ADDED_BYTES = 2 * MIB;
 /** A gap of this size between the counter and the Drive's figure is a finding even when the trash and the purge behave. */
 const NOTICEABLE_GAP_BYTES = 8 * MIB;
 const ENVELOPE_TIMEOUT_MS = 180_000;
-const REPRO_TIMEOUT_MS = 1_800_000;
+/** One run of the numbers script waits for the Drive's usage cache to lapse before each reading: ten minutes each, up to three times. */
+const REPRO_TIMEOUT_MS = 3_600_000;
 
 const TRACER =
   "You trace data through two TypeScript code bases you have not seen before, the Internxt bridge and the Internxt drive server, and you report only what you read. You follow every call chain to its end and cite path:line for each claim; what the code cannot tell you, you name as open instead of guessing. You edit no file and you do not run docker.";
