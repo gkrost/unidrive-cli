@@ -1,5 +1,6 @@
 package org.krost.unidrive.hydration
 
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.ConflictCopyNames
 import org.krost.unidrive.sync.StateDatabase
 import org.slf4j.Logger
@@ -47,7 +48,8 @@ internal class ConflictCopies(
                 Files.move(mount.resolveCachePath(path), created.cachePath, StandardCopyOption.REPLACE_EXISTING)
             }
         } catch (e: java.io.IOException) {
-            log.warn("the edit of {} could not be kept as {}: {}", path, copy, e.message)
+            log.warn("the edit of {} could not be kept as {}: {}", LogPath.of(path), LogPath.of(copy), e.javaClass.simpleName)
+            log.debug("the edit of {} could not be kept as {}: {}", path, copy, e.message)
             hydration.closeHandle(CONNECTION, handle)
             stateDb.deleteEntry(copy)
             return null
