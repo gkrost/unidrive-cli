@@ -20,6 +20,41 @@ internal fun isSameFileIdRefusal(e: InternxtApiException): Boolean =
 internal fun isMaxSpaceUsed(e: InternxtApiException): Boolean =
     e.statusCode == MAX_SPACE_STATUS && e.message.orEmpty().contains("Max space used", ignoreCase = true)
 
+// #1375: the 420 refuses by the bridge's own counter, which can run above what the drive's usage shows. On it, the
+// drive's usage is read once ([readQuota]); when the read answers, the refusal carries a path-free [detail] - the
+// status and its sentence, the bytes the drive still reports free, the bytes this upload needs - so the engine's
+// space-deferral WARN names both figures while its line stays free of names and paths. The provider's sentence is
+// printed only when it is the expected fixed one (#1418 review F1: `isMaxSpaceUsed` gates on containment, not
+// equality, so a variant message carrying a name must not reach the WARN); any other text is left out and the status
+// digits stand alone. The user-facing message keeps the provider's answer as it is. A read that fails proves
+// nothing about space: the refusal keeps its shape ([detail] null) and the deferral keeps its timing. The failed
+// read's own error is swallowed on purpose: it says nothing about the upload, and the WARN must not quote it.
+@Suppress("TooGenericExceptionCaught", "SwallowedException")
+internal suspend fun maxSpaceRefusal(
+    uploadBytes: Long,
+    remotePath: String,
+    e: InternxtApiException,
+    readQuota: suspend () -> org.krost.unidrive.QuotaInfo,
+): org.krost.unidrive.InsufficientRemoteSpaceException {
+    val sentence = InternxtProvider.serverSentence(e.message)?.takeIf { it.equals("Max space used", ignoreCase = true) }
+    val status = listOfNotNull(e.statusCode.toString(), sentence).joinToString(": ")
+    val detail =
+        try {
+            val quota = readQuota()
+            "($status) the drive reports ${quota.remaining} bytes free; this upload needs $uploadBytes bytes"
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            null
+        }
+    return org.krost.unidrive.InsufficientRemoteSpaceException(
+        "Internxt refused the upload of $remotePath: the account's storage is full (${e.statusCode}: ${InternxtProvider.serverSentence(e.message) ?: e.message})",
+        detail = detail,
+        cause = e,
+        requestId = e.requestId,
+    )
+}
+
 private const val ENCRYPT_BUFFER_BYTES = 256 * 1024
 
 /** The free space an upload leaves on the staging volume beyond its staged copy (#441). */
