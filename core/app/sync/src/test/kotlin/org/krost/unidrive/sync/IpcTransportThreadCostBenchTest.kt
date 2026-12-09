@@ -96,24 +96,20 @@ class IpcTransportThreadCostBenchTest {
     private fun platformThreadNames(prefix: String): List<String> =
         Thread.getAllStackTraces().keys.filter { !it.isVirtual && it.name.startsWith(prefix) }.map { it.name }.sorted()
 
-    /** Waits until [count] stops growing for [quietMs], or [maxMs] pass; returns the last value. */
-    private suspend fun waitUntilPlateau(
+    /**
+     * Waits until [count] reaches [expected] or [maxMs] pass; returns the last value seen, so a timeout reports how
+     * many entered instead of measuring a smaller load as the advertised one.
+     */
+    private suspend fun awaitCount(
+        expected: Int,
         count: () -> Int,
-        maxMs: Long = 5_000,
-        quietMs: Long = 300,
+        maxMs: Long = 10_000,
     ): Int {
         val start = System.currentTimeMillis()
         var value = count()
-        var lastChange = System.currentTimeMillis()
-        while (System.currentTimeMillis() - start < maxMs) {
-            delay(50)
-            val now = count()
-            if (now != value) {
-                value = now
-                lastChange = System.currentTimeMillis()
-            } else if (System.currentTimeMillis() - lastChange >= quietMs) {
-                break
-            }
+        while (value < expected && System.currentTimeMillis() - start < maxMs) {
+            delay(20)
+            value = count()
         }
         return value
     }
@@ -139,9 +135,10 @@ class IpcTransportThreadCostBenchTest {
     fun bench_transport_threads_at_idle() =
         runBlocking(Dispatchers.IO) {
             val scope = CoroutineScope(coroutineContext + SupervisorJob())
+            var client: SocketChannel? = null
             try {
                 val s = startWithPing(scope)
-                val c = connectClient()
+                val c = connectClient().also { client = it }
                 sendVerb(c, "ping")
                 assertTrue(readOneLine(c, timeoutMs = 2_000)?.contains("pong") == true, "ping got no reply at idle")
                 delay(500) // let the wake burst settle before sampling
@@ -168,8 +165,8 @@ class IpcTransportThreadCostBenchTest {
                 } while (System.currentTimeMillis() < deadline)
                 println("#1028-measure shutdown: ipc_io_threads_gone_in_ms=${System.currentTimeMillis() - t0} remaining=$remaining")
                 assertTrue(remaining.isEmpty(), "ipc-io- threads survived close(): $remaining")
-                c.close()
             } finally {
+                runCatching { client?.close() }
                 scope.cancel()
             }
         }
@@ -181,6 +178,7 @@ class IpcTransportThreadCostBenchTest {
             val scope = CoroutineScope(coroutineContext + SupervisorJob())
             val gate = CompletableDeferred<Unit>()
             val entered = AtomicInteger(0)
+            val held = mutableListOf<SocketChannel>()
             try {
                 val s = startWithPing(scope, maxClients = 256, idleTimeoutMs = 0)
                 s.registerHandler("hold") { _, _ ->
@@ -189,9 +187,11 @@ class IpcTransportThreadCostBenchTest {
                     """{"event":"held_done"}"""
                 }
 
-                val clients = (1..200).map { connectClient() }
-                for (c in clients) sendVerb(c, "hold")
-                val parked = waitUntilPlateau({ entered.get() })
+                // Each channel joins the list as it opens, so a failed setup still releases the ones before it.
+                repeat(200) { held += connectClient() }
+                for (c in held) sendVerb(c, "hold")
+                val parked = awaitCount(200, { entered.get() })
+                if (parked != 200) fail("only $parked of 200 handlers entered: the load was not established")
 
                 val ipcThreads = platformThreadNames("ipc-io-")
                 val handlerThreads = platformThreadNames("DefaultDispatcher-worker-")
@@ -203,11 +203,11 @@ class IpcTransportThreadCostBenchTest {
                 assertTrue(ipcThreads.size <= 4, "transport pool grew past 4 platform threads: ${ipcThreads.size}")
 
                 gate.complete(Unit)
-                val replies = clients.map { c -> async { readOneLine(c, timeoutMs = 15_000) } }.awaitAll()
+                val replies = held.map { c -> async { readOneLine(c, timeoutMs = 15_000) } }.awaitAll()
                 assertTrue(replies.all { it?.contains("held_done") == true }, "held requests did not all finish: got ${replies.count { it != null }}/200")
-                clients.forEach { runCatching { it.close() } }
             } finally {
                 gate.complete(Unit)
+                held.forEach { runCatching { it.close() } }
                 scope.cancel()
             }
         }
@@ -219,6 +219,8 @@ class IpcTransportThreadCostBenchTest {
             val scope = CoroutineScope(coroutineContext + SupervisorJob())
             val gate = CompletableDeferred<Unit>()
             val entered = AtomicInteger(0)
+            val held = mutableListOf<SocketChannel>()
+            var quick: SocketChannel? = null
             try {
                 val s = startWithPing(scope, maxClients = 256, idleTimeoutMs = 0)
                 s.registerHandler("hold") { _, _ ->
@@ -227,23 +229,21 @@ class IpcTransportThreadCostBenchTest {
                     """{"event":"held_done"}"""
                 }
 
-                val held = (1..4).map { connectClient() }
+                repeat(4) { held += connectClient() }
                 for (c in held) sendVerb(c, "hold")
-                assertTrue(waitUntilPlateau({ entered.get() }) == 4, "the 4 handlers did not all enter")
+                assertTrue(awaitCount(4, { entered.get() }) == 4, "the 4 handlers did not all enter")
 
-                val quick = connectClient()
+                val q = connectClient().also { quick = it }
                 val t0 = System.currentTimeMillis()
-                sendVerb(quick, "ping")
-                val line = readOneLine(quick, timeoutMs = 1_000)
+                sendVerb(q, "ping")
+                val line = readOneLine(q, timeoutMs = 1_000)
                 val elapsed = System.currentTimeMillis() - t0
                 if (line?.contains("pong") != true) fail("5th request got no reply within 1000 ms with 4 requests open (took ${elapsed}ms): $line")
                 println("#1028-measure fifth-request-latency-ms=$elapsed")
-
-                gate.complete(Unit)
-                held.forEach { runCatching { it.close() } }
-                quick.close()
             } finally {
                 gate.complete(Unit)
+                runCatching { quick?.close() }
+                held.forEach { runCatching { it.close() } }
                 scope.cancel()
             }
         }
@@ -255,6 +255,8 @@ class IpcTransportThreadCostBenchTest {
             val scope = CoroutineScope(coroutineContext + SupervisorJob())
             val gate = CompletableDeferred<Unit>()
             val entered = AtomicInteger(0)
+            val held = mutableListOf<SocketChannel>()
+            var quick: SocketChannel? = null
             try {
                 val s = startWithPing(scope, maxClients = 256, idleTimeoutMs = 0)
                 s.registerHandler("hold") { _, _ ->
@@ -263,23 +265,22 @@ class IpcTransportThreadCostBenchTest {
                     """{"event":"held_done"}"""
                 }
 
-                val held = (1..200).map { connectClient() }
+                repeat(200) { held += connectClient() }
                 for (c in held) sendVerb(c, "hold")
-                val parked = waitUntilPlateau({ entered.get() })
+                val parked = awaitCount(200, { entered.get() })
+                if (parked != 200) fail("only $parked of 200 handlers entered: the load was not established")
 
-                val quick = connectClient()
+                val q = connectClient().also { quick = it }
                 val t0 = System.currentTimeMillis()
-                sendVerb(quick, "ping")
-                val line = readOneLine(quick, timeoutMs = 1_000)
+                sendVerb(q, "ping")
+                val line = readOneLine(q, timeoutMs = 1_000)
                 val elapsed = System.currentTimeMillis() - t0
                 if (line?.contains("pong") != true) fail("quick request got no reply within 1000 ms while $parked of 200 requests were open (took ${elapsed}ms): $line")
                 println("#1028-measure quick-request-behind-200-latency-ms=$elapsed entered=$parked")
-
-                gate.complete(Unit)
-                held.forEach { runCatching { it.close() } }
-                quick.close()
             } finally {
                 gate.complete(Unit)
+                runCatching { quick?.close() }
+                held.forEach { runCatching { it.close() } }
                 scope.cancel()
             }
         }
