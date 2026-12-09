@@ -735,6 +735,8 @@ class RelocateCommandTest {
 
             val r = runCli(config, "no\n", "relocate", "--from", "src", "--to", "dst", "--delete-source")
 
+            // A second pin of the declined exit code: the first is `a declined delete confirmation after a clean
+            // migration still exits 0` below; this one says why it is 0 where a reader of the abort looks.
             assertEquals(0, r.exit, "a declined confirmation is not a failure: nothing was deleted and the migration is done; stderr: ${r.err}; stdout: ${r.out}")
             assertTrue(r.out.contains("Aborted"), "the run says it aborted; stdout: ${r.out}; stderr: ${r.err}")
             assertTrue(!r.out.contains("Deleting source files"), "the delete pass never starts; stdout: ${r.out}")
