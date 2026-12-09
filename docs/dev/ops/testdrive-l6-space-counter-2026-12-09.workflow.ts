@@ -818,9 +818,9 @@ if (decide) {
         "--network",
         "none",
         "-e",
-        "CRYPTO_SECRET=unit-test-dummy-crypto-secret",
+        "CRYPTO_SECRET=test",
         "-e",
-        "CRYPTO_SECRET2=unit-test-dummy-crypto-secret",
+        "CRYPTO_SECRET2=test",
         "-v",
         `${tree}/src:/usr/app/src:ro`,
         "-v",
@@ -1005,7 +1005,7 @@ if (decide) {
         "Build FileUseCases the way src/modules/file/file.usecase.spec.ts does (Test.createTestingModule with CryptoModule, useMocker(createMock)) or by construction with mocks, whichever makes the order and the arguments readable. A test must run on the pinned tree as it is, so it imports nothing the patch adds.",
         "Rules:",
         `- You edit only inside ${clone}. Never a file under ${evalDir}/upstream/. You change no existing spec file but the two tests named above (other spec files have type errors on the pinned tree; they are not yours), nor package.json or package-lock.json, and you install no package.`,
-        `- You run what you need only in throwaway containers, in this form: docker --context rootless run --rm --network none -e CRYPTO_SECRET=unit-test-dummy-crypto-secret -e CRYPTO_SECRET2=unit-test-dummy-crypto-secret -v ${clone}/src:/usr/app/src:ro -v ${clone}/test:/usr/app/test:ro -v ${clone}/jest.setup.js:/usr/app/jest.setup.js:ro -v ${clone}/.prettierrc:/usr/app/.prettierrc:ro -v ${clone}/eslint.config.mjs:/usr/app/eslint.config.mjs:ro -w /usr/app internxt-eval/${DRIVE_REPO}:builder-${pinned.slice(0, 12)} npm test -- <spec file>. The last words are the command: npx prettier --write <files> formats, npx eslint --quiet <files> lints. Without the two variables 227 tests of these modules fail for a missing crypto key. No docker compose, and no container of the stack is started, stopped, removed or recreated.`,
+        `- You run what you need only in throwaway containers, in this form: docker --context rootless run --rm --network none -e CRYPTO_SECRET=test -e CRYPTO_SECRET2=test -v ${clone}/src:/usr/app/src:ro -v ${clone}/test:/usr/app/test:ro -v ${clone}/jest.setup.js:/usr/app/jest.setup.js:ro -v ${clone}/.prettierrc:/usr/app/.prettierrc:ro -v ${clone}/eslint.config.mjs:/usr/app/eslint.config.mjs:ro -w /usr/app internxt-eval/${DRIVE_REPO}:builder-${pinned.slice(0, 12)} npm test -- <spec file>. The last words are the command: npx prettier --write <files> formats, npx eslint --quiet <files> lints. Without the two variables 227 tests of these modules fail for a missing crypto key. No docker compose, and no container of the stack is started, stopped, removed or recreated.`,
         `- After you the script runs: your spec files on the patched tree and laid over the pinned tree; the existing suites of src/modules/file, src/modules/thumbnail and src/modules/trash on the patched tree (552 tests pass there on the pinned tree; all must still pass, and every test keeps its title: an updated test counts as the old one); npx tsc --noEmit -p tsconfig.json (the pinned tree has 7 errors in two spec files, and you add none); npx eslint --quiet and npx prettier --check on the files you changed. Run them yourself before you commit.`,
         `- Commit on ${BRANCH_NAME}, one commit per concern (the file deletion funnel; the thumbnail keys with its two existing tests), messages in English that start with fix(file): or fix(thumbnail):. At the end git status --porcelain prints nothing. The branch is pushed nowhere.`,
         "- Nothing local or personal in code, comments, tests or commit messages: no home path, host name, login, person's name or e-mail address. Where a test needs an address, one at example.com.",
@@ -1035,7 +1035,7 @@ if (decide) {
         `Review a patch you have not written. It is the branch ${BRANCH_NAME} in ${clone}, against the pinned commit ${pinned}: read it with git -C ${clone} log -p ${pinned}..HEAD, and read the code around each change in that clone. ${pinnedTree} is the pinned tree for comparison; spec files were laid over it for a test run, so trust no spec file there.`,
         reviewBrief(draft),
         LENSES,
-        `You edit no file. You may run the unit tests in a throwaway container, in this form and in no other way that touches docker: docker --context rootless run --rm --network none -e CRYPTO_SECRET=unit-test-dummy-crypto-secret -e CRYPTO_SECRET2=unit-test-dummy-crypto-secret -v ${clone}/src:/usr/app/src:ro -v ${clone}/test:/usr/app/test:ro -v ${clone}/jest.setup.js:/usr/app/jest.setup.js:ro -w /usr/app internxt-eval/${DRIVE_REPO}:builder-${pinned.slice(0, 12)} npm test -- <spec file>. No docker compose, and no container of the stack is started, stopped, removed or recreated.`,
+        `You edit no file. You may run the unit tests in a throwaway container, in this form and in no other way that touches docker: docker --context rootless run --rm --network none -e CRYPTO_SECRET=test -e CRYPTO_SECRET2=test -v ${clone}/src:/usr/app/src:ro -v ${clone}/test:/usr/app/test:ro -v ${clone}/jest.setup.js:/usr/app/jest.setup.js:ro -w /usr/app internxt-eval/${DRIVE_REPO}:builder-${pinned.slice(0, 12)} npm test -- <spec file>. No docker compose, and no container of the stack is started, stopped, removed or recreated.`,
         "Cite path:line for every finding. sound is true only when no finding of severity high or medium stands; approving takes evidence.",
       ].join("\n\n");
     }
@@ -1055,7 +1055,7 @@ if (decide) {
         `The findings of the first review: ${openText}`,
         "Is each finding answered: fixed, or declined for a reason that holds? Did the change add a problem?",
         LENSES,
-        `You edit no file. You may run the unit tests in a throwaway container, in this form and in no other way that touches docker: docker --context rootless run --rm --network none -e CRYPTO_SECRET=unit-test-dummy-crypto-secret -e CRYPTO_SECRET2=unit-test-dummy-crypto-secret -v ${clone}/src:/usr/app/src:ro -v ${clone}/test:/usr/app/test:ro -v ${clone}/jest.setup.js:/usr/app/jest.setup.js:ro -w /usr/app internxt-eval/${DRIVE_REPO}:builder-${pinned.slice(0, 12)} npm test -- <spec file>. No docker compose, and no container of the stack is started, stopped, removed or recreated.`,
+        `You edit no file. You may run the unit tests in a throwaway container, in this form and in no other way that touches docker: docker --context rootless run --rm --network none -e CRYPTO_SECRET=test -e CRYPTO_SECRET2=test -v ${clone}/src:/usr/app/src:ro -v ${clone}/test:/usr/app/test:ro -v ${clone}/jest.setup.js:/usr/app/jest.setup.js:ro -w /usr/app internxt-eval/${DRIVE_REPO}:builder-${pinned.slice(0, 12)} npm test -- <spec file>. No docker compose, and no container of the stack is started, stopped, removed or recreated.`,
         "Cite path:line for every finding. sound is true only when no finding of severity high or medium stands; approving takes evidence.",
       ].join("\n\n");
     }
