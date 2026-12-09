@@ -1227,7 +1227,7 @@ The token list, with each token's wire form, is generated from the engine's regi
 
 | Token | Raised by | Meaning |
 |---|---|---|
-| `unknown_path` | row-lookup verbs, a delete that carries a `sweep_id` | no such row (ENOENT); a re-approved delete whose first attempt landed answers it — the delete is done, the client settles it |
+| `unknown_path` | row-lookup verbs, a delete (unlink, rmdir) | no such row (ENOENT); a re-approved delete whose first attempt landed answers it — the delete is done, the client settles it |
 | `parent_not_found` | create, mkdir | parent row missing or not a folder (with `create_parents` on create, or `parents` on mkdir, only where the cloud has no folder to make it in) |
 | `path_exists` | create, mkdir without `parents`, a refused name | row already exists (EEXIST) |
 | `new_path_exists` | rename | destination exists and replace was not asked, or it was asked and the destination or the source is a folder (replace overwrites a file with a file only); also when the provider refuses the move with HTTP 409 (the name is taken in the cloud although no row stood at it), where an older engine answered the provider's free text |
