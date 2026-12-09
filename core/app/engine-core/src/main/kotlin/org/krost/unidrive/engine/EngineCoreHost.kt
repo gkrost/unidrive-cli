@@ -152,7 +152,7 @@ class EngineCoreHost(
             )
         }
 
-    /** archive#660: the cloud's copy of the rule file [path], from its row; null when the cloud holds no such file. */
+    // archive#660: the cloud's copy of the rule file [path], from its row; null when the cloud holds no such file.
     private fun cloudRuleFile(path: String): CloudRuleFile? {
         val row = db.getEntry(path) ?: return null
         val id = row.remoteId ?: return null

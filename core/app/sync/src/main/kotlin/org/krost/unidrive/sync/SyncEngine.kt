@@ -342,7 +342,7 @@ open class SyncEngine(
             log = log,
         )
 
-    /** The engine's audit log as the shared core host's [AuditSink]. */
+    // The engine's audit log as the shared core host's [AuditSink].
     private fun auditSink(audit: org.krost.unidrive.sync.audit.AuditLog): AuditSink =
         object : AuditSink {
             override fun emit(
