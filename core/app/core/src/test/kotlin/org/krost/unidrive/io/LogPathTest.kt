@@ -1,5 +1,6 @@
 package org.krost.unidrive.io
 
+import org.junit.Assume.assumeTrue
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -74,6 +75,21 @@ class LogPathTest {
         LogPath.reset()
         LogPath.use(dir)
         assertEquals(expected, LogPath.of("/Docs/report.pdf"))
+    }
+
+    @Test
+    fun `a key file wider than owner only is tightened when it is read`() {
+        val dir = install("wide")
+        val keyFile = dir.resolve(LogPath.KEY_FILE)
+        val key = ByteArray(32) { (it * 3 + 5).toByte() }
+        Files.write(keyFile, key)
+        assumeTrue("owner-only is a POSIX property", Files.getFileStore(keyFile).supportsFileAttributeView("posix"))
+        Files.setPosixFilePermissions(keyFile, PosixFilePermissions.fromString("rw-r--r--"))
+
+        LogPath.use(dir)
+
+        assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(keyFile))
+        assertEquals(expectedUnder(key, "/Docs/report.pdf"), LogPath.of("/Docs/report.pdf"))
     }
 
     @Test

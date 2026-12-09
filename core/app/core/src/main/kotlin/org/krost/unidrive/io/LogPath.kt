@@ -6,6 +6,8 @@ import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -101,8 +103,27 @@ public object LogPath {
         return makeKey(keyFile) ?: readKey(keyFile)
     }
 
-    private fun readKey(keyFile: Path): ByteArray? =
-        if (Files.isRegularFile(keyFile)) Files.readAllBytes(keyFile).takeIf { it.size == KEY_BYTES } else null
+    private fun readKey(keyFile: Path): ByteArray? {
+        val bytes = if (Files.isRegularFile(keyFile)) Files.readAllBytes(keyFile).takeIf { it.size == KEY_BYTES } else null
+        if (bytes != null) tightenOwnerOnly(keyFile)
+        return bytes
+    }
+
+    // Creation makes the key owner-only; a file an older version made wider is tightened when it is read, so the
+    // decision's "owner-only in the config folder" holds for the file's whole life. Best effort: a failure to
+    // tighten is a WARN, never a broken command. A file system without POSIX modes is left as it is.
+    @Suppress("TooGenericExceptionCaught") // whatever goes wrong with the key, logging goes on with the process key
+    private fun tightenOwnerOnly(keyFile: Path) {
+        try {
+            if (!Files.getFileStore(keyFile).supportsFileAttributeView(PosixFileAttributeView::class.java)) return
+            if (Files.getPosixFilePermissions(keyFile) != OWNER_ONLY) {
+                Files.setPosixFilePermissions(keyFile, OWNER_ONLY)
+                log.warn("The path hash key {} was wider than owner-only; it was tightened", KEY_FILE)
+            }
+        } catch (e: Exception) {
+            log.warn("The path hash key {} could not be tightened to owner-only ({})", KEY_FILE, e.javaClass.simpleName)
+        }
+    }
 
     // Written to an owner-only temp file and linked into place, so a second process never reads a half-written key.
     private fun makeKey(keyFile: Path): ByteArray? {
@@ -132,6 +153,8 @@ public object LogPath {
 private const val KEY_BYTES = 32
 private const val HASH_CHARS = 12
 private const val ALGORITHM = "HmacSHA256"
+
+private val OWNER_ONLY = PosixFilePermissions.fromString("rw-------")
 
 private fun newKey(): ByteArray = ByteArray(KEY_BYTES).also { SecureRandom().nextBytes(it) }
 
