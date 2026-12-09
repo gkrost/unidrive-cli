@@ -605,10 +605,8 @@ class InternxtProvider(
                 break
             } catch (ce: InternxtApiException) {
                 if (ce.statusCode == 409 && counter < MAX_KEEP_OVERWRITTEN_RETRIES) {
-                    log.warn(
-                        "UD-366: conflict name '{}' also taken; trying counter {}",
-                        conflictPlainName, counter + 1,
-                    )
+                    log.warn("UD-366: conflict name '{}' also taken; trying counter {}", LogPath.of(conflictPlainName), counter + 1)
+                    log.debug("UD-366: conflict name '{}' also taken; trying counter {}", conflictPlainName, counter + 1)
                     continue
                 }
                 throw ce
@@ -1208,20 +1206,12 @@ class InternxtProvider(
                     // the same wall-clock second. Bump the counter and retry.
                     continue
                 }
-                log.warn(
-                    "keep_overwritten: rename of {} to '{}' failed ({}); falling through to destructive replace",
-                    existingRemoteId,
-                    archiveName,
-                    "${e.statusCode} ${e.message ?: ""}",
-                )
+                log.warn("keep_overwritten: rename of {} to '{}' failed ({}); falling through to destructive replace", existingRemoteId, LogPath.of(archiveName), e.javaClass.simpleName)
+                log.debug("keep_overwritten: rename of {} to '{}' failed ({}); falling through to destructive replace", existingRemoteId, archiveName, "${e.statusCode} ${e.message ?: ""}")
                 return false
             } catch (e: Exception) {
-                log.warn(
-                    "keep_overwritten: rename of {} to '{}' failed ({}); falling through to destructive replace",
-                    existingRemoteId,
-                    archiveName,
-                    e.message ?: e.javaClass.simpleName,
-                )
+                log.warn("keep_overwritten: rename of {} to '{}' failed ({}); falling through to destructive replace", existingRemoteId, LogPath.of(archiveName), e.javaClass.simpleName)
+                log.debug("keep_overwritten: rename of {} to '{}' failed ({}); falling through to destructive replace", existingRemoteId, archiveName, e.message ?: e.javaClass.simpleName)
                 return false
             }
         }
@@ -1528,7 +1518,8 @@ class InternxtProvider(
         // like the other unusable tombstones: discard and cold-restart with fresh indexBytes, instead of
         // failing this upload on every retry.
         if (tomb != null && runCatching { InternxtCrypto.hexToBytes(tomb.indexBytesHex) }.getOrNull()?.size != 32) {
-            log.warn("discarding upload tombstone for {} (malformed or short index bytes; rotating indexBytes)", tombKey)
+            log.warn("discarding upload tombstone for {} (malformed or short index bytes; rotating indexBytes)", LogPath.of(tombKey))
+            log.debug("discarding upload tombstone for {} (malformed or short index bytes; rotating indexBytes)", tombKey)
             withContext(Dispatchers.IO) { tombstoneStore.discard(pathHashStr) }
             tomb = null
         }
@@ -1800,11 +1791,8 @@ class InternxtProvider(
                         try {
                             withContext(Dispatchers.IO) { tombstoneStore.write(pathHashStr, currentTomb) }
                         } catch (ioe: java.io.IOException) {
-                            log.warn(
-                                "could not record the finished commit of {} ({}); continuing, the upload does not depend on it",
-                                remotePath,
-                                ioe.message ?: ioe.javaClass.simpleName,
-                            )
+                            log.warn("could not record the finished commit of {} ({}); continuing, the upload does not depend on it", LogPath.of(remotePath), ioe.javaClass.simpleName)
+                            log.debug("could not record the finished commit of {} ({}); continuing, the upload does not depend on it", remotePath, ioe.message ?: ioe.javaClass.simpleName)
                         }
                         e
                     }
@@ -1907,10 +1895,8 @@ class InternxtProvider(
                 when {
                     persisted == null -> null
                     !sessionUsable(persisted) -> {
-                        log.warn(
-                            "discarding unusable multipart session for {} (the sidecar's plan does not match the ciphertext); starting a fresh one",
-                            remotePath,
-                        )
+                        log.warn("discarding unusable multipart session for {} (the sidecar's plan does not match the ciphertext); starting a fresh one", LogPath.of(remotePath))
+                        log.debug("discarding unusable multipart session for {} (the sidecar's plan does not match the ciphertext); starting a fresh one", remotePath)
                         null
                     }
                     System.currentTimeMillis() - persisted.issuedAtMillis > InternxtConfig.URL_TTL_MS -> {
@@ -2040,11 +2026,8 @@ class InternxtProvider(
                 } catch (e: PresignedUrlsDeadException) {
                     if (restartedForDeadUrls) throw e
                     restartedForDeadUrls = true
-                    log.warn(
-                        "a part of {} met a 403 on this session's presigned URLs ({}); starting a fresh session and re-putting every part",
-                        remotePath,
-                        e.message,
-                    )
+                    log.warn("a part of {} met a 403 on this session's presigned URLs ({}); starting a fresh session and re-putting every part", LogPath.of(remotePath), e.javaClass.simpleName)
+                    log.debug("a part of {} met a 403 on this session's presigned URLs ({}); starting a fresh session and re-putting every part", remotePath, e.message)
                     session = startFreshSession()
                 }
             }
@@ -2224,24 +2207,16 @@ class InternxtProvider(
                     if (e.statusCode in INDETERMINATE_CREATE_STATUSES) {
                         // #793: a 500/502/504 does not say whether the create committed, like a lost response: reconcile
                         // by listing, never by a blind second create (it could duplicate a commit the listing lags behind).
-                        log.warn(
-                            "POST /files for {} answered {} (requestId={}); listing the parent to check for a server-side commit",
-                            remotePath,
-                            e.statusCode,
-                            e.requestId,
-                        )
+                        log.warn("POST /files for {} answered {} (requestId={}); listing the parent to check for a server-side commit", LogPath.of(remotePath), e.statusCode, e.requestId)
+                        log.debug("POST /files for {} answered {} (requestId={}); listing the parent to check for a server-side commit", remotePath, e.statusCode, e.requestId)
                         landedOrThrow(e, parentUuid, segments.last(), bucketEntry.id, fileSize, remotePath)
                     } else {
                         // UD-366 defensive fallback: reconciler/DB drift can leave us POSTing a
                         // path that already exists on remote.  Safe overwrite requires PROVEN
                         // content identity; anything else keeps both copies.
                         if (e.statusCode != 409) throw e
-                        log.warn(
-                            "UD-366: 409 on POST /files for {} (prior file {}) — " +
-                                "reconciler/DB drift or a create that had landed; inspecting remote for content-identity check",
-                            remotePath,
-                            if (archivedPrior) "archived" else "none",
-                        )
+                        log.warn("UD-366: 409 on POST /files for {} (prior file {}) — reconciler/DB drift or a create that had landed; inspecting remote for content-identity check", LogPath.of(remotePath), if (archivedPrior) "archived" else "none")
+                        log.debug("UD-366: 409 on POST /files for {} (prior file {}) — reconciler/DB drift or a create that had landed; inspecting remote for content-identity check", remotePath, if (archivedPrior) "archived" else "none")
                         // Get the raw InternxtFile (not CloudItem) so we keep fileId, the
                         // bucket-entry content-address.  parentUuid is already resolved above.
                         // The candidate is the live file getMetadata would return. A first-hit
@@ -2289,11 +2264,8 @@ class InternxtProvider(
                             remoteFile
                         } else {
                             // KEEP BOTH: leave remote untouched; land local under a conflict name.
-                            log.warn(
-                                "UD-366: collision on {} — remote fileId={} size={} differs from local fileId={} size={}; " +
-                                    "preserving remote untouched, uploading local as conflict copy",
-                                remotePath, remoteFileId, remoteSize, bucketEntry.id, fileSize,
-                            )
+                            log.warn("UD-366: collision on {} — remote fileId={} size={} differs from local fileId={} size={}; preserving remote untouched, uploading local as conflict copy", LogPath.of(remotePath), remoteFileId, remoteSize, bucketEntry.id, fileSize)
+                            log.debug("UD-366: collision on {} — remote fileId={} size={} differs from local fileId={} size={}; preserving remote untouched, uploading local as conflict copy", remotePath, remoteFileId, remoteSize, bucketEntry.id, fileSize)
                             uploadConflictCopy(
                                 ConflictCopyCreate(
                                     bucket = bucket,
@@ -2317,11 +2289,8 @@ class InternxtProvider(
                     // Re-resolve by path; if the file landed with exactly the
                     // content we just uploaded (same bucket fileId + size), adopt
                     // its real UUID. Otherwise surface the original failure.
-                    log.warn(
-                        "createFile response lost for {} ({}); re-resolving parent to check server-side commit",
-                        remotePath,
-                        e.message,
-                    )
+                    log.warn("createFile response lost for {} ({}); re-resolving parent to check server-side commit", LogPath.of(remotePath), e.javaClass.simpleName)
+                    log.debug("createFile response lost for {} ({}); re-resolving parent to check server-side commit", remotePath, e.message)
                     landedOrThrow(e, parentUuid, segments.last(), bucketEntry.id, fileSize, remotePath)
                 }
             finalItem = created.toCloudItem(parentPath)
@@ -2469,7 +2438,8 @@ class InternxtProvider(
                             .ofPattern("yyyy-MM-dd")
                             .withZone(java.time.ZoneOffset.UTC)
                             .format(Instant.now())
-                    log.warn("#485: collision on {} with a non-empty remote; keeping it, uploading the empty file as a conflict copy", remotePath)
+                    log.warn("#485: collision on {} with a non-empty remote; keeping it, uploading the empty file as a conflict copy", LogPath.of(remotePath))
+                    log.debug("#485: collision on {} with a non-empty remote; keeping it, uploading the empty file as a conflict copy", remotePath)
                     var copy: org.krost.unidrive.internxt.model.InternxtFile? = null
                     for (counter in 1..MAX_KEEP_OVERWRITTEN_RETRIES) {
                         try {
@@ -2508,7 +2478,8 @@ class InternxtProvider(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.warn("the listing that checks the create of {} failed too ({}); the create stays failed", remotePath, e.message)
+                log.warn("the listing that checks the create of {} failed too ({}); the create stays failed", LogPath.of(remotePath), e.javaClass.simpleName)
+                log.debug("the listing that checks the create of {} failed too ({}); the create stays failed", remotePath, e.message)
                 cause.addSuppressed(e)
                 throw cause
             }
@@ -2581,10 +2552,12 @@ class InternxtProvider(
             receipt.bytesWritten == size &&
                 remoteSha256.equals(localSha256, ignoreCase = true)
         } catch (e: ProviderException) {
-            log.warn("could not compare {} with the remote file (uuid={}): {}; keeping both", remotePath, remote.uuid, e.message)
+            log.warn("could not compare {} with the remote file (uuid={}): {}; keeping both", LogPath.of(remotePath), remote.uuid, e.javaClass.simpleName)
+            log.debug("could not compare {} with the remote file (uuid={}): {}; keeping both", remotePath, remote.uuid, e.message)
             false
         } catch (e: java.io.IOException) {
-            log.warn("could not compare {} with the remote file (uuid={}): {}; keeping both", remotePath, remote.uuid, e.message)
+            log.warn("could not compare {} with the remote file (uuid={}): {}; keeping both", LogPath.of(remotePath), remote.uuid, e.javaClass.simpleName)
+            log.debug("could not compare {} with the remote file (uuid={}): {}; keeping both", remotePath, remote.uuid, e.message)
             false
         } finally {
             withContext(Dispatchers.IO + NonCancellable) { Files.deleteIfExists(probe) }
@@ -2969,12 +2942,8 @@ class InternxtProvider(
                     if (e.statusCode != 409) throw e
                     // UD-368 caveat: bulk 409 doesn't tell us per-item success/failure.
                     // Fall back to serial createFolder which handles 409 per-item via UD-317.
-                    log.warn(
-                        "UD-368: bulk POST /folders returned 409 for parent {}; falling back to " +
-                            "serial createFolder for {} item(s)",
-                        parentPath,
-                        chunk.size,
-                    )
+                    log.warn("UD-368: bulk POST /folders returned 409 for parent {}; falling back to serial createFolder for {} item(s)", LogPath.of(parentPath), chunk.size)
+                    log.debug("UD-368: bulk POST /folders returned 409 for parent {}; falling back to serial createFolder for {} item(s)", parentPath, chunk.size)
                     chunk.forEach { idx ->
                         results[idx.originalIndex] = createFolder(idx.path)
                     }
@@ -3376,11 +3345,8 @@ class InternxtProvider(
         // In-process on purpose: a restart pays one attempt to re-learn what the
         // engine's enumerate_failure_streak already covers on the poll cadence.
         if (cursor == null && Instant.now().isBefore(heavyListingsUnavailableUntil.get())) {
-            log.warn(
-                "Account-wide listings unavailable until {}; walking the folder tree directly{}",
-                heavyListingsUnavailableUntil.get(),
-                if (scopeRoots.isEmpty()) "" else " of $scopeRoots",
-            )
+            log.warn("Account-wide listings unavailable until {}; walking the folder tree directly{}", heavyListingsUnavailableUntil.get(), if (scopeRoots.isEmpty()) "" else " of " + scopeRoots.joinToString(" ") { LogPath.of(it) })
+            log.debug("Account-wide listings unavailable until {}; walking the folder tree directly{}", heavyListingsUnavailableUntil.get(), if (scopeRoots.isEmpty()) "" else " of $scopeRoots")
             return scopedFullDelta(scopeRoots.ifEmpty { listOf("/") }, onPageProgress, onProgress, scanContext = scanContext)
         }
         // The stored scan is a walk of the whole drive (one that took over from a failed listing, or one the window above
@@ -3602,26 +3568,15 @@ class InternxtProvider(
             val since = incrementalUnavailableSince.updateAndGet { it ?: now }!!
             if (java.time.Duration.between(since, now) < INCREMENTAL_WALK_AFTER) throw e
             incrementalUnavailableSince.set(null)
-            log.warn(
-                "Incremental listing unavailable since {} ({}: {}), walking the folder tree once{}",
-                since,
-                e.statusCode,
-                e.message,
-                if (scopeRoots.isEmpty()) "" else " of $scopeRoots",
-            )
+            log.warn("Incremental listing unavailable since {} ({}: {}), walking the folder tree once{}", since, e.statusCode, e.javaClass.simpleName, if (scopeRoots.isEmpty()) "" else " of " + scopeRoots.joinToString(" ") { LogPath.of(it) })
+            log.debug("Incremental listing unavailable since {} ({}: {}), walking the folder tree once{}", since, e.statusCode, e.message, if (scopeRoots.isEmpty()) "" else " of $scopeRoots")
             // An incremental walk does not open the full-gather window (archive#517 R3).
             return scopedFullDelta(scopeRoots.ifEmpty { listOf("/") }, onPageProgress, onProgress, itemsSoFar, creatableRoots = creatableRoots)
         }
         // Only a full gather opens the window.
         heavyListingsUnavailableUntil.set(Instant.now().plus(LISTING_UNAVAILABLE_TTL))
-        log.warn(
-            "Account-wide listing unavailable ({}: {}), falling back to the folder tree walk{}; " +
-                "skipping the account-wide attempt until {}",
-            e.statusCode,
-            e.message,
-            if (scopeRoots.isEmpty()) "" else " of $scopeRoots",
-            heavyListingsUnavailableUntil.get(),
-        )
+        log.warn("Account-wide listing unavailable ({}: {}), falling back to the folder tree walk{}; skipping the account-wide attempt until {}", e.statusCode, e.javaClass.simpleName, if (scopeRoots.isEmpty()) "" else " of " + scopeRoots.joinToString(" ") { LogPath.of(it) }, heavyListingsUnavailableUntil.get())
+        log.debug("Account-wide listing unavailable ({}: {}), falling back to the folder tree walk{}; skipping the account-wide attempt until {}", e.statusCode, e.message, if (scopeRoots.isEmpty()) "" else " of $scopeRoots", heavyListingsUnavailableUntil.get())
         return scopedFullDelta(scopeRoots.ifEmpty { listOf("/") }, onPageProgress, onProgress, itemsSoFar, creatableRoots = creatableRoots)
     }
 
@@ -5447,13 +5402,8 @@ class InternxtProvider(
                     if (child == null) missingScopeRoot(root, segment, creatable, log)
                     if (child == null) continue@roots
                     if (matches.size > 1 && warnedTwins.add(child.uuid)) {
-                        log.warn(
-                            "sync_path '{}': {} live folders share the name of one segment ({}); walking {}, the one the gather keeps at that path",
-                            root,
-                            matches.size,
-                            matches.map { it.uuid }.sorted().joinToString(", "),
-                            child.uuid,
-                        )
+                        log.warn("sync_path '{}': {} live folders share the name of one segment ({}); walking {}, the one the gather keeps at that path", LogPath.of(root), matches.size, matches.map { it.uuid }.sorted().joinToString(", "), child.uuid)
+                        log.debug("sync_path '{}': {} live folders share the name of one segment ({}); walking {}, the one the gather keeps at that path", root, matches.size, matches.map { it.uuid }.sorted().joinToString(", "), child.uuid)
                     }
                     val stamped = if (child.parentUuid != null) child else child.copy(parentUuid = current)
                     folders[stamped.uuid] = stamped
@@ -6013,13 +5963,8 @@ internal suspend fun commitWithRetry(
             // Re-resolve the parent by (name, type, size, window); adopt the landed
             // bucket entry iff it provably matches what we just uploaded, else
             // surface the original failure (the pipeline retries).
-            finishUploadLog.warn(
-                "finishUpload response lost for {} under folder={} ({}); " +
-                    "re-resolving parent to check for a landed commit",
-                plainName,
-                folderUuid,
-                ioe.message,
-            )
+            finishUploadLog.warn("finishUpload response lost for {} under folder={} ({}); re-resolving parent to check for a landed commit", LogPath.of(plainName), folderUuid, ioe.javaClass.simpleName)
+            finishUploadLog.debug("finishUpload response lost for {} under folder={} ({}); re-resolving parent to check for a landed commit", plainName, folderUuid, ioe.message)
             val reconciled =
                 try {
                     verifyBridgeIndex(
@@ -6040,33 +5985,20 @@ internal suspend fun commitWithRetry(
                 }
             when (reconciled) {
                 is ReconcileResult.Found -> {
-                    finishUploadLog.warn(
-                        "finishUpload landed server-side despite the lost response for {} (fileId={}); adopting",
-                        plainName,
-                        reconciled.bucketEntry.id,
-                    )
+                    finishUploadLog.warn("finishUpload landed server-side despite the lost response for {} (fileId={}); adopting", LogPath.of(plainName), reconciled.bucketEntry.id)
+                    finishUploadLog.debug("finishUpload landed server-side despite the lost response for {} (fileId={}); adopting", plainName, reconciled.bucketEntry.id)
                     return reconciled.bucketEntry
                 }
                 is ReconcileResult.FoundDisambiguated -> {
-                    finishUploadLog.warn(
-                        "finishUpload-lost-response reconcile matched multiple candidates for {} under {}; " +
-                            "selecting youngest fileId={}, others={}",
-                        plainName,
-                        folderUuid,
-                        reconciled.bucketEntry.id,
-                        reconciled.siblingFileIds,
-                    )
+                    finishUploadLog.warn("finishUpload-lost-response reconcile matched multiple candidates for {} under {}; selecting youngest fileId={}, others={}", LogPath.of(plainName), folderUuid, reconciled.bucketEntry.id, reconciled.siblingFileIds)
+                    finishUploadLog.debug("finishUpload-lost-response reconcile matched multiple candidates for {} under {}; selecting youngest fileId={}, others={}", plainName, folderUuid, reconciled.bucketEntry.id, reconciled.siblingFileIds)
                     return reconciled.bucketEntry
                 }
                 ReconcileResult.NotFoundNoNameMatch,
                 ReconcileResult.NotFoundWithNameMatch,
                 -> {
-                    finishUploadLog.warn(
-                        "no landed commit found after finishUpload lost its response for {} under {}; " +
-                            "propagating original failure (pipeline retries with pinned indexBytes)",
-                        plainName,
-                        folderUuid,
-                    )
+                    finishUploadLog.warn("no landed commit found after finishUpload lost its response for {} under {}; propagating original failure (pipeline retries with pinned indexBytes)", LogPath.of(plainName), folderUuid)
+                    finishUploadLog.debug("no landed commit found after finishUpload lost its response for {} under {}; propagating original failure (pipeline retries with pinned indexBytes)", plainName, folderUuid)
                     throw ioe
                 }
             }
@@ -6119,26 +6051,15 @@ internal suspend fun commitWithRetry(
                     return reconciled.bucketEntry
                 }
                 is ReconcileResult.FoundDisambiguated -> {
-                    finishUploadLog.warn(
-                        "reconcile matched multiple candidates for {} under {}; selecting youngest fileId={}, others={}{}",
-                        plainName,
-                        folderUuid,
-                        reconciled.bucketEntry.id,
-                        reconciled.siblingFileIds,
-                        e.requestId?.let { " requestId=$it" } ?: "",
-                    )
+                    finishUploadLog.warn("reconcile matched multiple candidates for {} under {}; selecting youngest fileId={}, others={}{}", LogPath.of(plainName), folderUuid, reconciled.bucketEntry.id, reconciled.siblingFileIds, e.requestId?.let { " requestId=$it" } ?: "")
+                    finishUploadLog.debug("reconcile matched multiple candidates for {} under {}; selecting youngest fileId={}, others={}{}", plainName, folderUuid, reconciled.bucketEntry.id, reconciled.siblingFileIds, e.requestId?.let { " requestId=$it" } ?: "")
                     return reconciled.bucketEntry
                 }
                 ReconcileResult.NotFoundNoNameMatch,
                 ReconcileResult.NotFoundWithNameMatch,
                 -> {
-                    finishUploadLog.warn(
-                        "could not reconcile after finishUpload-409 for {} under {}; " +
-                            "refusing exhausted upload session without another finish{}",
-                        plainName,
-                        folderUuid,
-                        e.requestId?.let { " requestId=$it" } ?: "",
-                    )
+                    finishUploadLog.warn("could not reconcile after finishUpload-409 for {} under {}; refusing exhausted upload session without another finish{}", LogPath.of(plainName), folderUuid, e.requestId?.let { " requestId=$it" } ?: "")
+                    finishUploadLog.debug("could not reconcile after finishUpload-409 for {} under {}; refusing exhausted upload session without another finish{}", plainName, folderUuid, e.requestId?.let { " requestId=$it" } ?: "")
                     throw MissingUploadSessionException(
                         "finishUpload 409 MissingUploadsError after reconcile NotFound: ${e.message}",
                         cause = e,
