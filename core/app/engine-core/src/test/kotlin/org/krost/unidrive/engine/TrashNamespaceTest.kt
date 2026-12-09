@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
@@ -93,6 +94,21 @@ class TrashNamespaceTest {
             logger.detachAppender(appender)
         }
         return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+    }
+
+    // Every captured event of a block, WARN and DEBUG, for the #1161 assertions beside the WARN-only ones above.
+    private fun logEvents(
+        logger: Logger,
+        block: () -> Unit,
+    ): List<ILoggingEvent> {
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list
     }
 
     // ---- placing ---------------------------------------------------------------------------------------------
@@ -291,8 +307,8 @@ class TrashNamespaceTest {
         val live = item("p", "/Papierkorb", isFolder = true)
         val trashed = item("f1", "/Old/a.txt", trashed = true)
 
-        val shown =
-            warnings(log) {
+        val events =
+            logEvents(log) {
                 val first = place(trash, live, trashed)
                 assertEquals("/Papierkorb (2)", first.single { it.id == TrashNamespace.ROOT_ID }.path)
                 assertEquals("/Papierkorb (2)/Old/a.txt", first.single { it.id == "f1" }.path)
@@ -300,8 +316,13 @@ class TrashNamespaceTest {
                 place(trash, live, trashed)
             }
 
-        assertEquals(1, shown.size, "once, not on every page: $shown")
-        assertTrue("Papierkorb (2)" in shown.single(), shown.single())
+        // #1161: the WARN names the two names only as their hashes; the clear names stay on the DEBUG line beside it.
+        val warn = events.filter { it.level == Level.WARN }.map { it.formattedMessage }
+        assertEquals(1, warn.size, "once, not on every page: $warn")
+        assertTrue(LogPath.of("Papierkorb (2)") in warn.single(), warn.single())
+        assertFalse("Papierkorb (2)" in warn.single(), warn.single())
+        val debug = events.first { it.level == Level.DEBUG && it.message.contains("A top-level item") }.formattedMessage
+        assertTrue("Papierkorb (2)" in debug, debug)
         assertEquals("/Papierkorb (2)", trash.rootPath())
     }
 
