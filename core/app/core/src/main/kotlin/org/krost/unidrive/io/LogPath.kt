@@ -44,8 +44,11 @@ public object LogPath {
 
     @Volatile private var state: State? = null
 
-    // A seam for the repair-race test: called once the repair temp holds its bytes, before the unusable file is
-    // touched, so the test can play another start's steps in that window. Null in production.
+    // A seam for the repair-race test: called exactly once per repair, on the thread that called [use], between
+    // the repair temp's write and the verify re-read, so the test can play another start's steps in that window.
+    // It must not throw: a throw is not caught here — it leaves makeKey through loadKey's catch, and the start
+    // falls back to the process key with a WARN. Acceptable for a test seam, whose own assertions then fail.
+    // Null in production.
     @Volatile internal var onRepairTempWritten: (() -> Unit)? = null
 
     /** Reads or makes the key in [configDir] and remembers [roots] (sync roots, mount roots) for [message]. */
@@ -120,12 +123,13 @@ public object LogPath {
         } catch (_: FileAlreadyExistsException) {
             // A file in the key's place that is not a key (empty, truncated — an older version could leave it) would
             // fall back on every start, so the install never regains restart-stable hashes on its own. It is replaced
-            // with one atomic move, with one WARN. Two starts that race over one corrupt file must not end on two
-            // keys: the file is re-read right before it is replaced, and it is replaced only while it still holds
-            // exactly the unusable bytes just read — a key another start wrote meanwhile is kept, and this start
-            // adopts it (loadKey re-reads). After the move the key on disk is adopted, so starts that raced return
-            // the same bytes. A folder in the key's place, or a file that cannot be replaced, stays as it is and the
-            // caller falls back.
+            // with one atomic move, with one WARN. Two starts that race over one corrupt file: the file is re-read
+            // right before it is replaced, and it is replaced only while it still holds exactly the unusable bytes
+            // just read — a key another start wrote meanwhile is kept, and this start adopts it (loadKey re-reads);
+            // after the move the key on disk is adopted as well. What does not hold: the window between the verify
+            // re-read and the move — a start that loses it keeps its own key until it restarts, and the install's
+            // next start converges on the file's bytes; closing that window would take a file lock. A folder in the
+            // key's place, or a file that cannot be replaced, stays as it is and the caller falls back.
             val unusable =
                 try {
                     Files.readAllBytes(keyFile).takeIf { it.size != KEY_BYTES }
