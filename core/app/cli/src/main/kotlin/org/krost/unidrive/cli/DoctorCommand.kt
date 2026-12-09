@@ -546,10 +546,11 @@ class DoctorCommand : Runnable {
         // of the request itself, then a plain failed attempt.
         val (nameBlocked, afterNames) = rows.partition { it.nameBlock != null }
         val (refused, failed) = afterNames.partition { it.uploadRefused != null }
-        // A plan refusal declines these bytes as such: only a changed plan or
-        // content uploads them, so the row informs instead of warning.
+        // A refusal that carries a deadline (a plan refusal, or #1352's insecure shard URL) declines
+        // these bytes as such: only a change on the server's side or new content uploads them,
+        // so the row informs instead of warning.
         val (planRefused, otherRefused) = refused.partition {
-            UploadRefusals.reason(it.uploadRefused, it.localMtime, it.localSize)?.let(UploadRefusals::isPlanLimit) == true
+            UploadRefusals.reason(it.uploadRefused, it.localMtime, it.localSize)?.let(UploadRefusals::isDeadlineToken) == true
         }
         val results = mutableListOf<CheckResult>()
         val recoverableLines = buildList {
@@ -584,13 +585,13 @@ class DoctorCommand : Runnable {
         if (planRefused.isNotEmpty()) {
             val planLines =
                 planRefused.map { row ->
-                    "  ${row.path} — refused by the plan: ${UploadRefusals.reason(row.uploadRefused, row.localMtime, row.localSize)}"
+                    "  ${row.path} — refused until its deadline: ${UploadRefusals.reason(row.uploadRefused, row.localMtime, row.localSize)}"
                 }
             results +=
                 CheckResult(
                     "write-upload-plan-refusals",
                     Severity.OK,
-                    "${planLines.size} file(s) the provider's plan refuses (a changed plan or content uploads them)" +
+                    "${planLines.size} file(s) the provider refuses for now (a changed plan, or https served again, uploads them)" +
                         fullListPointer(planLines.size),
                     sampled(planLines),
                 )
