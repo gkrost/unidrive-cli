@@ -8,6 +8,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.PermanentUploadFailureException
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
@@ -30,7 +31,7 @@ class S3DotSegmentKeyTest {
 
     private fun provider(fake: FakeS3) = S3Provider(config, fake.engine)
 
-    private suspend fun warnings(run: suspend () -> Unit): List<String> {
+    private suspend fun logged(run: suspend () -> Unit): List<ILoggingEvent> {
         val logger = LoggerFactory.getLogger(S3Provider::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         val before = logger.level
@@ -42,8 +43,10 @@ class S3DotSegmentKeyTest {
             logger.detachAppender(appender)
             logger.level = before
         }
-        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+        return appender.list
     }
+
+    private suspend fun warnings(run: suspend () -> Unit): List<String> = logged(run).filter { it.level == Level.WARN }.map { it.formattedMessage }
 
     @Test
     fun `the dot-segment predicate matches whole segments only`() {
@@ -56,7 +59,7 @@ class S3DotSegmentKeyTest {
     }
 
     @Test
-    fun `a listing leaves out keys with dot segments and warns naming each`() =
+    fun `a listing leaves out keys with dot segments, warns with their hash and names them at debug`() =
         runTest {
             val fake = FakeS3()
             fake.put("good.txt", "g")
@@ -70,8 +73,8 @@ class S3DotSegmentKeyTest {
             var root = emptySet<String>()
             var inDir = emptySet<String>()
 
-            val warned =
-                warnings {
+            val events =
+                logged {
                     delta = provider.delta(null).items.map { it.path }.toSet()
                     root = provider.listChildren("/").map { it.path }.toSet()
                     inDir = provider.listChildren("/dir").map { it.path }.toSet()
@@ -82,7 +85,11 @@ class S3DotSegmentKeyTest {
             assertEquals(setOf("/good.txt", "/a.b", "/dir"), root)
             assertEquals(setOf("/dir/ok.txt"), inDir)
             for (key in listOf("a/./b.txt", "a/../c.txt", "dir/./hidden.txt")) {
-                assertNotNull(warned.firstOrNull { "'$key'" in it }, "a WARN names '$key': $warned")
+                val warned = events.filter { it.level == Level.WARN }.map { it.formattedMessage }
+                val hashed = assertNotNull(warned.firstOrNull { LogPath.of(key) in it }, "a WARN names '$key' as its hash: $warned")
+                assertFalse(key in hashed, "the WARN must not name the key in clear: $hashed")
+                val debugged = events.filter { it.level == Level.DEBUG }.map { it.formattedMessage }
+                assertNotNull(debugged.firstOrNull { "'$key'" in it }, "a DEBUG line names '$key' in clear: $debugged")
             }
         }
 
