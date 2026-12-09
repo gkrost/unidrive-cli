@@ -94,7 +94,8 @@ enum class AttemptOutcome(
  *
  * - [headersMs]: until the response headers arrived; null when no response did.
  * - [totalMs]: until the body was consumed, or the call failed or was cancelled; includes [headersMs].
- * - [bytesUp]: the request body's declared length; null when streamed without one or no response arrived.
+ * - [bytesUp]: the request body's declared length, or — for a body without one — the bytes that actually left
+ *   (counted at the send); null when no response arrived and the body was declared.
  * - [bytesDown]: the response's Content-Length; null when streamed without one or not delivered whole. Ktor has
  *   no public byte counter and teeing the body to count it would cost a copy.
  * - [retryNo]: failed attempts of the same method and URL shortly before; 0 for a first attempt.
