@@ -9,9 +9,13 @@ import kotlin.test.assertTrue
 
 /**
  * Keeps a WARN or ERROR call from naming a path in clear: a call in a main source file whose arguments (outside the
- * words of its string literals) mention `path`, `remotePath`, `localPath`, `name`, `file` or `dir` must pass the path
- * through `LogPath`, or be listed in `log-path-guard-baseline.txt`. The baseline holds the sites of today and only
- * shrinks: a listed site that was converted or removed must be taken out of the list.
+ * words of its string literals) mention a path word must pass the path through `LogPath`, or be listed in
+ * `log-path-guard-baseline.txt`. A path word is one of `path`, `dir`, `file`, `folder`, `root`, `target`, `trigger`,
+ * spelled as a whole word (lowercase, capitalized or upper snake) or as a component of a camelCase or snake_case
+ * identifier (`remotePath`, `profileDir`, `syncRoot`, `scopeRoots`), plural allowed; plus the bare word `name`. A name
+ * that does not say path (`profileName`, `key`, `from`, `to`, `parked`) stays outside — converting those sites is the
+ * discipline of the groups, not something this guard can see. The baseline holds the sites of today and only shrinks:
+ * a listed site that was converted or removed must be taken out of the list.
  */
 class LogPathGuardTest {
     private val scratch = TestScratch.directory("log-path-guard")
@@ -29,11 +33,17 @@ class LogPathGuardTest {
                     )
                     log.warn("inline ${'$'}{file.fileName} gone")
                     log.warn("short ${'$'}dir gone")
+                    log.warn("renamed {}", target)
+                    log.warn("gone {}", profileDir)
+                    log.warn("outside {}", syncRoot)
+                    log.warn("started {}", uploadTrigger)
+                    log.warn("walking {}", scopeRoots)
+                    log.warn("stuck {}", LOCAL_STATE_DIR)
                 }
             }
             """.trimIndent()
         val findings = scanFixture("m/src/main/kotlin/X.kt", source)
-        assertEquals(4, findings.size, findings.toString())
+        assertEquals(10, findings.size, findings.toString())
     }
 
     @Test
@@ -47,6 +57,8 @@ class LogPathGuardTest {
                     log.warn("folded {} in {}", LogPath.of(paths.fold("") { acc, path -> acc + path }), LogPath.of(dir))
                     log.warn("failed: {}", e.message)
                     log.warn("the path, name, file and dir words in a literal are only words")
+                    log.warn("a name that does not say path stays outside: {}", profileName)
+                    log.warn("an s3 key is the owning group's discipline: {}", key)
                     // log.warn("x {}", path)
                     log.debug("x {}", path)
                     logWarn("x {}", path)
@@ -148,7 +160,15 @@ class LogPathGuardTest {
         }
 
     private val callStart = Regex("""(?:\b\w*(?:[Ll]og|[Ll]ogger|LOG)|getLogger\([^)]*\))\.(warn|error)\(""")
-    private val pathWord = Regex("""\b(path|remotePath|localPath|name|file|dir)\b""")
+
+    // A path word: whole word (lowercase, upper snake) or camelCase/snake_case component, optional plural s; plus the
+    // bare word `name`. Deliberately no `name` as a component (profileName) and no `key` — see the class KDoc.
+    private val pathWord = Regex(
+        """(?<![A-Za-z0-9])(?:path|dir|file|folder|root|target|trigger)s?(?![a-z0-9])|""" +
+            """(?<![A-Za-z0-9])(?:PATH|DIR|FILE|FOLDER|ROOT|TARGET|TRIGGER)(?![A-Za-z0-9])|""" +
+            """(?<=[a-z0-9])(?:Path|Dir|File|Folder|Root|Target|Trigger)s?(?![a-z0-9])|""" +
+            """(?<![A-Za-z0-9_])name(?![A-Za-z0-9_])""",
+    )
 
     // Entries are "<file>|<call with its white space collapsed>"; a call is one when an argument names a path that
     // the argument itself does not pass through LogPath, even if another argument is converted.
