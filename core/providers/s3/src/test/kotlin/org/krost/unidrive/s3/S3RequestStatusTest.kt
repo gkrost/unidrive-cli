@@ -5,9 +5,11 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -38,9 +40,12 @@ class S3RequestStatusTest {
                     respond("<ListBucketResult></ListBucketResult>", HttpStatusCode.OK, xml)
                 }
             val api = api(engine)
+            var parked: Job? = null
             try {
-                val job = launch { runCatching { api.list("") } }
-                entered.receive()
+                // A request that fails before it reaches the mock must fail the test, not leave it waiting for the
+                // mock's signal: the failure propagates out of the child, and the wait for the signal is bounded.
+                parked = launch { api.list("") }
+                withTimeout(10_000) { entered.receive() }
 
                 val status = api.requestStatus()
                 assertEquals(
@@ -52,8 +57,9 @@ class S3RequestStatusTest {
                 assertTrue(status.inFlight.single().oldestMs >= 0, "the age of the oldest open call is reported")
 
                 release.send(Unit)
-                job.join()
+                parked.join()
             } finally {
+                parked?.cancel()
                 api.close()
             }
         }
