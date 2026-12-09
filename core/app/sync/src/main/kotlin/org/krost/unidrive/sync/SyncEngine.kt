@@ -549,6 +549,7 @@ open class SyncEngine(
     private val cursorState = CursorState(db)
     private val scopeState = ScopeState(db)
     private val scanTimings = ScanTimings(db)
+    private val batchedDeletes = BatchedRemoteDeletes(provider, db)
 
     // archive#560 U2b: the remote gather — delta paging, the scan staging and the cursor, the
     // archive#401 collision rule, the absence sweep, the tracked-scope transition and the
@@ -1548,6 +1549,7 @@ open class SyncEngine(
                 },
             )
         implicitFolders.plan(provider, actions, skipTransfers)
+        batchedDeletes.beginPass()
         db.beginBatch()
         var batchCommitted = false
         // gkrost/unidrive-cli#439: the batch is committed between actions once PASS1_COMMIT_INTERVAL_MS have passed
@@ -1627,6 +1629,7 @@ open class SyncEngine(
                     }
                     val action = head
                     val label = actionLabel(action)
+                    batchedDeletes.prefetch(sequentialActions, idx) { path -> failedMoveSources.any { it == path || it.startsWith("$path/") } }
                     // #742 finding 5: the needs-bytes check of the plan ran before Pass 1. A placeholder whose local file
                     // changed since then and that has to download now goes to Pass 2 as well, paced and permitted.
                     if (action is SyncAction.CreatePlaceholder && movesBytesInPassTwo(action)) {
@@ -3985,7 +3988,9 @@ open class SyncEngine(
                 // same-named siblings and could trash the wrong one. The row's kind
                 // rides along when the provider takes a typed delete (gkrost/unidrive-cli#634):
                 // a folder then skips the file-meta probe a folder can only answer 404.
-                if (provider is TypedDeleteProvider) provider.deleteById(remoteId, remotePath, priorEntry.isFolder)
+                val batched = batchedDeletes.take(action.path)
+                if (batched != null) batched.error?.let { throw it }
+                else if (provider is TypedDeleteProvider) provider.deleteById(remoteId, remotePath, priorEntry.isFolder)
                 else provider.deleteById(remoteId, remotePath)
             } else {
                 if (refuseCollidedPath(action)) return false
