@@ -94,6 +94,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `auth_required` | bare |
 | `auth_failed` | bare |
 | `forbidden` | bare |
+| `rate_limited` | bare |
 | `presence_required` | bare |
 | `presence_invalid` | bare |
 | `presence_expired` | bare |

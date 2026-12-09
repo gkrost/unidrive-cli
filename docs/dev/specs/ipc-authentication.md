@@ -36,6 +36,14 @@ sides show an HMAC over nonces from both sides instead.
 - **Slots.** A connection that has not finished its handshake has a small cap of its own, and the read scope cannot take
   the slots reserved for the full scope (`IpcClientSlots`), so an unauthenticated or read-only client cannot lock a
   mount or `daemon stop` out.
+- **Budget.** A read-scope connection cannot make the daemon call the provider without bound (gkrost/unidrive-cli#1119):
+  `IpcReadBudget` counts, per connection, at most 600 `hydration.locate` ids per minute (one id is one provider call) and
+  30 `hydration.open_read` per minute (a download into the cache). Past the budget the gate refuses the request with
+  `{"ok":false,"error":"rate_limited","retry_after_ms":N}` — N is the rest of the connection's 60 s window — and the
+  connection stays open. `scope.get {list_excluded:true}` keeps its own bound of one root listing per 10 s and is never
+  counted; a full-scope connection (the mount, `daemon stop`) is never counted either, so one client over its budget
+  waits alone and cannot spend another connection's or slow the mount. The numbers are the security plan's default
+  (decision D2) and wait for the owner's recorded decision.
 
 ## 2. Token files
 
@@ -121,9 +129,11 @@ on another verb than the one checked. `hello` and `hello.proof` after authentica
 **Observing is not working.** A `hydration.subscribe` on a `read` connection is accepted with the same reply
 (`{"ok":true}`) and delivers events, but it never starts the enumerate that a `full` connection's subscribe
 triggers after its reply: an observer (a status UI) cannot make the daemon scan the remote. Of the read
-class, only `hydration.open_read` does work: it downloads and caches the file's content, so a front-end that
-only observes must not call it. The other read verbs (`daemon.status`, `hydration.list`,
-`hydration.stat`, `hydration.locate`, `hydration.handle_status`, `hydration.last_synced`, `sync.subscribe`, `metrics.query`, `ignore.explain`) answer from state the daemon already holds.
+class, two verbs do work: `hydration.open_read` downloads and caches the file's content, so a front-end that
+only observes must not call it; and `hydration.locate` resolves the remote ids it is given, one provider call
+each — both are budgeted (section 1a: at most 30 `open_read` and 600 `locate` ids a minute per read connection,
+past them `rate_limited` with `retry_after_ms`). The other read verbs (`daemon.status`, `hydration.list`,
+`hydration.stat`, `hydration.handle_status`, `hydration.last_synced`, `sync.subscribe`, `metrics.query`, `ignore.explain`) answer from state the daemon already holds.
 Two may ask the provider for a view's list (ipc-write-protocol.md section 4.2): `hydration.list` of a view's folder and
 `view.page`. Both are bounded by the view's cache: one request in flight per view, and no new request within its time to live
 for a list no longer than one already asked for (`view.page` rounds its size up to a multiple of 50, at most 1,000 references),
@@ -345,6 +355,7 @@ Interactive input uses the console's character reader and encoding for every fie
 | `auth_required` | any verb other than `hello`, `hello.proof`, `daemon.status` before authentication |
 | `auth_failed` | a refused handshake step (after a 250 ms wait; the third closes the connection). From `auth.complete` or `auth.login` (and the CLI's `auth complete` / `auth login`) it is a refused sign-in step instead: the provider refused the sign-in without a more specific reason, nothing was stored, and the connection stays open and authenticated |
 | `forbidden` | a verb outside the connection's scope (with `"scope":"read"`) |
+| `rate_limited` | a read-scope request past its connection's provider budget, with `"retry_after_ms":N` (the rest of the connection's 60 s window; section 1a). The connection stays open and its spent window is not changed by the refused request |
 | `presence_required`, `presence_invalid`, `presence_expired` | a guarded verb without a valid presence proof (section 4a) |
 | `handler_threw` | the verb's handler failed (with `"verb"`); only a `full` connection also gets `"message"`, the exception text with URL queries redacted. The daemon log has the detail. |
 
@@ -373,6 +384,8 @@ vectors and the refusal shapes over a live socket (one connection per file).
   rotation, refusal).
 - `IpcAuthServerTest` — the server over a socket (timeout, closing after three failures, replayed proof,
   rotation, read scope) and the engine client against a reference server written from this text.
+- `IpcReadBudgetTest`, `IpcReadBudgetGateTest` — the read scope's budget (section 1a): the windows and costs over a
+  fake clock, and at the gate over a socket `rate_limited` past it, per connection, with a full-scope client untouched.
 - `IpcContractCorpusTest` — class table versus corpus; the `auth/` transcripts; `sessions/presence-destructive.ndjson`.
 - `PresenceProofsTest` — the policy table, the bound single-use nonces, the anchor rules, the capability, the vectors.
 - `DaemonRuntimeTest`, `DaemonStopTest` — the daemon writes owner-only tokens before it listens, serves
