@@ -103,7 +103,8 @@ class SyncEngineLogPathTest {
             assertTrue(warn.contains(LogPath.of("/big.bin")), warn)
             assertFalse(warn.contains("/big.bin"), warn)
             assertFalse(warn.contains("big.bin"), warn)
-            assertFalse(warn.contains("420"), warn)
+            // "Max space used" is the message's status sentence; no hash can carry it ("420" could: it is hex).
+            assertFalse(warn.contains("Max space used"), warn)
         }
 
     @Test
@@ -128,7 +129,7 @@ class SyncEngineLogPathTest {
                 "Internxt refused the upload of /big.bin: the account's storage is full (420: Max space used)",
             )
             engine().syncOnce()
-            debugLine("Deferred", "/big.bin", "420")
+            debugLine("Deferred", "/big.bin", "Max space used")
         }
 
     @Test
