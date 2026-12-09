@@ -136,5 +136,3 @@ providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OneDriveProvider.
 providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OneDriveProvider.kt|log.warn("Delta item '{}' ({}) is below a folder that is gone; it is left out", item.name ?: "(unnamed)", item.id)
 providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OneDriveProvider.kt|log.warn("Skipping shared-with-me entry '{}': it names no remote drive and item, so it cannot be addressed", name ?: "(unnamed)")
 providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OneDriveProvider.kt|log.warn("The empty item at '{}' changed before the upload could complete into it; keeping both.", remotePath)
-providers/s3/src/main/kotlin/org/krost/unidrive/s3/LegacyMultipartRecords.kt|log.warn( "S3 multipart record {} cannot be read ({}) and is set aside; the upload it describes stays open on S3 until a lifecycle rule ends it", file.fileName, e.javaClass.simpleName, )
-providers/s3/src/main/kotlin/org/krost/unidrive/s3/LegacyMultipartRecords.kt|log.warn("S3 multipart record {} could not be set aside ({}); it is tried again at the next start", file.fileName, it.javaClass.simpleName)
