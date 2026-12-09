@@ -2,7 +2,7 @@ package org.krost.unidrive.sync
 
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.CloudItem
-import org.krost.unidrive.PermanentUploadFailureException
+import org.krost.unidrive.InsecureShardUrlUploadException
 import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.testing.TestScratch
@@ -46,7 +46,7 @@ class SchemeRefusalLiftTest {
             provider.deltaItems = emptyList()
             Files.writeString(syncRoot.resolve("plain.txt"), "content")
             provider.uploadThrowByPath["/plain.txt"] =
-                PermanentUploadFailureException("Internxt shard URL is not https; refusing to upload over an unprotected connection")
+                InsecureShardUrlUploadException("Internxt shard URL is not https; refusing to upload over an unprotected connection")
             engine().syncOnce()
             assertEquals(1, provider.uploadAttempts.size)
             engine().syncOnce()
@@ -66,7 +66,7 @@ class SchemeRefusalLiftTest {
             provider.deltaItems = emptyList()
             Files.writeString(syncRoot.resolve("plain.txt"), "content")
             provider.uploadThrowByPath["/plain.txt"] =
-                PermanentUploadFailureException("Internxt shard URL is not https; refusing to upload over an unprotected connection")
+                InsecureShardUrlUploadException("Internxt shard URL is not https; refusing to upload over an unprotected connection")
             engine().syncOnce()
             engine().syncOnce()
             assertEquals(1, provider.uploadAttempts.size)
@@ -82,7 +82,9 @@ class SchemeRefusalLiftTest {
         runTest {
             provider.deltaItems = listOf(cloudItem("/plain.bin", size = 10))
             provider.files["/plain.bin"] = ByteArray(10)
+            var downloadAttempts = 0
             provider.beforeDownload = {
+                downloadAttempts++
                 throw RemoteContentRefusedDownloadException(
                     "Internxt shard URL for plain.bin.mirror.unidrive-tmp is not https; refusing to download over an unprotected connection",
                     reason = "its shard is not served over https",
@@ -93,7 +95,7 @@ class SchemeRefusalLiftTest {
             assertFalse(row.downloadQuarantined, "the scheme refusal does not quarantine the row")
 
             engine().syncOnce()
-            assertEquals(1, provider.downloadByPathCalls.size, "the next pass downloads again: the refusal lifted")
+            assertEquals(2, downloadAttempts, "the next pass downloads again: the refusal lifted")
         }
 
     private fun engine(): SyncEngine =

@@ -4950,20 +4950,22 @@ open class SyncEngine(
     ) {
         val reason =
             if (e is org.krost.unidrive.RemoteContentRefusedDownloadException) e.reason else e.javaClass.simpleName
-        log.warn("Permanent download failure for {}: {} — quarantining row", LogPath.of(action.path), reason)
-        log.debug("Permanent download failure for {}: {}: {} — quarantining row", action.path, e.javaClass.simpleName, e.message)
+        val lifts = e is org.krost.unidrive.RemoteContentRefusedDownloadException && e.reason == org.krost.unidrive.RemoteContentRefusedDownloadException.INSECURE_SHARD_URL_REASON
+        log.warn("Permanent download failure for {}: {}${if (lifts) " — the row is retried on the next pass" else " — quarantining row"}", LogPath.of(action.path), reason)
+        log.debug("Permanent download failure for {}: {}: {}${if (lifts) " — the row is retried on the next pass" else " — quarantining row"}", action.path, e.javaClass.simpleName, e.message)
         reporter.onWarning("Permanent failure: ${action.path} - ${e.message}")
         logFailure(action, e)
         // A refusal by the name itself must not materialise the name: restoreToPlaceholder would write a 0-byte
-        // stub under the very path (or into the very folder) the local filesystem cannot hold (#287). The row is
-        // restored alone; the quarantine below keeps the reconciler from re-attempting it.
+        // stub under the very path (or into the very folder) the local filesystem cannot hold (#287). A scheme
+        // refusal (#1352) is the server's property, not the bytes': the row is retried on the next pass, so it
+        // is not quarantined below. Every other refusal leaves the stub and quarantines.
         if (e is UnsupportedRemoteObjectDownloadException) {
             restoreRowToPlaceholder(action.path, action.remoteItem)
         } else {
             restoreToPlaceholder(action.path, action.remoteItem)
         }
         val remoteId = action.remoteItem.id
-        if (remoteId.isNotEmpty()) {
+        if (!lifts && remoteId.isNotEmpty()) {
             db.setDownloadQuarantine(remoteId, Instant.now())
         }
     }
@@ -4994,9 +4996,10 @@ open class SyncEngine(
         val localPath = placeholder.resolveLocal(action.path)
         val attrs = runCatching { Files.readAttributes(localPath, java.nio.file.attribute.BasicFileAttributes::class.java) }.getOrNull()
         val planLimit = e is org.krost.unidrive.PlanLimitException
-        val reason = if (planLimit) "${System.currentTimeMillis() + PLAN_REFUSAL_DELAY_MS}|$PLAN_REFUSAL_TOKEN" else e.message.orEmpty()
+        val schemeRefusal = e is org.krost.unidrive.InsecureShardUrlUploadException
+        val reason = if (planLimit) "${System.currentTimeMillis() + PLAN_REFUSAL_DELAY_MS}|$PLAN_REFUSAL_TOKEN" else if (schemeRefusal) "${System.currentTimeMillis() + PLAN_REFUSAL_DELAY_MS}|${org.krost.unidrive.InsecureShardUrlUploadException.REASON}" else e.message.orEmpty()
         val stamp = "${attrs?.lastModifiedTime()?.toMillis()}|${attrs?.size()}|$reason"
-        val recorded = db.markUploadRefused(action.path, stamp, keepCloudBaseline = planLimit && db.getEntry(action.path)?.remoteId != null)
+        val recorded = db.markUploadRefused(action.path, stamp, keepCloudBaseline = (planLimit || schemeRefusal) && db.getEntry(action.path)?.remoteId != null)
         // A refusal by the name itself (strict names, a too-similar sibling) is also a name block: the folder list
         // and `uploads.blocked` report the row, and the local file is not sent again until its name or the mode changes.
         if (e is org.krost.unidrive.NameRefusedException) {

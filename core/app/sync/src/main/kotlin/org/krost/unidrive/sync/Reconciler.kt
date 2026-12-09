@@ -53,14 +53,16 @@ internal fun remoteContentUnchanged(
             (remoteItem.contentId != null && entry.remoteContentId != null && remoteItem.contentId == entry.remoteContentId))
 
 // The mirror stamps the bare token (SyncEngine.handlePermanentUploadFailure); a mount's `plan_limit: <sentence>` keeps its
-// own deadline in the hydration layer's replay and is skipped here like any other refusal.
+// own deadline in the hydration layer's replay and is skipped here like any other refusal. The scheme refusal of #1352
+// is the server's property, not the bytes': the same deadline and stamp shape, its own token.
 internal const val PLAN_REFUSAL_TOKEN = org.krost.unidrive.PlanLimitException.REASON
 internal const val PLAN_REFUSAL_DELAY_MS = 6L * 60 * 60 * 1000
 
-// A plan refusal is tied to the refused bytes and expires so a plan upgrade is eventually observed.
-private fun activePlanRefusal(db: StateDatabase, root: Path, path: String): Boolean {
+// A stamped refusal (plan limit, insecure shard URL) is tied to the refused bytes and expires so a change on the
+// server's side is eventually observed.
+private fun activeRefusal(db: StateDatabase, root: Path, path: String, token: String): Boolean {
     val parts = db.uploadRefusal(path)?.split('|', limit = 4) ?: return false
-    if (parts.size != 4 || parts[3] != PLAN_REFUSAL_TOKEN) return false
+    if (parts.size != 4 || parts[3] != token) return false
     val deadline = parts[2].toLongOrNull() ?: return false
     if (System.currentTimeMillis() >= deadline) return false
     val local = safeResolveLocalOrNull(root, path) ?: return false
@@ -74,7 +76,8 @@ private fun skipRefusedPending(db: StateDatabase, root: Path, entry: SyncEntry):
     val refusal = db.uploadRefusal(entry.path) ?: return false
     if (!refusal.startsWith("${entry.localMtime}|${entry.localSize}|")) return false
     val parts = refusal.split('|', limit = 4)
-    return if (parts.size == 4 && parts[3] == PLAN_REFUSAL_TOKEN) activePlanRefusal(db, root, entry.path) else true
+    val deadlineToken = parts.size == 4 && (parts[3] == PLAN_REFUSAL_TOKEN || parts[3] == org.krost.unidrive.InsecureShardUrlUploadException.REASON)
+    return if (deadlineToken) activeRefusal(db, root, entry.path, parts[3]) else true
 }
 
 class Reconciler(
@@ -340,7 +343,7 @@ class Reconciler(
 
             // Skip if nothing changed on either side
             if (remoteState == ChangeState.UNCHANGED && localState == ChangeState.UNCHANGED) continue
-            if (remoteState == ChangeState.UNCHANGED && localState == ChangeState.MODIFIED && activePlanRefusal(db, syncRoot, path)) continue
+            if (remoteState == ChangeState.UNCHANGED && localState == ChangeState.MODIFIED && activeRefusal(db, syncRoot, path, PLAN_REFUSAL_TOKEN)) continue
 
             val action = resolveAction(path, localState, remoteState, remoteItem, entry, pinRules, alias, downloadOnly)
             if (action != null) actions.addAll(withDeleteOfOtherKind(action, localState, remoteState, entry) { Files.isDirectory(resolveLocal(path)) })
@@ -603,7 +606,7 @@ class Reconciler(
                 }
 
             if (remoteState == ChangeState.UNCHANGED && localState == ChangeState.UNCHANGED) continue
-            if (remoteState == ChangeState.UNCHANGED && localState == ChangeState.MODIFIED && activePlanRefusal(db, syncRoot, path)) continue
+            if (remoteState == ChangeState.UNCHANGED && localState == ChangeState.MODIFIED && activeRefusal(db, syncRoot, path, PLAN_REFUSAL_TOKEN)) continue
             val action = resolveAction(path, localState, remoteState, remoteItem, entry, pinRules, alias, downloadOnly)
             if (action != null) {
                 actions.addAll(withDeleteOfOtherKind(action, localState, remoteState, entry) { Files.isDirectory(resolveLocal(path)) })
