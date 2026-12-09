@@ -28,7 +28,6 @@ import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.RemoteConflictException
 import org.krost.unidrive.ScanContext
 import org.krost.unidrive.ScanProgress
-import org.krost.unidrive.io.LogPath
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -634,7 +633,7 @@ class S3Provider(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("Could not abort the multipart upload of '{}' ({}); its parts stay until a lifecycle rule removes them", LogPath.of(key), e.javaClass.simpleName)
+            log.warn("Could not abort the multipart upload of '{}' ({}); its parts stay until a lifecycle rule removes them", org.krost.unidrive.io.LogPath.of(key), e.javaClass.simpleName)
             log.debug("Could not abort the multipart upload of '{}' ({}); its parts stay until a lifecycle rule removes them", key, e.message)
             false
         }
@@ -984,10 +983,8 @@ private class DotSegmentSkips {
 
     fun admits(key: String): Boolean {
         if (!S3Keys.hasDotSegment(key)) return true
-        if (++skipped <= LOGGED_KEYS) {
-            LOG.warn("Leaving out S3 key '{}': it has a '.' or '..' path segment and cannot be addressed", LogPath.of(key))
-            LOG.debug("Leaving out S3 key '{}': it has a '.' or '..' path segment and cannot be addressed", key)
-        }
+        if (++skipped <= LOGGED_KEYS) LOG.warn("Leaving out S3 key '{}': it has a '.' or '..' path segment and cannot be addressed", org.krost.unidrive.io.LogPath.of(key))
+        if (skipped <= LOGGED_KEYS) LOG.debug("Leaving out S3 key '{}': it has a '.' or '..' path segment and cannot be addressed", key)
         return false
     }
 

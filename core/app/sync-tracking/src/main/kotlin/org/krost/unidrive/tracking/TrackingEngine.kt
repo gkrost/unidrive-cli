@@ -802,7 +802,6 @@ class TrackingEngine(
             syncRoot,
             onUnobserved = { p ->
                 val rel = relativeOf(p)
-                // A sync-root entry is the local mirror of a cloud name: hashed at WARN, clear at DEBUG.
                 log.warn("Not observing {}: it leads out of the sync root or cannot be read; its tracked files are left as they are", LogPath.of(rel))
                 log.debug("Not observing {}: it leads out of the sync root or cannot be read; its tracked files are left as they are", rel)
                 unobserved += rel
@@ -942,22 +941,9 @@ class TrackingEngine(
                     // tracking store is frozen; the standing detector is the guard.
                     val prior = out[item.path]?.takeIf { it.exists }
                     if (prior != null && prior.remoteFileId != item.id) {
-                        log.warn(
-                            "#401: two live remote items share the path {} (ids {} and {}); " +
-                                "marking this pass incomplete so deletes stay suppressed. " +
-                                "Resolve the duplicate in the cloud.",
-                            LogPath.of(item.path),
-                            prior.remoteFileId,
-                            item.id,
-                        )
-                        log.debug(
-                            "#401: two live remote items share the path {} (ids {} and {}); " +
-                                "marking this pass incomplete so deletes stay suppressed. " +
-                                "Resolve the duplicate in the cloud.",
-                            item.path,
-                            prior.remoteFileId,
-                            item.id,
-                        )
+                        val collision = "#401: two live remote items share the path {} (ids {} and {}); marking this pass incomplete so deletes stay suppressed. Resolve the duplicate in the cloud."
+                        log.warn(collision, LogPath.of(item.path), prior.remoteFileId, item.id)
+                        log.debug(collision, item.path, prior.remoteFileId, item.id)
                         complete = false
                         continue
                     }

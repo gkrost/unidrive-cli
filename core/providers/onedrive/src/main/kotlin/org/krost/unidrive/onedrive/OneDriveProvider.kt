@@ -430,18 +430,9 @@ class OneDriveProvider(
         // blocked by name: the exception names the sibling and is not retried.
         suspend fun landUnderServerName(refused: GraphApiException): CloudItem {
             val serverPath = serverPathFor(remotePath)
-            log.warn(
-                "OneDrive refuses the name of '{}' as a similar name of an existing sibling; landing the local copy as '{}' " +
-                    "instead (the local name is kept, the mapping is recorded by the engine).",
-                LogPath.of(remotePath),
-                LogPath.of(serverPath),
-            )
-            log.debug(
-                "OneDrive refuses the name of '{}' as a similar name of an existing sibling; landing the local copy as '{}' " +
-                    "instead (the local name is kept, the mapping is recorded by the engine).",
-                remotePath,
-                serverPath,
-            )
+            val landingMessage = "OneDrive refuses the name of '{}' as a similar name of an existing sibling; landing the local copy as '{}' instead (the local name is kept, the mapping is recorded by the engine)."
+            log.warn(landingMessage, LogPath.of(remotePath), LogPath.of(serverPath))
+            log.debug(landingMessage, remotePath, serverPath)
             return try {
                 put("fail", target = serverPath).toCloudItem().asLanded(serverPath)
             } catch (e: GraphApiException) {
@@ -464,20 +455,9 @@ class OneDriveProvider(
         // under a server-assigned name via "rename" (no If-Match — this is a fresh name,
         // not a guarded replace). Routes distinctly from a 409 nameAlreadyExists.
         suspend fun keepBothBesideConcurrentEdit(): CloudItem {
-            log.warn(
-                "#291: OneDrive replace of '{}' hit 412 Precondition Failed — a concurrent remote " +
-                    "edit landed since the engine planned this upload. Preserving the remote change " +
-                    "untouched and landing the local copy as a keep-both copy (conflictBehavior=rename) " +
-                    "rather than overwriting it.",
-                LogPath.of(remotePath),
-            )
-            log.debug(
-                "#291: OneDrive replace of '{}' hit 412 Precondition Failed — a concurrent remote " +
-                    "edit landed since the engine planned this upload. Preserving the remote change " +
-                    "untouched and landing the local copy as a keep-both copy (conflictBehavior=rename) " +
-                    "rather than overwriting it.",
-                remotePath,
-            )
+            val concurrentEditMessage = "#291: OneDrive replace of '{}' hit 412 Precondition Failed — a concurrent remote edit landed since the engine planned this upload. Preserving the remote change untouched and landing the local copy as a keep-both copy (conflictBehavior=rename) rather than overwriting it."
+            log.warn(concurrentEditMessage, LogPath.of(remotePath))
+            log.debug(concurrentEditMessage, remotePath)
             return keepBoth().copy(keptBoth = true)
         }
 
@@ -510,16 +490,9 @@ class OneDriveProvider(
                     throw nameRefused(remotePath, e, e)
                 }
                 if (e.isNameAlreadyExists()) {
-                    log.warn(
-                        "UD-307: OneDrive rejected '{}' with nameAlreadyExists on a replace. Sync continues; " +
-                            "rename the source file to work around.",
-                        LogPath.of(remotePath),
-                    )
-                    log.debug(
-                        "UD-307: OneDrive rejected '{}' with nameAlreadyExists on a replace. Sync continues; " +
-                            "rename the source file to work around.",
-                        remotePath,
-                    )
+                    val duplicateReplaceMessage = "UD-307: OneDrive rejected '{}' with nameAlreadyExists on a replace. Sync continues; rename the source file to work around."
+                    log.warn(duplicateReplaceMessage, LogPath.of(remotePath))
+                    log.debug(duplicateReplaceMessage, remotePath)
                 }
                 e.throwIfPermanentNameRefusal(remotePath)
                 throw e
@@ -538,18 +511,9 @@ class OneDriveProvider(
             } else if (e.isNameAlreadyExists()) {
                 graphApi.refuseFoldedName(remotePath, e) ?: identicalRemoteAt(remotePath, source, fileSize)?.let { return it }
                 completeIntoEmptyItem(remotePath, fileSize) { behavior, etag -> put(behavior, etag) }?.let { return it }
-                log.warn(
-                    "UD-366: create-collision on '{}' — a different remote already exists at this path; " +
-                        "preserving it untouched and landing the local copy as a keep-both copy " +
-                        "(conflictBehavior=rename) rather than overwriting it.",
-                    LogPath.of(remotePath),
-                )
-                log.debug(
-                    "UD-366: create-collision on '{}' — a different remote already exists at this path; " +
-                        "preserving it untouched and landing the local copy as a keep-both copy " +
-                        "(conflictBehavior=rename) rather than overwriting it.",
-                    remotePath,
-                )
+                val collisionMessage = "UD-366: create-collision on '{}' — a different remote already exists at this path; preserving it untouched and landing the local copy as a keep-both copy (conflictBehavior=rename) rather than overwriting it."
+                log.warn(collisionMessage, LogPath.of(remotePath))
+                log.debug(collisionMessage, remotePath)
                 keepBoth()
             } else if (e.isInvalidRequest()) {
                 throw PermanentUploadFailureException(
@@ -715,20 +679,9 @@ class OneDriveProvider(
         if (siblings == null || OneDriveNameFolds.hasExact(name, siblings.mapNotNull { it.name })) throw refused
         val serverName = OneDriveServerNames.disambiguate(name)
         val serverPath = (if (parent == "/") "" else parent) + "/" + serverName
-        log.warn(
-            "OneDrive refuses the folder name '{}/{}' as a similar name of an existing sibling; creating '{}' instead " +
-                "(the local name is kept, the mapping is recorded by the engine).",
-            LogPath.of(parent),
-            LogPath.of(name),
-            LogPath.of(serverName),
-        )
-        log.debug(
-            "OneDrive refuses the folder name '{}/{}' as a similar name of an existing sibling; creating '{}' instead " +
-                "(the local name is kept, the mapping is recorded by the engine).",
-            parent,
-            name,
-            serverName,
-        )
+        val folderMessage = "OneDrive refuses the folder name '{}/{}' as a similar name of an existing sibling; creating '{}' instead (the local name is kept, the mapping is recorded by the engine)."
+        log.warn(folderMessage, LogPath.of(parent), LogPath.of(name), LogPath.of(serverName))
+        log.debug(folderMessage, parent, name, serverName)
         return try {
             graphApi.createFolder(serverName, parent).toCloudItem().asLanded(serverPath)
         } catch (e: GraphApiException) {
