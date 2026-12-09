@@ -3967,6 +3967,20 @@ open class SyncEngine(
         return true
     }
 
+    // The id-addressed delete of one row: the answer a run of file deletes already got from the provider's batch (it throws what
+    // the single delete would have), else the delete itself.
+    private suspend fun deleteRemoteById(
+        path: String,
+        remoteId: String,
+        remotePath: String,
+        isFolder: Boolean,
+    ) {
+        val batched = batchedDeletes.take(path)
+        if (batched != null) batched.error?.let { throw it }
+        else if (provider is TypedDeleteProvider) provider.deleteById(remoteId, remotePath, isFolder)
+        else provider.deleteById(remoteId, remotePath)
+    }
+
     // True when the delete ran; false when a guard held it back (the row stays, the next pass plans it again).
     private suspend fun applyDeleteRemote(action: SyncAction.DeleteRemote): Boolean {
         // UD-113: capture pre-delete row for the audit entry.
@@ -3988,10 +4002,7 @@ open class SyncEngine(
                 // same-named siblings and could trash the wrong one. The row's kind
                 // rides along when the provider takes a typed delete (gkrost/unidrive-cli#634):
                 // a folder then skips the file-meta probe a folder can only answer 404.
-                val batched = batchedDeletes.take(action.path)
-                if (batched != null) batched.error?.let { throw it }
-                else if (provider is TypedDeleteProvider) provider.deleteById(remoteId, remotePath, priorEntry.isFolder)
-                else provider.deleteById(remoteId, remotePath)
+                deleteRemoteById(action.path, remoteId, remotePath, priorEntry.isFolder)
             } else {
                 if (refuseCollidedPath(action)) return false
                 provider.delete(remotePath)
