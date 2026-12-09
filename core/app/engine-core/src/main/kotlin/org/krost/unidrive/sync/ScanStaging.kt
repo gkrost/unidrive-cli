@@ -1,6 +1,7 @@
 package org.krost.unidrive.sync
 
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -84,7 +85,8 @@ internal class ScanStaging(
                 last = e
             }
         }
-        log.warn("Opening {} keeps failing ({}); discarding the staged scan, which starts again", file, last?.message)
+        log.warn("Opening {} keeps failing ({}); discarding the staged scan, which starts again", file?.let { LogPath.of(it) }, last?.javaClass?.simpleName)
+        log.debug("Opening {} keeps failing ({}); discarding the staged scan, which starts again", file, last?.message)
         file?.let { f -> for (name in StateDatabase.stagingFileNames()) runCatching { Files.deleteIfExists(f.resolveSibling(name)) } }
         return openWritable()
     }
@@ -517,7 +519,8 @@ internal class ScanStaging(
                 true
             }
         } catch (e: java.sql.SQLException) {
-            log.warn("Rewriting {} failed ({}); it stays as it was", f, e.message)
+            log.warn("Rewriting {} failed ({}); it stays as it was", LogPath.of(f), e.javaClass.simpleName)
+            log.debug("Rewriting {} failed ({}); it stays as it was", f, e.message)
             false
         }
     }

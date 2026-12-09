@@ -1,6 +1,7 @@
 package org.krost.unidrive.sync.ignore
 
 import org.krost.unidrive.engine.UploadIgnoreCheck
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.Os
 import org.slf4j.LoggerFactory
 import java.io.File
@@ -100,7 +101,14 @@ class UploadIgnore(
         warned[problem.file] = now
         if (problem.heldBack) {
             val dir = problem.file.substringBeforeLast('/', "")
+            // The file and its folder go out as LogPath hashes of their logical paths; the reason can wrap exception
+            // text, so it stays on the DEBUG line beside the WARN (issue #1161).
             log.warn(
+                "ignore rule file {} cannot be read: nothing below {} is uploaded until it can be",
+                LogPath.of("/" + problem.file),
+                LogPath.of("/" + dir),
+            )
+            log.debug(
                 "ignore rule file /{} cannot be read ({}): nothing below /{} is uploaded until it can be",
                 problem.file,
                 problem.reason,

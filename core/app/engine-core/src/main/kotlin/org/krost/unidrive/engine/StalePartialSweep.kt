@@ -1,6 +1,7 @@
 package org.krost.unidrive.engine
 
 import org.krost.unidrive.http.ResumableStaging
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.io.UncheckedIOException
@@ -28,9 +29,11 @@ object StalePartialSweep {
         try {
             Files.walk(root).use { stream -> for (path in stream.iterator()) if (visit(path, hasRow)) swept++ }
         } catch (e: IOException) {
-            log.warn("stale partial sweep of {} stopped: {}", root, e.message)
+            log.warn("stale partial sweep of {} stopped: {}", LogPath.of(root), e.javaClass.simpleName)
+            log.debug("stale partial sweep of {} stopped: {}", root, e.message)
         } catch (e: UncheckedIOException) {
-            log.warn("stale partial sweep of {} stopped: {}", root, e.message)
+            log.warn("stale partial sweep of {} stopped: {}", LogPath.of(root), e.javaClass.simpleName)
+            log.debug("stale partial sweep of {} stopped: {}", root, e.message)
         }
         if (swept > 0) log.info("swept {} stale download partial(s) below {}", swept, root)
         return swept
@@ -63,7 +66,8 @@ object StalePartialSweep {
     ): Boolean {
         val identity = ResumableStaging.recordedIdentity(sidecar)
         if (identity == null) {
-            log.warn("download resume record {} cannot be read; leaving it and its partial alone", sidecar)
+            log.warn("download resume record {} cannot be read; leaving it and its partial alone", LogPath.of(sidecar))
+            log.debug("download resume record {} cannot be read; leaving it and its partial alone", sidecar)
             return false
         }
         val ageMs = runCatching { System.currentTimeMillis() - Files.getLastModifiedTime(sidecar).toMillis() }.getOrNull() ?: return false
@@ -74,6 +78,9 @@ object StalePartialSweep {
 
     private fun warnWithoutRecord(partial: Path) {
         val sidecar = partial.resolveSibling(partial.fileName.toString().removeSuffix(ResumableStaging.PARTIAL_SUFFIX) + ResumableStaging.SIDECAR_SUFFIX)
-        if (Files.notExists(sidecar)) log.warn("download partial {} has no resume record; leaving it alone", partial)
+        if (Files.notExists(sidecar)) {
+            log.warn("download partial {} has no resume record; leaving it alone", LogPath.of(partial))
+            log.debug("download partial {} has no resume record; leaving it alone", partial)
+        }
     }
 }
