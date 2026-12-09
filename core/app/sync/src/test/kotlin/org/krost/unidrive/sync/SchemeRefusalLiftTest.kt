@@ -98,6 +98,60 @@ class SchemeRefusalLiftTest {
             assertEquals(2, downloadAttempts, "the next pass downloads again: the refusal lifted")
         }
 
+    // #1423 review F1: a cloud-held row (a landed file edited locally, then refused) is re-offered,
+    // re-refused and re-stamped on every pass inside its deadline unless the delta-loop skips it on the
+    // deadline token, as its plan-limit twin is.
+    @Test
+    fun `an existing file refused by a scheme refusal is retried after its deadline`() =
+        runTest {
+            provider.deltaItems = listOf(cloudItem("/existing.txt", size = 3))
+            provider.files["/existing.txt"] = "old".toByteArray()
+            engine().syncOnce()
+            Files.writeString(syncRoot.resolve("existing.txt"), "")
+            provider.uploadThrowByPath["/existing.txt"] =
+                InsecureShardUrlUploadException("Internxt shard URL is not https; refusing to upload over an unprotected connection")
+            engine().syncOnce()
+            assertEquals(1, provider.uploadAttempts.size)
+            engine().syncOnce()
+            assertEquals(1, provider.uploadAttempts.size, "the refused content is not retried before its deadline")
+
+            val parts = assertNotNull(db.uploadRefusal("/existing.txt")).split('|', limit = 4)
+            assertEquals("insecure_shard_url", parts.last())
+            assertTrue(db.markUploadRefused("/existing.txt", "${parts[0]}|${parts[1]}|0|insecure_shard_url", keepCloudBaseline = true))
+            provider.uploadThrowByPath.remove("/existing.txt")
+            engine().syncOnce()
+            assertEquals(2, provider.uploadAttempts.size, "the refusal lifts at the deadline without a change of the file")
+        }
+
+    // #1423 review F3: a stamp written before the deadline existed (three segments, the bare message where the
+    // token goes) is re-offered once — eligible after the upgrade — and the re-refusal stamps it with the
+    // deadline and the token, from which on it holds like any stamped refusal.
+    @Test
+    fun `a refusal stamped without a deadline is re-offered once and stamped with one`() =
+        runTest {
+            provider.deltaItems = listOf(cloudItem("/legacy.txt", size = 3))
+            provider.files["/legacy.txt"] = "old".toByteArray()
+            engine().syncOnce()
+            Files.writeString(syncRoot.resolve("legacy.txt"), "content")
+            // The shape main wrote before this pull request: mtime|size|message, no deadline, no token.
+            db.markUploadRefused(
+                "/legacy.txt",
+                "1711627200000|7|Internxt shard URL is not https; refusing to upload over an unprotected connection",
+                keepCloudBaseline = true,
+            )
+            provider.uploadThrowByPath["/legacy.txt"] =
+                InsecureShardUrlUploadException("Internxt shard URL is not https; refusing to upload over an unprotected connection")
+
+            engine().syncOnce()
+            assertEquals(1, provider.uploadAttempts.size, "the legacy refusal is re-offered once: eligible after the upgrade")
+            val parts = assertNotNull(db.uploadRefusal("/legacy.txt")).split('|', limit = 4)
+            assertEquals(4, parts.size, "the re-refusal stamps the deadline and the token")
+            assertEquals("insecure_shard_url", parts.last())
+
+            engine().syncOnce()
+            assertEquals(1, provider.uploadAttempts.size, "and holds until its deadline from then on")
+        }
+
     private fun engine(): SyncEngine =
         SyncEngine(
             provider = provider,
