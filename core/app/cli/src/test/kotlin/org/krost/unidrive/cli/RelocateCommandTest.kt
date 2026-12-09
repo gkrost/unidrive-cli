@@ -735,6 +735,7 @@ class RelocateCommandTest {
 
             val r = runCli(config, "no\n", "relocate", "--from", "src", "--to", "dst", "--delete-source")
 
+            assertEquals(0, r.exit, "a declined confirmation is not a failure: nothing was deleted and the migration is done; stderr: ${r.err}; stdout: ${r.out}")
             assertTrue(r.out.contains("Aborted"), "the run says it aborted; stdout: ${r.out}; stderr: ${r.err}")
             assertTrue(!r.out.contains("Deleting source files"), "the delete pass never starts; stdout: ${r.out}")
             assertEquals("a", java.nio.file.Files.readString(src.resolve("docs/a.txt")), "the source copy survives")
