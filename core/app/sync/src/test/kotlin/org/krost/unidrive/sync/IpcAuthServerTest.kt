@@ -365,12 +365,36 @@ class IpcAuthServerTest {
     }
 
     // 15 s: under a parallel `check` on CI the churn's last readers ended after the earlier 5 s at least twice (#1131 follow-up).
+    // NOTE: the events a close listener fires mark a connection's reader exit, not a registry leave — a refusal takes its
+    // connection out of the registry while its reader still runs, so a wait that rode those events could not observe that
+    // leave. This helper stays a poll (the one test that needs leave-before-reader-end semantics is refused_handshake_...).
     private fun awaitClientCount(
         server: IpcServer,
         expected: Int,
     ) {
         val deadline = System.currentTimeMillis() + 15_000
         while (server.clientCount != expected && System.currentTimeMillis() < deadline) Thread.sleep(5)
+    }
+
+    // The churn test's wait: every registry leave is a connection's reader exit, which fires exactly one close event, so
+    // riding those events waits on exactly the changes the count can show, with no sleep-polling. It returns the one sample
+    // the caller asserts on: a count read again after the wait could have risen with a churn connection the accept loop
+    // only then admitted out of its backlog, which failed this test once under a loaded check (#1349). The caller rules
+    // the admissions out first (the sentinel), so the settled sample is the whole story.
+    private fun awaitChurnDrained(
+        server: IpcServer,
+        expected: Int,
+    ): Int {
+        val left = java.util.concurrent.LinkedBlockingQueue<Unit>()
+        server.registerConnectionCloseListener { left.offer(Unit) }
+        var count = server.clientCount
+        val deadline = System.currentTimeMillis() + 15_000
+        while (count != expected) {
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0 || left.poll(remaining, java.util.concurrent.TimeUnit.MILLISECONDS) == null) break
+            count = server.clientCount
+        }
+        return count
     }
 
     // Invariant: admission accounting ends before the requester can see the refusal. The reply write is held (the test owns the
@@ -427,13 +451,29 @@ class IpcAuthServerTest {
                 }
             workers.forEach { it.join(60_000) }
             assertTrue(workers.none { it.isAlive }, "the connection churn ended")
-            awaitClientCount(server, bystanders.size)
-            assertEquals(
-                bystanders.size,
-                server.clientCount,
-                "only the churned connections left the registry; registered: ${server.clientsForTest()}",
-            )
-            bystanders.forEach { assertEquals("""{"ok":true,"detail":"full status"}""", it.ask("""{"verb":"daemon.status"}""")) }
+            // The drain marker: the accept loop hands out queued connections in order, so once a client that connected
+            // after the churn is served, every connection the churn queued has been accepted (or dropped) — none can
+            // join the registry later. Admissions are otherwise invisible to clientCount and to the close events the
+            // wait below rides (#1349 review): without this, the settled count could pass while churn connections are
+            // still pending in the listen backlog.
+            val sentinel = IpcAuthClient.connect(endpoint, IpcAuth.Scope.FULL).also { it.configureBlocking(false) }
+            try {
+                assertEquals(
+                    """{"ok":true,"detail":"full status"}""",
+                    sentinel.ask("""{"verb":"daemon.status"}"""),
+                    "the sentinel is served past everything the churn queued",
+                )
+                val settled = awaitChurnDrained(server, bystanders.size + 1)
+                assertEquals(
+                    bystanders.size + 1,
+                    settled,
+                    "only the churned connections left the registry; registered: ${server.clientsForTest()}",
+                )
+                bystanders.forEach { assertEquals("""{"ok":true,"detail":"full status"}""", it.ask("""{"verb":"daemon.status"}""")) }
+                assertEquals("""{"ok":true,"detail":"full status"}""", sentinel.ask("""{"verb":"daemon.status"}"""), "the sentinel stays served")
+            } finally {
+                runCatching { sentinel.close() }
+            }
         } finally {
             bystanders.forEach { runCatching { it.close() } }
         }

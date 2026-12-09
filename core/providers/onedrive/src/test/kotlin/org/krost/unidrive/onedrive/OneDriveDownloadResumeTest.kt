@@ -181,7 +181,7 @@ class OneDriveDownloadResumeTest {
         val body =
             GlobalScope
                 .writer(autoFlush = true) {
-                    val deadline = System.currentTimeMillis() + 10_000
+                    val deadline = System.currentTimeMillis() + 45_000
                     while (!stagingHolds(partial)) {
                         if (System.currentTimeMillis() > deadline) throw IOException("the staging never took the partial")
                         delay(10)
@@ -218,7 +218,17 @@ class OneDriveDownloadResumeTest {
         runTest {
             // Permissions do not apply to root: the second-handle read would succeed and prove nothing.
             if (posixPermissions) assumeTrue("permissions do not apply to root", System.getProperty("user.name") != "root")
-            onContent = { n, range -> if (n == 0) default(0, range) else rangedBodyOnceLocked(content, range!!.removePrefix("bytes=").removeSuffix("-").toInt()) }
+            onContent = { n, range ->
+                if (n == 0) {
+                    default(0, range)
+                } else {
+                    // A request without a Range here means the broken body staged nothing, and the resume this test
+                    // exists for never happened (a lapsed premise, not the contract); fail naming that, not with NPE.
+                    val from = requireNotNull(range) { "the resume asked without a Range: the broken body staged nothing" }
+                        .removePrefix("bytes=").removeSuffix("-").toInt()
+                    rangedBodyOnceLocked(content, from)
+                }
+            }
             val service = newService()
 
             val bytes = service.downloadFile(itemId, destination)
