@@ -57,7 +57,11 @@ sides show an HMAC over nonces from both sides instead.
   `trash.list` number has no plan default — 30 is the slice's conservative choice, not the owner's. A full-scope
   connection (the mount, `daemon stop`) is never counted, so one client over its budget cannot slow the mount; for a
   single read token the token's window is the wire-visible bound of its connections, and each connection keeps its own
-  window beside it.
+  window beside it. A caller with more `remote_ids` than the window's budget splits the `hydration.locate` into batches
+  no larger than the limit — the handler allows up to 5,000 ids per request, so the wire permits far more than any
+  window holds. A request larger than a whole window's budget is refused `rate_limited` with a `retry_after_ms` like
+  any other, although waiting cannot make it fit (only splitting can); there is no distinct refusal for it, because
+  that would be a new token on the wire and so is the owner's decision with D2 — an open point, not decided.
 
 ## 2. Token files
 
