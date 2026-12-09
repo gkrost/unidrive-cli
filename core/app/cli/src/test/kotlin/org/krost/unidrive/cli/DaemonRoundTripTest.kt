@@ -32,6 +32,55 @@ class DaemonRoundTripTest {
     private val profile = "rt${ProcessHandle.current().pid()}"
 
     @Test
+    fun `a daemon run makes the install key in the config base folder`() {
+        val scratch = TestScratch.directory(shortTempBase(), "udrt-key")
+        val configDir = Files.createDirectories(scratch.resolve("config"))
+        val profileDir = configDir.resolve(profile)
+        // The folder of an install whose daemon ran before: the runtime's start hands the key its folder while the
+        // profile folder exists, which is where a wrongly-defaulted configDir would leave a second key beside the lock.
+        Files.createDirectories(profileDir)
+        val daemonLog = scratch.resolve("daemon.out").toFile()
+        var daemon: Process? = null
+        try {
+            Files.writeString(
+                configDir.resolve("config.toml"),
+                """
+                [general]
+                default_profile = "$profile"
+
+                [providers.$profile]
+                type = "localfs"
+                mode = "mount"
+                sync_root = "${toml(Files.createDirectories(scratch.resolve("mount-root")))}"
+                root_path = "${toml(Files.createDirectories(scratch.resolve("remote")))}"
+                """.trimIndent() + "\n",
+            )
+
+            daemon = cli(scratch, configDir, "daemon", "run", "--poll-interval", "0")
+                .redirectErrorStream(true)
+                .redirectOutput(daemonLog)
+                .start()
+
+            awaitReady(daemon, daemonLog)
+            assertTrue(
+                Files.isRegularFile(configDir.resolve("log-path.key")),
+                "daemon run made no log-path.key in the config base folder: ${daemonLog.readText()}",
+            )
+            assertFalse(
+                Files.exists(profileDir.resolve("log-path.key")),
+                "the key does not live beside the lock, it lives in the config base folder",
+            )
+        } finally {
+            daemon?.let { process ->
+                process.descendants().forEach { it.destroyForcibly() }
+                process.destroyForcibly()
+                process.waitFor(10, TimeUnit.SECONDS)
+            }
+            runCatching { scratch.toFile().deleteRecursively() }
+        }
+    }
+
+    @Test
     fun `daemon run answers daemon_status and exits on daemon stop`() {
         val scratch = TestScratch.directory(shortTempBase(), "udrt")
         val configDir = Files.createDirectories(scratch.resolve("config"))

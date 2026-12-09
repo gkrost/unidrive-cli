@@ -6,6 +6,8 @@ import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -83,8 +85,24 @@ public object LogPath {
             fallback(e.javaClass.simpleName)
         }
 
-    private fun readKey(keyFile: Path): ByteArray? =
-        if (Files.isRegularFile(keyFile)) Files.readAllBytes(keyFile).takeIf { it.size == KEY_BYTES } else null
+    // Creation makes the key owner-only; a file an older version made wider is tightened when it is read, so the
+    // decision's "owner-only in the config folder" holds for the file's whole life. Best effort: a failure to
+    // tighten is a WARN, never a broken command. A file system without POSIX modes is left as it is.
+    @Suppress("TooGenericExceptionCaught") // whatever goes wrong with the key, logging goes on with the process key
+    private fun readKey(keyFile: Path): ByteArray? {
+        val bytes = if (Files.isRegularFile(keyFile)) Files.readAllBytes(keyFile).takeIf { it.size == KEY_BYTES } else null
+        if (bytes == null) return null
+        try {
+            if (!Files.getFileStore(keyFile).supportsFileAttributeView(PosixFileAttributeView::class.java)) return bytes
+            if (Files.getPosixFilePermissions(keyFile) != OWNER_ONLY) {
+                Files.setPosixFilePermissions(keyFile, OWNER_ONLY)
+                log.warn("The path hash key {} was wider than owner-only; it was tightened", KEY_FILE)
+            }
+        } catch (e: Exception) {
+            log.warn("The path hash key {} could not be tightened to owner-only ({})", KEY_FILE, e.javaClass.simpleName)
+        }
+        return bytes
+    }
 
     // Written to an owner-only temp file and linked into place, so a second process never reads a half-written key.
     private fun makeKey(keyFile: Path): ByteArray? {
@@ -95,7 +113,35 @@ public object LogPath {
             Files.createLink(keyFile, temp)
             return key
         } catch (_: FileAlreadyExistsException) {
-            return null
+            // A file in the key's place that is not a key (empty, truncated — an older version could leave it) would
+            // fall back on every start, so the install never regains restart-stable hashes on its own. It is replaced
+            // through this same owner-only temp-and-link path, with one WARN: the new bytes go to their own temp
+            // first, and the unusable file goes only once they are on disk. A folder in the key's place, or a file
+            // that cannot be deleted, stays as it is and the caller falls back. A file that already holds a key
+            // (another process won the creation) is kept, and the caller re-reads it.
+            val replaceable =
+                try {
+                    Files.isRegularFile(keyFile) && Files.size(keyFile) != KEY_BYTES.toLong()
+                } catch (_: IOException) {
+                    false
+                }
+            if (!replaceable) return null
+            val repairTemp = keyFile.resolveSibling("$KEY_FILE.${System.nanoTime()}.tmp")
+            try {
+                Files.write(createOwnerOnlyFile(repairTemp), key)
+                Files.deleteIfExists(keyFile)
+                Files.createLink(keyFile, repairTemp)
+                log.warn("The path hash key {} did not hold a key; it was replaced", KEY_FILE)
+                return key
+            } catch (_: FileAlreadyExistsException) {
+                return null // another process replaced it first; the caller re-reads its key
+            } finally {
+                try {
+                    Files.deleteIfExists(repairTemp)
+                } catch (_: IOException) {
+                    // the repair temp is owner-only; nothing more to do
+                }
+            }
         } finally {
             try {
                 Files.deleteIfExists(temp)
@@ -114,6 +160,8 @@ public object LogPath {
 private const val KEY_BYTES = 32
 private const val HASH_CHARS = 12
 private const val ALGORITHM = "HmacSHA256"
+
+private val OWNER_ONLY = PosixFilePermissions.fromString("rw-------")
 
 private fun newKey(): ByteArray = ByteArray(KEY_BYTES).also { SecureRandom().nextBytes(it) }
 
