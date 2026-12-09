@@ -282,8 +282,7 @@ open class SyncEngine(
     @Volatile
     private var uploadsHeldForRemoteSpace = false
 
-    // 0-byte stand-ins restoreToPlaceholder wrote since the last summary (#1351); the summary counts them.
-    private val standInsLeft = AtomicInteger(0)
+    private val standInsLeft = AtomicInteger(0) // 0-byte stand-ins written since the last summary (#1351)
 
     // Conflict copies this pass's deletes moved aside. A folder delete runs after its children, and the
     // child's row is already tombstoned, so the folder walk cannot see the copy. Cleared at each apply.
@@ -4809,9 +4808,7 @@ open class SyncEngine(
             // when the row was hydrated, and stays. A stub only goes where there is no file.
             val wroteStub = !Files.exists(placeholder.resolveLocal(remotePath), java.nio.file.LinkOption.NOFOLLOW_LINKS)
             if (wroteStub) {
-                withEchoSuppression(remotePath) {
-                    placeholder.createPlaceholder(remotePath, item.size, item.modified)
-                }
+                withEchoSuppression(remotePath) { placeholder.createPlaceholder(remotePath, item.size, item.modified) }
                 standInsLeft.incrementAndGet()
             }
             restoreRowToPlaceholder(remotePath, item)
