@@ -221,6 +221,7 @@ internal val STATE_FILES =
         listOf("state.db", "failures.jsonl", LocalFsProviderFactory.ROOT_SEEN_MARKER) +
         StateDatabase.sidecarNames() +
         AccountOwner.FILE_NAME +
+        AccountOwner.NO_ID_FILE_NAME +
         AccountName.FILE_NAME +
         UnprovenAccountId.FILE_NAME
 

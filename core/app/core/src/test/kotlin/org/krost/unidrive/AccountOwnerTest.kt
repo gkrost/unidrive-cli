@@ -158,10 +158,78 @@ class AccountOwnerTest {
             assertEquals("id-a", AccountOwner.read(dir))
         }
 
+    @Test
+    fun `a provider that answered without an id is not asked again in the next runs`() =
+        runBlocking {
+            var calls = 0
+
+            AccountOwner.recordIfMissing(dir) { calls++; null }
+            AccountOwner.recordIfMissing(dir) { calls++; null }
+            AccountOwner.recordIfMissing(dir) { calls++; "  " }
+
+            assertEquals(1, calls)
+            assertNull(AccountOwner.read(dir))
+        }
+
+    @Test
+    fun `a no-id answer is asked again once it is older than the retry period`() =
+        runBlocking {
+            var calls = 0
+            AccountOwner.recordIfMissing(dir) { calls++; null }
+            Files.setLastModifiedTime(
+                dir.resolve(AccountOwner.NO_ID_FILE_NAME),
+                java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - AccountOwner.NO_ID_RETRY_MS - 1_000),
+            )
+
+            assertTrue(AccountOwner.recordIfMissing(dir) { calls++; "id-a" })
+
+            assertEquals(2, calls)
+            assertEquals("id-a", AccountOwner.read(dir))
+            assertFalse(Files.exists(dir.resolve(AccountOwner.NO_ID_FILE_NAME)))
+        }
+
+    @Test
+    fun `a timeout or a failed call is retried at the next start, not remembered as no id`() =
+        runBlocking {
+            var calls = 0
+            AccountOwner.recordIfMissing(dir, timeoutMs = 50) { calls++; delay(60_000); "id-a" }
+            AccountOwner.recordIfMissing(dir) { calls++; throw java.io.IOException("reset") }
+            AccountOwner.recordIfMissing(dir) { calls++; "id-a" }
+
+            assertEquals(3, calls)
+            assertEquals("id-a", AccountOwner.read(dir))
+        }
+
+    @Test
+    fun `the no-id note never changes a sign-in verdict`() {
+        Files.writeString(dir.resolve(AccountOwner.NO_ID_FILE_NAME), "1")
+
+        assertEquals(AccountOwner.Verdict.ADOPT, AccountOwner.verdict(dir, "id-a"))
+        AccountOwner.record(dir, "id-a")
+        assertEquals(AccountOwner.Verdict.SAME, AccountOwner.verdict(dir, "ID-A"))
+        assertEquals(AccountOwner.Verdict.CHANGED, AccountOwner.verdict(dir, "id-b"))
+    }
+
+    @Test
+    fun `the start does not wait for the identity call`() =
+        runBlocking {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val provider = IdentityProvider(signedIn = true, userId = "id-a", onAskSuspend = { gate.await() })
+
+            val job = AccountOwner.recordInBackground(this, dir, provider)
+
+            assertFalse(job.isCompleted)
+            assertNull(AccountOwner.read(dir))
+            gate.complete(Unit)
+            job.join()
+            assertEquals("id-a", AccountOwner.read(dir))
+        }
+
     private class IdentityProvider(
         signedIn: Boolean,
         private val userId: String?,
         private val onAsk: () -> Unit = {},
+        private val onAskSuspend: suspend () -> Unit = {},
     ) : CloudProvider {
         override val id: String get() = "stub"
         override val displayName = "Stub"
@@ -173,6 +241,7 @@ class AccountOwnerTest {
 
         override suspend fun currentAccountId(): String? {
             onAsk()
+            onAskSuspend()
             return userId
         }
 

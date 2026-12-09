@@ -375,7 +375,7 @@ class DaemonRuntime(
             // A profile signed in before ids were kept has no account_id (AccountOwner): one identity call with the
             // credentials this start just authenticated with records it. Off the start's path and bounded: a failed or slow
             // call logs one line, the daemon serves either way and the next start tries again.
-            serveScope.launch { AccountOwner.recordIfMissing(ipcTokenDir, cloud) }
+            AccountOwner.recordInBackground(serveScope, ipcTokenDir, cloud)
             try {
                 // cacheKey = profileName keeps the daemon's hydration cache
                 // subtree per-account and consistent with MountCommand's
