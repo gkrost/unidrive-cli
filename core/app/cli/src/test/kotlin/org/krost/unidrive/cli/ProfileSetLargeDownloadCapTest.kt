@@ -7,6 +7,9 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.krost.unidrive.sync.MAX_CONCURRENT_LARGE_DOWNLOADS
+import org.krost.unidrive.sync.SyncConfig
+import org.krost.unidrive.sync.maxConcurrentLargeDownloadsOverride
 import org.krost.unidrive.testing.TestScratch
 import picocli.CommandLine
 import java.io.ByteArrayOutputStream
@@ -94,12 +97,15 @@ class ProfileSetLargeDownloadCapTest {
         assertEquals(JsonNull, r.getValue("previous"), "unset before, so no made-up default")
         assertTrue(r.getValue("restart_required").jsonPrimitive.boolean, "the daemon reads it at start")
         assertEquals(withCap + "2\n", config())
+        // The engine reads back through the same parser that validates the key (#1323).
+        assertEquals(2, SyncConfig.parse(config(), "work").maxConcurrentLargeDownloadsOverride("work"))
 
         assertEquals(0, run("profile", "set", "work", "max_concurrent_large_downloads", "4", "--json"), stderr())
         assertEquals(2, json().getValue("previous").jsonPrimitive.int)
 
         assertEquals(0, run("profile", "set", "work", "max_concurrent_large_downloads", "--unset", "--json"), stderr())
         assertEquals(oneProfile, config())
+        assertNull(SyncConfig.parse(config(), "work").maxConcurrentLargeDownloadsOverride("work"))
     }
 
     @Test
@@ -107,20 +113,22 @@ class ProfileSetLargeDownloadCapTest {
         writeConfig(oneProfile)
 
         assertEquals(0, run("profile", "set", "work", "max_concurrent_large_downloads", "1", "--json"), stderr())
-        assertEquals(0, run("profile", "set", "work", "max_concurrent_large_downloads", "16", "--json"), stderr())
-        assertEquals(withCap + "16\n", config())
+        assertEquals(1, SyncConfig.parse(config(), "work").maxConcurrentLargeDownloadsOverride("work"))
+        assertEquals(0, run("profile", "set", "work", "max_concurrent_large_downloads", MAX_CONCURRENT_LARGE_DOWNLOADS.toString(), "--json"), stderr())
+        assertEquals(MAX_CONCURRENT_LARGE_DOWNLOADS, SyncConfig.parse(config(), "work").maxConcurrentLargeDownloadsOverride("work"))
+        assertEquals(withCap + "$MAX_CONCURRENT_LARGE_DOWNLOADS\n", config())
     }
 
     @Test
     fun `set max_concurrent_large_downloads refuses anything outside 1 to the ceiling or not a whole number, and changes nothing`() {
         writeConfig(oneProfile)
         val before = config()
-        val bound = "must be a whole number from 1 to 16"
-        for (bad in listOf("0", "17", "-1", "ten", "", "1.5")) {
+        val bound = "must be a whole number from 1 to $MAX_CONCURRENT_LARGE_DOWNLOADS"
+        for (bad in listOf("0", "${MAX_CONCURRENT_LARGE_DOWNLOADS + 1}", "-1", "ten", "", "1.5")) {
             // "--" so a leading minus is a value, not an option.
             assertEquals(1, run("profile", "set", "--json", "work", "max_concurrent_large_downloads", "--", bad), "value '$bad'")
             assertEquals("invalid_value", json().getValue("error").jsonPrimitive.content, "value '$bad'")
-            assertTrue(bound in json().getValue("message").jsonPrimitive.content, "message for '$bad' must name 1 to 16")
+            assertTrue(bound in json().getValue("message").jsonPrimitive.content, "message for '$bad' must name 1 to $MAX_CONCURRENT_LARGE_DOWNLOADS")
         }
         assertEquals(before, config())
     }
