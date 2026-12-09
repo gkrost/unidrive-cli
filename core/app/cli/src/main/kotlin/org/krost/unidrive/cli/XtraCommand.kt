@@ -355,7 +355,8 @@ class XtraImportCommand : Callable<Int> {
         val data = Files.readAllBytes(src)
         // The passphrase the imported key must work under is this installation's — the daemon loads the imported
         // key with xtraPassphrase(), so it is resolved here, before the probe, where its own error stands.
-        val passphrase = xtraCmd.parent.xtraPassphrase()
+        // No profile exists yet: the refusal names the import as the reason, not a profile's xtra_encryption (#1363).
+        val passphrase = xtraCmd.parent.xtraPassphrase(reason = XTRA_PASSPHRASE_IMPORT_REASON)
         // Prove the import is a key before it can replace one: it must load from a temp path, so a wrong file
         // fails here with the installation's key untouched.
         var probe: Path? = null

@@ -75,13 +75,24 @@ internal fun Main.wrapWithXtra(
 }
 
 /**
+ * Why the X-tra passphrase is needed, the first clause of the no-source refusal (issue#1363): a profile
+ * with X-tra on is being opened — import-key asks before any profile exists and names its own reason
+ * ([XTRA_PASSPHRASE_IMPORT_REASON]).
+ */
+internal const val XTRA_PASSPHRASE_PROFILE_REASON = "xtra_encryption is on"
+
+/** The import's own reason for needing the passphrase: it checks the imported key with it. */
+internal const val XTRA_PASSPHRASE_IMPORT_REASON = "importing an X-tra key needs its passphrase to check it"
+
+/**
  * The X-tra passphrase, resolved through the same chain as the vault's: env, a systemd
  * credential, the unlocked vault's `.xtra` entry (released by `vault.unlock`, issue#796), the unlock
- * helper (secret kind `xtra`), then a console prompt.
+ * helper (secret kind `xtra`), then a console prompt. [reason] says why it is needed, in the refusal.
  */
-internal fun Main.xtraPassphrase(): CharArray = xtraPassphrase(effectivePassphraseSources())
+internal fun Main.xtraPassphrase(reason: String = XTRA_PASSPHRASE_PROFILE_REASON): CharArray =
+    xtraPassphrase(effectivePassphraseSources(), reason)
 
-internal fun Main.xtraPassphrase(sources: PassphraseSources): CharArray =
+internal fun Main.xtraPassphrase(sources: PassphraseSources, reason: String = XTRA_PASSPHRASE_PROFILE_REASON): CharArray =
     when (val resolution = resolvePassphrase(
         secretKind = "xtra",
         envName = XTRA_PASSPHRASE_ENV,
@@ -105,7 +116,7 @@ internal fun Main.xtraPassphrase(sources: PassphraseSources): CharArray =
             if (isNonInteractive) {
                 throw LifecycleError(
                     "xtra_passphrase_required",
-                    "xtra_encryption is on but no passphrase is available (${resolution.detail}); set UNIDRIVE_XTRA_PASS, " +
+                    "$reason but no passphrase is available: ${resolution.detail}; set UNIDRIVE_XTRA_PASS, " +
                         "a systemd credential named unidrive-xtra-pass, `unidrive vault xtra-set`, or [general] unlock_helper",
                 )
             } else if (resolution.consoleWasPresent) {
@@ -114,7 +125,7 @@ internal fun Main.xtraPassphrase(sources: PassphraseSources): CharArray =
             } else if (daemonVaultLocked) {
                 error("no X-tra passphrase available: ${resolution.detail}")
             } else {
-                System.err.println("Error: xtra_encryption is on but no passphrase is available (${resolution.detail}).")
+                System.err.println("Error: $reason but no passphrase is available: ${resolution.detail}.")
                 System.err.println(
                     "Configure UNIDRIVE_XTRA_PASS, a systemd credential named unidrive-xtra-pass, " +
                         "`unidrive vault xtra-set`, or [general] unlock_helper (docs/dev/specs/unlock-helper-protocol.md).",
