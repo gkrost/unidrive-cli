@@ -735,6 +735,35 @@ class RequestIdPluginTest {
             assertEquals(payload.length.toLong(), attempts.single().bytesUp, "the counted upload: $attempts")
         }
 
+    // gkrost/unidrive-cli#1213: the bytes that left are the volume even when no answer came — an attempt that
+    // fails after the body was written records the counted upload, not null.
+    @Test
+    fun `an upload that left but got no answer keeps its counted volume in the metrics`() =
+        runBlocking {
+            val payload = "0123456789"
+            val attempts = java.util.concurrent.CopyOnWriteArrayList<RequestAttempt>()
+            val tap = RequestMetricsTap().also { it.sink = RequestMetricsSink { attempts += it } }
+            val engine =
+                MockEngine { request ->
+                    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+                    request.body.toByteArray() // the whole body left
+                    throw java.io.IOException("the connection cut before an answer")
+                }
+            val client = HttpClient(engine) { install(RequestId) { metrics = tap } }
+            runCatching {
+                client.put("https://storage.example.invalid/shard") {
+                    setBody(ByteReadChannel(payload.encodeToByteArray()))
+                }.bodyAsText()
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (attempts.isEmpty() && System.nanoTime() < deadline) Thread.sleep(5)
+            client.close()
+            assertEquals(1, attempts.size, "one attempt recorded: $attempts")
+            val attempt = attempts.single()
+            assertEquals(payload.length.toLong(), attempt.bytesUp, "the counted upload survives the lost answer: $attempt")
+            assertTrue(attempt.outcome != AttemptOutcome.OK, "no answer arrived: $attempt")
+        }
+
     // gkrost/unidrive-cli#1213: a body with a declared length is left alone — the engine sees the content the
     // builder set, and the line keeps naming the declared length.
     @Test

@@ -149,7 +149,8 @@ val RequestId =
                 try {
                     proceed(request)
                 } catch (e: Throwable) {
-                    report(AttemptOutcome.ofFailure(e), headersMs = null, bytesUp = null, bytesDown = null, throttled = false)
+                    // No answer came; a counted upload still names the bytes that left (declared bodies stay null).
+                    report(AttemptOutcome.ofFailure(e), headersMs = null, bytesUp = countedUp?.bytesWritten(), bytesDown = null, throttled = false)
                     throw e
                 }
             val headersMs = nanosToMs(System.nanoTime() - startNanos)
