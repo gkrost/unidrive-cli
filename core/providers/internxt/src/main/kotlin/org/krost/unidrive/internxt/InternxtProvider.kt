@@ -165,6 +165,9 @@ class InternxtProvider(
             )
         }
 
+    // gkrost/unidrive-cli#1300: the change channel's reading behind the existing daemon.status notifications member.
+    override fun remoteChangeChannelStatus(): org.krost.unidrive.RemoteChangeChannelStatus = notificationsClient?.channelStatus() ?: org.krost.unidrive.RemoteChangeChannelStatus(org.krost.unidrive.RemoteChangeChannelStatus.State.OFF)
+
     // Guards the publish-and-connect of a started client against close()'s detach. Held only for non-suspending
     // work, never across a suspension point, so a plain monitor is enough and close() can take it.
     private val notificationsGuard = Any()
