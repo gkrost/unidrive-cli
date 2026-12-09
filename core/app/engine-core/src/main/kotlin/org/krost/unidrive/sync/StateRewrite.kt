@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -50,7 +51,8 @@ internal object StateRewrite {
                 stmt.executeQuery("PRAGMA wal_checkpoint(TRUNCATE)").use { it.next() }
             }
         } catch (e: SQLException) {
-            log.warn("Rewriting {} failed ({}); it stays as it was", dbPath, e.message)
+            log.warn("Rewriting {} failed ({}); it stays as it was", LogPath.of(dbPath), e.javaClass.simpleName)
+            log.debug("Rewriting {} failed ({}); it stays as it was", dbPath, e.message)
             return false
         }
         log.info(

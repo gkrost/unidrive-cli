@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
@@ -40,6 +41,8 @@ class UploadIgnoreTest {
     ) = UploadIgnore(src, settings, revalidateAfterMs = 5_000, warnEveryMs = 60_000, clock = { now })
 
     private fun warnings() = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+
+    private fun debugs() = appender.list.filter { it.level == Level.DEBUG }.map { it.formattedMessage }
 
     @Test
     fun answersForLogicalPaths() {
@@ -85,7 +88,16 @@ class UploadIgnoreTest {
         assertEquals(IgnoreLayer.UNREADABLE, u.explain("/work/a.txt").layer)
         assertEquals(listOf(HeldBackDir("/work", "/work/.unidrive.ignore", "access denied")), u.heldBack())
         assertEquals(1, warnings().size, "one WARN")
-        assertTrue(warnings().single().contains("/work/.unidrive.ignore") && warnings().single().contains("access denied"))
+        // #1161: the WARN names the file and its folder only as hashes; the clear names and the reason are DEBUG.
+        val warn = warnings().single()
+        assertTrue(warn.contains(LogPath.of("/work/.unidrive.ignore")), warn)
+        assertTrue(warn.contains(LogPath.of("/work")), warn)
+        assertFalse(warn.contains("/work/.unidrive.ignore"), warn)
+        assertFalse(warn.contains("access denied"), warn)
+        val debug = debugs().single { "cannot be read" in it }
+        assertTrue(debug.contains("/work/.unidrive.ignore"), debug)
+        assertTrue(debug.contains("/work "), debug)
+        assertTrue(debug.contains("access denied"), debug)
 
         // Asked again in later scans: no new WARN within the interval, one after it.
         repeat(3) {
@@ -146,7 +158,9 @@ class UploadIgnoreTest {
         assertTrue(u.isIgnored("/venv/lib/other.py", false))
         assertEquals(CacheIgnoreSource.LOST, u.heldBack().single().reason)
         assertFalse(u.isIgnored("/elsewhere/x.py", false), "other folders are not held back")
-        assertEquals(1, appender.list.count { it.level == Level.WARN && it.formattedMessage.contains("/venv/.gitignore") })
+        // #1161: the WARN names the file and its folder only as hashes; the clear names are on the DEBUG line beside it.
+        assertEquals(1, appender.list.count { it.level == Level.WARN && it.formattedMessage.contains(LogPath.of("/venv/.gitignore")) })
+        assertEquals(1, appender.list.count { it.level == Level.DEBUG && it.formattedMessage.contains("/venv/.gitignore") })
     }
 
     // gkrost/unidrive-cli#775: the hold ends when the rule file is written through the mount again (its cache copy is back).

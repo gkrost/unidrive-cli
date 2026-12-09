@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import org.krost.unidrive.engine.RuleFileTransfers
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.Files
@@ -212,6 +213,11 @@ class CloudRuleFiles(
         failures[path] = Failure(cloud.stamp, clock(), reason)
         log.warn(
             "ignore rule file {} cannot be downloaded ({}): nothing below its folder is uploaded until it can be",
+            LogPath.of(path),
+            e.javaClass.simpleName,
+        )
+        log.debug(
+            "ignore rule file {} cannot be downloaded ({}): nothing below its folder is uploaded until it can be",
             path,
             e.toString(),
         )
@@ -228,6 +234,11 @@ class CloudRuleFiles(
         failures[path] = Failure(stamp, clock(), reason)
         log.warn(
             "ignore rule file {} cannot be read ({}): nothing below its folder is uploaded until it can be",
+            LogPath.of(path),
+            reason,
+        )
+        log.debug(
+            "ignore rule file {} cannot be read ({}): nothing below its folder is uploaded until it can be",
             path,
             reason,
         )
@@ -241,6 +252,12 @@ class CloudRuleFiles(
     ): RuleFileProbe.Unreadable {
         if (warnedUnknownSize.put(path, stamp) != stamp) {
             log.warn(
+                "ignore rule file {} is {} bytes in the cloud, not a positive size: not downloaded, and nothing below its " +
+                    "folder is uploaded until its size is known",
+                LogPath.of(path),
+                size,
+            )
+            log.debug(
                 "ignore rule file {} is {} bytes in the cloud, not a positive size: not downloaded, and nothing below its " +
                     "folder is uploaded until its size is known",
                 path,
@@ -257,6 +274,13 @@ class CloudRuleFiles(
     ): RuleFileProbe.Unreadable {
         if (warnedTooLarge.put(path, stamp) != stamp) {
             log.warn(
+                "ignore rule file {} is {} bytes in the cloud, more than {}: not downloaded, and nothing below its folder is " +
+                    "uploaded until it is smaller",
+                LogPath.of(path),
+                size,
+                maxBytes,
+            )
+            log.debug(
                 "ignore rule file {} is {} bytes in the cloud, more than {}: not downloaded, and nothing below its folder is " +
                     "uploaded until it is smaller",
                 path,
