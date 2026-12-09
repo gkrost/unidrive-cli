@@ -480,7 +480,6 @@ open class SyncEngine(
         maxPendingAttempts = maxPendingAttempts,
     ).also { r ->
         r.foldCase = caseFolds
-        r.maxPendingAttempts = maxPendingAttempts
         // archive#660: the mirror's ignore rules, applied wherever the exclude patterns are.
         if (mirrorRules != null) r.isIgnored = ::ignoredByRules
         // archive#503: the local names the last scan refused as an NFC clash, asked by the reconciler's folder walk
