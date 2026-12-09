@@ -93,33 +93,28 @@ class TlsStalledUploadCutTest {
         }
     }
 
-    /** A TLS server that handshakes and then, on [openReading], reads exactly [expectBytes] bytes and expects the peer's close. */
-    private class LateReaderServer(
+    /** A TLS server that handshakes and reads exactly [expectBytes] bytes while the peer is still connected. */
+    private class ReadingServer(
         private val expectBytes: Int,
     ) : AutoCloseable {
         private val server = LoopbackTls.serverSocketFactory.createServerSocket(0, 4, InetAddress.getLoopbackAddress())
         val port: Int get() = server.localPort
-        private val mayRead = CountDownLatch(1)
         private val accepted = mutableListOf<Socket>()
         private val done = CountDownLatch(1)
 
         val received = AtomicReference<ByteArray?>(null)
-        val sawEof = AtomicBoolean(false)
         val failure = AtomicReference<Throwable?>(null)
 
         init {
-            thread(isDaemon = true, name = "late-reader-accept") {
+            thread(isDaemon = true, name = "reading-accept") {
                 while (!server.isClosed) {
                     val s = runCatching { server.accept() }.getOrNull() ?: break
                     synchronized(accepted) { accepted += s }
-                    thread(isDaemon = true, name = "late-reader-conn") {
+                    thread(isDaemon = true, name = "reading-conn") {
                         try {
                             val tls = s as SSLSocket
                             tls.startHandshake()
-                            mayRead.await()
-                            val read = tls.getInputStream().readNBytes(expectBytes)
-                            received.set(read)
-                            sawEof.set(tls.getInputStream().read() == -1)
+                            received.set(tls.getInputStream().readNBytes(expectBytes))
                         } catch (e: Throwable) {
                             failure.set(e)
                         } finally {
@@ -129,8 +124,6 @@ class TlsStalledUploadCutTest {
                 }
             }
         }
-
-        fun openReading() = mayRead.countDown()
 
         /** Waits until the server has finished its read, so the assertions cannot race it. */
         fun awaitRead(boundMs: Long) = done.await(boundMs, TimeUnit.MILLISECONDS)
@@ -252,10 +245,14 @@ class TlsStalledUploadCutTest {
     @Test
     fun `a_healthy_close_sends_what_was_flushed`() {
         // The guard for the healthy path: a close that finds no writer blocked must send what was flushed and must
-        // not fail. The server reads only after the client closed, so the close cannot hide behind the write. Like
-        // the blocked-close test, the client's write, flush and close run on a daemon thread behind a bounded latch,
-        // so even a regression that hangs the healthy close fails the guard instead of wedging the test worker.
-        LateReaderServer(FLUSHED_BYTES).use { server ->
+        // not fail. The server reads the payload while the connection is open, and the client closes only once the
+        // server has all of it: a close over inbound data the client never reads can be a reset, which may take the
+        // bytes the peer has not read yet with it (gkrost/unidrive-cli#1159), so nothing here may depend on bytes
+        // outliving the close. The server reads nothing after the payload, so the close is still taken with a peer
+        // that does not read. Like the blocked-close test, the client's write, flush and close run on a daemon
+        // thread behind a bounded latch, so even a regression that hangs the healthy close fails the guard instead
+        // of wedging the test worker.
+        ReadingServer(FLUSHED_BYTES).use { server ->
             val factory = CoalescingSslSocketFactory(LoopbackTls.clientTls.socketFactory, LoopbackTls.trustAll)
             val plain = SmallBufferSocketFactory(KERNEL_BUFFER_BYTES).createSocket()
                 .apply { connect(InetSocketAddress("127.0.0.1", server.port)) }
@@ -269,6 +266,7 @@ class TlsStalledUploadCutTest {
                     val out = wrapped.outputStream
                     out.write(payload)
                     out.flush()
+                    server.awaitRead(READ_BOUND_MS)
                     wrapped.close()
                 } catch (e: Throwable) {
                     clientFailure.set(e)
@@ -277,13 +275,12 @@ class TlsStalledUploadCutTest {
                 }
             }
             try {
-                assertTrue(closed.await(CLOSE_BOUND_MS, TimeUnit.MILLISECONDS), "the healthy write, flush and close did not return")
-                assertEquals(null, clientFailure.get(), "a healthy write, flush and close must not fail: ${clientFailure.get()}")
-                server.openReading()
                 assertTrue(server.awaitRead(READ_BOUND_MS), "the server did not finish reading: ${server.failure.get()}")
                 assertEquals(null, server.failure.get(), "the server failed: ${server.failure.get()}")
-                assertEquals(payload.toList(), server.received.get()?.toList(), "the flushed bytes were lost at the close")
-                assertTrue(server.sawEof.get(), "the server did not see the peer's close")
+                assertEquals(payload.toList(), server.received.get()?.toList(), "the flushed bytes did not reach the peer")
+                assertTrue(closed.await(CLOSE_BOUND_MS, TimeUnit.MILLISECONDS), "the healthy write, flush and close did not return")
+                assertEquals(null, clientFailure.get(), "a healthy write, flush and close must not fail: ${clientFailure.get()}")
+                assertTrue(plain.isClosed, "the healthy close left its socket open")
             } finally {
                 runCatching { plain.close() }
             }
