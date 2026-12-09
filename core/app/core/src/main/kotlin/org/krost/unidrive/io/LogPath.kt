@@ -44,12 +44,15 @@ public object LogPath {
 
     @Volatile private var state: State? = null
 
-    // A seam for the repair-race test: called exactly once per repair, on the thread that called [use], between
-    // the repair temp's write and the verify re-read, so the test can play another start's steps in that window.
-    // It must not throw: a throw is not caught here — it leaves makeKey through loadKey's catch, and the start
-    // falls back to the process key with a WARN. Acceptable for a test seam, whose own assertions then fail.
-    // Null in production.
-    @Volatile internal var onRepairTempWritten: (() -> Unit)? = null
+    // A seam for the repair-race tests, reporting a repair's phases in order: TEMP_WRITTEN once the repair temp
+    // holds its bytes, VERIFIED once the verify re-read has passed (right before the move), MOVED once the move
+    // has replaced the file (before the adopt re-read). Each phase fires at most once per repair, on the thread
+    // that called [use], so a test can play another start's steps in exactly the window it pins. A hook must not
+    // throw: a throw is not caught here — it leaves makeKey through loadKey's catch, and the start falls back to
+    // the process key with a WARN. Acceptable for a test seam, whose own assertions then fail. Null in production.
+    @Volatile internal var onRepairPhase: ((RepairPhase) -> Unit)? = null
+
+    internal enum class RepairPhase { TEMP_WRITTEN, VERIFIED, MOVED }
 
     /** Reads or makes the key in [configDir] and remembers [roots] (sync roots, mount roots) for [message]. */
     public fun use(
@@ -139,7 +142,7 @@ public object LogPath {
             val repairTemp = keyFile.resolveSibling("$KEY_FILE.${System.nanoTime()}.tmp")
             try {
                 Files.write(createOwnerOnlyFile(repairTemp), key)
-                onRepairTempWritten?.invoke()
+                onRepairPhase?.invoke(RepairPhase.TEMP_WRITTEN)
                 val stillUnusable =
                     try {
                         Files.readAllBytes(keyFile).contentEquals(unusable)
@@ -147,8 +150,10 @@ public object LogPath {
                         false
                     }
                 if (!stillUnusable) return null // a key another start wrote meanwhile: keep it, adopt it
+                onRepairPhase?.invoke(RepairPhase.VERIFIED)
                 Files.move(repairTemp, keyFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
                 log.warn("The path hash key {} did not hold a key; it was replaced", KEY_FILE)
+                onRepairPhase?.invoke(RepairPhase.MOVED)
                 return readKey(keyFile) ?: key // adopt the key on disk; ours if no other start moved after us
             } catch (_: FileAlreadyExistsException) {
                 return null // another start replaced it first; the caller re-reads its key
