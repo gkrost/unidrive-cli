@@ -119,6 +119,14 @@ sync_root = "~/Internxt"
 # files this client accepts, so keep that value secret. `aes-gcm-sym` and `tink-aes-gcm` are not affected.
 # xtra_algorithm = "aes-gcm-sym"
 
+# Encryption of file and folder names and of the folder tree on top of xtra_encryption (opt-in, absent = off).
+# Not implemented by this engine yet: it cannot be turned on, and a profile that sets it refuses to start.
+# It is turned on only with `unidrive profile set <profile> xtra_name_encryption true --acknowledge-disclaimer <version>`
+# after reading `unidrive xtra name-disclaimer`; that also writes xtra_name_encryption_acknowledged, the version of the
+# disclaimer accepted. Do not add that key by hand: profile set writes it. It needs xtra_encryption with aes-gcm-sym
+# and a profile that has not synced yet.
+# xtra_name_encryption = false
+
 # exclude_patterns = ["/dev/git/**"]   # added to [general] exclude_patterns; same syntax
 
 # The sync policy of this profile alone; each key overrides the same-named [general] key. A backup profile

@@ -169,6 +169,13 @@ data class RawProvider(
     // or "tink-aes-gcm" (3, Tink AES-GCM-HKDF streaming). Absent = "aes-gcm" (the old default); the CLI writes
     // "aes-gcm-sym" when it turns encryption on for a new profile (see docs/config-schema/config.example.toml).
     val xtra_algorithm: String? = null,
+    // Encryption of file and folder names and of the folder tree on top of xtra_encryption (opt-in, off when absent).
+    // Turned on only through `unidrive profile set <p> xtra_name_encryption true --acknowledge-disclaimer <version>`,
+    // which also writes xtra_name_encryption_acknowledged: the version of the disclaimer the user accepted
+    // (`unidrive xtra name-disclaimer`). A profile that sets the switch without the current acknowledgement, or on an
+    // engine that does not implement name encryption, refuses to start: no name leaves in clear by accident.
+    val xtra_name_encryption: Boolean? = null,
+    val xtra_name_encryption_acknowledged: Int? = null,
     // UD-223: skip first-sync enumeration by adopting the provider's current cursor.
     // OneDrive / Graph: `?token=latest`. Other providers: flag is a warn+no-op.
     // Persists in config.toml so a user who opts in at profile creation doesn't need
