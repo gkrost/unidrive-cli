@@ -129,11 +129,12 @@ internal object XtraNameEncryption {
         val turnsOn = !isOn(current) && isOn(edited)
         val turnsOff = isOn(current) && !isOn(edited)
         val reAcknowledges = key == KEY && isOn(current) && isOn(edited) && acknowledge != null
-        if (acknowledge != null && !(key == KEY && turnsOn) && !reAcknowledges) {
+        val readsAcknowledgement = key == KEY && (turnsOn || reAcknowledges)
+        if (acknowledge != null && !readsAcknowledgement) {
             throw ProfileCommandError("invalid_value", "$ACK_OPTION is only read when it turns $KEY on or keeps it on")
         }
         when {
-            key == KEY && (turnsOn || reAcknowledges) -> {
+            readsAcknowledgement -> {
                 if (!available) {
                     throw ProfileCommandError(
                         "feature_unavailable",
