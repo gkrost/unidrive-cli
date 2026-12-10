@@ -26,7 +26,9 @@ class InternxtCommitReconcileLogPathTest {
     private val ourIndex = "11".repeat(32)
     private val foreignIndex = "22".repeat(32)
     private val startedAt: java.time.Instant = java.time.Instant.parse("2026-05-18T10:00:00Z")
-    private val plainName = "db"
+    // Not hex: the WARN names the file by LogPath's hex hash, whose per-run key can make it contain any hex pair ("db" was
+    // in "85db3e1e01ee"), so a hex name would fail "the clear name is not in the WARN" at random.
+    private val plainName = "zq"
     private val missingUploadsBody =
         """{"statusCode":409,"message":"MissingUploadsError: shard upload missing for finish","error":"Conflict"}"""
     private val lostResponseMsg = "Failed to parse HTTP response: the server prematurely closed the connection"
