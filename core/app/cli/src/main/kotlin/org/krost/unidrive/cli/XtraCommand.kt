@@ -42,6 +42,7 @@ import java.util.concurrent.Callable
         XtraChangePassphraseAgeCommand::class,
         XtraInitTinkCommand::class,
         XtraChangePassphraseTinkCommand::class,
+        XtraNameDisclaimerCommand::class,
     ],
 )
 class XtraCommand : Runnable {
@@ -49,7 +50,7 @@ class XtraCommand : Runnable {
     lateinit var parent: Main
 
     override fun run() {
-        println("Usage: unidrive xtra <init [--algorithm aes-gcm-sym|aes-gcm]|export-key|import-key|change-passphrase|init-age|export-age|import-age|change-passphrase-age|init-tink|change-passphrase-tink>")
+        println("Usage: unidrive xtra <init [--algorithm aes-gcm-sym|aes-gcm]|export-key|import-key|change-passphrase|init-age|export-age|import-age|change-passphrase-age|init-tink|change-passphrase-tink|name-disclaimer>")
     }
 }
 
