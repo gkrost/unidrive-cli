@@ -98,14 +98,15 @@ registration. `unidrive auth --device-code` needs no port at all.
 
 ### `INTERNXT_NOTIFICATIONS`
 
-Switch for the socket.io wake-signal client (the connection to Internxt's
-change feed that lets a watching daemon sync early instead of waiting for the
-next poll).
+Opt-in switch for the socket.io wake-signal client (the connection to
+Internxt's change feed that lets a watching daemon sync early instead of
+waiting for the next poll).
 
-- **Default:** on (unset)
-- **Values:** `off`, `0` or `false` (any case) skip starting the client and log
-  one INFO line (`Internxt notifications disabled by INTERNXT_NOTIFICATIONS; sync
-  polls only`). Any other value leaves it on.
+- **Default:** off (unset): the notifications host is never contacted, the
+  engine logs one INFO line (`Internxt notifications are off (opt in with
+  INTERNXT_NOTIFICATIONS=on); sync polls only`) and sync polls only.
+- **Values:** `on`, `1` or `true` (any case) start the client. Any other value
+  leaves it off.
 - **Code:** `core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtConfig.kt`,
   `InternxtProvider.ensureNotificationsClient`.
 
@@ -119,8 +120,8 @@ the background with socket.io's own backoff (1 s up to 60 s). If the endpoint
 cannot be the notifications server (its TLS certificate is not valid for the
 host name or not trusted, or the websocket upgrade is answered with a
 non-upgrade status: 2xx, 3xx, 404, 410), the client logs one WARN and stays off
-for the rest of the process; restart the process to try again. Set this
-variable to `off` to stop even the attempt.
+for the rest of the process; restart the process to try again. These
+paragraphs apply only when the switch is on.
 
 ### `INTERNXT_NOTIFICATIONS_URL`, `INTERNXT_CLIENT_VERSION`, `INTERNXT_CRYPTO_KEY`
 

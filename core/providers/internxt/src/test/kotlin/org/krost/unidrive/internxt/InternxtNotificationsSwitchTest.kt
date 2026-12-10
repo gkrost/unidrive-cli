@@ -16,21 +16,21 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * `INTERNXT_NOTIFICATIONS=off` (also `0` / `false`) keeps the socket.io wake-signal
- * client from starting. Default behaviour (unset, or any other value) is unchanged.
+ * The socket.io wake-signal client is off by default (the notifications host is never contacted);
+ * `INTERNXT_NOTIFICATIONS=on` (also `1` / `true`) opts in.
  */
 class InternxtNotificationsSwitchTest {
     @Test
-    fun `unset and unrelated values keep notifications on`() {
-        for (raw in listOf(null, "", "on", "1", "true", "yes", "offline", "enabled")) {
-            assertTrue(InternxtConfig.parseNotificationsEnabled(raw), "'$raw' must not disable notifications")
+    fun `unset and unrelated values keep notifications off`() {
+        for (raw in listOf(null, "", "off", "0", "false", "yes", "offline", "enabled")) {
+            assertFalse(InternxtConfig.parseNotificationsEnabled(raw), "'$raw' must not enable notifications")
         }
     }
 
     @Test
-    fun `off 0 and false in any case and padding disable notifications`() {
-        for (raw in listOf("off", "OFF", " Off ", "0", "false", "False", " FALSE\n")) {
-            assertFalse(InternxtConfig.parseNotificationsEnabled(raw), "'$raw' must disable notifications")
+    fun `on 1 and true in any case and padding enable notifications`() {
+        for (raw in listOf("on", "ON", " On ", "1", "true", "True", " TRUE\n")) {
+            assertTrue(InternxtConfig.parseNotificationsEnabled(raw), "'$raw' must enable notifications")
         }
     }
 
@@ -113,7 +113,7 @@ class InternxtNotificationsSwitchTest {
 
                     assertNull(provider.notificationsClient, "no NotificationsClient may be built while switched off")
                     val infos =
-                        appender.list.filter { it.level == Level.INFO && it.formattedMessage.contains("Internxt notifications disabled") }
+                        appender.list.filter { it.level == Level.INFO && it.formattedMessage.contains("Internxt notifications are off") }
                     assertEquals(1, infos.size, "one INFO line, not one per authenticate(): ${appender.list.map { it.formattedMessage }}")
                 } finally {
                     provider.close()

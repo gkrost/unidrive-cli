@@ -145,7 +145,7 @@ class InternxtProvider(
         private set
 
     @Volatile
-    private var notificationsOffLogged = false // INTERNXT_NOTIFICATIONS=off: logged once per provider
+    private var notificationsOffLogged = false // notifications not opted in (INTERNXT_NOTIFICATIONS=on): logged once per provider
 
     @Volatile
     private var remoteChangeCallback: () -> Unit = {}
@@ -479,7 +479,7 @@ class InternxtProvider(
         if (!config.notificationsEnabled) {
             if (!notificationsOffLogged) {
                 notificationsOffLogged = true
-                log.info("Internxt notifications disabled by INTERNXT_NOTIFICATIONS; sync polls only")
+                log.info("Internxt notifications are off (opt in with INTERNXT_NOTIFICATIONS=on); sync polls only")
             }
             return
         }
