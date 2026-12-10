@@ -144,8 +144,9 @@ class InternxtProvider(
     internal var notificationsClient: NotificationsClient? = null
         private set
 
-    @Volatile
-    private var notificationsOffLogged = false // notifications not opted in (INTERNXT_NOTIFICATIONS=on): logged once per provider
+    // Notifications not opted in (INTERNXT_NOTIFICATIONS=on): logged once per provider. A compareAndSet, because
+    // authenticate(), hint registration and resume reach it from different coroutines at the same time.
+    private val notificationsOffLogged = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile
     private var remoteChangeCallback: () -> Unit = {}
@@ -477,8 +478,7 @@ class InternxtProvider(
 
     private suspend fun ensureNotificationsClient() {
         if (!config.notificationsEnabled) {
-            if (!notificationsOffLogged) {
-                notificationsOffLogged = true
+            if (notificationsOffLogged.compareAndSet(false, true)) {
                 log.info("Internxt notifications are off (opt in with INTERNXT_NOTIFICATIONS=on); sync polls only")
             }
             return

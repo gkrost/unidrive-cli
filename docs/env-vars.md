@@ -111,9 +111,12 @@ waiting for the next poll).
   `InternxtProvider.ensureNotificationsClient`.
 
 The feed is only a latency optimisation; polling alone is always correct.
-Only a process that consumes remote-change hints opens the socket (today
-`sync --watch`); one-shot commands and `daemon run` never contact the host.
-If the host (`INTERNXT_NOTIFICATIONS_URL`, default
+Only a process that registers a remote-change listener can open the socket,
+and only with the switch on: `sync --watch`, and a daemon with an active
+poller and a positive poll interval (`DaemonRuntime`). One-shot commands
+register no listener, so they never contact the host and emit no "off" INFO
+line when the variable is unset; a polling daemon logs that line once per
+provider. If the host (`INTERNXT_NOTIFICATIONS_URL`, default
 `https://notifications.internxt.com`) is merely unreachable (offline, timeout,
 refused, 5xx), the client logs one WARN per outage and keeps reconnecting in
 the background with socket.io's own backoff (1 s up to 60 s). If the endpoint
