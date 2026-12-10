@@ -165,6 +165,10 @@ class XtraNameEncryptionTest {
         assertEquals(0, turnOn())
         assertEquals(1, set(ProfileSettings.XTRA_ENCRYPTION, "false"))
         assertEquals("xtra_name_encryption_on", error())
+        assertTrue(
+            "turn ${XtraNameEncryption.KEY} off first" in answer().getValue("message").jsonPrimitive.content,
+            "the refusal names the switch to turn off, not the key just edited",
+        )
         assertEquals(1, set(ProfileSettings.XTRA_ALGORITHM, "aes-gcm"))
         assertEquals("xtra_name_encryption_on", error())
     }
@@ -177,6 +181,35 @@ class XtraNameEncryptionTest {
         assertEquals(false, work().xtra_name_encryption)
         assertNull(work().xtra_name_encryption_acknowledged)
         assertFalse(Files.exists(marker))
+    }
+
+    // The start refusal for a missing or older acknowledgement (a disclaimer bump) names `profile set <p> KEY true
+    // --acknowledge-disclaimer <version>` as its remedy, and a synced profile cannot go off and on again (state_present,
+    // remote_not_empty): the on → on edit with the option must re-acknowledge, without a remote listing.
+    @Test
+    fun `a synced profile refused for a missing acknowledgement re-acknowledges with the remedy the refusal names`() {
+        XtraNameEncryption.available = true
+        Files.writeString(dir.resolve("config.toml"), config("xtra_encryption = true\nxtra_algorithm = \"aes-gcm-sym\"\nxtra_name_encryption = true\n"))
+        Files.createDirectories(dir.resolve("work"))
+        Files.write(dir.resolve("work").resolve("state.db"), byteArrayOf(1))
+        assertNotNull(XtraNameEncryption.startRefusal("work", work(), dir.resolve("work")), "without the acknowledgement it refuses to start")
+
+        assertEquals(0, turnOn(), out.toString(Charsets.UTF_8) + err.toString(Charsets.UTF_8))
+
+        assertEquals(XtraNameEncryption.DISCLAIMER_VERSION, work().xtra_name_encryption_acknowledged)
+        assertNull(XtraNameEncryption.startRefusal("work", work(), dir.resolve("work")), "the remedy the refusal named works")
+        assertEquals(0, listings, "a re-acknowledgement turns nothing on: no remote listing")
+    }
+
+    @Test
+    fun `a re-acknowledgement of another version is refused and keeps what was recorded`() {
+        XtraNameEncryption.available = true
+        assertEquals(0, turnOn())
+        assertEquals(1, set(XtraNameEncryption.KEY, "true", XtraNameEncryption.ACK_OPTION, "0"))
+        assertEquals("acknowledgement_required", error())
+        assertEquals(XtraNameEncryption.DISCLAIMER_VERSION, work().xtra_name_encryption_acknowledged)
+        assertEquals(0, set(XtraNameEncryption.KEY, "true"), "re-setting the switch without the option is no new acknowledgement")
+        assertEquals(XtraNameEncryption.DISCLAIMER_VERSION, work().xtra_name_encryption_acknowledged)
     }
 
     @Test
@@ -195,6 +228,9 @@ class XtraNameEncryptionTest {
         assertNull(XtraNameEncryption.startRefusal("work", on, profileDir))
         assertNotNull(XtraNameEncryption.startRefusal("work", on.copy(xtra_name_encryption_acknowledged = null), profileDir))
         assertNotNull(XtraNameEncryption.startRefusal("work", on.copy(xtra_encryption = false), profileDir))
+        // The names key derives from the symmetric master key: a hand-edited algorithm fails closed as the edit would.
+        assertNotNull(XtraNameEncryption.startRefusal("work", on.copy(xtra_algorithm = "aes-gcm"), profileDir))
+        assertNotNull(XtraNameEncryption.startRefusal("work", on.copy(xtra_algorithm = null), profileDir), "absent is aes-gcm")
         // A profile that remembers the switch but no longer sets it refuses too.
         val off = on.copy(xtra_name_encryption = null, xtra_name_encryption_acknowledged = null)
         assertNull(XtraNameEncryption.startRefusal("work", off, profileDir))

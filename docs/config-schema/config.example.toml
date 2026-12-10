@@ -123,9 +123,9 @@ sync_root = "~/Internxt"
 # Not implemented by this engine yet: it cannot be turned on, and a profile that sets it refuses to start.
 # It is turned on only with `unidrive profile set <profile> xtra_name_encryption true --acknowledge-disclaimer <version>`
 # after reading `unidrive xtra name-disclaimer`; that also writes xtra_name_encryption_acknowledged, the version of the
-# disclaimer accepted. It needs xtra_encryption with aes-gcm-sym and a profile that has not synced yet.
+# disclaimer accepted. Do not add that key by hand: profile set writes it. It needs xtra_encryption with aes-gcm-sym
+# and a profile that has not synced yet.
 # xtra_name_encryption = false
-# xtra_name_encryption_acknowledged = 1
 
 # exclude_patterns = ["/dev/git/**"]   # added to [general] exclude_patterns; same syntax
 

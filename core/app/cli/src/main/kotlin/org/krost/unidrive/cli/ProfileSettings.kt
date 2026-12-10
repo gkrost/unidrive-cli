@@ -653,7 +653,9 @@ class ProfileSetCommand : Callable<Int> {
     @Option(
         names = [XtraNameEncryption.ACK_OPTION],
         paramLabel = "<version>",
-        description = ["Turning xtra_name_encryption on: the version of the disclaimer you read and accept (unidrive xtra name-disclaimer)"],
+        description = [
+            "Turning xtra_name_encryption on, or re-accepting while it is on: the version of the disclaimer you read and accept (unidrive xtra name-disclaimer)",
+        ],
     )
     var acknowledgeDisclaimer: Int? = null
 
@@ -717,6 +719,7 @@ class ProfileSetCommand : Callable<Int> {
                         current,
                         ProfileSettings.withNewProfileAlgorithm(key, current, r.text, name, configPath.parent),
                         name,
+                        acknowledgeDisclaimer,
                     )
                 ProfileKeyEdit.NoSuchProfile -> throw ProfileCommandError("profile_not_found", "profile '$name' is not configured")
                 ProfileKeyEdit.UnsupportedLayout ->

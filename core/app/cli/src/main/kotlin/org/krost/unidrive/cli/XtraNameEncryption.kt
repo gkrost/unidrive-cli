@@ -60,7 +60,7 @@ internal object XtraNameEncryption {
 
         The risks you accept
         - If you lose the X-tra key or its passphrase, the names and the contents of your files cannot be recovered: not by UniDrive, not by the provider. Back up the key first (unidrive xtra export-key).
-        - Name encryption can be turned on only for an account that holds no files yet. Files already stored are not converted. Turning it off later does not decrypt the names already stored, and UniDrive can then no longer read them.
+        - Name encryption can be turned on only for an account that holds no files yet. Files already stored are not converted. Turning it off later does not decrypt the names already stored, and UniDrive can then no longer read them. Turning it off is final for this account: its remote then holds files, so name encryption cannot be turned on for it again.
         - Name encryption is new and has not been reviewed by an independent auditor. Do not rely on it as the only protection for data whose names must never become known.
 
         By turning it on you confirm that you have read and understood this text and that you accept these limits and risks.
@@ -83,21 +83,22 @@ internal object XtraNameEncryption {
 
     /**
      * [editedText] with [ACK_KEY] following the switch: written as [DISCLAIMER_VERSION] when the edit of [KEY] turns
-     * it on (the acknowledgement itself is checked by [checkEdit] before anything is written), removed when the edit
-     * leaves it off. Any other edit is returned as it is.
+     * it on, or keeps it on with [acknowledge] given (a re-acknowledgement; [checkEdit] checks the version before
+     * anything is written), removed when the edit leaves it off. Any other edit is returned as it is.
      */
     fun withAcknowledgement(
         key: String,
         current: RawProvider,
         editedText: String,
         profile: String,
+        acknowledge: Int?,
     ): String {
         if (key != KEY) return editedText
         val on = runCatching { isOn(SyncConfig.parseRaw(editedText).providers[profile]) }.getOrDefault(false)
-        // On → on keeps the recorded version: re-setting the switch is no new acknowledgement.
+        // On → on without the option keeps the recorded version: re-setting the switch is no new acknowledgement.
         val line =
             when {
-                on && !isOn(current) -> "$ACK_KEY = $DISCLAIMER_VERSION"
+                on && (!isOn(current) || acknowledge != null) -> "$ACK_KEY = $DISCLAIMER_VERSION"
                 !on -> null
                 else -> return editedText
             }
@@ -109,8 +110,11 @@ internal object XtraNameEncryption {
      * Turning it on needs, in this order: an engine that implements it (`feature_unavailable`), the current
      * acknowledgement (`acknowledgement_required`), content encryption on (`xtra_encryption_required`) with aes-gcm-sym
      * (`algorithm_unsupported`), and a profile without sync state (`state_present`, no --force: a profile that already
-     * stored names in clear cannot hide them). Turning it off with sync state needs [force]. While it is on,
-     * xtra_encryption cannot go off and xtra_algorithm cannot leave aes-gcm-sym (`xtra_name_encryption_on`).
+     * stored names in clear cannot hide them). With the switch already on, [ACK_OPTION] re-acknowledges: the same
+     * checks without the state and remote ones, since nothing is turned on (the remedy of a start refused for a
+     * missing or older acknowledgement, after [DISCLAIMER_VERSION] was raised). Turning it off with sync state needs
+     * [force]. While it is on, xtra_encryption cannot go off and xtra_algorithm cannot leave aes-gcm-sym
+     * (`xtra_name_encryption_on`).
      */
     @Suppress("ThrowsCount", "CyclomaticComplexMethod") // each refusal is its own typed answer
     fun checkEdit(
@@ -124,15 +128,16 @@ internal object XtraNameEncryption {
     ) {
         val turnsOn = !isOn(current) && isOn(edited)
         val turnsOff = isOn(current) && !isOn(edited)
-        if (acknowledge != null && !(key == KEY && turnsOn)) {
-            throw ProfileCommandError("invalid_value", "$ACK_OPTION is only read when it turns $KEY on")
+        val reAcknowledges = key == KEY && isOn(current) && isOn(edited) && acknowledge != null
+        if (acknowledge != null && !(key == KEY && turnsOn) && !reAcknowledges) {
+            throw ProfileCommandError("invalid_value", "$ACK_OPTION is only read when it turns $KEY on or keeps it on")
         }
         when {
-            key == KEY && turnsOn -> {
+            key == KEY && (turnsOn || reAcknowledges) -> {
                 if (!available) {
                     throw ProfileCommandError(
                         "feature_unavailable",
-                        "this engine does not implement name encryption yet; $KEY stays off for profile '$profile'",
+                        "this engine does not implement name encryption yet; $KEY cannot be turned on or re-accepted for profile '$profile'",
                     )
                 }
                 if (acknowledge != DISCLAIMER_VERSION) {
@@ -150,7 +155,7 @@ internal object XtraNameEncryption {
                     )
                 }
                 requireSymmetric(edited, "algorithm_unsupported", profile)
-                if (ProfileSettings.hasSyncState(configDir.resolve(profile))) {
+                if (turnsOn && ProfileSettings.hasSyncState(configDir.resolve(profile))) {
                     throw ProfileCommandError(
                         "state_present",
                         "profile '$profile' already has sync state; its names are stored in clear and are not converted. " +
@@ -236,6 +241,12 @@ internal object XtraNameEncryption {
             }
             if (rp.xtra_encryption != true) {
                 return "profile '$profile' sets $KEY = true but not ${ProfileSettings.XTRA_ENCRYPTION} = true; $keep"
+            }
+            val algorithm = ProfileSettings.effectiveXtraAlgorithm(rp)
+            if (algorithm != XtraAlgorithm.AES_GCM_SYM.configName) {
+                return "profile '$profile' sets $KEY = true, which needs ${ProfileSettings.XTRA_ALGORITHM} = " +
+                    "\"${XtraAlgorithm.AES_GCM_SYM.configName}\" (the names key derives from the symmetric master key), " +
+                    "but it has \"$algorithm\"; $keep"
             }
             return null
         }
