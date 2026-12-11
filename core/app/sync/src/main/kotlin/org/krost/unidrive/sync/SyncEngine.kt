@@ -4752,9 +4752,7 @@ open class SyncEngine(
         )
     }
 
-    // A DeleteLocal, MoveLocal, or folder CreatePlaceholder comes from a delta the cursor will not replay.
-    // The row remembers it; the next reconcile plans the same action. A download or upload is left to the
-    // recovery loops, and an auth failure never reaches here.
+    // Keep local actions from a delta the cursor will not replay. Transfers have their own recovery loops.
     private fun rememberUnappliedRemoteChange(action: SyncAction) {
         try {
             val (path, mark) =

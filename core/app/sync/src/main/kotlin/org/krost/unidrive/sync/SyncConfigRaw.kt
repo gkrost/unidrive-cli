@@ -233,6 +233,7 @@ data class RawProvider(
     val download_stall_timeout: Long? = null,
     // gkrost/unidrive-cli#863: days a DELETED tombstone row is kept in state.db before the daemon's start purges it; absent = 90, 0 = keep.
     val tombstone_retention_days: Int? = null,
+    val verify_integrity: Boolean? = null,
 )
 
 @Serializable

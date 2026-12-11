@@ -469,6 +469,7 @@ data class SyncConfig(
         val showBackups: ShowBackups? = null,
         // True when sync_path names a subtree. Absent, empty, and "/" (the whole drive) are not.
         val hasSyncPath: Boolean = false,
+        val verifyIntegrityOverride: Boolean? = null,
     )
 
     companion object {
@@ -933,6 +934,7 @@ data class SyncConfig(
                         backupsFolderName = rp.backups_folder_name,
                         showBackups = rp.show_backups,
                         hasSyncPath = rp.sync_path?.let { SyncScope.normalize(it).isNotEmpty() } == true,
+                        verifyIntegrityOverride = rp.verify_integrity,
                     )
                 }
             val pollInt = general.poll_interval ?: 60

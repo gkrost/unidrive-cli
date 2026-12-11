@@ -180,6 +180,7 @@ class DaemonRuntime(
     // daemon hashes under the same key as the one-shot commands beside it; the default (the lock's profile folder) keeps
     // a runtime a test builds self-contained.
     private val configDir: Path = ipcTokenDir,
+    private val verifyIntegrity: Boolean = false,
 ) {
     private val log = LoggerFactory.getLogger(DaemonRuntime::class.java)
 
@@ -401,6 +402,7 @@ class DaemonRuntime(
                     // gkrost/unidrive-cli#392: the provider TYPE the engine looks its audited limits up by (transfer cap,
                     // download budget). Left blank before, every daemon ran at the fallback of 4 whatever the provider.
                     providerId = cloud.id,
+                    verifyIntegrity = verifyIntegrity,
                     maxBandwidthKbps = maxBandwidthKib,
                     maxConcurrentTransfersOverride = maxConcurrentTransfersOverride,
                     maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,

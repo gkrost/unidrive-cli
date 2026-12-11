@@ -19,6 +19,7 @@ import org.krost.unidrive.sync.downloadStallTimeout
 import org.krost.unidrive.sync.tombstoneRetentionDays
 import org.krost.unidrive.sync.maxConcurrentLargeDownloadsOverride
 import org.krost.unidrive.sync.maxConcurrentTransfersOverride
+import org.krost.unidrive.sync.verifyIntegritySetting
 import org.krost.unidrive.sync.uploadQueueDepth
 import picocli.CommandLine.Command
 import picocli.CommandLine.Option
@@ -238,6 +239,7 @@ class DaemonRunCommand : Runnable {
             lockFile = lockFile,
             dbPath = dbPath,
             configDir = parent.configBaseDir(), // #1161: the log-path key lives in the base config folder, the one-shot commands' folder
+            verifyIntegrity = config.verifyIntegritySetting(profile.name),
             syncRoot = config.syncRoot,
             socketPath = socketPath,
             providerFactory = { parent.createProvider() },
