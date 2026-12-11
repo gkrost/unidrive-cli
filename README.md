@@ -13,8 +13,10 @@ Multi-platform cloud-sync core. Pure JVM, zero telemetry. Modular SPI for Intern
 │   │   ├── core/           # Provider SPI (`CloudProvider`, `ProviderFactory`), auth and HTTP helpers
 │   │   ├── engine-core/    # Shared engine primitives: state.db, path and scope rules, remote gather
 │   │   ├── hydration/      # De/hydration pipeline
+│   │   ├── ipc-model/      # IPC wire types: replies, events, error tokens
 │   │   ├── sync/           # Sync engine (ships the MVP), IPC server
-│   │   └── sync-tracking/  # Frozen tracking-set engine (`unidrive ts`)
+│   │   ├── sync-tracking/  # Frozen tracking-set engine (`unidrive ts`)
+│   │   └── xtra/           # X-tra client-side content encryption
 │   └── providers/
 │       ├── dropbox/        # Dropbox HTTP API v2 client
 │       ├── internxt/       # Zero-knowledge encrypted client
@@ -88,10 +90,17 @@ cd dist/
 
 The Linux distribution stores Internxt credentials in the Linux Secret Service. Install `libsecret-tools` (Debian/Ubuntu: `sudo apt install libsecret-tools`) and ensure the user keyring is unlocked and reachable from the systemd user session before authenticating or starting Internxt sync. UniDrive fails closed when the Secret Service is missing or locked; it does not fall back to plaintext. On Windows the supported backend is current-user DPAPI; on macOS it is the user's unlocked login Keychain. Both fail closed if their native protection service cannot be used. Other platforms are unsupported for Internxt credential storage.
 
+Without an argument it installs the jar built in `core/app/cli/build/libs/`; `./install.sh <path/to/unidrive-<version>.jar>`
+installs a released one and checks the `.sha256` and `.asc` files next to it (the signature only when
+`UNIDRIVE_RELEASE_KEY_FINGERPRINT` names the release key; see [`dist/README.md`](dist/README.md)).
+
 Installs to:
 - `~/.local/bin/unidrive`
-- `~/.local/lib/unidrive/unidrive-<version>.jar`
-- `~/.config/systemd/user/unidrive.service`
+- `~/.local/lib/unidrive/unidrive-<version>.jar` and `jvm-flags.txt`
+- `~/.config/systemd/user/unidrive.service`, `unidrive@.service` and `unidrive-mount@.service` (none is enabled)
+
+The Linux FUSE co-daemon (`unidrive-mount`) is not part of this repository or installer; it comes from
+[`unidrive-mount-linux`](https://github.com/gkrost/unidrive-mount-linux).
 
 Start daemon:
 ```bash
@@ -118,6 +127,13 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
 ## Commands
 
 `unidrive` uses a git-inspired subcommand design.
+
+Every profile has a fixed `mode`, chosen with `profile add --mode mirror|mount` and never switched (create a second
+profile for the other mode; a profile without a mode is refused, `migrate` converts one):
+
+- `mirror` — a local folder (`sync_root`) kept in step with the cloud by `sync`; the service runs `sync --watch`.
+- `mount` — the drive as a filesystem: `daemon run` serves it over IPC to a platform client (`mount` on Linux, the
+  Windows client), which fetches a file's content when it is opened.
 
 ### Session & Identity
 - `auth` — OAuth/token provisioning: the interactive sign-in, `begin` and `complete` (a sign-in in two steps, for front-ends), `login` (Internxt, without a console; the password, and with `--email-stdin` / `--totp-stdin` the e-mail and the two-factor code, on standard input; [spec](docs/dev/specs/ipc-authentication.md)) and `check` (`--json`: asks the provider with one call whether the profile's stored sign-in is still accepted, with no daemon, scan, sync or prompt; [spec](docs/dev/specs/cli-auth-check.md)). A sign-in as another user than the one the profile's sync state belongs to is refused (`account_changed`) before anything is stored ([spec](docs/dev/specs/cli-account-name.md))
@@ -209,7 +225,9 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
 - `xtra` — the key of profiles with `xtra_encryption = true`: `init`, `export-key`, `import-key`, `change-passphrase`
   (each with `--algorithm aes-gcm-sym|aes-gcm`), and the same for the other content algorithms (`init-age`,
   `export-age`, `import-age`, `change-passphrase-age`, `init-tink`, `change-passphrase-tink`). File content is
-  encrypted before it reaches the provider; names, sizes and the folder tree are not. `xtra_algorithm` picks:
+  encrypted before it reaches the provider; names, sizes and the folder tree are not. `xtra name-disclaimer` shows what
+  name encryption (`xtra_name_encryption`) would do; this build does not implement it, and turning it on is refused
+  (`feature_unavailable`). `xtra_algorithm` picks:
 
   | Algorithm | File key wrapped with | Quantum-resistant |
   |---|---|---|
