@@ -7,6 +7,7 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -83,33 +84,45 @@ class RemoteErrorsTest {
         """API error: 422 Unprocessable Entity - {"error":{"code":"notSupported",""" +
             """"message":"Children cannot be listed from an item that is not a folder. To get details on an item use the GET method on the item itself","innerError":{}}}"""
 
+    // #1453: `isNotAFolder` is the fix under test. It is looked up by name so that, with the fix absent, the tests that
+    // ask it fail instead of not compiling.
+    private fun notAFolder(): (Throwable) -> Boolean {
+        val classifier = RemoteErrors::class.java.methods.firstOrNull { it.name == "isNotAFolder" }
+        assertNotNull(classifier, "RemoteErrors.isNotAFolder is missing")
+        return { e -> classifier.invoke(RemoteErrors, e) as Boolean }
+    }
+
     @Test
     fun `a 422 whose message carries the notSupported code is the not-a-folder refusal`() {
-        assertTrue(RemoteErrors.isNotAFolder(ProviderException(graphNotAFolder, httpStatus = 422)))
+        val isNotAFolder = notAFolder()
+        assertTrue(isNotAFolder(ProviderException(graphNotAFolder, httpStatus = 422)))
     }
 
     @Test
     fun `the not-a-folder refusal is read off the code token, never off the sentence`() {
+        val isNotAFolder = notAFolder()
         // Graph's own sentence on a 422, with no code token.
         val sentence = "API error: 422 Unprocessable Entity - Children cannot be listed from an item that is not a folder."
-        assertFalse(RemoteErrors.isNotAFolder(ProviderException(sentence, httpStatus = 422)))
+        assertFalse(isNotAFolder(ProviderException(sentence, httpStatus = 422)))
         // The word inside a sentence beside another code is not the code.
         val mentioned =
             """API error: 422 - {"error":{"code":"invalidRequest","message":"This upload is notSupported on this drive"}}"""
-        assertFalse(RemoteErrors.isNotAFolder(ProviderException(mentioned, httpStatus = 422)))
+        assertFalse(isNotAFolder(ProviderException(mentioned, httpStatus = 422)))
     }
 
     @Test
     fun `the notSupported code is the not-a-folder refusal only on a 422`() {
-        assertFalse(RemoteErrors.isNotAFolder(ProviderException(graphNotAFolder, httpStatus = 502)))
-        assertFalse(RemoteErrors.isNotAFolder(ProviderException(graphNotAFolder)))
-        assertFalse(RemoteErrors.isNotAFolder(IOException("connection reset")))
+        val isNotAFolder = notAFolder()
+        assertFalse(isNotAFolder(ProviderException(graphNotAFolder, httpStatus = 502)))
+        assertFalse(isNotAFolder(ProviderException(graphNotAFolder)))
+        assertFalse(isNotAFolder(IOException("connection reset")))
     }
 
     @Test
     fun `a 422 of another code is not the not-a-folder refusal`() {
+        val isNotAFolder = notAFolder()
         val otherCode = graphNotAFolder.replace("\"notSupported\"", "\"invalidRequest\"")
-        assertFalse(RemoteErrors.isNotAFolder(ProviderException(otherCode, httpStatus = 422)))
+        assertFalse(isNotAFolder(ProviderException(otherCode, httpStatus = 422)))
     }
 
     // The item exists: nothing that asks isNotFound (the engine, the mount, the download classification) may read the
