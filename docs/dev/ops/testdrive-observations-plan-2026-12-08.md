@@ -3,6 +3,12 @@
 Checked against `origin/main` at c3fca561 on 2026-12-08. The four items are open and unchanged since they were filed; no
 pull request touches their files. Every line number below is from that commit: fetch before the first edit.
 
+**State (2026-12-11).** The plan is spent. Lanes 1, 2, 5 and 6 landed: #1376, #1377 and #1375 (engine side) closed on
+2026-12-10, and lane 6's script merged as PR #1431 on 2026-12-09. Lanes 3 and 4 belong to #1161, which is still open with a
+widened scope — the owner decision of 2026-12-10 on #1443 adds INFO lines that name a cloud path to what is hashed — so their
+remaining work continues there, not from this document. The readiness wave took the lanes this plan queued behind; do not
+start anything from this plan. The anchors below are historical (measured at c3fca561 on 2026-12-08).
+
 **State (2026-12-09).** `origin/main` is at f591fa2c (#1384, test and documentation files only), so the anchors below stand. The
 readiness wave of the same day took five of the six lanes before this plan ran: #1376 and #1377 are with agents since the
 morning, the key wiring of lane 3 is queued behind them, and the `sync` group and lane 5 wait there behind E2 — which is being
