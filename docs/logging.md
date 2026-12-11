@@ -18,6 +18,12 @@ events below reach the file only with `debug`; the console shows WARN and above 
 that an exception quotes does not reach the file. Every line carries `[build] [profile] [scan]`; a grep of `scan=<id>` or
 `[<id>]` gives the slice of one sync pass.
 
+A WARN or ERROR line names a cloud path or file name by `LogPath` (`core/app/core`): 12 hex characters of an
+HMAC-SHA256 under a random key, `log-path.key`, kept owner-only in the config folder. The same path gives the same text
+within one install, so the lines about one file can be matched; without the key the text cannot be turned back into a
+path. A site that hashes its WARN logs the clear path at DEBUG beside it. Not every site hashes yet (#1161;
+`core/app/cli/src/test/resources/log-path-guard-baseline.txt` lists the ones left).
+
 ## Wall clocks
 
 The log's timestamps are local: logback renders the file pattern's `%d` (`yyyy-MM-dd HH:mm:ss.SSS`) in the JVM's default
