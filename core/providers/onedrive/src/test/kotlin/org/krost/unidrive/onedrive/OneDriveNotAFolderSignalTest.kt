@@ -17,14 +17,16 @@ import kotlin.test.assertTrue
  * gkrost/unidrive-cli#1453, as archive#1256 A did for the not-found signal: Graph answers the children URL of a file with HTTP 422 and
  * the error code `notSupported`, and the service keeps that code nowhere but the message text. These tests pin the
  * signal the engine's `RemoteErrors.isNotAFolder` reads, on which the CLI's `ls --live <file>` falls through to a
- * metadata probe. If they are loosened, `ls --live <file>` on OneDrive fails with the raw 422 again.
+ * metadata probe. They go through the provider class, the call the CLI makes: `listChildren` hands Graph's refusal
+ * over unchanged, and nothing may rewrap or shorten it, for the classifier reads the exception itself, not its cause.
+ * If they are loosened, `ls --live <file>` on OneDrive fails with the raw 422 again.
  */
 class OneDriveNotAFolderSignalTest {
     private val notAFolderBody =
         """{"error":{"code":"notSupported",""" +
             """"message":"Children cannot be listed from an item that is not a folder. To get details on an item use the GET method on the item itself","innerError":{}}}"""
 
-    /** Graph's answer above, as the caller of `listChildren` gets it. */
+    /** Graph's answer above, as the caller of [OneDriveProvider.listChildren] gets it. */
     private suspend fun childrenOfAFileRefused(): GraphApiException {
         val engine =
             MockEngine {
@@ -34,11 +36,11 @@ class OneDriveNotAFolderSignalTest {
                     headers = headersOf("Content-Type" to listOf("application/json"), "request-id" to listOf("REQ-1")),
                 )
             }
-        val service = GraphApiService(config = OneDriveConfig(), httpClient = HttpClient(engine), tokenProvider = { _, _ -> "token" })
+        val provider = OneDriveProvider(graphApi = GraphApiService(config = OneDriveConfig(), httpClient = HttpClient(engine), tokenProvider = { _, _ -> "token" }))
         try {
-            return assertFailsWith<GraphApiException> { service.listChildren("/folder/file.bin") }
+            return assertFailsWith<GraphApiException> { provider.listChildren("/folder/file.bin") }
         } finally {
-            service.close()
+            provider.close()
         }
     }
 
