@@ -76,4 +76,46 @@ class RemoteErrorsTest {
         assertFalse(RemoteErrors.hasHttpStatus404(FileNotFoundException("no such item")))
         assertFalse(RemoteErrors.hasHttpStatus404(PermanentDownloadFailureException("gone")))
     }
+
+    // Graph's answer to the children URL of a file, as the OneDrive service folds it into the message (#1453): the code
+    // is kept nowhere else.
+    private val graphNotAFolder =
+        """API error: 422 Unprocessable Entity - {"error":{"code":"notSupported",""" +
+            """"message":"Children cannot be listed from an item that is not a folder. To get details on an item use the GET method on the item itself","innerError":{}}}"""
+
+    @Test
+    fun `a 422 whose message carries the notSupported code is the not-a-folder refusal`() {
+        assertTrue(RemoteErrors.isNotAFolder(ProviderException(graphNotAFolder, httpStatus = 422)))
+    }
+
+    @Test
+    fun `the not-a-folder refusal is read off the code token, never off the sentence`() {
+        // Graph's own sentence on a 422, with no code token.
+        val sentence = "API error: 422 Unprocessable Entity - Children cannot be listed from an item that is not a folder."
+        assertFalse(RemoteErrors.isNotAFolder(ProviderException(sentence, httpStatus = 422)))
+        // The word inside a sentence beside another code is not the code.
+        val mentioned =
+            """API error: 422 - {"error":{"code":"invalidRequest","message":"This upload is notSupported on this drive"}}"""
+        assertFalse(RemoteErrors.isNotAFolder(ProviderException(mentioned, httpStatus = 422)))
+    }
+
+    @Test
+    fun `the notSupported code is the not-a-folder refusal only on a 422`() {
+        assertFalse(RemoteErrors.isNotAFolder(ProviderException(graphNotAFolder, httpStatus = 502)))
+        assertFalse(RemoteErrors.isNotAFolder(ProviderException(graphNotAFolder)))
+        assertFalse(RemoteErrors.isNotAFolder(IOException("connection reset")))
+    }
+
+    @Test
+    fun `a 422 of another code is not the not-a-folder refusal`() {
+        val otherCode = graphNotAFolder.replace("\"notSupported\"", "\"invalidRequest\"")
+        assertFalse(RemoteErrors.isNotAFolder(ProviderException(otherCode, httpStatus = 422)))
+    }
+
+    // The item exists: nothing that asks isNotFound (the engine, the mount, the download classification) may read the
+    // refusal as a gone item. If this is loosened, a live file is treated as deleted.
+    @Test
+    fun `the not-a-folder refusal is not absence`() {
+        assertFalse(RemoteErrors.isNotFound(ProviderException(graphNotAFolder, httpStatus = 422)))
+    }
 }

@@ -62,6 +62,18 @@ object RemoteErrors {
     /** True when [e], or the exception it wraps, carries HTTP status 404 (see [isNotFound] for where it is read). */
     fun hasHttpStatus404(e: Throwable): Boolean = httpStatusOf(e) == HTTP_NOT_FOUND || (e.cause?.let { httpStatusOf(it) } == HTTP_NOT_FOUND)
 
+    /**
+     * True when [e] is OneDrive's refusal to list the children of a file (#1453). Graph answers the children URL of an
+     * item that is not a folder with HTTP 422 and the error code `notSupported`, not with a not-found: the item exists,
+     * so [isNotFound] is false for it and stays so. The OneDrive service keeps the code nowhere but the message text,
+     * so this is a match on that text, pinned to the code's wire token and to the status: the sentence beside the code
+     * is never matched, and any other status or code is false.
+     */
+    fun isNotAFolder(e: Throwable): Boolean {
+        if (e !is ProviderException || e.httpStatus != HTTP_UNPROCESSABLE_ENTITY) return false
+        return e.message?.contains(GRAPH_NOT_A_FOLDER_CODE) == true
+    }
+
     private fun singleNotFound(e: Throwable): Boolean = isAlreadyGone(e) || e is java.io.FileNotFoundException || httpStatusOf(e) == HTTP_NOT_FOUND
 
     private fun httpStatusOf(e: Throwable): Int? = (e as? ProviderException)?.httpStatus ?: reflectedStatusCode(e)
@@ -77,4 +89,9 @@ object RemoteErrors {
         }.getOrNull()
 
     private const val HTTP_NOT_FOUND = 404
+    private const val HTTP_UNPROCESSABLE_ENTITY = 422
+
+    // The Graph error body's code token for "the item addressed is not a folder", as the compact JSON carries it:
+    // {"error":{"code":"notSupported","message":"Children cannot be listed from an item that is not a folder. ..."}}
+    private const val GRAPH_NOT_A_FOLDER_CODE = "\"code\":\"notSupported\""
 }
