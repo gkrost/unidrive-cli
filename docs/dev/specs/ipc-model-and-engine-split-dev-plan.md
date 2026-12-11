@@ -1,6 +1,8 @@
 # Dev plan: typed IPC model (#266) and the engine split (#265)
 
-> **Status: plan of 2026-12-01, for review.** Measured at `origin/main` `c8a20563` (2026-12-01); `main` has since taken #1215 and #1217 (the mount's mkdir retry and the provider's rename retry, both in `HydrationImpl.kt`, +73 lines; its size baseline 4245 → 4316), so line numbers in that one file may be a few off. Nothing in the code has been changed for this plan.
+> **Status (2026-12-11): lane I is done, lane E is partly done.** Lane I (#266, closed 2026-12-10): I1 #1224, I2 #1267, I3 #1246, I4 #1316, I5 #1307, I6a #1266, I6b #1313, I7 #1318, all merged. Lane E (#265, open): E1 #1223 and E2 #1397 merged; E3 to E8 not started (no `:app:daemon` module on `main`, a mount daemon still builds a `SyncEngine`). The text below is the plan as written on 2026-12-01.
+>
+> Plan of 2026-12-01, for review. Measured at `origin/main` `c8a20563` (2026-12-01); `main` has since taken #1215 and #1217 (the mount's mkdir retry and the provider's rename retry, both in `HydrationImpl.kt`, +73 lines; its size baseline 4245 → 4316), so line numbers in that one file may be a few off. Nothing in the code has been changed for this plan.
 
 Two issues from the architecture review of 2026-10-31, both P2 and `ready for development`, both decided by the owner on 2026-11-21 (questionnaire index #870):
 
@@ -290,7 +292,7 @@ Two coding lanes at a time, two Gradle test runs at a time (the build machine ha
 
 ### 5.1 Set-up
 
-- Worktree: `git -C /home/gernot/dev/git/unidrive-cli worktree add .wt/<slice-id> -b <branch> origin/main`. One agent per worktree; never two. A session shell never `cd`s into a worktree that will be removed.
+- Worktree: `git worktree add .wt/<slice-id> -b <branch> origin/main`. One agent per worktree; never two. A session shell never `cd`s into a worktree that will be removed.
 - `git fetch origin` and a look at `git log --oneline -5 origin/main` before the first edit: the line numbers in this plan are from `c8a20563`.
 - The first push happens with the first green module test, and the draft PR is opened then ("Part of #265" or "Part of #266", the slice id). An agent that dies on a usage limit leaves a branch that exists.
 

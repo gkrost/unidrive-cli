@@ -1,6 +1,6 @@
 # Mount-view refresh — design
 
-**Status:** design. Supersedes the narrow BACKLOG row "mount-safe refresh: `refresh.run` reuses the full sync_root deletion reconcile" (PR archive#84) — that row is the symptom; this is the architectural cut.
+**Status:** implemented on the JVM side: `enumerateRemoteIntoState`, the `sync.enumerate` verb, `refresh.run` routing for a mount profile, `daemon_poll_seconds` and the `view.invalidated` event (6.1). The co-daemon half (6.2) is done in unidrive-mount-linux (#30 and #110, both closed). Supersedes the narrow BACKLOG row "mount-safe refresh: `refresh.run` reuses the full sync_root deletion reconcile" (PR archive#84) — that row is the symptom; this is the architectural cut.
 
 **Evidence base:** `docs/dev/research/sync-mount-architecture-knot.md` (code map, constraints A–H, `file:line` index) and `docs/dev/research/live-sync-prior-art.md` (how rclone / OneDrive / Dropbox / Nextcloud / DriveFS do it).
 

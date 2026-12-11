@@ -1,5 +1,7 @@
 # OneDrive: the least Graph scopes per account type and feature
 
+**Status:** implemented (`OneDriveConfig.requestedGraphScopes()`); the spec stays a draft until the live checks under "Needs provider verification" are run. The successor to the retired `sharedWithMe` listing is #1247 (open).
+
 The engine signs in to Microsoft Graph as a delegated public client. This spec records the permission matrix
 behind what the sign-in requests (`OneDriveConfig.requestedGraphScopes()`), the grant lifecycle around it, and
 the rows that still need verification against a live account. Microsoft's pages are quoted, not paraphrased;

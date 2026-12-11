@@ -1,5 +1,7 @@
 # Request-attempt metrics
 
+**Status:** implemented (the `metrics.query` verb; fixture `ipc-contract/metrics.query.ndjson`).
+
 What the engine records about its provider HTTP requests, where it keeps it, and how a front-end reads it
 (`metrics.query`). Scope: the Ktor clients of the OneDrive and Internxt providers, in a **mount** daemon. A CLI
 run and a mirror daemon record nothing and pay nothing.

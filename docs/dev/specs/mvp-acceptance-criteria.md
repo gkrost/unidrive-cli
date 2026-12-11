@@ -1,5 +1,7 @@
 # MVP acceptance criteria — the release gate, per surface
 
+**Status:** in force as the release gate. `unidrive verify` exists (`VerifyCommand.kt`); the walk-through is recorded on each surface's gate issue (the Windows surface's master tracking is #21, open).
+
 **Purpose.** Replace "green by user's review and decision" with a mechanical checklist that is identical for every MVP surface. A surface ships when — and only when — its checklist is walked clean. Adoption tracked in archive#342; the audit instrument is `unidrive verify` (archive#341).
 
 **Surfaces under this gate (per archive#290 decision):**

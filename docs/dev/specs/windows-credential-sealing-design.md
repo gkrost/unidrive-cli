@@ -1,6 +1,6 @@
 # Credential sealing on Windows: who can read a credential
 
-**Status:** design note for the Windows default of credential sealing. It describes what the code on the default
+**Status:** implemented in the engine (`WindowsSealDefaultTest` pins the contract); the enrollment that turns sealing on is the Windows client's. The marker for "sealing on, vault locked" (#1195) landed in PR #1264 (2026-12-05); the Windows checks of the unlock helper (#1044, closed) are still deferred. Design note for the Windows default of credential sealing. It describes what the code on the default
 branch does and the one default this note adds. The summary for users is in [`SECURITY.md`](../../../SECURITY.md);
 every store is listed in [`docs/user/local-data.md`](../../user/local-data.md).
 
