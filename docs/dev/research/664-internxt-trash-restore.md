@@ -5,6 +5,8 @@ official CLI (`internxt/cli`) and web client (`internxt/drive-web`). No account 
 the exception class the server code throws. None has been observed live yet; the live check on the `internxt_test`
 account is the next step (see "To confirm live").
 
+Used by #664 (closed 2026-12-01; OneDrive restore by id, PR #1192). The live results of "To confirm live" are not recorded here.
+
 ## Restore is a move out of the trash
 
 The trash has no restore route. `trash.controller.ts` has only `GET /storage/trash/paginated`, `POST /storage/trash/add`,
