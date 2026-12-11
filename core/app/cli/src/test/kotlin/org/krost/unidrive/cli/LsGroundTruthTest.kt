@@ -21,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** #825: `ls` says when it serves the daemon view, and `ls --live` words a missing path as its own. */
@@ -127,6 +128,20 @@ class LsGroundTruthTest {
     fun `a notSupported answer that is not a 422 still propagates`() {
         val provider = oneDriveShaped(graphRefusal(400))
         assertFailsWith<GraphApiException> { runBlocking { LsCommand.listLive(provider, "/a.txt") } }
+    }
+
+    // The refusal is only the fall-through: the probe decides, and its own failure is what the caller gets.
+    @Test
+    fun `a refused path whose metadata probe fails propagates the probe's error, not the refusal`() {
+        val probeFailure = ProviderException("API error: 503 Service Unavailable", httpStatus = 503)
+        val provider =
+            object : CloudProvider by LocalFsProvider(dir) {
+                override suspend fun listChildren(path: String): List<CloudItem> = throw graphRefusal(422)
+
+                override suspend fun getMetadata(path: String): CloudItem = throw probeFailure
+            }
+        val thrown = assertFailsWith<ProviderException> { runBlocking { LsCommand.listLive(provider, "/a.txt") } }
+        assertSame(probeFailure, thrown)
     }
 
     // The command of the issue, `unidrive ls --live /folder/file.bin`, with the provider the CLI is given answering
