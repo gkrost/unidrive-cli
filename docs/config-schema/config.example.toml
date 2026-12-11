@@ -1,5 +1,6 @@
 # unidrive config.toml. Copy to the config directory and edit.
-# Keys mirror config.schema.json; every key is optional.
+# Keys mirror config.schema.json. A profile needs a `mode` (`type` defaults to the profile name); every other
+# key is optional.
 
 [general]
 # default_profile = "internxt"
@@ -33,6 +34,10 @@
 
 [providers.internxt]
 type = "internxt"
+# The profile's fixed mode, chosen at creation (`unidrive profile add --mode mirror|mount`) and never switched:
+# mirror keeps sync_root in step with the cloud, mount serves the drive to a platform client. A profile without
+# a mode is refused; `unidrive migrate` converts an older one.
+mode = "mirror"
 # On Windows write paths with forward slashes ("C:/Users/me/Internxt"), doubled backslashes
 # ("C:\\Users\\me\\Internxt") or a single-quoted literal string ('C:\Users\me\Internxt').
 sync_root = "~/Internxt"
