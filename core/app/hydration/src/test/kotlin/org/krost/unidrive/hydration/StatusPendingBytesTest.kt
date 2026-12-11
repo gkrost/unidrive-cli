@@ -49,13 +49,19 @@ class StatusPendingBytesTest {
 
     private fun bytesOf(size: Int): ByteArray = ByteArray(size) { (it % 251).toByte() }
 
-    /** A new file written through the mount and handed over for its upload: create, the client's write and close, then open_write. */
-    private suspend fun TestScope.writeThroughTheMount(hydration: HydrationImpl, path: String, bytes: ByteArray): Path {
+    /** A new file the client created through the mount, wrote and closed: the create's row (no size) and the copy with [bytes]. */
+    private suspend fun createdAndWritten(hydration: HydrationImpl, path: String, bytes: ByteArray): Path {
         val created = assertIs<CreateResult.Ok>(hydration.create("conn", "h-c", path))
         Files.write(created.cachePath, bytes)
         hydration.closeHandle("conn", "h-c")
-        handOver(hydration, path, created.cachePath)
         return created.cachePath
+    }
+
+    /** A new file written through the mount and handed over for its upload: create, the client's write and close, then open_write. */
+    private suspend fun TestScope.writeThroughTheMount(hydration: HydrationImpl, path: String, bytes: ByteArray): Path {
+        val cachePath = createdAndWritten(hydration, path, bytes)
+        handOver(hydration, path, cachePath)
+        return cachePath
     }
 
     /** The co-daemon's open_write and close_handle of a written file. */
@@ -64,6 +70,43 @@ class StatusPendingBytesTest {
         assertTrue(opened is OpenResult.Ok, "the write is admitted: $opened")
         hydration.closeHandle("conn", handleId)
     }
+
+    // Read before the test dispatcher runs anything the open submitted: the row must already carry the size.
+    private fun admittedBytes(hydration: HydrationImpl, env: Env, path: String, bytes: ByteArray) {
+        assertTrue(hydration.hasUploadSlot(path), "precondition: the upload is submitted and waits for its turn")
+        assertEquals(0, hydration.uploadHealth().inFlight, "precondition: no transfer has begun")
+        assertEquals(bytes.size.toLong(), env.db.statusAggregates().pendingBytes, "the row at admission")
+    }
+
+    @Test
+    fun `an upload submitted through the mount counts its bytes as pending from the moment the write is admitted`() =
+        runTest {
+            val env = env()
+            val hydration = env.hydration(this)
+            val bytes = bytesOf(123_456)
+            val cachePath = createdAndWritten(hydration, "/big.bin", bytes)
+            assertEquals(0L, env.db.statusAggregates().pendingBytes, "precondition: the create's row has no size")
+
+            val opened = hydration.openForWrite("conn", "h-w", "/big.bin", cachePath, baseEtag = null)
+
+            assertTrue(opened is OpenResult.Ok, "the write is admitted: $opened")
+            admittedBytes(hydration, env, "/big.bin", bytes)
+        }
+
+    @Test
+    fun `a recovery open for write counts the row's bytes as pending from the moment it is admitted`() =
+        runTest {
+            val env = env()
+            val hydration = env.hydration(this)
+            val bytes = bytesOf(123_456)
+            val cachePath = createdAndWritten(hydration, "/big.bin", bytes)
+
+            // The co-daemon's cache scanner replays a written file under a recovery handle, before the mount goes live.
+            val opened = hydration.openForWrite("conn", "recovery-1", "/big.bin", cachePath, baseEtag = null)
+
+            assertTrue(opened is OpenResult.Ok, "the recovery open is admitted: $opened")
+            admittedBytes(hydration, env, "/big.bin", bytes)
+        }
 
     @Test
     fun `an upload submitted through the mount counts its bytes as pending while it is in flight`() =
