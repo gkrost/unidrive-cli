@@ -13,7 +13,7 @@ start anything from this plan. The anchors below are historical (measured at c3f
 readiness wave of the same day took five of the six lanes before this plan ran: #1376 and #1377 are with agents since the
 morning, the key wiring of lane 3 is queued behind them, and the `sync` group and lane 5 wait there behind E2 — which is being
 cut now on `SyncEngine.kt`, so D3's premise that no E slice exists no longer holds. Only lane 6 is unclaimed; its workflow is
-`testdrive-l6-space-counter-2026-12-09.workflow.ts` next to this file and runs lane 6 alone. Do not start lanes 1 to 5 from here
+`testdrive-l6-space-counter-2026-12-09.workflow.ts` (removed 2026-12-11; in the git history) and runs lane 6 alone. Do not start lanes 1 to 5 from here
 without the owner's word.
 
 Grounding turned up one more thing, now on #1161 as a comment: **no production code calls `LogPath.use`**, so the per-install
