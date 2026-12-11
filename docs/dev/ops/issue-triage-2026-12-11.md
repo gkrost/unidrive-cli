@@ -533,6 +533,6 @@ Recommended option first.
 - Q3 #1449: no unit change; closes with #1470.
 - Q4 #1247: stored `shared:` rows stay held.
 - Q5 #1450: `pin` on a mount profile is a stored rule, eager.
-- Q6 to Q9 #1461: the CLI command `unidrive` stays; `~/.unidrive` stays (documented); env vars become `UD_*` with `UNIDRIVE_*` still read, units and jar renamed with aliases; one freeze window after the open PRs merge.
+- Q6 to Q9 #1461: the CLI command `unidrive` stays; `~/.unidrive` stays (documented); env vars become `UD_*` with `UNIDRIVE_*` still read, units and jar renamed with aliases, the launcher keeps its name `unidrive`; one freeze window after the open PRs merge.
 - Q10: #1008's spike before #1007 freezes its format. Q11: the six #1161 sites by hand. Q12: IG-5 dropped.
 - Docs: the ops workflow scripts removed (PR #1473); `docs/releases/` removed, a provider table in the README and `mode` in the example config (PR #1472). S3 environment keys: the env path is dropped, filed as #1475.
