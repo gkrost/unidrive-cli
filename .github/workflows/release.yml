@@ -10,6 +10,20 @@ name: release
 #   - the 127.0.0.1 redirect URI is registered in the Entra app before tagging
 #     v0.0.5 (#1240). OneDrive browser sign-in and the admin-consent redirect
 #     require this registration. Device-code sign-in uses no redirect URI.
+#
+# Tagging a release (check it before pushing a v* tag):
+#   1. Bump `version` in core/build.gradle.kts (inside `allprojects {}`) in a
+#      pull request and merge it. The tag names that version; the build job's
+#      first step refuses a tag that differs.
+#   2. Run `scripts/release/preflight.sh vX.Y.Z` (`--help` for the details).
+#      It fetches origin's main and refuses when the version differs, the tag
+#      already exists here or on origin, or origin/main is not the commit to
+#      tag. It creates no tag: on success it prints the `git tag -a` and
+#      `git push origin` lines to run. Its tests:
+#      `bash scripts/release/test-preflight.sh`.
+#   3. Never move or delete a published tag, not even after a failed run:
+#      consumers may have fetched it, and a moved tag names two commits. Bump
+#      the version and tag the next patch instead.
 on:
   push:
     tags:
@@ -48,6 +62,22 @@ jobs:
           # The checkout token is not needed after checkout: leave nothing for
           # the Gradle build or the tests to pick up.
           persist-credentials: false
+
+      # A tag whose version differs from core/build.gradle.kts used to stop at
+      # "Verify expected JAR filename", after check and the build (about 14
+      # minutes; v0.0.6 on a commit that still said 0.0.5). This compares the
+      # two first, with the parser scripts/release/preflight.sh uses before
+      # tagging, and needs no Java or Gradle.
+      - name: Tag matches the build version
+        run: |
+          set -euo pipefail
+          tag_version="${GITHUB_REF_NAME#v}"
+          build_version=$(bash scripts/release/gradle-version.sh core/build.gradle.kts)
+          if [ "$tag_version" != "$build_version" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} is version ${tag_version}, core/build.gradle.kts says ${build_version}. Do not move a published tag: bump the version in a pull request and tag the next patch."
+            exit 1
+          fi
+          echo "tag ${GITHUB_REF_NAME} matches core/build.gradle.kts (${build_version})"
 
       - name: Set up JDK 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
