@@ -320,7 +320,10 @@ on to the processes the engine starts, except the daemon it autospawns.
 Read by `unidrive profile add --type s3` for a field that no `--option` gives:
 the profile is created and the value is not written to `config.toml`. When the
 config does hold the field, a command prints a warning that the environment
-variable is ignored. See `core/providers/s3/README.md`.
+variable is ignored. The provider itself does not read them when a profile
+starts: a profile whose `config.toml` (or vault) lacks the field is refused
+with `Required property '<field>' is missing`, whatever the environment holds.
+See `core/providers/s3/README.md`.
 - **Code:** `core/providers/s3/src/main/kotlin/org/krost/unidrive/s3/S3ProviderFactory.kt` (`envVarMappings`),
   `core/app/cli/src/main/kotlin/org/krost/unidrive/cli/ProfileCreate.kt`.
 
