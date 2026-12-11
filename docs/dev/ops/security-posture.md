@@ -17,7 +17,7 @@ section *Security model and limits*.
 ## Status 2026-10-26 (what changed since the audit below)
 
 The audit below is a dated record and is kept as written. Checked against `origin/main`, the repository ruleset and the
-workflows on 2026-10-26; items not listed here are unchanged.
+workflows on 2026-10-26; items not listed here are unchanged. Re-checked on 2026-12-11: the `standard protection` ruleset still has the four rules and the required contexts `check` and `windows-security`; `sha_pinning_required` is still `false`; the `java-kotlin` leg of `codeql.yml` is still commented out and the default setup is `not-configured`. The table is unchanged.
 
 | Audit statement | Now |
 |---|---|

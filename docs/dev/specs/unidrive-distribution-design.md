@@ -238,7 +238,7 @@ is a different binary and does not print it.
 1. **Sibling repo CI fails to produce a signed artefact.** Dist CI's SHA256
    verify fails. Release simply doesn't happen.
 2. **Signing key compromise mid-release.** Manual playbook in
-   `docs/release-process.md`. Revoke public key on `unidrive.krost.org`,
+   `docs/release-process.md` (in `<dist-repo>`). Revoke public key on `unidrive.krost.org`,
    generate new keypair, re-sign existing repo metadata, push key-rotation
    announcement.
 3. **`pkg-server` container down at release time.** Publish scripts retry SSH
@@ -636,7 +636,7 @@ The exception is bounded:
 
 - Versions are permitted in release artefacts, GH Release pages, the
   `debian/changelog` file, and the `Version:` field of `*.spec` files.
-- Versions are permitted in `docs/release-process.md` when documenting
+- Versions are permitted in `docs/release-process.md` (in `<dist-repo>`) when documenting
   past releases or example workflows.
 - Source-code commit messages and `BACKLOG.md` entries still don't mention
   versions. Describe work, not releases.

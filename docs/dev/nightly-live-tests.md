@@ -1,5 +1,7 @@
 # Nightly provider live tests (#189)
 
+**State (2026-12-11).** Wired: `nightly.yml` has the jobs `live-nightly`, `live-onedrive`, `live-internxt` and, from #596, `check-windows` (the Windows `check`, which feeds #1159). #189 stays open for the owner's side: the secrets, the merge of the follow-up fixes (#1243, #1245 are merged) and the re-seed routine below.
+
 `nightly.yml` runs the OneDrive and Internxt live tests once a day (03:17 UTC) and on manual dispatch, never on
 `pull_request`. The jobs are advisory: nothing requires them, and a red run is the notification. Dropbox is not wired
 until `DropboxLiveIntegrationTest` is validated.

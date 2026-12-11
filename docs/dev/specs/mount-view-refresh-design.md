@@ -2,7 +2,7 @@
 
 **Status:** implemented on the JVM side: `enumerateRemoteIntoState`, the `sync.enumerate` verb, `refresh.run` routing for a mount profile, `daemon_poll_seconds` and the `view.invalidated` event (6.1). The co-daemon half (6.2) is done in unidrive-mount-linux (#30 and #110, both closed). Supersedes the narrow BACKLOG row "mount-safe refresh: `refresh.run` reuses the full sync_root deletion reconcile" (PR archive#84) — that row is the symptom; this is the architectural cut.
 
-**Evidence base:** `docs/dev/research/sync-mount-architecture-knot.md` (code map, constraints A–H, `file:line` index) and `docs/dev/research/live-sync-prior-art.md` (how rclone / OneDrive / Dropbox / Nextcloud / DriveFS do it).
+**Evidence base (both research documents are not in this repository):** `docs/dev/research/sync-mount-architecture-knot.md` (code map, constraints A–H, `file:line` index) and `docs/dev/research/live-sync-prior-art.md` (how rclone / OneDrive / Dropbox / Nextcloud / DriveFS do it).
 
 ---
 
@@ -149,6 +149,6 @@ Option **(b)** — short attr/entry TTL — remains a valid cheaper interim unti
 
 ## 10. Phasing
 
-- **Phase 1 (this plan):** `enumerateRemoteIntoState` + complete-enum suppression + cache eviction + `sync.enumerate` verb + `RefreshRpcHandler` auto-routing. Makes `unidrive refresh` work on mounts. → `docs/dev/plans/mount-view-refresh-phase-1.md`.
+- **Phase 1 (this plan):** `enumerateRemoteIntoState` + complete-enum suppression + cache eviction + `sync.enumerate` verb + `RefreshRpcHandler` auto-routing. Makes `unidrive refresh` work on mounts. → `docs/dev/plans/mount-view-refresh-phase-1.md` (not in this repository).
 - **Phase 2:** `--poll-interval` daemon timer (+ G3 spec amendment) + the corroboration guard (§3.2) + optional `passive` config.
 - **Phase 3:** FUSE cache invalidation in `unidrive-mount-linux` (event-push). Sibling-repo BACKLOG entry.
