@@ -12,6 +12,9 @@ import org.krost.unidrive.ProviderException
  * [isNotFound] is the one rule for "the provider says the item does not exist"; the mirror engine,
  * the mount, the download classification and the CLI all ask it (archive#1256 A), so a provider whose
  * absence is spelled another way is recognised everywhere or nowhere.
+ *
+ * [isNotAFolder] names one other fact, which the CLI's live listing asks alone: the provider's refusal to list the
+ * children of a file (#1453), read off the message text. It is not absence.
  */
 object RemoteErrors {
     /**
