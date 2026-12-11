@@ -42,11 +42,11 @@
   </div>
 
   <div class="prose">
-    <div class="note warn"><p><strong>Package channels are not ready.</strong> Apt, dnf, AUR and tarball downloads are not yet published. Do not configure these channels until release instructions are available here. The signed Java jar of <a href="https://github.com/gkrost/unidrive-cli/releases/tag/v0.0.5">v0.0.5</a> is available now (below).</p></div>
+    <div class="note warn"><p><strong>Package channels are not ready.</strong> Apt, dnf, AUR and tarball downloads are not yet published. Do not configure these channels until release instructions are available here. The signed Java jar of <a href="https://github.com/gkrost/unidrive-cli/releases/tag/v0.0.6">v0.0.6</a> is available now (below).</p></div>
 
-    <h2 id="jar">Signed Java jar (v0.0.5)</h2>
+    <h2 id="jar">Signed Java jar (v0.0.6)</h2>
     <p>Requires Java 25 or newer. Import the release key, then check the fingerprint before you trust it. Every step runs only if the one before it succeeded, so a bad signature or checksum stops the install.</p>
-<pre><code>ver=0.0.5
+<pre><code>ver=0.0.6
 base=https://github.com/gkrost/unidrive-cli/releases/download/v${ver}
 for f in unidrive-${ver}.jar unidrive-${ver}.jar.asc unidrive-${ver}.jar.sha256 unidrive-${ver}.jar.sha256.asc; do curl -fsSLO ${base}/${f} || break; done
 
@@ -56,7 +56,7 @@ gpg --fingerprint releases@unidrive.krost.org
 gpg --verify unidrive-${ver}.jar.sha256.asc unidrive-${ver}.jar.sha256 &amp;&amp; gpg --verify unidrive-${ver}.jar.asc unidrive-${ver}.jar &amp;&amp; sha256sum --ignore-missing -c unidrive-${ver}.jar.sha256 &amp;&amp; java -jar unidrive-${ver}.jar --help</code></pre>
     <p>What the commands fetch and check, in order:</p>
     <ol class="steps">
-      <li>The jar, its detached signature, the checksum manifest and the manifest's signature from the <a href="https://github.com/gkrost/unidrive-cli/releases/tag/v0.0.5">GitHub release</a>. The release also carries a CycloneDX component inventory, <code>unidrive-0.0.5.bom.json</code>, which the manifest lists too.</li>
+      <li>The jar, its detached signature, the checksum manifest and the manifest's signature from the <a href="https://github.com/gkrost/unidrive-cli/releases/tag/v0.0.6">GitHub release</a>. The release also carries a CycloneDX component inventory, <code>unidrive-0.0.6.bom.json</code>, which the manifest lists too.</li>
       <li>The release public key from this site, and its fingerprint, which you compare with the one below and with an independent channel.</li>
       <li>Both signatures, then the jar's checksum. Only then does the jar run.</li>
     </ol>
@@ -70,8 +70,6 @@ gpg --verify unidrive-${ver}.jar.sha256.asc unidrive-${ver}.jar.sha256 &amp;&amp
     <h2 id="source">Build from source</h2>
     <p>The engine requires a JDK to build. Linux installation and the user service have additional prerequisites. Follow the current <a href="https://github.com/gkrost/unidrive-cli#build">build instructions</a> and <a href="https://github.com/gkrost/unidrive-cli/tree/main/dist#readme">installer guide</a> for requirements and setup.</p>
 
-    <h2 id="next">The next release</h2>
-    <p>v0.0.6 is upcoming and not tagged yet. Until its signed assets are published, v0.0.5 is the latest download. The <a href="../releases/#v0.0.6">release notes</a> list what v0.0.6 changes, including upgrade notes for sign-in and Internxt notifications.</p>
   </div>
 </main>
 
