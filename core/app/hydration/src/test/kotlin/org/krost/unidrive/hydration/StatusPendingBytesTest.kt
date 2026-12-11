@@ -20,8 +20,10 @@ import kotlin.test.assertTrue
  * gkrost/unidrive-cli#1452: `status` shows as PENDING the "bytes present locally but not yet uploaded"
  * ([StateDatabase.statusAggregates]). The mount makes the row of a new file with a `local_size` of 0, and until its upload
  * wrote the row back nothing told the row the size, so a 500 MiB file showed as 0 B for the whole upload. The row takes the
- * copy's size when the write is admitted (open_write). An upload is held inside the provider by the fake's gate while the row
- * is read, and the stall watchdog is off (as in [HydrationTestEnv]): with it on, virtual time fails the held upload as stalled.
+ * copy's size when the write is admitted (open_write), and again before the first attempt of every run of it: the start's
+ * replay and the retry rounds submit a never-uploaded row without passing an open_write. An upload is held inside the
+ * provider by the fake's gate while the row is read, and the stall watchdog is off (as in [HydrationTestEnv]): with it on,
+ * virtual time fails the held upload as stalled.
  */
 class StatusPendingBytesTest {
     private class Env(
@@ -106,6 +108,33 @@ class StatusPendingBytesTest {
 
             assertTrue(opened is OpenResult.Ok, "the recovery open is admitted: $opened")
             admittedBytes(hydration, env, "/big.bin", bytes)
+        }
+
+    @Test
+    fun `an upload the engine replays at its start counts the row's bytes as pending while it is in flight`() =
+        runTest {
+            val env = env()
+            // A file written through the mount whose open_write never reached the daemon: its row is the create's, without a size.
+            val bytes = bytesOf(123_456)
+            createdAndWritten(env.hydration(this), "/big.bin", bytes)
+            assertEquals(0L, assertNotNull(env.db.getEntry("/big.bin")).localSize, "precondition: the row carries no size")
+            // The daemon starts again and drains the backlog with no client connected.
+            val restarted = env.hydration(this)
+            val gate = CompletableDeferred<Unit>().also { env.provider.uploadGate = it }
+
+            assertEquals(1, restarted.replayPendingUploads())
+            advanceUntilIdle()
+            assertEquals(1, restarted.uploadHealth().inFlight, "precondition: the replayed upload is inside the provider")
+
+            val row = assertNotNull(env.db.getEntry("/big.bin"))
+            assertEquals(
+                bytes.size.toLong(),
+                env.db.statusAggregates().pendingBytes,
+                "the row while the replayed upload runs: isHydrated=${row.isHydrated} localSize=${row.localSize} remoteId=${row.remoteId}",
+            )
+
+            gate.complete(Unit)
+            advanceUntilIdle()
         }
 
     @Test

@@ -1208,6 +1208,9 @@ class HydrationImpl(
         } catch (e: Exception) {
             return failedUploadCompletion(path, handleId, e, tx)
         }
+        // gkrost/unidrive-cli#1452: a row the cloud has never seen takes its copy's size before its first attempt. The writes openForWriteAdmitted
+        // admits are stamped there; the start's replay, a retry round and a parent's back offer submit the row without one.
+        runCatching { stateDb.getEntry(path)?.takeIf { it.remoteId == null }?.let { stateDb.recordPendingWriteSize(path, Files.size(cachePath)) } }
         var lastFailure: Exception? = null
         // archive#1217: an attempt that landed its item while a rename moved the row, and whose move to the new path failed:
         // the next attempt retries that move instead of uploading the bytes a second time.
