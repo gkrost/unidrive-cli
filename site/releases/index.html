@@ -7,6 +7,8 @@
 <meta property="og:title" content="UniDrive CLI release notes">
 <meta property="og:description" content="Release history, upgrade notes and the upcoming v0.0.6.">
 <meta property="og:type" content="website">
+<meta property="og:url" content="https://unidrive.krost.org/releases/">
+<link rel="canonical" href="https://unidrive.krost.org/releases/">
 <meta name="theme-color" content="#f8f7f3" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1114" media="(prefers-color-scheme: dark)">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
@@ -26,7 +28,7 @@
         <li><a href="../install/">Install</a></li>
         <li><a href="./" aria-current="page">Releases</a></li>
         <li><a href="../#security">Security</a></li>
-        <li><a href="https://github.com/gkrost/unidrive-cli/releases">GitHub releases</a></li>
+        <li><a href="https://github.com/gkrost/unidrive-cli">GitHub</a></li>
       </ul>
     </nav>
   </div>
@@ -53,8 +55,25 @@
     </nav>
 
     <div>
-      <!-- OWNER: after tagging v0.0.6 and publishing its release, replace the two placeholders below (date and assets),
-           change the badge to "Released", and move the "Latest signed" line on the home page and the install page to 0.0.6. -->
+      <!-- OWNER checklist, after tagging v0.0.6 and publishing its GitHub release
+           (scripts/site/test_site_consistency.py fails until the version strings agree):
+           This page
+           1. v0.0.6 entry: replace the date placeholder and the assets placeholder (list the five files and link the release,
+              as the v0.0.5 entry does); change the Changes link from v0.0.5...main to v0.0.5...v0.0.6; drop the sentence
+              "This entry describes the engine on main."
+           2. v0.0.6 entry: remove the "upcoming" class from the article, and change its badge from
+              <span class="badge warn">Upcoming · not tagged yet</span> to <span class="badge ok">Released · latest</span>.
+           3. v0.0.5 entry: demote its badge from "Released · latest" to "Released".
+           4. Table of contents: "v0.0.6 · upcoming" becomes "v0.0.6 · latest", "v0.0.5 · latest" becomes "v0.0.5".
+           5. Lead paragraph and the "Install and verify" link above: name v0.0.6 as the latest signed download.
+           6. Anchors: the v0.0.6 heading carries id="candidate" so old #candidate links land on the next release. Give it
+              id="v006-title" like the other entries (update aria-labelledby), and put id="candidate" on the next upcoming
+              release when one is added.
+           Other pages
+           7. index.html: the "Latest signed" line (v0.0.6, its date) and drop or retarget the "Next" line.
+           8. install/index.html: ver=0.0.6, the heading "Signed Java jar (v0.0.6)", both release links, the asset name in
+              step 1 and the "The next release" section.
+           9. android.html: "the latest is v0.0.6". -->
       <article class="release upcoming" id="v0.0.6" aria-labelledby="candidate">
         <div class="release-head">
           <h2 id="candidate">v0.0.6</h2>
@@ -168,7 +187,7 @@
 
         <h3>UniDrive and Internxt Desktop on Windows</h3>
         <p>Two runs per client used the same seeded payload of 323 files (113,368,230 bytes) on Internxt. The table shows elapsed seconds for the desktop reader-count sweep and the two UniDrive reruns, with the clients measured in different time windows on 22–23 November. UniDrive ran engine <code>0a9fb431</code>. These measurements predate v0.0.5.</p>
-        <div class="table-scroll">
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Benchmark timings">
           <table class="timings">
             <caption>Elapsed time in seconds, minimum to maximum</caption>
             <thead><tr><th scope="col">Operation</th><th scope="col">UniDrive</th><th scope="col">Internxt Desktop</th></tr></thead>
@@ -195,7 +214,7 @@
       </div>
       <div>
         <p class="foot-title">Site</p>
-        <ul><li><a href="../">Home</a></li><li><a href="../install/">Install</a></li><li><a href="../android.html">Android status</a></li></ul>
+        <ul><li><a href="../">Home</a></li><li><a href="../install/">Install</a></li><li><a href="../releases/">Release notes</a></li><li><a href="../android.html">Android status</a></li></ul>
       </div>
       <div>
         <p class="foot-title">Project</p>

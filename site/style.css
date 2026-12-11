@@ -27,6 +27,7 @@ img,svg{max-width:100%}
 a{color:var(--accent);text-underline-offset:.18em;text-decoration-thickness:1px}
 a:hover{text-decoration-thickness:2px}
 :focus-visible{outline:3px solid var(--focus);outline-offset:3px;border-radius:3px}
+[id]{scroll-margin-top:1rem}
 code,kbd,pre{font-family:var(--mono);font-size:.9em}
 :not(pre)>code{background:var(--sunk);border:1px solid var(--line);border-radius:5px;padding:.05em .35em;overflow-wrap:anywhere}
 h1,h2,h3{line-height:1.18;letter-spacing:-.02em;margin:0 0 .6rem}
@@ -53,7 +54,6 @@ p{margin:0 0 1rem}
 .badge{display:inline-block;font:600 .72rem/1 var(--mono);letter-spacing:.04em;text-transform:uppercase;padding:.32rem .5rem;border-radius:999px;border:1px solid currentColor;white-space:nowrap;vertical-align:middle}
 .badge.ok{color:var(--ok);background:var(--ok-soft)}
 .badge.warn{color:var(--warn);background:var(--warn-soft)}
-.badge.info{color:var(--accent);background:var(--accent-soft)}
 .badge.closed{color:var(--closed);background:var(--closed-soft)}
 .badge.muted{color:var(--muted);background:var(--sunk)}
 
@@ -195,4 +195,21 @@ pre code{font-size:.86rem;white-space:pre}
   .foot-grid{grid-template-columns:minmax(0,1fr)}
   .site-nav ul{gap:.2rem 1rem}
   .release-strip .what{min-width:0;width:100%}
+}
+
+/* Windows high contrast and other forced-colour modes drop backgrounds: keep the engine layer, badges and buttons outlined. */
+@media (forced-colors:active){
+  .layer.engine,.btn,.badge,.placeholder,.note,.card,.release{border:1px solid CanvasText}
+  .brand .mark-bg{fill:CanvasText}
+  .brand .mark-fg{fill:Canvas}
+}
+
+@media print{
+  .skip,.site-nav,.toc,.actions{display:none}
+  body{background:#fff;color:#000}
+  .site-head,.site-foot,.band{border-color:#999}
+  .doc-grid{grid-template-columns:minmax(0,1fr)}
+  pre{white-space:pre-wrap;background:#fff;color:#000;border-color:#999}
+  pre code{white-space:pre-wrap}
+  .prose a[href^="http"]::after{content:" (" attr(href) ")";font-size:.8em;overflow-wrap:anywhere}
 }

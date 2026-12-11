@@ -7,6 +7,8 @@
 <meta property="og:title" content="Install UniDrive">
 <meta property="og:description" content="The signed CLI jar, how to verify it, and source builds.">
 <meta property="og:type" content="website">
+<meta property="og:url" content="https://unidrive.krost.org/install/">
+<link rel="canonical" href="https://unidrive.krost.org/install/">
 <meta name="theme-color" content="#f8f7f3" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e1114" media="(prefers-color-scheme: dark)">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
@@ -61,7 +63,7 @@ gpg --verify unidrive-${ver}.jar.sha256.asc unidrive-${ver}.jar.sha256 &amp;&amp
 
     <h2 id="key">Release signing key</h2>
     <p>The <a href="unidrive-releases.gpg">release public key</a> is provided at its existing URL. Its fingerprint is:</p>
-<pre><code>C114 9DEF CF77 CF57 EB78 B3FB 749F EDA7 6CB3 6B2F</code></pre>
+    <p class="fingerprint">C114 9DEF CF77 CF57 EB78 B3FB 749F EDA7 6CB3 6B2F</p>
     <p>Before trusting a key or a package, confirm the fingerprint through an independent trusted channel. A key and fingerprint published on the same site do not independently authenticate each other. Instructions for signed packages will be published when those releases are available.</p>
     <p>Only builds that verify against this key are UniDrive releases. Do not sign in to cloud accounts with a build you cannot verify.</p>
 
@@ -70,8 +72,6 @@ gpg --verify unidrive-${ver}.jar.sha256.asc unidrive-${ver}.jar.sha256 &amp;&amp
 
     <h2 id="next">The next release</h2>
     <p>v0.0.6 is upcoming and not tagged yet. Until its signed assets are published, v0.0.5 is the latest download. The <a href="../releases/#v0.0.6">release notes</a> list what v0.0.6 changes, including upgrade notes for sign-in and Internxt notifications.</p>
-
-    <p class="stamp">Build: <span data-build>development</span></p>
   </div>
 </main>
 
@@ -84,7 +84,7 @@ gpg --verify unidrive-${ver}.jar.sha256.asc unidrive-${ver}.jar.sha256 &amp;&amp
       </div>
       <div>
         <p class="foot-title">Site</p>
-        <ul><li><a href="../">Home</a></li><li><a href="../releases/">Release notes</a></li><li><a href="../android.html">Android status</a></li></ul>
+        <ul><li><a href="../">Home</a></li><li><a href="../install/">Install</a></li><li><a href="../releases/">Release notes</a></li><li><a href="../android.html">Android status</a></li></ul>
       </div>
       <div>
         <p class="foot-title">Project</p>
@@ -95,7 +95,7 @@ gpg --verify unidrive-${ver}.jar.sha256.asc unidrive-${ver}.jar.sha256 &amp;&amp
         <ul><li><a href="https://github.com/gkrost/unidrive-cli/blob/main/SECURITY.md">Policy</a></li><li><a href="../.well-known/security.txt">security.txt</a></li><li><a href="mailto:oss@unidrive.krost.org">oss@unidrive.krost.org</a></li></ul>
       </div>
     </div>
-    <div class="foot-base"><span>UniDrive · open source under Apache 2.0</span></div>
+    <div class="foot-base"><span>UniDrive · open source under Apache 2.0</span><span class="stamp">Build: <span data-build>development</span></span></div>
   </div>
 </footer>
 </body>
