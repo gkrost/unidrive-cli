@@ -299,18 +299,21 @@ class LsCommand : Callable<Int> {
          * #825: a provider that answers a missing folder with a not-found error (Internxt: `Folder not found: X in X`)
          * gets the same metadata probe, so `ls --live` says `no such remote path` instead of the provider's raw error,
          * and a file path that the folder walk refuses still lists. #1453: OneDrive refuses the children of a file with
-         * a 422 `notSupported` instead, which gets the same probe ([RemoteErrors.isNotAFolder]). Any other failure propagates.
+         * a 422 `notSupported` instead, which gets the same probe ([RemoteErrors.isNotAFolder]); a path the probe says is
+         * a folder fails with that refusal, never as an empty listing. Any other failure propagates.
          */
         @Suppress("TooGenericExceptionCaught") // classified by RemoteErrors.isNotFound/isNotAFolder, anything else is rethrown unchanged
         internal suspend fun listLive(
             provider: CloudProvider,
             normalized: String,
         ): List<CloudItem>? {
+            var notAFolder: Exception? = null
             val children =
                 try {
                     provider.listChildren(normalized)
                 } catch (e: Exception) {
                     if (normalized == "/" || !(RemoteErrors.isNotFound(e) || RemoteErrors.isNotAFolder(e))) throw e
+                    if (RemoteErrors.isNotAFolder(e)) notAFolder = e
                     null
                 }
             if (normalized == "/" || !children.isNullOrEmpty()) return children
@@ -321,7 +324,11 @@ class LsCommand : Callable<Int> {
                     if (RemoteErrors.isNotFound(e)) return null
                     throw e
                 }
-            if (children == null) return if (self.isFolder) emptyList() else listOf(self)
+            if (children == null) {
+                if (!self.isFolder) return listOf(self)
+                notAFolder?.let { throw it }
+                return emptyList()
+            }
             return if (self.isFolder) children else listOf(self)
         }
 

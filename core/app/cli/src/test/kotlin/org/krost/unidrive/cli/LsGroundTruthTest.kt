@@ -149,6 +149,16 @@ class LsGroundTruthTest {
         assertSame(probeFailure, thrown)
     }
 
+    // The refusal is a fall-through only for what the probe proves a file: a path whose metadata says folder, refused as
+    // not a folder, is the provider contradicting itself, and listing it as empty would hide that behind exit 0.
+    @Test
+    fun `a folder the provider refuses as not a folder fails with the refusal, never an empty listing`() {
+        Files.createDirectories(dir.resolve("sub"))
+        val refusal = notAFolder()
+        val thrown = assertFailsWith<RemoteNotAFolderException> { runBlocking { LsCommand.listLive(oneDriveShaped(refusal), "/sub") } }
+        assertSame(refusal, thrown)
+    }
+
     // The command of the issue, `unidrive ls --live /folder/file.bin`, with the provider the CLI is given answering
     // like OneDrive; the metadata probe reads the real directory.
     @Test
