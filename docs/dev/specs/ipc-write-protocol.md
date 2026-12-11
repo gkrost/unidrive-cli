@@ -1191,10 +1191,11 @@ the cancel came keeps no handle and still ends `cancelled`.
   before the failure handler, so a stopped upload stamps no failure on its row. A never-uploaded row stays in the
   pending set and is replayed at the next start; an overwrite is found by the dirty replay (the cache copy differs
   from the row's baseline, or an edit base is noted). An upload that was cut restarts from byte 0 (multipart per-part
-  resume across a restart is open, #72).
-- **Limits are constructor parameters, not profile settings:** the transfer budget (`ProviderMetadata.maxConcurrentTransfers`),
-  the queue depth (256), the attempts (3) and the cache access grace (60 s) are logged once at start
-  (`hydration limits: transfer budget …, upload queue depth …`). Profile keys for them are open (#72).
+  resume across a restart is not built; #72 closed without it).
+- **Limits:** the transfer budget, the queue depth and the cache access grace are profile keys
+  (`max_concurrent_transfers`, clamped to `ProviderMetadata.maxConcurrentTransfers`; `upload_queue_depth`, default 256;
+  `cache_access_grace_ms`, default 60 s; #72). The attempts (3) are a constant. All are logged once at start
+  (`hydration limits: transfer budget …, upload queue depth …`).
   Failures that are never retried emit `retry_scheduled:false` at once: a `conflict` (the cloud copy
   changed under the edit), an upload whose row or cache copy has vanished while it was queued (renamed away,
   unlinked, reaped), a name the drive refuses (`similar_name`, `blocked_by_parent`, below), and an upload whose folder
