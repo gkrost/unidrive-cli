@@ -4,17 +4,28 @@ import org.krost.unidrive.io.childProcessBuilder
 import org.krost.unidrive.io.stripPassphrases
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcServer
+import org.krost.unidrive.sync.ProfileInfo
 import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.SyncEngine
 import picocli.CommandLine.Command
 import picocli.CommandLine.Option
 import picocli.CommandLine.Parameters
 import picocli.CommandLine.ParentCommand
+import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.concurrent.TimeUnit
 
+/**
+ * `unidrive mount`: mounts a profile as a FUSE filesystem through the co-daemon and stays in the foreground until the
+ * mount is unmounted or stopped. Exit codes: 0 when the co-daemon ended cleanly; 143 on a stop; 64 ([EX_USAGE]) for a
+ * co-daemon too old for its arguments; 78 ([EX_CONFIG]) for a refusal that restarting cannot fix — a wrong-mode or
+ * modeless profile, a missing co-daemon binary, or a daemon that refused its start with 78 (credentials it cannot
+ * sign in with, an IPC setup that could not be made owner-only, a vault that refuses to run locked). In the last case
+ * the co-daemon is not started and the daemon's own last line ends the output. The shipped mount unit counts 78 and
+ * 143 as a clean stop.
+ */
 @Command(
     name = "mount",
     description = ["Mount a unidrive profile as a FUSE filesystem (Linux co-daemon)"],
@@ -77,10 +88,23 @@ class MountCommand : Runnable {
         // archive#142: the first client connection starts the profile's daemon — a fresh machine's
         // `unidrive mount /path` works without the operator having seen the word "daemon". When the
         // spawn is not possible the co-daemon's own error below still speaks, unchanged.
-        DaemonAutospawn.ensureDaemonRunning(
-            profileName = profile.name,
-            configDir = parent.providerConfigDir(),
-        )
+        val daemonExit =
+            daemonSpawnStep(
+                profileName = profile.name,
+                keyringUnavailable = startWaitsForKeyring(parent, profile),
+                ensure = { waitTimeoutMs ->
+                    DaemonAutospawn.ensureDaemonRunning(
+                        profileName = profile.name,
+                        configDir = parent.providerConfigDir(),
+                        waitTimeoutMs = waitTimeoutMs,
+                    )
+                },
+            )
+        if (daemonExit != null) {
+            // The spawner's message ended with the daemon's own line; the mount adds nothing below it.
+            System.exit(daemonExit)
+            return
+        }
 
         Files.createDirectories(cacheRoot)
         // IPC protocol 2 (archive#632): the co-daemon authenticates every connection with the profile's
@@ -214,6 +238,44 @@ class MountCommand : Runnable {
 
         fun checkBinaryExists(binary: Path): Int =
             if (Files.isExecutable(binary) || Files.exists(binary)) 0 else EX_CONFIG
+
+        /**
+         * Whether the daemon's start will wait for the user keyring: the reading of the daemon's own start gate
+         * (`credentialHealthGate`, DaemonCommand.kt), taken here so the mount can wait as long. The vault is left out
+         * of the read — it may need a passphrase that nobody can type here, and a profile that starts locked is still
+         * mounted. The reading is advisory: one that cannot be taken answers false, and the start keeps the usual wait.
+         */
+        internal fun startWaitsForKeyring(
+            parent: Main,
+            profile: ProfileInfo,
+        ): Boolean =
+            runCatching { keyringUnavailable(parent.checkCredentialHealth(profile, parent.providerConfigDir(), useVault = false)) }
+                .getOrDefault(false)
+
+        /**
+         * The mount's daemon step: [ensure] is [DaemonAutospawn.ensureDaemonRunning], asked to wait out a locked
+         * keyring when [keyringUnavailable] says the start will sit on one; one line on [err] says so before the wait.
+         * Returns null when the mount goes on to its co-daemon — a daemon serves, or none does and the co-daemon's own
+         * error speaks, as before. Returns [EX_CONFIG] when the daemon this start ran refused with
+         * [DAEMON_REFUSAL_EXIT]: the mount ends with that code and never starts the co-daemon.
+         */
+        internal fun daemonSpawnStep(
+            profileName: String,
+            keyringUnavailable: Boolean,
+            ensure: (waitTimeoutMs: Long) -> Int?,
+            err: PrintStream = System.err,
+        ): Int? {
+            val waitTimeoutMs =
+                if (keyringUnavailable) KEYRING_WAIT_BUDGET_MS + KEYRING_WAIT_INTERVAL_MS else DaemonAutospawn.DEFAULT_WAIT_TIMEOUT_MS
+            if (keyringUnavailable) {
+                err.println(
+                    "unidrive mount: waiting up to ${KEYRING_WAIT_BUDGET_MS / 60_000} min for the user keyring (profile '$profileName'); " +
+                        "the daemon start is waiting with it",
+                )
+            }
+            val exit = ensure(waitTimeoutMs)
+            return if (exit == DAEMON_REFUSAL_EXIT) EX_CONFIG else null
+        }
 
         /** The co-daemon's environment from [parent]: no passphrase variable, the default log level applied. */
         internal fun coDaemonEnv(parent: Map<String, String>): MutableMap<String, String> =

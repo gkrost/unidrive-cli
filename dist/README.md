@@ -72,7 +72,8 @@ Before each start it clears only a dead FUSE endpoint (one whose directory no lo
 mount leaves behind), so a crashed mount does not block the next start while a live mount you started by
 hand at the same directory survives. After each stop it unmounts the mount point without that check — the
 endpoint is the unit's own then. Do not point two mounts at the same directory. The JVM exits 143 on a stop
-and 78 for a permanent refusal (a wrong-mode or modeless profile, or no `unidrive-mount` binary installed);
+and 78 for a permanent refusal (a wrong-mode or modeless profile, no `unidrive-mount` binary installed, or the
+daemon the mount started refusing with 78 — then the co-daemon is not started);
 the units count both as a clean stop instead of restarting. `fusermount3` is expected at
 `/usr/bin/fusermount3` (FUSE 3); FUSE 2 systems that ship only `fusermount` are not supported and need the
 unit edited.
