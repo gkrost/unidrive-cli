@@ -129,6 +129,32 @@ class LsGroundTruthTest {
         assertFailsWith<GraphApiException> { runBlocking { LsCommand.listLive(provider, "/a.txt") } }
     }
 
+    // The command of the issue, `unidrive ls --live /folder/file.bin`, with the provider the CLI is given answering
+    // like OneDrive; the metadata probe reads the real directory.
+    @Test
+    fun `ls --live on a file path exits 0 and prints that file when the provider refuses its children as not a folder`() {
+        Files.writeString(dir.resolve("a.txt"), "hi")
+        val remote = TestScratch.directory("ls-ground-truth-remote")
+        Files.writeString(
+            dir.resolve("config.toml"),
+            """
+            |[providers.lstest]
+            |type = "localfs"
+            |sync_root = "${dir.resolve("root").toString().replace('\\', '/')}"
+            |root_path = "${remote.toString().replace('\\', '/')}"
+            """.trimMargin(),
+        )
+        val main =
+            object : Main() {
+                override fun createProvider(): CloudProvider = oneDriveShaped(graphRefusal(422))
+            }
+        val code = CommandLine(main).execute("-c", dir.toString(), "-p", "lstest", "ls", "--live", "/a.txt")
+        assertEquals(0, code, err.toString(Charsets.UTF_8))
+        val stdout = out.toString(Charsets.UTF_8)
+        assertEquals(1, stdout.lines().count { it.isNotBlank() }, stdout)
+        assertTrue(stdout.startsWith("a.txt"), stdout)
+    }
+
     @Test
     fun `ls --live on a missing path exits 1 with the command's own wording`() {
         val remote = TestScratch.directory("ls-ground-truth-remote")
