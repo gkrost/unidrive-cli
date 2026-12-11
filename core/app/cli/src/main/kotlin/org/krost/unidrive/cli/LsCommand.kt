@@ -317,13 +317,7 @@ class LsCommand : Callable<Int> {
                     null
                 }
             if (normalized == "/" || !children.isNullOrEmpty()) return children
-            val self =
-                try {
-                    provider.getMetadata(normalized)
-                } catch (e: Exception) {
-                    if (RemoteErrors.isNotFound(e)) return null
-                    throw e
-                }
+            val self = metadataOrNull(provider, normalized) ?: return null
             if (children == null) {
                 if (!self.isFolder) return listOf(self)
                 notAFolder?.let { throw it }
@@ -331,6 +325,18 @@ class LsCommand : Callable<Int> {
             }
             return if (self.isFolder) children else listOf(self)
         }
+
+        // The metadata probe of [listLive]: null when the provider says [normalized] does not exist.
+        @Suppress("TooGenericExceptionCaught") // classified by RemoteErrors.isNotFound, anything else is rethrown unchanged
+        private suspend fun metadataOrNull(
+            provider: CloudProvider,
+            normalized: String,
+        ): CloudItem? =
+            try {
+                provider.getMetadata(normalized)
+            } catch (e: Exception) {
+                if (RemoteErrors.isNotFound(e)) null else throw e
+            }
 
         // hydration.list reply entry shape (serialiseListEntries in HydrationIpcHandler):
         //   {"path":"...","size":N,"mtime_ms":N,"hydrated":bool,"folder":bool[,<additive fields>]}
