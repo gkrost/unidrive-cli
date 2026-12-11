@@ -686,6 +686,145 @@ class DaemonAutospawnTest {
         assertNull(ok)
     }
 
+    // gkrost/unidrive-cli#1449: a daemon start that cannot reach the user keyring waits for it, up to 10 min, and says
+    // so in its start log. A caller that asked for the keyring wait believes that line and waits with it, past its own
+    // timeout; before, the mount gave up after 60 s and its unit killed the waiting daemon. Here the usual timeout is
+    // 300 ms and the daemon serves after about 1.4 s.
+    @Test
+    fun `a spawned daemon that says it waits for the keyring is waited for past the usual timeout`() {
+        var probes = 0
+        val exit =
+            DaemonAutospawn.ensureDaemonRunning(
+                profileName = "p",
+                configDir = TestScratch.directory("autospawn-keyring-wait"),
+                waitTimeoutMs = 300,
+                keyringWaitMs = 10_000,
+                probe = { _, _ -> ++probes > 8 },
+                locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                spawn = keyringWaitingDaemon("p"),
+            )
+        assertNull(exit, "the daemon came up after its keyring wait and is mounted")
+    }
+
+    // The wait is silent for minutes: one line says what it is for, once, and how long it may last.
+    @Test
+    fun `the keyring wait is announced once with its length`() {
+        var probes = 0
+        val message =
+            capturingErr {
+                DaemonAutospawn.ensureDaemonRunning(
+                    profileName = "p",
+                    configDir = TestScratch.directory("autospawn-keyring-line"),
+                    waitTimeoutMs = 300,
+                    keyringWaitMs = 10 * 60_000L,
+                    probe = { _, _ -> ++probes > 8 },
+                    locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                    spawn = keyringWaitingDaemon("p"),
+                )
+            }
+        val line = "unidrive: the daemon for profile 'p' is waiting for the user keyring; waiting up to 10 min with it ..."
+        assertEquals(1, message.lines().count { it == line }, message)
+    }
+
+    // A keyring that stays locked runs the wait out. The timeout then names the time the caller waited, not the usual
+    // timeout it began with.
+    @Test
+    fun `a keyring wait that runs out is reported with the time it took`() {
+        val message =
+            capturingErr {
+                val exit =
+                    DaemonAutospawn.ensureDaemonRunning(
+                        profileName = "p",
+                        configDir = TestScratch.directory("autospawn-keyring-runs-out"),
+                        waitTimeoutMs = 300,
+                        keyringWaitMs = 2_000,
+                        probe = { _, _ -> false },
+                        locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                        spawn = keyringWaitingDaemon("p"),
+                    )
+                assertEquals(1, exit)
+            }
+        assertTrue("did not come up within 2 s" in message, message)
+    }
+
+    // The longer wait is the keyring's alone: a daemon that is slow for any other reason keeps the usual timeout, and
+    // no line claims a keyring wait that is not going on.
+    @Test
+    fun `a slow daemon that does not wait for the keyring keeps the usual timeout`() {
+        val message =
+            capturingErr {
+                val exit =
+                    DaemonAutospawn.ensureDaemonRunning(
+                        profileName = "p",
+                        configDir = TestScratch.directory("autospawn-slow-other"),
+                        waitTimeoutMs = 300,
+                        keyringWaitMs = 10_000,
+                        probe = { _, _ -> false },
+                        locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                        spawn = { _, log ->
+                            Files.writeString(log, "unidrive daemon: compacting state.db\n")
+                            ({ null })
+                        },
+                    )
+                assertEquals(1, exit)
+            }
+        assertTrue("did not come up within 0 s" in message, message)
+        assertFalse("keyring" in message, message)
+    }
+
+    // A caller that did not ask for the keyring wait (refresh) keeps its own timeout, whatever the daemon says.
+    @Test
+    fun `a caller that asks for no keyring wait keeps its timeout while the daemon waits for the keyring`() {
+        val message =
+            capturingErr {
+                val exit =
+                    DaemonAutospawn.ensureDaemonRunning(
+                        profileName = "p",
+                        configDir = TestScratch.directory("autospawn-no-wait"),
+                        waitTimeoutMs = 300,
+                        probe = { _, _ -> false },
+                        locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                        spawn = keyringWaitingDaemon("p"),
+                    )
+                assertEquals(1, exit)
+            }
+        assertTrue("did not come up within 0 s" in message, message)
+        assertFalse("is waiting for the user keyring" in message, message)
+    }
+
+    // Only the log of the daemon this call started is read: it was begun fresh at the spawn. A live holder this call
+    // did not start may have its output elsewhere (a unit's journal), and the file can hold an earlier start's line.
+    @Test
+    fun `a keyring line this call's own daemon did not print is not believed`() {
+        val dir = TestScratch.directory("autospawn-stale-line")
+        Files.writeString(dir.resolve("daemon-spawn.log"), daemonKeyringWaitLine("p") + "\n")
+        val message =
+            withLock(DaemonLockCheck.Running(4242)) {
+                capturingErr {
+                    val exit =
+                        DaemonAutospawn.ensureDaemonRunning(
+                            profileName = "p",
+                            configDir = dir,
+                            waitTimeoutMs = 300,
+                            keyringWaitMs = 10_000,
+                            probe = { _, _ -> false },
+                            locateJar = { error("nothing is spawned over a live holder") },
+                            spawn = { _, _ -> error("nothing is spawned over a live holder") },
+                        )
+                    assertEquals(1, exit)
+                }
+            }
+        assertTrue("did not come up within 0 s" in message, message)
+        assertFalse("is waiting for the user keyring" in message, message)
+    }
+
+    // A started daemon that prints its keyring line into the start log, as the daemon's credential gate does, and runs on.
+    private fun keyringWaitingDaemon(profileName: String): (List<String>, Path) -> SpawnedChild? =
+        { _, log ->
+            Files.writeString(log, "boot\n" + daemonKeyringWaitLine(profileName) + "\n")
+            ({ null })
+        }
+
     // gkrost/unidrive-cli#455: the spawned daemon does not die with the client's terminal.
     @Test
     fun `off Windows the daemon starts under setsid when there is one, otherwise as before`() {
