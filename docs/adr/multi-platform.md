@@ -1,5 +1,7 @@
 # Multi-platform core
 
+> **Status: accepted; in force.** State of the surfaces on 2026-12-11: the Linux daemon ships (releases v0.0.3, v0.0.5 and v0.0.6, a signed Java jar; the apt, dnf, AUR and tarball channels are not published yet). The Windows client, the Android app and the Linux UI are developed in their own repositories; the site's Android page says there is no public APK. The table below is the 2026-10 wording; the Windows row's rename and delete items are not rechecked here (master tracking: #21, open).
+
 ## Context
 
 The earlier ADRs `linux-only.md` and `shipping-surface.md` declared a Linux-only shipping target with the smallest possible surface — one CLI, two providers, no shell extensions, no UI tier, no non-Linux platforms. That was the right call for the slim phase: it let the core stabilise without paying maintenance tax for abandoned half-built surfaces.

@@ -344,6 +344,7 @@ core/app/sync-tracking/
     TrackingReconciler.kt   # pure per-path reconciliation
     TrackingSet.kt          # interface + SqliteTrackingSet impl (tracking.db)
     BatchGuard.kt           # max delete ratio (spec Amendment 3)
+    DeltaAbsence.kt         # which tracked paths an incremental delta marks remote-absent
     TrackingEngine.kt       # orchestrator
   (the `unidrive ts` picocli commands and their CliExtension registration live in :app:cli,
    core/app/cli/src/main/kotlin/org/krost/unidrive/tracking/TrackingCli.kt)

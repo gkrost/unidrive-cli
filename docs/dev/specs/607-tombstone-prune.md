@@ -1,6 +1,6 @@
 # #607 item 1: pruning tombstones (design)
 
-Status: owner decision 2026-11-30: P4a (30 days). P1 to P4a are built on `feature/607-tombstone-prune`; P5 is not. Checked against `origin/main` at `780854cc`. All `file:line` references are on that commit.
+Status: implemented (PR #1170, 2026-12-01). P1 to P4a are on `main`: the daemon purges once a day, the index `idx_sync_entries_deleted_at` serves the selection, `doctor` splits the dead rows, and the default retention is 30 days (P4a). P5 (the producer of the dead rows) is #1183, closed 2026-12-07. The text below is the design as written on 2026-11-30 and is kept for its rationale; its `file:line` references are those of `780854cc` and have moved.
 
 ## The reading
 

@@ -1,5 +1,7 @@
 # `unidrive rm`: delete a remote file or folder
 
+**Status:** implemented (`RmCommand.kt`).
+
 `unidrive -p <profile> rm [-r] [--permanent] [--yes] [--json] <remotePath>` deletes one remote file, or with `-r` one remote folder
 with everything in it, through the provider's own delete. Source: `core/app/cli/.../RmCommand.kt`.
 
