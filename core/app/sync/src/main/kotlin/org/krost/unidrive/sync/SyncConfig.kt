@@ -39,7 +39,7 @@ internal fun decodeRawSyncConfig(
     try {
         ktoml.decodeFromString(RawSyncConfig.serializer(), content)
     } catch (e: Exception) {
-        val bad = findInvalidTomlEscape(content)?.let { invalidEscapeMessage(source, it) } ?: wrongTypeMessage(source, e) ?: throw e
+        val bad = findInvalidTomlEscape(content)?.let { invalidEscapeMessage(source, it) } ?: wrongTypeMessage(source, content, configKeyTypes, e) ?: throw e
         throw IllegalArgumentException(bad, e)
     }
 

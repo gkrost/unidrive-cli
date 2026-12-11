@@ -44,6 +44,15 @@ class SyncConfigWrongTypeTest {
 
     private fun ktomlFailure(text: String): Exception = assertFailsWith<Exception> { ktoml.decodeFromString(Probe.serializer(), text) }
 
+    // The reader's message keeps what it was given: the exception ktoml raised for the same content, message and class.
+    private fun assertKtomlKept(content: String) {
+        val own = assertFailsWith<TomlDecodingException> { ktoml.decodeFromString(RawSyncConfig.serializer(), content) }
+        assertTrue("Cannot decode the key" in own.message.orEmpty(), "the case must be of the wrong-type shape: $content")
+        val e = assertFailsWith<TomlDecodingException> { SyncConfig.parseRaw(content) }
+        assertEquals(own::class, e::class, content)
+        assertEquals(own.message, e.message, content)
+    }
+
     private val pointer = "docs/config-schema/config.schema.json lists every key with the type it takes."
 
     private fun house(
@@ -54,7 +63,7 @@ class SyncConfigWrongTypeTest {
         given: String,
         source: String = "config.toml",
     ): String = "$source line $line: the key '$key' must be $wanted (e.g. $key = $example); " +
-        "the file gives '$given', which does not fit. $pointer"
+        "the file gives $given, which does not fit. $pointer"
 
     @Test
     fun `a quoted number for a whole-number key fails naming file line key wanted type and value`() {
@@ -63,43 +72,60 @@ class SyncConfigWrongTypeTest {
                 SyncConfig.parseRaw(config("""xtra_name_encryption_acknowledged = "1""""))
             }
         assertEquals(IllegalArgumentException::class, e::class, "the class of the escape case, not the one that exits 78")
-        assertEquals(house(3, "xtra_name_encryption_acknowledged", "a whole number", "1", "1"), e.message)
+        assertEquals(house(3, "xtra_name_encryption_acknowledged", "a whole number", "1", "'1'"), e.message)
         assertIs<TomlDecodingException>(e.cause, "ktoml's failure stays the cause")
     }
 
     @Test
     fun `a key that takes a Long is called a whole number too`() {
         val e = assertFailsWith<IllegalArgumentException> { SyncConfig.parseRaw(config("""hydration_cache_max_bytes = "1073741824"""")) }
-        assertEquals(house(3, "hydration_cache_max_bytes", "a whole number", "1", "1073741824"), e.message)
+        assertEquals(house(3, "hydration_cache_max_bytes", "a whole number", "1", "'1073741824'"), e.message)
     }
 
     @Test
     fun `a quoted word for a boolean key fails the same way`() {
         val e = assertFailsWith<IllegalArgumentException> { SyncConfig.parseRaw(config("""webhook = "yes"""")) }
-        assertEquals(house(3, "webhook", "true or false", "true", "yes"), e.message)
+        assertEquals(house(3, "webhook", "true or false", "true", "'yes'"), e.message)
     }
 
     @Test
     fun `a boolean given to a text key fails the same way`() {
         val e = assertFailsWith<IllegalArgumentException> { SyncConfig.parseRaw(config("""label = true""")) }
-        assertEquals(house(3, "label", "text", "\"text\"", "true"), e.message)
+        assertEquals(house(3, "label", "text", "\"text\"", "'true'"), e.message)
     }
 
     @Test
-    fun `a list given to a key that takes one value is worded the same way`() {
-        val e = assertFailsWith<IllegalArgumentException> { SyncConfig.parseRaw(config("""region = ["eu-central-1"]""")) }
-        val msg = e.message.orEmpty()
-        // ktoml renders a list by its element objects, so the quoted value is not pinned; the frame around it is.
-        assertTrue(
-            msg.startsWith("""config.toml line 3: the key 'region' must be text (e.g. region = "text"); the file gives '["""),
-            msg,
-        )
-        assertTrue(msg.endsWith("]', which does not fit. $pointer"), msg)
+    fun `a list given to a key that takes one value is called a list`() {
+        val lists =
+            listOf(
+                """region = ["eu-central-1"]""",
+                "region = [\n  \"eu-central-1\",\n]",
+            )
+        for (list in lists) {
+            val e = assertFailsWith<IllegalArgumentException> { SyncConfig.parseRaw(config(list)) }
+            assertEquals(house(3, "region", "text", "\"text\"", "a list"), e.message, list)
+        }
+    }
+
+    @Test
+    fun `a text value that looks like a list is quoted, not called a list`() {
+        val e = assertFailsWith<IllegalArgumentException> { SyncConfig.parseRaw(config("""webhook = "[true]"""")) }
+        assertEquals(house(3, "webhook", "true or false", "true", "'[true]'"), e.message)
+    }
+
+    @Test
+    fun `a value with a line break is worded the same way`() {
+        val multiLine =
+            assertFailsWith<IllegalArgumentException> { SyncConfig.parseRaw("[general]\npoll_interval = \"\"\"\n60\n\"\"\"\n") }
+        assertEquals(house(2, "poll_interval", "a whole number", "1", "'60\n'"), multiLine.message)
+        val escapedNewline =
+            assertFailsWith<IllegalArgumentException> { SyncConfig.parseRaw("[general]\npoll_interval = \"5\\n6\"\n") }
+        assertEquals(house(2, "poll_interval", "a whole number", "1", "'5\n6'"), escapedNewline.message)
     }
 
     @Test
     fun `a key that takes a number with a decimal point is called a number`() {
-        assertEquals(house(1, "number", "a number", "1.0", "1.5"), wrongTypeMessage("config.toml", ktomlFailure("""number = "1.5"""")))
+        assertEquals(house(1, "number", "a number", "1.0", "'1.5'"), wrongTypeMessage("config.toml", "", mapOf("number" to "kotlin.Double"), ktomlFailure("""number = "1.5"""")))
     }
 
     @Test
@@ -108,7 +134,7 @@ class SyncConfigWrongTypeTest {
             "] and with the provided type [class java.lang.Integer (Kotlin reflection is not available)]. " +
                 "Please check the type in your Serializable class or it's nullability"
         val e = assertFailsWith<IllegalArgumentException> { SyncConfig.parseRaw(config("""webhook = "$ktomlWords"""")) }
-        assertEquals(house(3, "webhook", "true or false", "true", ktomlWords), e.message)
+        assertEquals(house(3, "webhook", "true or false", "true", "'$ktomlWords'"), e.message)
     }
 
     @Test
@@ -118,7 +144,7 @@ class SyncConfigWrongTypeTest {
             val file = dir.resolve("config.toml")
             Files.writeString(file, config("""webhook = "yes""""))
             val e = assertFailsWith<IllegalArgumentException> { SyncConfig.load(file) }
-            assertEquals(house(3, "webhook", "true or false", "true", "yes", file.toString()), e.message)
+            assertEquals(house(3, "webhook", "true or false", "true", "'yes'", file.toString()), e.message)
         } finally {
             dir.toFile().deleteRecursively()
         }
@@ -133,6 +159,7 @@ class SyncConfigWrongTypeTest {
                     |hydration_cache_max_bytes = 1073741824
                     |webhook = true
                     |label = "Work"
+                    |exclude_patterns = ["/logs/"]
                     """,
                 ),
             )
@@ -141,6 +168,7 @@ class SyncConfigWrongTypeTest {
         assertEquals(1073741824L, provider.hydration_cache_max_bytes)
         assertEquals(true, provider.webhook)
         assertEquals("Work", provider.label)
+        assertEquals(listOf("/logs/"), provider.exclude_patterns)
     }
 
     @Test
@@ -155,7 +183,7 @@ class SyncConfigWrongTypeTest {
                 "a missing equals sign" to "[general]\nlog_file \"x\"\n",
             )
         for ((what, content) in others) {
-                val own = assertFailsWith<TomlDecodingException> { ktoml.decodeFromString(RawSyncConfig.serializer(), content) }
+            val own = assertFailsWith<TomlDecodingException> { ktoml.decodeFromString(RawSyncConfig.serializer(), content) }
             assertTrue("Cannot decode the key" !in own.message.orEmpty(), "$what must not be the wrong-type shape")
             val e = assertFailsWith<TomlDecodingException> { SyncConfig.parseRaw(content) }
             assertEquals(own::class, e::class, what)
@@ -164,10 +192,43 @@ class SyncConfigWrongTypeTest {
     }
 
     @Test
+    fun `a bare word given to a boolean key keeps ktoml's message`() {
+        // The issue's second slip, `yes` without quotes, is not a value TOML knows: ktoml stops before any type is read.
+        val content = "[providers.p]\nwebhook = yes\n"
+        val own = assertFailsWith<TomlDecodingException> { ktoml.decodeFromString(RawSyncConfig.serializer(), content) }
+        assertTrue("should be wrapped" in own.message.orEmpty(), own.message.toString())
+        val e = assertFailsWith<TomlDecodingException> { SyncConfig.parseRaw(content) }
+        assertEquals(own::class, e::class)
+        assertEquals(own.message, e.message)
+    }
+
+    @Test
+    fun `a list key keeps ktoml's message when an element has the wrong type`() {
+        // ktoml names the list's key and the element, and the decoder that failed is the element's.
+        assertKtomlKept("[general]\nexclude_patterns = [true]\n")
+        assertKtomlKept("[providers.p]\npin_patterns = { include = [true] }\n")
+    }
+
+    @Test
+    fun `a key whose serializer reads a second spelling keeps ktoml's message`() {
+        // The decoder that failed is the serializer's second attempt, not the key's declared type. The values are no
+        // lists: ktoml renders a list by its element objects, whose hash differs from one read to the next.
+        assertKtomlKept("[providers.p]\nallow_drive_root = 1979-05-27\n")
+        assertKtomlKept("[providers.p]\nshow_backups = 1979-05-27\n")
+        assertKtomlKept("[providers.p]\nsync_path = true\n")
+    }
+
+    @Test
+    fun `a value inside a table keeps ktoml's message`() {
+        // ktoml names the entry, `a`, which is no key of the config.
+        assertKtomlKept("[providers.p]\nconflict_overrides = { a = true }\n")
+    }
+
+    @Test
     fun `a key of a type the house wording has no words for keeps ktoml's message`() {
         val own = ktomlFailure("""letter = true""")
         assertTrue(own.message.orEmpty().startsWith("Line 1: Cannot decode the key [letter]"), own.message.toString())
-        assertNull(wrongTypeMessage("config.toml", own))
+        assertNull(wrongTypeMessage("config.toml", "", mapOf("letter" to "kotlin.Char"), own))
     }
 
     @Test
