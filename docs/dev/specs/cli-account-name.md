@@ -1,5 +1,7 @@
 # Account name in the sign-in reply and the profile list
 
+**Status:** implemented (`AccountName.kt`; the `account` member of `auth login`, `auth complete` and `profile list` replies).
+
 A front-end needs to tell the user which account a sign-in ended up on (a device-code sign-in uses
 whichever account the browser session holds). The engine therefore reports the account's name.
 

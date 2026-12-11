@@ -4,6 +4,8 @@ Three tests failed once each under machine load and passed alone. This file is t
 the investigation: what was run, at what scale, what was diagnosed, and what was not reproduced.
 Claims below that a reader cannot take from the code cite the exact commands and counts.
 
+Resolved by PR #1384 (2026-12-09); #1349 is closed.
+
 ## The three tests
 
 1. `AsyncOpenReadsRaceTest` (`:app:hydration`): "latch not reached" timeout, 1 failure in about

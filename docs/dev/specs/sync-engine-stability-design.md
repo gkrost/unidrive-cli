@@ -1,6 +1,6 @@
 # Sync-Engine Stability — Design Spec
 
-**Status:** Draft — for implementation planning
+**Status:** partly implemented, otherwise superseded. Built: the default ignore list (`DefaultExcludePatterns.kt`) and the daemon's scheduled enumeration for a mount (`daemon_poll_seconds`). Not built and superseded: `sync.run` / `sync.cancel` and `sync` as a thin daemon client, replaced by one mode per profile (`docs/adr/independent-profiles.md`; archive#141 closes as superseded). Open from this design: a mirror pass triggered by file-system events (#876), and the delete-detection items of OneDrive and Internxt (see #1220). The text below is the draft of its time.
 **Supersedes/relates:** `unidrive-daemon-design.md` (amends the G3 "strictly reactive" contract), `sync-progress-subscriber-set-design.md` (reuses its progress channel), `mount-sync-mode-mutex-design.md` (retires its scaffolding).
 
 ## Goal

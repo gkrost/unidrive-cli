@@ -1,5 +1,7 @@
 # Provider capability contract
 
+> **Status: accepted and implemented** (amended 2026-11-27, #268, closed 2026-12-01). On `main`: `Capability` and `CapabilityResult`, the tier-2 descriptors, `deleteMany` (#972, PR #1191, 2026-12-01) and `CloudProviderConformanceTest` in `:app:core` testFixtures. Still as written: the destructive verbs throw `UnsupportedCapabilityException` until a future SPI version (no issue yet).
+
 ## Context
 
 The `CloudProvider` SPI is wide: `list`, `read`, `write`, `delete`, `delta`, `deltaWithShared`, `handleWebhookCallback`, `share`, `quota`, etc. In practice, adapters implement a subset:
