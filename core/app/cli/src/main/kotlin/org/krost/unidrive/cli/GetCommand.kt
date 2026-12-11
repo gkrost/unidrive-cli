@@ -60,7 +60,7 @@ class GetCommand : Callable<Int> {
         val dbPath = parent.providerConfigDir().resolve("state.db")
         val db = StateDatabase(dbPath)
         db.initialize()
-        // The daemon's own guard, so get leaves alone what the mount treats as keep-local.
+        // The daemon's own guard, so get leaves alone what the profile excludes.
         val guard =
             cliExclusionGuard(config, profile.name, profile.mode, db = db, lost = { path -> db.getEntry(path)?.let { !it.isFolder && it.isPendingUpload } == true }) { path ->
                 db.getEntry(path)?.let { !it.isFolder && it.remoteId != null } == true
