@@ -60,6 +60,7 @@ class MountVerbModeRefusalTest {
 
     private fun withProfile(
         mode: String? = "mount",
+        rootPath: Boolean = true,
         body: (Profile) -> Unit,
     ) {
         val configDir = TestScratch.directory("mount-verbs")
@@ -68,14 +69,14 @@ class MountVerbModeRefusalTest {
             val remote = Files.createDirectories(configDir.resolve("remote"))
             val syncRoot = Files.createDirectories(profileDir.resolve("sync-root"))
             val modeLine = if (mode == null) "" else "mode = \"$mode\"\n"
+            val rootLine = if (rootPath) "root_path = '${remote.toString().replace('\\', '/')}'\n" else ""
             Files.writeString(
                 configDir.resolve("config.toml"),
                 """
                 [providers.$NAME]
                 type = "localfs"
                 ${modeLine}sync_root = '${syncRoot.toString().replace('\\', '/')}'
-                root_path = '${remote.toString().replace('\\', '/')}'
-                """.trimIndent() + "\n",
+                $rootLine""".trimIndent() + "\n",
             )
             body(Profile(configDir, profileDir, syncRoot, remote))
         } finally {
@@ -222,6 +223,13 @@ class MountVerbModeRefusalTest {
             } finally {
                 holder.unlock()
             }
+        }
+
+    @Test
+    fun `the mode gate comes before the provider is built`() =
+        withProfile(rootPath = false) { p ->
+            // localfs without root_path: building the profile's provider is a configuration error.
+            assertModeRefusal(p.run("get", "/$FILE"), "get")
         }
 
     @Test
