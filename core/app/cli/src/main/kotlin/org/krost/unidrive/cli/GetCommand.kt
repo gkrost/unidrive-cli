@@ -52,6 +52,7 @@ class GetCommand : Callable<Int> {
                 "--delay-ms must be >= 0 (got $delayMs)",
             )
         }
+        parent.requireMirrorProfile("get")
         val lock = parent.acquireProfileLock()
         val provider = parent.createProvider()
         val config = parent.loadSyncConfig()
@@ -65,7 +66,6 @@ class GetCommand : Callable<Int> {
                 db.getEntry(path)?.let { !it.isFolder && it.remoteId != null } == true
             }
         var exitCode = 0
-
         val normalizedPath = if (path.startsWith("/")) path else "/$path"
         val entry = db.getEntry(normalizedPath)
         val placeholder = PlaceholderManager(config.syncRoot)
