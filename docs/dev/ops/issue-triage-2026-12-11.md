@@ -514,3 +514,13 @@ Recommended option first.
 | #1457 | live | add | Drop item 3. |
 | #1458 | live | add | |
 | #1461 | survivor of M3 | no | Add `enhancement`; Q6 to Q9. |
+
+## Applied on 2026-12-11
+
+- Closed as done, with the evidence above: #1410, #1411, #1300, #963.
+- Merge M2: #1133 closed into #1160 (new title and state section; the earlier body is kept below it).
+- New scope sections, with the earlier body kept below them: #1161, #1247, #36 (`epic` removed; `enhancement` and `ready for development` added).
+- Comments: #1159 (the two new Windows failures), #1407 (scope; #1406 is its prerequisite), #265 (E3 unblocked), #1457 (item 3 dropped), #1207 (§6 done by #1378).
+- Label changes from the table above, plus area labels: `daemon` on #1441, #1445, #1319, #1324, #265; `logging` on #1324, #1161; `engine` on #265, #1365, #1172, #1247; `security` on #1008. Descriptions added to `engine`, `daemon`, `logging` and `baseline-raise`.
+- Stale text fixed in issue bodies: #21 (latest release), #1461 (private tracker number removed), #22 (#1218 merged), #1018 (#47 closed, ranged-download SPI landed in #1128), #5 (every child closed).
+- Not applied, waiting for the owner or for a PR: #20 and #1443 (close), M1 (after #1468), M3, Q1 to Q12, deleting the `post-0.0.4` label, the closing comments after the open PRs merge.
