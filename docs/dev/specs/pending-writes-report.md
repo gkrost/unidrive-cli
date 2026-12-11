@@ -1,5 +1,7 @@
 # Pending-writes report (`status --pending --json`)
 
+**Status:** implemented (`StatusCommand.kt` with `--pending`, `PendingWritesReport.kt`).
+
 A client that is about to unregister or relocate the sync root of a stopped mount asks the engine whether writes are still owed to the cloud. The question has to work with no daemon running, so it is a CLI mode, not an IPC verb.
 
 ```

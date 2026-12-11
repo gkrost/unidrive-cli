@@ -1,5 +1,7 @@
 # Stable and flaky tests
 
+**State (2026-12-11).** In force: `checkFlakyQuarantine` and `flakyTest` are in `core/build.gradle.kts`. One test is quarantined (`TransferHistoryTest`, burst of 50,000 rows, #390).
+
 The tests are two sets. **Stable** is the default: `./gradlew check` runs it, and a failure there fails the build. **Flaky** is a quarantine: its tests still run and report, in their own task, and can never fail a build or part of it.
 
 ## What flaky means here

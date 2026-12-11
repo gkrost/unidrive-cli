@@ -19,9 +19,9 @@ secret_access_key = "..."
 # s3_no_head = false                     # see "Skipping the HEAD after an upload" below
 ```
 
-`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `S3_BUCKET` fill the same keys from the environment.
+`unidrive profile add` takes `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `S3_BUCKET` from the environment for a key no `--option` gives, and does not write them to `config.toml`. The provider does not read the environment when the profile starts: without the keys in `config.toml` (or the vault) the start is refused with `Required property '<key>' is missing`.
 
-`unidrive profile add --type s3 --mode mount --option bucket=... --json` creates the profile without a terminal: the key pair is taken from the environment (and not written to `config.toml`), or the secret is piped in with `--secret-stdin`. The endpoint is the regional one (`https://s3.fr-par.scw.cloud`), never one that begins with the bucket name.
+`unidrive profile add --type s3 --mode mount --option bucket=... --json` creates the profile without a terminal: the secret is piped in with `--secret-stdin` (or taken from the environment as above, with the same limit at start). The endpoint is the regional one (`https://s3.fr-par.scw.cloud`), never one that begins with the bucket name.
 
 ### At rest
 

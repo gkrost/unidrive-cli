@@ -1,6 +1,8 @@
 # Workflow plan: the security issues that are not post-MVP
 
-> **Status: plan of 2026-12-01, for review.** Measured at `origin/main` `e4eca89b` (2026-12-01 21:35). The state of the other plan was re-checked before this was pushed: its wave 1 (E1, I1) is dispatched, and the sweep token of #798 is already cut as a branch. Nothing was run for it and no code was changed; every line number below was read at that commit. The owner's decisions are those recorded on the issues on 2026-12-01 (the maintainer questionnaire over #798's design note).
+> **Status (2026-12-11): done except the tail of #1161.** #798 (closed 2026-12-02), #1195 (PR #1264, closed 2026-12-05), #1013 (closed 2026-12-07), #1221 (closed 2026-12-02), #1046 and #1119 (both closed 2026-12-09) are closed. #1161 (log paths) is open: the provider, hydration, engine-core and CLI call sites are converted (PRs #1420, #1428, #1433, #1434, #1435, #1437); what is left is the `app/sync` group and the widened guard, with the scope question on the issue. The text below is the plan as written on 2026-12-01.
+>
+> **Plan of 2026-12-01, for review.** Measured at `origin/main` `e4eca89b` (2026-12-01 21:35). The state of the other plan was re-checked before this was pushed: its wave 1 (E1, I1) is dispatched, and the sweep token of #798 is already cut as a branch. Nothing was run for it and no code was changed; every line number below was read at that commit. The owner's decisions are those recorded on the issues on 2026-12-01 (the maintainer questionnaire over #798's design note).
 
 Scope: the open issues that carry `security` and not `post-MVP` on 2026-12-01, **#798, #1046, #1119, #1161, #1195 and #1221**, plus **#1013**, which still carries `post-MVP` although the owner decided on 2026-12-01 that it is the path of #798's batch (its label is changed with this plan). Out of scope, by the label: #359 (`verify-signatures`), #44 (SFTP), #1005, #1007 and #1018 (X-tra), all after the MVP.
 

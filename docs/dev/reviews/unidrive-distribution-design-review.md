@@ -222,7 +222,7 @@ this isn't contradictory.
 
 The spec covers signing key compromise, container down, and sibling CI
 failure. But not GH Actions outage itself. Acceptable for a solo-maintainer
-project but worth a tactical note in `docs/release-process.md`.
+project but worth a tactical note in `docs/release-process.md` (in `<dist-repo>`).
 
 ### archive#17 — Tarball wrapper script must be dynamically generated (§4.1)
 

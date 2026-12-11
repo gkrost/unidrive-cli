@@ -2,7 +2,7 @@
 
 ## Status
 
-Approved design. Implementation plan to follow in a separate document.
+Approved design. Phase 1 is implemented (`core/app/hydration/`); Phase 2 is the sibling repository `unidrive-mount-linux` (a Rust FUSE co-daemon over the daemon's IPC socket); Phase 3 (Dolphin and KDE integration) is not built here, the Linux UI is a separate repository. The research briefs named under References are not in this repository.
 
 ## Goal
 

@@ -33,8 +33,8 @@ code,kbd,pre{font-family:var(--mono);font-size:.9em}
 h1,h2,h3{line-height:1.18;letter-spacing:-.02em;margin:0 0 .6rem}
 p{margin:0 0 1rem}
 .wrap{width:min(var(--wrap),calc(100% - 2.5rem));margin-inline:auto}
-.skip{position:absolute;left:-999px;top:.5rem;background:var(--surface);color:var(--ink);padding:.5rem .8rem;border:1px solid var(--line-strong);border-radius:6px;z-index:10}
-.skip:focus{left:.75rem}
+.skip{position:absolute;inset-inline-start:-999px;top:.5rem;background:var(--surface);color:var(--ink);padding:.5rem .8rem;border:1px solid var(--line-strong);border-radius:6px;z-index:10}
+.skip:focus{inset-inline-start:.75rem}
 
 /* Header */
 .site-head{border-bottom:1px solid var(--line);background:var(--bg)}
@@ -48,6 +48,15 @@ p{margin:0 0 1rem}
 .site-nav a{color:var(--ink);text-decoration:none;font-size:.92rem;font-weight:600;padding:.2rem 0;border-bottom:2px solid transparent}
 .site-nav a:hover{border-bottom-color:var(--line-strong)}
 .site-nav a[aria-current="page"]{border-bottom-color:var(--accent)}
+
+/* Language switcher: build.py adds it as the last item of the navigation of every translated page */
+.site-nav .lang{position:relative}
+.site-nav .lang summary{cursor:pointer;font-size:.92rem;font-weight:600;padding:.2rem 0;border-bottom:2px solid transparent;color:var(--ink);list-style:revert}
+.site-nav .lang summary:hover{border-bottom-color:var(--line-strong)}
+.site-nav .lang-list{position:absolute;top:100%;inset-inline-end:0;z-index:5;min-width:11rem;margin:.35rem 0 0;padding:.4rem;background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;box-shadow:0 8px 24px #0000001a}
+.site-nav .lang-list a{display:block;padding:.3rem .6rem;border-bottom:0;border-radius:5px}
+.site-nav .lang-list a:hover{border-bottom:0;background:var(--accent-soft)}
+.site-nav .lang-list a[aria-current]{color:var(--accent)}
 
 /* Labels and badges */
 .kicker{font:600 .74rem/1.2 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:0 0 .8rem}
@@ -105,7 +114,7 @@ p{margin:0 0 1rem}
 .card p+p{margin-top:.6rem}
 .card .badge{margin-bottom:.6rem}
 .card.closed{border-color:var(--closed)}
-.panel{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:2rem;align-items:start;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:var(--radius);padding:1.8rem}
+.panel{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:2rem;align-items:start;background:var(--surface);border:1px solid var(--line);border-inline-start:4px solid var(--warn);border-radius:var(--radius);padding:1.8rem}
 .panel h2{font-size:clamp(1.5rem,3vw,2.1rem)}
 .panel p{color:var(--muted)}
 .facts{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
@@ -114,7 +123,7 @@ p{margin:0 0 1rem}
 .boundary{margin-top:1.6rem;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
 .boundary > div{border:1px solid var(--line);border-radius:var(--radius);padding:1.1rem 1.3rem;background:var(--bg)}
 .boundary h3{font-size:1rem}
-.boundary ul{margin:0;padding-left:1.1rem;color:var(--muted)}
+.boundary ul{margin:0;padding-inline-start:1.1rem;color:var(--muted)}
 
 /* Document pages */
 .doc{padding:3.5rem 0 4.5rem}
@@ -123,19 +132,19 @@ p{margin:0 0 1rem}
 .prose{max-width:46rem}
 .prose h2{font-size:1.6rem;margin-top:2.8rem;padding-top:1.4rem;border-top:1px solid var(--line)}
 .prose h3{font-size:1.15rem;margin-top:1.8rem}
-.prose ul,.prose ol{padding-left:1.25rem;margin:0 0 1rem}
+.prose ul,.prose ol{padding-inline-start:1.25rem;margin:0 0 1rem}
 .prose li{margin:.35rem 0}
 .prose dd{margin:0 0 1rem}
 .prose dt{margin-top:1rem}
-pre{background:var(--code-bg);color:var(--code-ink);border-radius:var(--radius);padding:1.1rem 1.2rem;overflow-x:auto;line-height:1.55;margin:0 0 1.2rem;border:1px solid var(--line)}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:var(--radius);padding:1.1rem 1.2rem;overflow-x:auto;line-height:1.55;margin:0 0 1.2rem;border:1px solid var(--line);direction:ltr}
 pre code{font-size:.86rem;white-space:pre}
-.note{border:1px solid var(--line);border-left:4px solid var(--accent);background:var(--surface);border-radius:8px;padding:.95rem 1.15rem;margin:0 0 1rem}
-.note.warn{border-left-color:var(--warn)}
+.note{border:1px solid var(--line);border-inline-start:4px solid var(--accent);background:var(--surface);border-radius:8px;padding:.95rem 1.15rem;margin:0 0 1rem}
+.note.warn{border-inline-start-color:var(--warn)}
 .note p:last-child{margin-bottom:0}
-.fingerprint{font:600 clamp(.82rem,2.6vw,1.05rem)/1.5 var(--mono);letter-spacing:.02em;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.9rem 1rem;overflow-wrap:anywhere;margin:0 0 1rem}
+.fingerprint{font:600 clamp(.82rem,2.6vw,1.05rem)/1.5 var(--mono);letter-spacing:.02em;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.9rem 1rem;overflow-wrap:anywhere;margin:0 0 1rem;direction:ltr}
 .steps{counter-reset:step;list-style:none;padding:0!important}
-.steps>li{counter-increment:step;position:relative;padding-left:2.6rem;margin:0 0 1.2rem!important}
-.steps>li::before{content:counter(step);position:absolute;left:0;top:-.05rem;width:1.8rem;height:1.8rem;border-radius:50%;display:grid;place-items:center;font:700 .85rem/1 var(--mono);background:var(--accent-soft);color:var(--accent);border:1px solid var(--accent)}
+.steps>li{counter-increment:step;position:relative;padding-inline-start:2.6rem;margin:0 0 1.2rem!important}
+.steps>li::before{content:counter(step);position:absolute;inset-inline-start:0;top:-.05rem;width:1.8rem;height:1.8rem;border-radius:50%;display:grid;place-items:center;font:700 .85rem/1 var(--mono);background:var(--accent-soft);color:var(--accent);border:1px solid var(--accent)}
 
 /* Releases */
 .doc-grid{display:grid;grid-template-columns:13rem minmax(0,1fr);gap:3rem;align-items:start}
@@ -184,6 +193,10 @@ pre code{font-size:.86rem;white-space:pre}
   .toc ol{display:flex;flex-wrap:wrap;gap:.3rem .4rem;border:0}
   .toc li a{border:1px solid var(--line);border-radius:6px;padding:.2rem .55rem;margin:0}
   .foot-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  /* The navigation can wrap here, so the language switcher takes a line of its own at the end of it and its list still
+     hangs from the end edge of the page instead of running off the start edge. */
+  .site-nav .lang{flex-basis:100%}
+  .site-nav .lang summary{margin-inline-start:auto}
 }
 @media (max-width:620px){
   .wrap{width:calc(100% - 2rem)}
@@ -213,3 +226,23 @@ pre code{font-size:.86rem;white-space:pre}
   pre code{white-space:pre-wrap}
   .prose a[href^="http"]::after{content:" (" attr(href) ")";font-size:.8em;overflow-wrap:anywhere}
 }
+
+/* The translated pages. Tracking pulls the conjuncts and marks of these scripts apart, so nothing is tracked; their
+   labels take the sans stack, which has their glyphs. Where marks stack above and below the line, or a word may break
+   between any two syllables, the headings get more room and CJK breaks at word boundaries where the browser can. The
+   English headings are cut to their lines by hand, which no translation inherits, so their lines are evened out. */
+:root:is(:lang(bn),:lang(hi),:lang(ja),:lang(ko),:lang(ta),:lang(th),:lang(ur),:lang(zh-Hans)) *{letter-spacing:0}
+:root:is(:lang(bn),:lang(hi),:lang(ja),:lang(ko),:lang(ta),:lang(th),:lang(ur),:lang(zh-Hans))
+  :is(.kicker,.badge,.layer-name,.foot-title,.release-strip .what,.facts strong,.chips li span,.stamp){font-family:var(--sans)}
+:root:is(:lang(ja),:lang(zh-Hans)) body{word-break:auto-phrase}
+:root:lang(ko) body{word-break:keep-all}
+:root:is(:lang(bn),:lang(hi),:lang(ja),:lang(ko),:lang(ta),:lang(th),:lang(ur),:lang(zh-Hans)) .hero h1{line-height:1.15}
+:root:is(:lang(bn),:lang(hi),:lang(ta),:lang(th),:lang(ur)) :is(h1,h2,h3){line-height:1.45}
+:root:is(:lang(bn),:lang(hi),:lang(ta),:lang(th),:lang(ur)) :is(.hero h1,.doc-head h1){font-size:clamp(2rem,4.4vw,3.5rem);line-height:1.3}
+:root:is(:lang(bn),:lang(hi),:lang(ta),:lang(th),:lang(ur)) :is(.kicker,.badge,.layer-name,.foot-title,.release-strip .what,.facts strong,.chips li span){line-height:1.5}
+:root:is(:lang(bn),:lang(hi),:lang(ja),:lang(ko),:lang(ta),:lang(th),:lang(ur),:lang(zh-Hans)) :is(h1,h2,h3){text-wrap:balance}
+/* Nastaliq hangs from a diagonal baseline and needs about twice the room. */
+:root:lang(ur) body{line-height:2}
+:root:lang(ur) :is(h1,h2,h3){line-height:1.9}
+:root:lang(ur) :is(.hero h1,.doc-head h1){line-height:1.9}
+:root:lang(ur) :is(.kicker,.badge,.layer-name,.foot-title,.release-strip .what,.facts strong,.chips li span,.stamp){line-height:2}

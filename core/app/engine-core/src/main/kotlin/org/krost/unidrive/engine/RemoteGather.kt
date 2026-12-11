@@ -2033,7 +2033,7 @@ class RemoteGather(
     }
 
     // archive#1199: for the mount's merge ([mount]), the delivery without the items its own delete has just removed: a
-    // provider whose listing lags a trash (Internxt's /files shows it for an hour or more) still returns them. An item
+    // provider whose listing lags a trash (Internxt's /files shows it for an hour or more) still returns them. A live item
     // is held back when its cloud id belongs to a row tombstoned within [LAGGING_LISTING_WINDOW] and no alive row has it.
     //
     // gkrost/unidrive-cli#1220: such a hold-back is also what a provider-trash restore looks like, and the per-item
@@ -2052,7 +2052,7 @@ class RemoteGather(
         val heldBack = mutableListOf<Pair<String, CloudItem>>()
         val kept =
             delivery.filter { (path, item) ->
-                val lagging = item.id in recentlyDeleted && db.getEntryByRemoteId(item.id) == null
+                val lagging = !item.deleted && item.id in recentlyDeleted && db.getEntryByRemoteId(item.id) == null
                 if (lagging) {
                     log.debug("#1199: skipped {}: the mount deleted this item (id {}) a moment ago and the listing still shows it", path, item.id)
                     heldBack += path to item

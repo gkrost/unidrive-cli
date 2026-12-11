@@ -1,6 +1,6 @@
 # Mount delete queue: durable write-behind deletes and subtree coalescing (design)
 
-**Status:** proposal, no code. The owner answered questions 1 and 8 (section 5.4): no queue before a live re-measure, and G1a (S1) is dropped, because its evidence is not a cloud listing (section 4). It covers the three parts of the mount-delete throughput work that were left open on
+**Status:** proposal, not built; no tracking issue is open. Of the slices in 5.2, only the batch SPI part is on `main` (`deleteMany`, #972, PR #1191; S3 `DeleteObjects`; the sync engine's batch call for a run of remote deletes, PR #1402). No `delete_jobs` table or drainer exists. The owner answered questions 1 and 8 (section 5.4): no queue before a live re-measure, and G1a (S1) is dropped, because its evidence is not a cloud listing (section 4). It covers the three parts of the mount-delete throughput work that were left open on
 purpose: a durable write-behind delete queue, one folder trash in place of its children's jobs, and the folder guard's
 per-folder recursive listing. The throughput part that is already built (the kind hint, one trash call per listed item,
 the batch SPI, the synchronous coalescing window) is described in section 1 as the baseline.

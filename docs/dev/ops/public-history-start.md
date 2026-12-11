@@ -5,6 +5,8 @@ not contain the personal data of the project's development. **This document is a
 rewrites no history, force-pushes nothing and creates no tag.** Every step marked
 *owner* is done by the owner, by hand.
 
+**State (2026-12-11).** The approach was carried out: this repository starts at one root commit of 2026-10-24, is public, and has published v0.0.3, v0.0.5 and v0.0.6. The checklist under "Steps for the owner" is not ticked in this file, and the repository records which steps were done by hand; treat the boxes as open until the owner confirms them.
+
 ## What the approach is
 
 This repository was created as a new repository whose first commit is the tree of the

@@ -1,5 +1,7 @@
 # `unidrive dedupe`: duplicate remote items
 
+**Status:** implemented: the dry run (#286, 2026-11-01) and `--apply` (`DedupeApply.kt`).
+
 `unidrive -p <profile> dedupe [--path <remotePath>] [--keep newest|largest|id:<id>] [--apply] [--json]` lists the
 duplicate remote items of a profile and what a keep rule would do with each set; with `--apply` it moves the members the
 rule does not keep to the provider's trash. Source: `core/app/cli/.../DedupeCommand.kt`, `DedupePlan.kt`,
