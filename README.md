@@ -286,6 +286,16 @@ over IPC (`daemon.status`).
 ### Tracking-set engine (experimental, frozen)
 - `ts` — `sync`, `claim`, `unclaim`, `status` (see `core/app/sync-tracking/README.md`)
 
+## Providers
+
+| Provider | Status | Tests beyond the unit suite |
+|---|---|---|
+| OneDrive | MVP provider (#21) | Nightly `live-onedrive` job; it skips while the repository secret is unset (#189) |
+| Internxt | MVP provider (#21) | Nightly `live-internxt` job; it skips while the repository secret is unset (#189) |
+| S3-compatible | Supported, after the MVP | `S3MinioContainerTest` in CI against MinIO; no run against a real cloud (#874) |
+| Dropbox | Supported, after the MVP | `DropboxLiveIntegrationTest` runs by hand only and is not validated (#49, #189) |
+| localfs | Development and tests | Unit suite only |
+
 ## Provider behaviour
 
 - A broken OneDrive or Internxt download resumes from the bytes already staged (a `Range` request), and the result is

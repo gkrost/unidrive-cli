@@ -33,6 +33,9 @@
 
 [providers.internxt]
 type = "internxt"
+# Fixed at creation (`profile add --mode mirror|mount`); a profile without a mode is refused.
+# mirror: a local folder (sync_root) kept in step by `sync`. mount: served over IPC to a mount client.
+mode = "mirror"
 # On Windows write paths with forward slashes ("C:/Users/me/Internxt"), doubled backslashes
 # ("C:\\Users\\me\\Internxt") or a single-quoted literal string ('C:\Users\me\Internxt').
 sync_root = "~/Internxt"
