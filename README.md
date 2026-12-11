@@ -162,9 +162,9 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
 
 ### Storage
 - `ls` — list a remote folder (no recursion; `--live` forces a provider query)
-- `get` — download file content (hydrate)
-- `pin / unpin` — add or remove an eager-download rule (glob pattern)
-- `free` — dehydrate to sparse markers
+- `get` — download file content (hydrate; mirror profiles, a mount profile exits 78)
+- `pin / unpin` — add or remove an eager-download rule (glob pattern; mirror profiles, a mount profile exits 78)
+- `free` — dehydrate to sparse markers (mirror profiles, a mount profile exits 78)
 - `quota` — show storage quota
 - `share` — generate a shareable link for a file or folder
 - `trash` — trash emulation (`list`, `restore`, `purge`)

@@ -171,6 +171,17 @@ class MountVerbModeRefusalTest {
             assertEquals(before, p.withDb { it.getEntry("/$FILE") }, "get must not write the row")
         }
 
+    // The gate comes before the state database is opened, not only before a write: the other no-write tests open
+    // state.db themselves, so a gate moved below db.initialize() but above the write would pass them.
+    @Test
+    fun `the four verbs open no state database on a fresh mount profile`() =
+        withProfile { p ->
+            for (args in listOf(listOf("free", "/$FILE"), listOf("get", "/$FILE"), listOf("pin", RULE), listOf("unpin", RULE))) {
+                assertModeRefusal(p.run(*args.toTypedArray()), args.first())
+                assertFalse(Files.exists(p.profileDir.resolve("state.db")), "${args.first()} must not create state.db")
+            }
+        }
+
     @Test
     fun `pin on a mount profile writes no pin rule`() =
         withProfile { p ->
