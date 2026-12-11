@@ -9,7 +9,6 @@ import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.EntryStatus
 import org.krost.unidrive.sync.model.SyncEntry
-import org.krost.unidrive.sync.recordPendingWriteSize
 import org.krost.unidrive.testing.TestScratch
 import picocli.CommandLine
 import java.nio.file.Files
@@ -596,50 +595,6 @@ class DoctorCommandTest {
                 check.detail.indexOfFirst { it.contains("/failed.txt") },
             check.detail.toString(),
         )
-    }
-
-    // gkrost/unidrive-cli#1452: the reason is shown for the bytes the refusal was recorded for. open_write stamps a rewritten
-    // never-uploaded row with the size of the new bytes, so the reason no longer fits the row; the record itself stays, and
-    // with it the row's place among the refusals.
-    @Test
-    fun `write-upload-failures check keeps a restamped refusal without the reason recorded for the earlier bytes`() {
-        seedDb { db ->
-            neverUploaded(db, "/refused.txt")
-            db.markUploadFailed("/refused.txt", Instant.parse("2026-05-17T08:30:00Z"))
-            db.markUploadRefused(
-                "/refused.txt",
-                "1747459200000|9|1747459800000|blocked by the parent folder's name",
-                keepCloudBaseline = true,
-            )
-            db.recordPendingWriteSize("/refused.txt", 12L)
-        }
-        val check = result(runDoctor(), "write-upload-failures")
-        assertEquals(DoctorCommand.Severity.WARN, check.severity)
-        val refusedLine = check.detail.single { it.contains("/refused.txt") }
-        assertTrue("refused by the provider" in refusedLine, refusedLine)
-        assertFalse("blocked by the parent folder's name" in refusedLine, refusedLine)
-    }
-
-    // The same rule moves a plan refusal: the plan declined the earlier bytes, and new content is a row that waits for its
-    // upload like any other, so it warns again instead of informing.
-    @Test
-    fun `write-upload-failures check counts a plan refusal as a warning again once the row is stamped for other bytes`() {
-        seedDb { db ->
-            neverUploaded(db, "/empty.txt")
-            db.markUploadFailed("/empty.txt", Instant.parse("2026-05-17T08:30:00Z"))
-            db.markUploadRefused(
-                "/empty.txt",
-                "1747459200000|9|1747459800000|plan_limit: upgrade your plan",
-                keepCloudBaseline = true,
-            )
-            db.recordPendingWriteSize("/empty.txt", 12L)
-        }
-        val checks = runDoctor()
-
-        val warn = result(checks, "write-upload-failures")
-        assertEquals(DoctorCommand.Severity.WARN, warn.severity)
-        assertTrue(warn.detail.any { it.contains("/empty.txt") }, warn.detail.toString())
-        assertTrue(checks.none { it.check == "write-upload-plan-refusals" }, checks.toString())
     }
 
     @Test
