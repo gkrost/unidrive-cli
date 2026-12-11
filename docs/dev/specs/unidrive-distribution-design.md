@@ -3,7 +3,7 @@
 > Names of the two private repositories are written as placeholders: `<dist-repo>` is the packaging and release
 > repository, `<infra-repo>` the hosting infrastructure repository.
 
-> Status: brainstormed and approved. Awaiting implementation plan.
+> Status: partly implemented. The signed jar is published with each GitHub release (v0.0.3, v0.0.5, v0.0.6). The apt, dnf, AUR and tarball channels, the signed repositories and the install smoke are not published yet (the site's install page says so); the packaging work is in the private `<dist-repo>`. No open issue in this repository tracks the packaging channels.
 >
 > Scope: how UniDrive ships to end users on Linux. Covers the new `<dist-repo>`
 > repository, release coordination across three repos, the four MVP distribution
@@ -238,7 +238,7 @@ is a different binary and does not print it.
 1. **Sibling repo CI fails to produce a signed artefact.** Dist CI's SHA256
    verify fails. Release simply doesn't happen.
 2. **Signing key compromise mid-release.** Manual playbook in
-   `docs/release-process.md`. Revoke public key on `unidrive.krost.org`,
+   `docs/release-process.md` (in `<dist-repo>`). Revoke public key on `unidrive.krost.org`,
    generate new keypair, re-sign existing repo metadata, push key-rotation
    announcement.
 3. **`pkg-server` container down at release time.** Publish scripts retry SSH
@@ -636,7 +636,7 @@ The exception is bounded:
 
 - Versions are permitted in release artefacts, GH Release pages, the
   `debian/changelog` file, and the `Version:` field of `*.spec` files.
-- Versions are permitted in `docs/release-process.md` when documenting
+- Versions are permitted in `docs/release-process.md` (in `<dist-repo>`) when documenting
   past releases or example workflows.
 - Source-code commit messages and `BACKLOG.md` entries still don't mention
   versions. Describe work, not releases.

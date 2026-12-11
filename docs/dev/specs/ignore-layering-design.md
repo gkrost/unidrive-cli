@@ -1,8 +1,10 @@
 # Ignore files: discovery, layering and caching
 
+**Status:** implemented for the mirror and the mount (`IgnoreTree` in `:app:engine-core`; `docs/user/ignore.md` is the user page). Open: IG-5 (more IPC verbs beyond `ignore.explain`) and IG-6 (`unidrive ignore check`), both under the epic #36 (open); neither has an issue of its own.
+
 `org.krost.unidrive.sync.ignore.IgnoreTree` puts together the ignore rules of one sync root. The pattern matcher
 underneath (`IgnoreMatcher`) and its conformance with git are described in
-`core/app/sync/src/main/kotlin/org/krost/unidrive/sync/ignore/DEVIATIONS.md`. This document fixes which rules apply to
+`core/app/engine-core/src/main/kotlin/org/krost/unidrive/sync/ignore/DEVIATIONS.md`. This document fixes which rules apply to
 a path and which one wins, and where the engine asks. The mount's upload path asks `IgnoreTree` (see "The upload
 path" below), and so do the mirror's scan and plan ("The mirror" below).
 

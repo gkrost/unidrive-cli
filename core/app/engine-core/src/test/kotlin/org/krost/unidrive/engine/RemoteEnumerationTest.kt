@@ -2231,6 +2231,59 @@ class RemoteEnumerationTest {
             }
         }
 
+    // gkrost/unidrive-cli#1410: seconds after an rm -r the provider's delta reports the mount's own delete as an item
+    // with deleted = true. That is the listing agreeing with the delete, not a restore: it warns nothing.
+    @Test
+    fun `a delta that reports a mount delete as deleted raises no restore warning`() =
+        runTest {
+            val capture = captureWarns()
+            try {
+                provider.fullListing = false // an unambiguously incremental delta from here on
+                provider.items = emptyList()
+                val enumeration = enumeration()
+                enumeration.enumerate(reset = false) // a first listing that stores the cursor
+
+                seedRow("/a.txt", "id-a")
+                db.markDeleted("/a.txt", mountDelete = true)
+                provider.items = listOf(file("id-a", "/a.txt").copy(deleted = true))
+                enumeration.enumerate(reset = false) // the delta reports the mount's own delete
+
+                assertEquals(0, restoreWarnings(capture).size, "the provider deleted the item: nothing was restored")
+                assertEquals(EntryStatus.DELETED, db.statusOf("/a.txt"), "the tombstone still holds")
+            } finally {
+                capture.restore()
+            }
+        }
+
+    // The deleted delivery is no suspect, so it spends none of the warn-once latch: a later ALIVE delivery of the same
+    // id inside the window is the restore shape, and it still warns exactly once.
+    @Test
+    fun `a delta that reports a mount delete as deleted spends no warn-once latch`() =
+        runTest {
+            val capture = captureWarns()
+            try {
+                provider.fullListing = false
+                provider.items = emptyList()
+                val enumeration = enumeration() // one engine, as a daemon's is: the warn-once latch lives across passes
+                enumeration.enumerate(reset = false)
+
+                seedRow("/a.txt", "id-a")
+                db.markDeleted("/a.txt", mountDelete = true)
+                provider.items = listOf(file("id-a", "/a.txt").copy(deleted = true))
+                enumeration.enumerate(reset = false)
+
+                assertEquals(0, restoreWarnings(capture).size, "the deleted delivery warns nothing")
+
+                provider.items = listOf(file("id-a", "/a.txt"))
+                enumeration.enumerate(reset = false) // the same id, alive again, inside the window
+
+                assertEquals(1, restoreWarnings(capture).size, "the alive delivery still warns once: the latch is unspent")
+                assertNull(db.getEntry("/a.txt"), "held back inside the window")
+            } finally {
+                capture.restore()
+            }
+        }
+
     @Test
     fun `a second suppression episode warns again once the first window lapsed`() =
         runTest {

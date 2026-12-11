@@ -22,7 +22,7 @@ Read against engine main `8551c7f4`. Line numbers are of that commit.
 - **Wire semantics proven by the capture:** a trashed item is `status=TRASHED`, `deleted=true`, `removed=false`; a permanent delete
   is `status=DELETED`, `deleted=false`, `removed=true`. The engine's `itemStateById` and `folderStateById` read the two flags the
   other way round (`InternxtProvider.kt:2628-2629`, `:2651-2652`): on the live wire a trashed item answers `NotFound`, and
-  `Trashed` never comes back. Filed as gkrost/unidrive-cli#1019; the fix is the open gkrost/unidrive-cli#1020, and the places that
+  `Trashed` never comes back. Filed as gkrost/unidrive-cli#1019; the fix, gkrost/unidrive-cli#1020, merged on 2026-11-27 (resolved: the passages below that say "until it is fixed" are as of this report's date), and the places that
   say the flags are read wrong until it is fixed (the 1.2 table, 2.4, the estimate notes of 3.2 and risk 2 of section 4) can say it is fixed once it merges, and N3 and N5 lose that
   prerequisite. Until it is fixed, a ledger built on `itemStateById` cannot tell
   trash from permanent deletion on Internxt (2.4, N3, N5).

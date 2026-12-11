@@ -8,7 +8,7 @@ What every provider depends on, in one module. No provider-specific code lives h
 - **`org.krost.unidrive.ProviderFactory` / `ProviderRegistry`** — `ServiceLoader`-based discovery. Each provider module ships a `META-INF/services/org.krost.unidrive.ProviderFactory` entry.
 - **`org.krost.unidrive.ProviderException`** — base exception with `requestId` field. Providers extract their server-correlation header into this field so cross-provider grep on `requestId=…` in `unidrive.log` finds the value regardless of which adapter raised it.
 - **`org.krost.unidrive.AuthenticationException`**, `CredentialHealth` — auth contract.
-- **`org.krost.unidrive.HashAlgorithm`** — `QuickXor` (OneDrive), `Md5Hex` (S3, on the ETag), `Sha256Hex` (Internxt), `DropboxContentHash` (Dropbox). Provider declares its algorithm via `CloudProvider.hashAlgorithm()`.
+- **`org.krost.unidrive.HashAlgorithm`** — `QuickXor` (OneDrive), `Md5Hex` (S3, on the ETag), `DropboxContentHash` (Dropbox), and `Sha256Hex`, which no provider declares today. Provider declares its algorithm via `CloudProvider.hashAlgorithm()`; Internxt and localfs declare none (null: no verification), and Internxt checks each download against the shard hash instead.
 - **Shared HTTP helpers** under `org.krost.unidrive.http`:
   - `HttpRetryBudget` — per-provider concurrency limiter + storm-tracking spacing + Retry-After-honouring backoff. OneDrive wires one, Internxt one per host (Drive REST, Bridge), Dropbox one, S3 one.
   - `RequestId` — Ktor plugin that propagates a per-call correlation id into MDC for log lines that don't carry the response object.
@@ -29,7 +29,7 @@ This is strictly more robust than the wall-clock `setTimeout(refresh, exp - now 
 
 ## HTTP client rules for a provider
 
-What both HTTP providers do today and a new one must. The status-by-status retry matrix is the KDoc of `HttpRetryBudget`; it is not repeated here.
+What every HTTP provider (OneDrive, Internxt, Dropbox, S3) does today and a new one must. The status-by-status retry matrix is the KDoc of `HttpRetryBudget`; it is not repeated here.
 
 1. **`Retry-After` wins over your own backoff.** Order: the header, then a vendor body hint (OneDrive's CDN `retryAfterSeconds`, Internxt's `retry_after`), then exponential backoff. Graph sends delta-seconds; Internxt's parser also takes an HTTP date (RFC 9110 section 10.2.3). Cap each wait and the total so a hint cannot make the engine look hung. Microsoft documents that throttled requests still count against its limits, so an early retry prolongs the throttle.
 2. **One throttle pauses the whole client.** Record every 429 and 503 on the client's `HttpRetryBudget` and take a slot from it immediately before each attempt (innermost, so a retry re-acquires one). Per-request waits alone let every coroutine wake at once into the next storm.
@@ -39,8 +39,8 @@ What both HTTP providers do today and a new one must. The status-by-status retry
 
 ## Credential vault
 
-`org.krost.unidrive.sync.Vault` (lives in `:app:sync` for historical reasons; consumer is the CLI `vault` subcommand) stores provider credentials AES-encrypted under a passphrase. OneDrive's refresh token and Internxt's mnemonic both ride through it when the user opts in. Without the vault, credentials live in the provider's per-profile dir under `~/.config/unidrive/<profile>/` with `chmod 600`.
+`org.krost.unidrive.sync.Vault` (lives in `:app:sync` for historical reasons; consumer is the CLI `vault` subcommand) is `vault.enc`, AES-256-GCM under a passphrase: provider secrets moved out of `config.toml` (`vault encrypt`), the key that seals the credential files (`vault seal-credentials on`), the X-tra passphrase and, opt-in, an Internxt password. The OAuth tokens and the Internxt mnemonic themselves stay in the profile folder under `~/.config/unidrive/<profile>/`, owner-only and under the platform protection (DPAPI, Keychain, Secret Service), and sealed under the vault's key when sealing is on; see `docs/user/local-data.md`.
 
 ## When you add a helper here
 
-The bar is "two providers would otherwise copy this." If it's specific to OneDrive's Graph quirks or Internxt's two-tier topology, it lives in the provider module. If it's a Ktor plugin, a retry primitive, an exception base, or a JSON config singleton, lift it here. Per `AGENTS.md` — abstractions earn their keep. The two-implementation bar above is what that looks like for provider helpers in this module.
+The bar is "two providers would otherwise copy this." If it's specific to OneDrive's Graph quirks or Internxt's two-tier topology, it lives in the provider module. If it's a Ktor plugin, a retry primitive, an exception base, or a JSON config singleton, lift it here. Abstractions earn their keep; the two-implementation bar above is what that looks like for provider helpers in this module.

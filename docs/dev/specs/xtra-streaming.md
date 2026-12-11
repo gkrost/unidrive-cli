@@ -1,6 +1,6 @@
 # X-tra without a shared-TEMP staging file (GHSA-2gr6 item 2)
 
-Status: design, 2026-12-03. Owner decisions of 2026-11-27 (streaming, never re-seal changed bytes under a used nonce) and
+Status: implemented (2026-12-03; `UploadSource`, `XtraCiphertextSource`, `XtraStaging`; commits 20ca3dab and 934ba6cb, merged with the advisory fix a6349b98). Design of 2026-12-03. Owner decisions of 2026-11-27 (streaming, never re-seal changed bytes under a used nonce) and
 2026-12-03 (scope below). Branch `fix/xtra-streaming` of the advisory's private fork.
 
 ## The problem

@@ -5,10 +5,11 @@ shadow JAR produced by `./gradlew :app:cli:shadowJar`.
 
 ## What it does
 
-`install.sh` drops the built fat JAR into `~/.local/lib/unidrive/`, generates
-a wrapper script at `~/.local/bin/unidrive`, copies the systemd-user unit,
+`install.sh` drops the built fat JAR and `launcher/jvm-flags.txt` into `~/.local/lib/unidrive/`, generates
+a wrapper script at `~/.local/bin/unidrive`, copies the three systemd user units (see below),
 and runs `systemctl --user daemon-reload`. It does **not** enable or start
-the service — that step is yours.
+the service — that step is yours. After the copy it runs one throwaway `sync --dry-run` of a localfs profile in a
+temporary config folder to build the JVM's startup cache (never your config); a failure there only prints a warning.
 
 An upgrade is safe over a running install: active `unidrive*.service` units are stopped before the jar is
 replaced and started again afterwards, and the jar is unlinked and copied to a fresh file rather than
@@ -101,8 +102,16 @@ carries no sandboxing at all, because mounting goes through the setuid `fusermou
 ## Usage — released artefact
 
 ```bash
-bash dist/install.sh ~/Downloads/unidrive-<ver>.jar
+UNIDRIVE_RELEASE_KEY_FINGERPRINT=<fingerprint from SECURITY.md, no spaces> \
+  bash dist/install.sh ~/Downloads/unidrive-<ver>.jar
 ```
+
+Before anything is replaced, the installer runs `sha256sum -c` on `<jar>.sha256` and `gpg --verify` on `<jar>.asc`
+when those files sit next to the JAR. A checksum mismatch fails the install. With `UNIDRIVE_RELEASE_KEY_FINGERPRINT`
+set, a bad signature, a signature by another key, or no `gpg` on the machine fails it too; without the variable the
+signature is not checked (a note says so). A missing `.sha256` (with a note) or `.asc` is skipped. The full
+verification steps are on the
+[install page](https://unidrive.krost.org/install/).
 
 ## Uninstall
 
@@ -117,8 +126,9 @@ manually if you want a full wipe.
 ## Releases
 
 On any `v*` tag push, `.github/workflows/release.yml` builds the CLI fat
-JAR (`unidrive-<version>.jar`) and publishes it as a GitHub Release with
-detached GPG signatures and SHA256 checksums.
+JAR (`unidrive-<version>.jar`) and its CycloneDX SBOM (`unidrive-<version>.bom.json`) and publishes them as a GitHub
+Release with SHA256 checksums of both (`unidrive-<version>.jar.sha256`) and detached GPG signatures of the JAR and of the
+checksum file.
 
 End users don't consume this artefact directly — it's the upstream input
 to the distribution repository, which packages it as `.deb`/`.rpm`/AUR/tarball and

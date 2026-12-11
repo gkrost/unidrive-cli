@@ -1,5 +1,7 @@
 # `auth check`: prove a profile's stored sign-in against the provider
 
+**Status:** implemented (`AuthCheck.kt`).
+
 `unidrive [-p <profile>] auth check [--profile <p>] [--json] [--timeout <seconds>]`
 
 A front-end that has just added an account wants one answer to "does the provider accept this profile's sign-in?",

@@ -1,5 +1,7 @@
 # Website hosting
 
+> **Status: implemented** (PR #360, 2026-11-03). `.github/workflows/pages.yml` builds pull requests and deploys `main`. The cutover was verified from outside on 2026-12-01 (custom domain, HTTPS, key and `security.txt` answer 200); the owner's remaining clean-up (the old site container, a clean-machine apt and dnf check) is #26, open. The package channels the install page mentions are not published yet.
+
 ## Decision
 
 Publish the engine website from the repository to GitHub Pages, keeping the custom domain and the install and security paths. Package repositories remain separately hosted. The Pages workflow builds and checks pull requests and deploys only the default branch. A build stamp names the revision and build time; it is not a claim that the content was reviewed at that time.

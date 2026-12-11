@@ -95,8 +95,9 @@ What the code on the default branch does, so that a report can say what it chang
   token file. The Linux co-daemon speaks only protocol 2 (unidrive-mount-linux#133). The MCP bridge still carries a temporary
   protocol-1 fallback: a client that finds no token
   file talks without the handshake, with a logged warning (every daemon of this engine requires the handshake, so
-  this only helps against an older engine). Removing it waits until after the MVP release
-  ([#33](https://github.com/gkrost/unidrive-cli/issues/33)). With `[general] require_presence` set to `destructive` or
+  this only helps against an older engine). The engine side of removing it is done
+  ([#33](https://github.com/gkrost/unidrive-cli/issues/33), closed); the bridge drops its fallback in a release of its
+  own. With `[general] require_presence` set to `destructive` or
   `admin`, the daemon also asks for a presence proof before guarded verbs: a signature by the user's platform
   credential (Windows Hello) over a single-use nonce bound to the verb and its parameters, valid for 60 s. The first
   enrollment of the signing key needs the vault passphrase, and a key rotation a proof under the current key. The
@@ -123,7 +124,7 @@ cloud accounts with a build you cannot verify.
 ## Supported versions
 
 UniDrive has published preview releases only (0.0.x; the latest is
-[v0.0.3](https://github.com/gkrost/unidrive-cli/releases/tag/v0.0.3)). Security fixes are applied to the
+[v0.0.6](https://github.com/gkrost/unidrive-cli/releases/tag/v0.0.6)). Security fixes are applied to the
 default branch and ship with the next release; there are no separately maintained release branches to
 backport to. Once a stable release is out, this section will record which versions are supported.
 

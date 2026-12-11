@@ -73,4 +73,4 @@ Dropbox compares paths without case:
 
 ## Not yet
 
-- **Live tests:** a test against a real account.
+- **Live tests in a routine run:** `DropboxLiveIntegrationTest` runs only by hand, against a test app and account (`UNIDRIVE_INTEGRATION_TESTS=true` and `UNIDRIVE_TEST_ACCESS_TOKEN`); it is not in the nightly tier, and the two questions in its header are still open.
