@@ -7,6 +7,7 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.cli.LsCommand.Companion.DaemonLsView
 import org.krost.unidrive.cli.LsCommand.Companion.ViewEntryParsed
 import org.krost.unidrive.localfs.LocalFsProvider
+import org.krost.unidrive.onedrive.GraphApiException
 import org.krost.unidrive.testing.TestScratch
 import picocli.CommandLine
 import java.io.ByteArrayOutputStream
@@ -86,6 +87,46 @@ class LsGroundTruthTest {
                 override suspend fun listChildren(path: String): List<CloudItem> = throw ProviderException("HTTP 503", httpStatus = 503)
             }
         assertFailsWith<ProviderException> { runBlocking { LsCommand.listLive(failing, "/x") } }
+    }
+
+    /**
+     * #1453: Graph answers the children URL of an item that is not a folder with HTTP 422 and the error code
+     * `notSupported`, not with a not-found. The OneDrive service folds the body into the message and keeps the code
+     * nowhere else; [status] and [code] vary per test.
+     */
+    private fun graphRefusal(
+        status: Int,
+        code: String = "notSupported",
+    ): GraphApiException =
+        GraphApiException(
+            """API error: $status - {"error":{"code":"$code",""" +
+                """"message":"Children cannot be listed from an item that is not a folder. To get details on an item use the GET method on the item itself","innerError":{}}}""",
+            status,
+        )
+
+    /** Answers every children request with [refusal]; the metadata probe reads the real directory. */
+    private fun oneDriveShaped(refusal: GraphApiException): CloudProvider =
+        object : CloudProvider by LocalFsProvider(dir) {
+            override suspend fun listChildren(path: String): List<CloudItem> = throw refusal
+        }
+
+    @Test
+    fun `a file path the provider refuses as not a folder still lists under live`() =
+        runBlocking {
+            Files.writeString(dir.resolve("a.txt"), "hi")
+            assertEquals(listOf("a.txt"), LsCommand.listLive(oneDriveShaped(graphRefusal(422)), "/a.txt")?.map { it.name })
+        }
+
+    @Test
+    fun `a 422 that is not the not-a-folder refusal still propagates`() {
+        val provider = oneDriveShaped(graphRefusal(422, code = "invalidRequest"))
+        assertFailsWith<GraphApiException> { runBlocking { LsCommand.listLive(provider, "/a.txt") } }
+    }
+
+    @Test
+    fun `a notSupported answer that is not a 422 still propagates`() {
+        val provider = oneDriveShaped(graphRefusal(400))
+        assertFailsWith<GraphApiException> { runBlocking { LsCommand.listLive(provider, "/a.txt") } }
     }
 
     @Test
