@@ -524,3 +524,15 @@ Recommended option first.
 - Label changes from the table above, plus area labels: `daemon` on #1441, #1445, #1319, #1324, #265; `logging` on #1324, #1161; `engine` on #265, #1365, #1172, #1247; `security` on #1008. Descriptions added to `engine`, `daemon`, `logging` and `baseline-raise`.
 - Stale text fixed in issue bodies: #21 (latest release), #1461 (private tracker number removed), #22 (#1218 merged), #1018 (#47 closed, ranged-download SPI landed in #1128), #5 (every child closed).
 - Not applied, waiting for the owner or for a PR: #20 and #1443 (close), M1 (after #1468), M3, Q1 to Q12, deleting the `post-0.0.4` label, the closing comments after the open PRs merge.
+
+## Owner answers (2026-12-11), applied
+
+- #20 and #1443 closed. M3 applied: #26 closed into #1461. Label `post-0.0.4` deleted. M1 waits for #1468.
+- Q1 #1028: kept; the `jvm-tune` search after the weights sign-off, plus SQLite pre-extraction at install (measure before and after).
+- Q2 #1365: closed; the stall measurement went to #1415.
+- Q3 #1449: no unit change; closes with #1470.
+- Q4 #1247: stored `shared:` rows stay held.
+- Q5 #1450: `pin` on a mount profile is a stored rule, eager.
+- Q6 to Q9 #1461: the CLI command `unidrive` stays; `~/.unidrive` stays (documented); env vars become `UD_*` with `UNIDRIVE_*` still read, units and jar renamed with aliases; one freeze window after the open PRs merge.
+- Q10: #1008's spike before #1007 freezes its format. Q11: the six #1161 sites by hand. Q12: IG-5 dropped.
+- Docs: the ops workflow scripts removed (PR #1473); `docs/releases/` removed, a provider table in the README and `mode` in the example config (PR #1472). S3 environment keys: the env path is dropped, filed as #1475.
