@@ -23,8 +23,8 @@ import java.util.concurrent.TimeUnit
  * co-daemon too old for its arguments; 78 ([EX_CONFIG]) for a refusal that restarting cannot fix — a wrong-mode or
  * modeless profile, a missing co-daemon binary, or a daemon that refused its start with 78 (credentials it cannot
  * sign in with, an IPC setup that could not be made owner-only, a vault that refuses to run locked). In the last case
- * the co-daemon is not started and the daemon's own last line ends the output. The shipped mount unit counts 78 and
- * 143 as a clean stop.
+ * the co-daemon is not started, and the output ends with the daemon's own sign-in hint when it printed one, else
+ * with the front-end's advice. The shipped mount unit counts 78 and 143 as a clean stop.
  */
 @Command(
     name = "mount",

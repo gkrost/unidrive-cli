@@ -433,8 +433,8 @@ class DaemonAutospawnTest {
     }
 
     @Test
-    fun `a failed spawn degrades to false`() {
-        val ok =
+    fun `a failed spawn degrades to the spawner's failure code`() {
+        val exit =
             DaemonAutospawn.ensureDaemonRunning(
                 profileName = "p",
                 configDir = TestScratch.directory("autospawn-fail"),
@@ -442,7 +442,7 @@ class DaemonAutospawnTest {
                 locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
                 spawn = { _, _ -> throw IOException("disk full") },
             )
-        assertEquals(1, ok)
+        assertEquals(1, exit, "a spawn that throws hands back 1, the code of no daemon")
     }
 
     @Test
@@ -555,6 +555,41 @@ class DaemonAutospawnTest {
         val lines = message.trim().lines()
         assertTrue(lines.any { it.trim().startsWith("IPC startup refused:") }, "the reason is shown: $message")
         assertTrue(lines.last().contains("unidrive -p p daemon run"), "a reason with no remedy keeps the front-end's advice: $message")
+    }
+
+    // The other shapes of a 78 print their reason alone: a vault that will not run locked, an authentication that
+    // failed, a setting the start rejects. None names a remedy, so the front-end's advice stays under each of them.
+    @Test
+    fun `a refused daemon whose last line is no sign-in refusal keeps the advice`() {
+        val tails =
+            listOf(
+                "Error: vault.enc exists but no passphrase is available (no source answers).\n" +
+                    "[general] require_vault is set: refusing to run locked (exit 78).\n",
+                "unidrive daemon: authentication failed for profile 'p': the refresh token was revoked\n",
+                "Error: [general] require_presence takes off, on or strict (got 'maybe')\n",
+                // The reason token alone is no remedy: a provider's auth_required message that names no sign-in.
+                "unidrive daemon: authentication failed for profile 'p': auth_required: the session was revoked\n",
+            )
+        for (tail in tails) {
+            val dir = TestScratch.directory("autospawn-refusal-noremedy")
+            Files.writeString(dir.resolve("daemon-spawn.log"), tail)
+            val message =
+                capturingErr {
+                    DaemonAutospawn.ensureDaemonRunning(
+                        profileName = "p",
+                        configDir = dir,
+                        waitTimeoutMs = 30_000,
+                        probe = { _, _ -> false },
+                        locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                        spawn = { _, _ -> { 78 } },
+                    )
+                }
+            assertTrue("refused to start (exit code 78)" in message, message)
+            assertTrue(
+                message.trim().lines().last().contains("unidrive -p p daemon run"),
+                "a reason with no remedy keeps the front-end's advice: $message",
+            )
+        }
     }
 
     // The other case with no remedy of the daemon's own: its output cannot be read.

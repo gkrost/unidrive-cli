@@ -432,10 +432,10 @@ private fun waitForDaemon(
     return 1
 }
 
-// The message of a daemon that ended before it served. A refusal for good ends with the daemon's own lines, the
-// last of which names the remedy — the line a unit's journal keeps as its last word. Where they name none, the
-// front-end's advice follows instead: under the IPC startup refusal, which prints its reason alone, and under a
-// refusal whose output could not be read.
+// The message of a daemon that ended before it served. A refusal for good ends with the daemon's own lines. They name
+// a remedy only where a sign-in is missing: the last line then carries the sign-in hint, nothing follows it, and that
+// remedy is the last line a unit's journal keeps. Every other refusal prints its reason alone, and there the
+// front-end's advice follows the tail, as it does under any other exit code.
 private fun daemonEndedMessage(
     profileName: String,
     exitCode: Int,
@@ -445,8 +445,8 @@ private fun daemonEndedMessage(
     val advice = "\nStart it in a terminal to see the error: `unidrive -p $profileName daemon run`."
     val name = "unidrive: the daemon for profile '$profileName'"
     if (exitCode != DAEMON_REFUSAL_EXIT) return "$name exited at once (exit code $exitCode). Its output: $logFile" + tail + advice
-    val noRemedy = tail.isBlank() || tail.lines().any { it.trim().startsWith(IpcAuth.STARTUP_REFUSED_PREFIX) }
-    return "$name refused to start (exit code $exitCode); restarting cannot fix it. Its output: $logFile" + tail + if (noRemedy) advice else ""
+    val remedyLast = "Sign in again: unidrive -p $profileName auth" in tail.lines().last()
+    return "$name refused to start (exit code $exitCode); restarting cannot fix it. Its output: $logFile" + tail + if (remedyLast) "" else advice
 }
 
 // The sidecar and the process table, read once more now that the wait is over. A daemon alive on the profile without
