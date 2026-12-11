@@ -521,7 +521,7 @@ class MountCommandTest {
         return MountFromJar(profile, scratch, configDir)
     }
 
-    private val ONE_DRIVE = "type = \"onedrive\"\nmode = \"mount\"\n"
+    private val oneDriveSection = "type = \"onedrive\"\nmode = \"mount\"\n"
 
     // A daemon that refused for good (exit 78; here: the profile is not signed in) ends the mount with that code, the
     // one the mount unit lists under SuccessExitStatus, so the unit goes inactive instead of restart-looping. The
@@ -529,7 +529,7 @@ class MountCommandTest {
     // loosened, the unit loops again on every expired sign-in.
     @Test
     fun `a daemon that refused to start with exit 78 makes mount exit 78, so the unit's SuccessExitStatus ends the restart loop`() {
-        mountFromJar(ONE_DRIVE).use { mount ->
+        mountFromJar(oneDriveSection).use { mount ->
             val run = mount.start().awaitEnd()
 
             assertEquals(78, run.exit, "the mount ends with the daemon's refusal:\n${run.output}")
@@ -558,7 +558,7 @@ class MountCommandTest {
     // read can sit on a locked keyring for seconds) and no keyring wait is announced that is not going on.
     @Test
     fun `a mount whose daemon already serves reads no credential and announces no keyring wait`() {
-        mountFromJar(ONE_DRIVE).use { mount ->
+        mountFromJar(oneDriveSection).use { mount ->
             mount.tokenKeptInTheKeyring()
             mount.keyringNobodyCanAsk()
             // A daemon of the profile that answers the status probe, on the socket the mount is sent to.
@@ -589,7 +589,7 @@ class MountCommandTest {
     // keyring wait at all, fails here; DaemonAutospawnTest holds that the spawner waits as long as the line says.
     @Test
     fun `a mount whose daemon waits for the keyring waits with it for the daemon's whole budget`() {
-        mountFromJar(ONE_DRIVE).use { mount ->
+        mountFromJar(oneDriveSection).use { mount ->
             mount.tokenKeptInTheKeyring()
             mount.keyringNobodyCanAsk()
             mount.start()
