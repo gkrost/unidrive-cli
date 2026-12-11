@@ -171,8 +171,10 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
   Internxt session in again by itself; an account with a two-factor code reports `totp_required` instead.
   `[general] require_presence` (`off` by default, `destructive`, `admin`) makes the daemon ask for a presence proof, a
   signature by the user's platform credential (Windows Hello), before guarded verbs run
-  ([spec](docs/dev/specs/ipc-authentication.md), section 4a). The CLI cannot sign yet, so under `admin` its own guarded
-  requests (`profile remove --stop`, for example) are refused with `presence_required`.
+  ([spec](docs/dev/specs/ipc-authentication.md), section 4a). The CLI has the unlock helper (`[general] unlock_helper`)
+  sign a proof and attaches it to the guarded requests it sends; `profile remove`, `trash purge --remote`, the X-tra key
+  exports, `relocate --delete-source` and `vault change-passphrase` ask for one under either setting. Without a proof the command is
+  refused (`presence_unavailable`, `presence_declined` or `presence_invalid`) and nothing is sent.
 - `mount` — start the Linux FUSE co-daemon for a profile ([`unidrive-mount-linux`](https://github.com/gkrost/unidrive-mount-linux)); needs a running `daemon run`
 - `migrate` — one-time conversion of a legacy profile to a fixed mirror or mount mode ([independent-profiles](docs/adr/independent-profiles.md)): `inventory` (read-only dry run), `convert --mode mount|mirror`, and `upload-quarantined` for the files a mount conversion set aside
 
@@ -183,7 +185,9 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
 - `free` — dehydrate to sparse markers
 - `quota` — show storage quota
 - `share` — generate a shareable link for a file or folder
-- `trash` — trash emulation (`list`, `restore`, `purge`)
+- `trash` — trash emulation (`list`, `restore`, `purge`); with `--remote` the provider's own trash: `list`, `restore`
+  by id or path, `purge --all` empties it and `purge --id`/`--path` deletes chosen items for good (`--json` for
+  front-ends). The CLI asks the provider directly; a front-end uses the daemon's `trash.list`, `trash.empty` and `trash.purge`
 - `versions` — versioned files (`list`, `restore`, `purge`)
 - `relocate` — migrate data between cloud providers (`--from`, `--to`, `--delete-source`; the delete pass removes only what the migration transferred, by id, and is refused after any failed or size-only-skipped file). A declined delete confirmation is not a failure: nothing is deleted and the command exits 0 (gkrost/unidrive-cli#1377)
 - `vault` — credential vault (`init`, `encrypt`, `decrypt`, `change-passphrase`, `forget`, `seal-credentials`,
