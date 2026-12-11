@@ -24,7 +24,7 @@
     "Scheduling the sync worker in the background is not wired up.": "Việc lập lịch chạy worker đồng bộ ở chế độ nền chưa được kết nối.",
     "Local change detection with FileObserver is planned, not built.": "Phát hiện thay đổi cục bộ bằng FileObserver đã được lên kế hoạch nhưng chưa được build.",
     "Gallery insertion code exists, but the app does not call it yet.": "Mã chèn vào thư viện ảnh đã có, nhưng ứng dụng chưa gọi tới nó.",
-    "The Activity tab is a placeholder.": "Tab Hoạt động mới chỉ là phần giữ chỗ.",
+    "The Activity tab is a placeholder.": "Tab Activity mới chỉ là phần giữ chỗ.",
     "For what you can run today, see the <a>install page</a>.": "Để biết những gì bạn có thể chạy ngay hôm nay, xem <a>trang cài đặt</a>.",
     "UniDrive engine": "Engine UniDrive",
     "An open-source cloud sync engine under Apache 2.0. This site loads no external scripts or fonts and does no tracking.": "Một engine đồng bộ hóa đám mây mã nguồn mở theo giấy phép Apache 2.0. Trang web này không tải script hay phông chữ từ bên ngoài và không theo dõi.",

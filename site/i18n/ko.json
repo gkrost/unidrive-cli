@@ -24,7 +24,7 @@
     "Scheduling the sync worker in the background is not wired up.": "동기화 워커를 백그라운드에서 예약하는 기능은 아직 연결되어 있지 않습니다.",
     "Local change detection with FileObserver is planned, not built.": "FileObserver를 사용한 로컬 변경 감지는 계획되어 있지만 아직 구현되지 않았습니다.",
     "Gallery insertion code exists, but the app does not call it yet.": "갤러리 삽입 코드는 있지만 앱이 아직 호출하지 않습니다.",
-    "The Activity tab is a placeholder.": "활동 탭은 자리표시자입니다.",
+    "The Activity tab is a placeholder.": "Activity 탭은 자리표시자입니다.",
     "For what you can run today, see the <a>install page</a>.": "지금 실행할 수 있는 항목은 <a>설치 페이지</a>를 참고하세요.",
     "UniDrive engine": "UniDrive 엔진",
     "An open-source cloud sync engine under Apache 2.0. This site loads no external scripts or fonts and does no tracking.": "Apache 2.0 라이선스의 오픈 소스 클라우드 동기화 엔진. 이 사이트는 외부 스크립트나 글꼴을 불러오지 않으며 추적도 하지 않습니다.",
