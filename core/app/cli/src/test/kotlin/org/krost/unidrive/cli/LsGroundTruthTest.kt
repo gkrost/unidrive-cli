@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.RemoteNotAFolderException
 import org.krost.unidrive.cli.LsCommand.Companion.DaemonLsView
 import org.krost.unidrive.cli.LsCommand.Companion.ViewEntryParsed
 import org.krost.unidrive.localfs.LocalFsProvider
@@ -105,8 +106,12 @@ class LsGroundTruthTest {
             status,
         )
 
+    /** The refusal as OneDriveProvider.listChildren hands it over: typed, with Graph's answer as the cause. */
+    private fun notAFolder(): RemoteNotAFolderException =
+        RemoteNotAFolderException("Not a folder on OneDrive: /a.txt (HTTP 422 notSupported)", graphRefusal(422), httpStatus = 422)
+
     /** Answers every children request with [refusal]; the metadata probe reads the real directory. */
-    private fun oneDriveShaped(refusal: GraphApiException): CloudProvider =
+    private fun oneDriveShaped(refusal: Exception): CloudProvider =
         object : CloudProvider by LocalFsProvider(dir) {
             override suspend fun listChildren(path: String): List<CloudItem> = throw refusal
         }
@@ -115,7 +120,7 @@ class LsGroundTruthTest {
     fun `a file path the provider refuses as not a folder still lists under live`() =
         runBlocking {
             Files.writeString(dir.resolve("a.txt"), "hi")
-            assertEquals(listOf("a.txt"), LsCommand.listLive(oneDriveShaped(graphRefusal(422)), "/a.txt")?.map { it.name })
+            assertEquals(listOf("a.txt"), LsCommand.listLive(oneDriveShaped(notAFolder()), "/a.txt")?.map { it.name })
         }
 
     @Test
@@ -136,7 +141,7 @@ class LsGroundTruthTest {
         val probeFailure = ProviderException("API error: 503 Service Unavailable", httpStatus = 503)
         val provider =
             object : CloudProvider by LocalFsProvider(dir) {
-                override suspend fun listChildren(path: String): List<CloudItem> = throw graphRefusal(422)
+                override suspend fun listChildren(path: String): List<CloudItem> = throw notAFolder()
 
                 override suspend fun getMetadata(path: String): CloudItem = throw probeFailure
             }
@@ -161,7 +166,7 @@ class LsGroundTruthTest {
         )
         val main =
             object : Main() {
-                override fun createProvider(): CloudProvider = oneDriveShaped(graphRefusal(422))
+                override fun createProvider(): CloudProvider = oneDriveShaped(notAFolder())
             }
         val code = CommandLine(main).execute("-c", dir.toString(), "-p", "lstest", "ls", "--live", "/a.txt")
         assertEquals(0, code, err.toString(Charsets.UTF_8))

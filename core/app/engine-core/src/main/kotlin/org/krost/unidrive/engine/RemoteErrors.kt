@@ -1,6 +1,7 @@
 package org.krost.unidrive.engine
 
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.RemoteNotAFolderException
 
 /**
  * How a failed provider call is classified as "the remote item does not exist".
@@ -14,7 +15,7 @@ import org.krost.unidrive.ProviderException
  * absence is spelled another way is recognised everywhere or nowhere.
  *
  * [isNotAFolder] names one other fact, which the CLI's live listing asks alone: the provider's refusal to list the
- * children of a file (#1453), read off the message text. It is not absence.
+ * children of a file (#1453), a typed signal. It is not absence.
  */
 object RemoteErrors {
     /**
@@ -66,16 +67,12 @@ object RemoteErrors {
     fun hasHttpStatus404(e: Throwable): Boolean = httpStatusOf(e) == HTTP_NOT_FOUND || (e.cause?.let { httpStatusOf(it) } == HTTP_NOT_FOUND)
 
     /**
-     * True when [e] is OneDrive's refusal to list the children of a file (#1453). Graph answers the children URL of an
-     * item that is not a folder with HTTP 422 and the error code `notSupported`, not with a not-found: the item exists,
-     * so [isNotFound] is false for it and stays so. The OneDrive service keeps the code nowhere but the message text,
-     * so this is a match on that text, pinned to the code's wire token and to the status: the sentence beside the code
-     * is never matched, and any other status or code is false.
+     * True when [e], or the exception it wraps, is the provider's refusal to list the children of an item that is not a
+     * folder (#1453): a [RemoteNotAFolderException], which OneDrive throws for Graph's 422
+     * `notSupported` and Dropbox for `path/not_folder`. The item exists, so [isNotFound] is false for it and stays so.
+     * The type is the signal, never the message text.
      */
-    fun isNotAFolder(e: Throwable): Boolean {
-        if (e !is ProviderException || e.httpStatus != HTTP_UNPROCESSABLE_ENTITY) return false
-        return e.message?.contains(GRAPH_NOT_A_FOLDER_CODE) == true
-    }
+    fun isNotAFolder(e: Throwable): Boolean = e is RemoteNotAFolderException || e.cause is RemoteNotAFolderException
 
     private fun singleNotFound(e: Throwable): Boolean = isAlreadyGone(e) || e is java.io.FileNotFoundException || httpStatusOf(e) == HTTP_NOT_FOUND
 
@@ -92,9 +89,4 @@ object RemoteErrors {
         }.getOrNull()
 
     private const val HTTP_NOT_FOUND = 404
-    private const val HTTP_UNPROCESSABLE_ENTITY = 422
-
-    // The Graph error body's code token for "the item addressed is not a folder", as the compact JSON carries it:
-    // {"error":{"code":"notSupported","message":"Children cannot be listed from an item that is not a folder. ..."}}
-    private const val GRAPH_NOT_A_FOLDER_CODE = "\"code\":\"notSupported\""
 }

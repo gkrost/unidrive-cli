@@ -6,61 +6,83 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.RemoteNotAFolderException
 import org.krost.unidrive.engine.RemoteErrors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotNull
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * gkrost/unidrive-cli#1453, as archive#1256 A did for the not-found signal: Graph answers the children URL of a file with HTTP 422 and
- * the error code `notSupported`, and the service keeps that code nowhere but the message text. These tests pin the
- * signal the engine's `RemoteErrors.isNotAFolder` reads, on which the CLI's `ls --live <file>` falls through to a
- * metadata probe. They go through the provider class, the call the CLI makes: `listChildren` hands Graph's refusal
- * over unchanged, and nothing may rewrap or shorten it, for the classifier reads the exception itself, not its cause.
- * If they are loosened, `ls --live <file>` on OneDrive fails with the raw 422 again.
+ * gkrost/unidrive-cli#1453, as archive#1256 A did for the not-found signal: Graph answers the children URL of a file with
+ * HTTP 422 and the error code `notSupported`. [OneDriveProvider.listChildren], the call the CLI makes, turns that answer
+ * into the typed [RemoteNotAFolderException] that the engine's `RemoteErrors.isNotAFolder` reads, on which the CLI's
+ * `ls --live <file>` falls through to a metadata probe. Any other 422 code stays Graph's own refusal. If these are
+ * loosened, `ls --live <file>` on OneDrive fails with the raw 422 again.
  */
 class OneDriveNotAFolderSignalTest {
-    private val notAFolderBody =
-        """{"error":{"code":"notSupported",""" +
+    private fun graphError(code: String) =
+        """{"error":{"code":"$code",""" +
             """"message":"Children cannot be listed from an item that is not a folder. To get details on an item use the GET method on the item itself","innerError":{}}}"""
 
-    /** Graph's answer above, as the caller of [OneDriveProvider.listChildren] gets it. */
-    private suspend fun childrenOfAFileRefused(): GraphApiException {
+    /** [OneDriveProvider.listChildren] of a path whose children request Graph answers with [status] and [body]. */
+    private suspend inline fun <reified T : Throwable> childrenRefused(
+        status: HttpStatusCode = HttpStatusCode.UnprocessableEntity,
+        body: String = graphError("notSupported"),
+    ): T {
         val engine =
             MockEngine {
                 respond(
-                    content = notAFolderBody,
-                    status = HttpStatusCode.UnprocessableEntity,
+                    content = body,
+                    status = status,
                     headers = headersOf("Content-Type" to listOf("application/json"), "request-id" to listOf("REQ-1")),
                 )
             }
         val provider = OneDriveProvider(graphApi = GraphApiService(config = OneDriveConfig(), httpClient = HttpClient(engine), tokenProvider = { _, _ -> "token" }))
         try {
-            return assertFailsWith<GraphApiException> { provider.listChildren("/folder/file.bin") }
+            return assertFailsWith<T> { provider.listChildren("/folder/file.bin") }
         } finally {
             provider.close()
         }
     }
 
     @Test
-    fun `a 422 answer to a children request reaches the caller with the status and the code token in the message`() =
+    fun `a 422 notSupported answer to a children request reaches the caller as the typed not-a-folder refusal`() =
         runTest {
-            val failure = childrenOfAFileRefused()
+            val failure = childrenRefused<RemoteNotAFolderException>()
 
-            assertEquals(422, failure.httpStatus, "the status is on the exception, machine-readable")
-            assertTrue(failure.message.orEmpty().contains("\"code\":\"notSupported\""), "the Graph code rides in the message: ${failure.message}")
+            assertEquals(422, failure.httpStatus, "the provider's own status rides on the exception")
+            assertEquals("REQ-1", failure.requestId, "the Graph request id is kept for correlation")
+            assertIs<GraphApiException>(failure.cause, "Graph's answer stays the cause")
+            assertTrue(RemoteErrors.isNotAFolder(failure), "the engine reads the refusal as not-a-folder")
+            assertFalse(RemoteErrors.isNotFound(failure), "the item exists: the refusal is never absence")
         }
 
-    // #1453: `isNotAFolder` is the fix. It is looked up by name so that, with the fix absent, this test fails instead of
-    // not compiling.
     @Test
-    fun `the engine reads the 422 children answer as the not-a-folder refusal`() =
+    fun `a 422 of another code is passed through as Graph's own refusal`() =
         runTest {
-            val classifier = RemoteErrors::class.java.methods.firstOrNull { it.name == "isNotAFolder" }
-            assertNotNull(classifier, "RemoteErrors.isNotAFolder is missing")
+            val failure = childrenRefused<GraphApiException>(body = graphError("invalidRequest"))
 
-            assertTrue(classifier.invoke(RemoteErrors, childrenOfAFileRefused()) as Boolean, "the refusal to list a file's children is the not-a-folder signal")
+            assertEquals(422, failure.statusCode)
+            assertFalse(RemoteErrors.isNotAFolder(failure))
+        }
+
+    @Test
+    fun `a notSupported code on another status is passed through as Graph's own refusal`() =
+        runTest {
+            val failure = childrenRefused<GraphApiException>(status = HttpStatusCode.BadRequest)
+
+            assertEquals(400, failure.statusCode)
+            assertFalse(RemoteErrors.isNotAFolder(failure))
+        }
+
+    @Test
+    fun `a 422 whose body is no Graph error object is passed through as Graph's own refusal`() =
+        runTest {
+            val failure = childrenRefused<GraphApiException>(body = "notSupported")
+
+            assertFalse(RemoteErrors.isNotAFolder(failure))
         }
 }
