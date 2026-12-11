@@ -242,7 +242,7 @@ Scope decided by the owner on 2026-12-10: hash every cloud path in **WARN, ERROR
 
 1. **Widen the guard.** `LogPathGuardTest` decides by argument names and sees about a third of the lines. The widening PR (#1424, camelCase components `path`, `dir`, `file`, `folder`, `root`, `target`, `trigger`) was closed unmerged on 2026-12-09. Redo it on today's `main`, with the baseline rebuilt from the call sites that still exist.
 2. **Convert `app/sync`**: 43 of the 48 entries of `core/app/cli/src/test/resources/log-path-guard-baseline.txt`. Then the 5 of `app/core`. The baseline only shrinks.
-3. **INFO lines that name a path**, now in scope: the five in `engine-core` named in the review of #1435 (`UploadIgnore.kt:118` among them) and any the widened guard finds; the guard covers `info` too.
+3. **INFO lines that name a path**, now in scope: the five in `engine-core` named in the reviews of #1434 and #1435 (`UploadIgnore.kt:118` among them) and any the widened guard finds; the guard covers `info` too.
 4. **`e.message` in a WARN line** when the provider's message carries a name (the `<name>.mirror.unidrive-tmp` case of 2026-12-08): pass the exception class at WARN and the message at DEBUG, as the converted sites do.
 5. **The six sites the name pattern misses** (arguments named `from`, `to`, `parked`): convert by hand; owner question Q11 decides whether a type-aware rule follows.
 
@@ -467,7 +467,7 @@ Recommended option first.
 | #1007 | live | no | #1442 landed the opt-in switch; the format waits (Q10). |
 | #1008 | live | no | Q10. |
 | #1012 | live | no | Post-MVP. |
-| #1018 | live, epic | no | Order unchanged; #1368 and #1442 since 2026-12-04. |
+| #1018 | live, epic | no | Order unchanged; #1317, #1368 and #1442 merged since 2026-12-04. |
 | #1021 | live | no | Post-MVP. |
 | #1028 | Q1 | remove | Mostly done. |
 | #1133 | merge into #1160 | — | M2. |
