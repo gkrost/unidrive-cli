@@ -228,6 +228,24 @@ class TableTest(unittest.TestCase):
                     self.site.build()
 
 
+class AttributeTest(unittest.TestCase):
+    """A translated attribute value is written escaped once: the table's text is escaped as a piece carries it, and
+    the attribute must not escape it a second time."""
+
+    def test_a_translated_attribute_with_an_ampersand_or_quotes_is_escaped_once(self):
+        site = Site(tempfile.TemporaryDirectory().name)
+        self.addCleanup(shutil.rmtree, site.source.parent, True)
+        site.table('xx', 'xx', 'Tëst', 'Test', change={
+            'Main navigation': 'Navigation & "liens"',
+            'index.html description': 'Fichiers &amp; dossiers',
+        })
+        site.build()
+        text = site.read('xx/index.html')
+        self.assertIn('aria-label="Navigation &amp; &quot;liens&quot;"', text)
+        self.assertIn('<meta name="description" content="Fichiers &amp; dossiers">', text)
+        self.assertNotIn('&amp;amp;', text)
+
+
 class CopyTest(unittest.TestCase):
     def setUp(self):
         self.site = Site(tempfile.TemporaryDirectory().name)

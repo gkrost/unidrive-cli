@@ -361,7 +361,8 @@ def rebuild(page, root, rel, pages, languages, folder=None, language=None, cut=N
                 put(document.token, 'dir', language['dir'])
         for piece, where in pieces(page, root):
             if where[0] == 'attribute':
-                put(where[1], where[2], ''.join(cut[piece]))
+                # The runs are text as a piece carries it, escaped; start_tag escapes the value itself.
+                put(where[1], where[2], html.unescape(''.join(cut[piece])))
         # The links first: the text below takes its tags from what they are by then.
         for k, kind in enumerate(page.kind):
             if kind != 'start':
