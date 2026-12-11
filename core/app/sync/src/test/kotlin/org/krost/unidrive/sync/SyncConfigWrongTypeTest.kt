@@ -44,7 +44,7 @@ class SyncConfigWrongTypeTest {
 
     private fun ktomlFailure(text: String): Exception = assertFailsWith<Exception> { ktoml.decodeFromString(Probe.serializer(), text) }
 
-    private val POINTER = "docs/config-schema/config.schema.json lists every key with the type it takes."
+    private val pointer = "docs/config-schema/config.schema.json lists every key with the type it takes."
 
     private fun house(
         line: Int,
@@ -54,7 +54,7 @@ class SyncConfigWrongTypeTest {
         given: String,
         source: String = "config.toml",
     ): String = "$source line $line: the key '$key' must be $wanted (e.g. $key = $example); " +
-        "the file gives '$given', which does not fit. $POINTER"
+        "the file gives '$given', which does not fit. $pointer"
 
     @Test
     fun `a quoted number for a whole-number key fails naming file line key wanted type and value`() {
@@ -94,7 +94,7 @@ class SyncConfigWrongTypeTest {
             msg.startsWith("""config.toml line 3: the key 'region' must be text (e.g. region = "text"); the file gives '["""),
             msg,
         )
-        assertTrue(msg.endsWith("]', which does not fit. $POINTER"), msg)
+        assertTrue(msg.endsWith("]', which does not fit. $pointer"), msg)
     }
 
     @Test

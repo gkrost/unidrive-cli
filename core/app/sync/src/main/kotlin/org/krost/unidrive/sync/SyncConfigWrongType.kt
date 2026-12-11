@@ -23,7 +23,9 @@ internal fun wrongTypeMessage(
     e: Exception,
 ): String? {
     if (e !is TomlDecodingException) return null
-    val (line, key, value, type) = wrongTypeText.matchEntire(e.message.orEmpty())?.destructured ?: return null
+    val matched = wrongTypeText.matchEntire(e.message.orEmpty()) ?: return null
+    val (line, key, value) = matched.destructured
+    val type = matched.groupValues[4]
     val (wanted, example) =
         when (type.substringAfterLast('.').substringBefore(' ')) {
             "Integer", "Long" -> "a whole number" to "1"
