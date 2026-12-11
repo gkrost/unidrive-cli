@@ -862,7 +862,7 @@ class StatusCommand : Callable<Int> {
         // sparse + hydrated + pending rows together already give the user a
         // truer picture of what state.db holds.
         val wName = 38
-        val wStatus = 10
+        val wStatus = 11
         val wSparse = 10
         val wCloud = 10
         val wHydrated = 10
@@ -904,12 +904,10 @@ class StatusCommand : Callable<Int> {
             width: Int,
             rightAlign: Boolean = false,
         ): String {
-            val truncated = if (text.length > width - 2) text.take(width - 2) else text
-            return if (rightAlign) {
-                " ${truncated.padStart(width - 2)} "
-            } else {
-                " ${truncated.padEnd(width - 2)} "
-            }
+            val inner = width - 2
+            val truncated = truncateToCells(text, inner)
+            val pad = " ".repeat((inner - cellWidth(truncated)).coerceAtLeast(0))
+            return if (rightAlign) " $pad$truncated " else " $truncated$pad "
         }
 
         fun row(
@@ -1408,4 +1406,28 @@ internal fun scopeStatusLine(
                 "bare bidirectional sync is refused until 'unidrive scope clear' is run (or --full-tree is passed)."
         else -> null
     }
+}
+
+/** Terminal cells a string occupies: variation selectors (VS15/VS16) and ZWJ take none. */
+internal fun cellWidth(text: String): Int =
+    text.codePoints().filter { it != 0xFE0E && it != 0xFE0F && it != 0x200D }.count().toInt()
+
+/** [text] cut to at most [cells] terminal cells, never splitting a glyph from its variation selector. */
+internal fun truncateToCells(
+    text: String,
+    cells: Int,
+): String {
+    if (cellWidth(text) <= cells) return text
+    val sb = StringBuilder()
+    var used = 0
+    var i = 0
+    while (i < text.length) {
+        val cp = text.codePointAt(i)
+        val zero = cp == 0xFE0E || cp == 0xFE0F || cp == 0x200D
+        if (!zero && used == cells) break
+        sb.appendCodePoint(cp)
+        if (!zero) used++
+        i += Character.charCount(cp)
+    }
+    return sb.toString()
 }
