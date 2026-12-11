@@ -53,7 +53,7 @@ p{margin:0 0 1rem}
 .site-nav .lang{position:relative}
 .site-nav .lang summary{cursor:pointer;font-size:.92rem;font-weight:600;padding:.2rem 0;border-bottom:2px solid transparent;color:var(--ink);list-style:revert}
 .site-nav .lang summary:hover{border-bottom-color:var(--line-strong)}
-.site-nav .lang-list{position:absolute;top:100%;inset-inline-start:-.6rem;z-index:5;min-width:11rem;margin:.35rem 0 0;padding:.4rem;background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;box-shadow:0 8px 24px #0000001a}
+.site-nav .lang-list{position:absolute;top:100%;inset-inline-end:0;z-index:5;min-width:11rem;margin:.35rem 0 0;padding:.4rem;background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;box-shadow:0 8px 24px #0000001a}
 .site-nav .lang-list a{display:block;padding:.3rem .6rem;border-bottom:0;border-radius:5px}
 .site-nav .lang-list a:hover{border-bottom:0;background:var(--accent-soft)}
 .site-nav .lang-list a[aria-current]{color:var(--accent)}
@@ -193,6 +193,10 @@ pre code{font-size:.86rem;white-space:pre}
   .toc ol{display:flex;flex-wrap:wrap;gap:.3rem .4rem;border:0}
   .toc li a{border:1px solid var(--line);border-radius:6px;padding:.2rem .55rem;margin:0}
   .foot-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  /* The navigation can wrap here, so the language switcher takes a line of its own at the end of it and its list still
+     hangs from the end edge of the page instead of running off the start edge. */
+  .site-nav .lang{flex-basis:100%}
+  .site-nav .lang summary{margin-inline-start:auto}
 }
 @media (max-width:620px){
   .wrap{width:calc(100% - 2rem)}
@@ -222,3 +226,23 @@ pre code{font-size:.86rem;white-space:pre}
   pre code{white-space:pre-wrap}
   .prose a[href^="http"]::after{content:" (" attr(href) ")";font-size:.8em;overflow-wrap:anywhere}
 }
+
+/* The translated pages. Tracking pulls the conjuncts and marks of these scripts apart, so nothing is tracked; their
+   labels take the sans stack, which has their glyphs. Where marks stack above and below the line, or a word may break
+   between any two syllables, the headings get more room and CJK breaks at word boundaries where the browser can. The
+   English headings are cut to their lines by hand, which no translation inherits, so their lines are evened out. */
+:root:is(:lang(bn),:lang(hi),:lang(ja),:lang(ko),:lang(ta),:lang(th),:lang(ur),:lang(zh-Hans)) *{letter-spacing:0}
+:root:is(:lang(bn),:lang(hi),:lang(ja),:lang(ko),:lang(ta),:lang(th),:lang(ur),:lang(zh-Hans))
+  :is(.kicker,.badge,.layer-name,.foot-title,.release-strip .what,.facts strong,.chips li span,.stamp){font-family:var(--sans)}
+:root:is(:lang(ja),:lang(zh-Hans)) body{word-break:auto-phrase}
+:root:lang(ko) body{word-break:keep-all}
+:root:is(:lang(bn),:lang(hi),:lang(ja),:lang(ko),:lang(ta),:lang(th),:lang(ur),:lang(zh-Hans)) .hero h1{line-height:1.15}
+:root:is(:lang(bn),:lang(hi),:lang(ta),:lang(th),:lang(ur)) :is(h1,h2,h3){line-height:1.45}
+:root:is(:lang(bn),:lang(hi),:lang(ta),:lang(th),:lang(ur)) :is(.hero h1,.doc-head h1){font-size:clamp(2rem,4.4vw,3.5rem);line-height:1.3}
+:root:is(:lang(bn),:lang(hi),:lang(ta),:lang(th),:lang(ur)) :is(.kicker,.badge,.layer-name,.foot-title,.release-strip .what,.facts strong,.chips li span){line-height:1.5}
+:root:is(:lang(bn),:lang(hi),:lang(ja),:lang(ko),:lang(ta),:lang(th),:lang(ur),:lang(zh-Hans)) :is(h1,h2,h3){text-wrap:balance}
+/* Nastaliq hangs from a diagonal baseline and needs about twice the room. */
+:root:lang(ur) body{line-height:2}
+:root:lang(ur) :is(h1,h2,h3){line-height:1.9}
+:root:lang(ur) :is(.hero h1,.doc-head h1){line-height:1.9}
+:root:lang(ur) :is(.kicker,.badge,.layer-name,.foot-title,.release-strip .what,.facts strong,.chips li span,.stamp){line-height:2}
