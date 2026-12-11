@@ -1,8 +1,102 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Install UniDrive from source and check the status of packaged releases."><meta property="og:title" content="Install UniDrive"><meta property="og:description" content="Source builds and packaged release status."><meta property="og:type" content="website"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>Install UniDrive</title><link rel="icon" href="../favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="../style.css"></head><body><header class="top"><nav class="wrap nav" aria-label="Main navigation"><a class="brand" href="../">uni<span>drive</span></a><div class="links"><a href="../#how">How it works</a><a href="../#platforms">Platforms</a><a href="https://github.com/gkrost/unidrive-cli">GitHub ↗</a></div></nav></header><main class="wrap prose"><div class="eyebrow">Installation</div><h1>Get started with UniDrive.</h1><p class="lead">Use the signed CLI jar with Java 25 or newer, or build the engine from source. The <a href="../releases/">release notes</a> cover the published version and the next candidate.</p><div class="notice"><strong>Package channels are not ready.</strong> Apt, dnf, AUR and tarball downloads are not yet published. Do not configure these channels until release instructions are available here. The signed Java jar of <a href="https://github.com/gkrost/unidrive-cli/releases/tag/v0.0.3">v0.0.3</a> is available now (below).</div><h2>Signed Java jar (v0.0.3)</h2><p>Requires Java 25 or newer. Import the release key, then check the fingerprint before you trust it. Every step runs only if the one before it succeeded, so a bad signature or checksum stops the install.</p><pre><code>ver=0.0.3
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Install the signed UniDrive CLI, verify its signatures and checksum, or build the engine from source.">
+<meta property="og:title" content="Install UniDrive">
+<meta property="og:description" content="The signed CLI jar, how to verify it, and source builds.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#f8f7f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1114" media="(prefers-color-scheme: dark)">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Install UniDrive</title>
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="../"><svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect class="mark-bg" width="64" height="64" rx="15"/><path class="mark-fg" d="M17 18v18c0 9 6 13 15 13s15-4 15-13V18h-8v18c0 4-2 6-7 6s-7-2-7-6V18z"/></svg>unidrive <small>engine</small></a>
+    <nav class="site-nav" aria-label="Main navigation">
+      <ul>
+        <li><a href="../#how">Engine</a></li>
+        <li><a href="../#platforms">Platforms</a></li>
+        <li><a href="./" aria-current="page">Install</a></li>
+        <li><a href="../releases/">Releases</a></li>
+        <li><a href="../#security">Security</a></li>
+        <li><a href="https://github.com/gkrost/unidrive-cli">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap doc">
+  <div class="doc-head">
+    <p class="kicker">Install</p>
+    <h1>Install and verify the engine.</h1>
+    <p class="lead">Use the signed CLI jar with Java 25 or newer, or build the engine from source. The <a href="../releases/">release notes</a> cover the published versions and the next release.</p>
+  </div>
+
+  <div class="prose">
+    <div class="note warn"><p><strong>Package channels are not ready.</strong> Apt, dnf, AUR and tarball downloads are not yet published. Do not configure these channels until release instructions are available here. The signed Java jar of <a href="https://github.com/gkrost/unidrive-cli/releases/tag/v0.0.5">v0.0.5</a> is available now (below).</p></div>
+
+    <h2 id="jar">Signed Java jar (v0.0.5)</h2>
+    <p>Requires Java 25 or newer. Import the release key, then check the fingerprint before you trust it. Every step runs only if the one before it succeeded, so a bad signature or checksum stops the install.</p>
+<pre><code>ver=0.0.5
 base=https://github.com/gkrost/unidrive-cli/releases/download/v${ver}
 for f in unidrive-${ver}.jar unidrive-${ver}.jar.asc unidrive-${ver}.jar.sha256 unidrive-${ver}.jar.sha256.asc; do curl -fsSLO ${base}/${f} || break; done
 
 curl -fsSL https://unidrive.krost.org/install/unidrive-releases.gpg | gpg --import
 gpg --fingerprint releases@unidrive.krost.org
 
-gpg --verify unidrive-${ver}.jar.sha256.asc unidrive-${ver}.jar.sha256 &amp;&amp; gpg --verify unidrive-${ver}.jar.asc unidrive-${ver}.jar &amp;&amp; sha256sum --ignore-missing -c unidrive-${ver}.jar.sha256 &amp;&amp; java -jar unidrive-${ver}.jar --help</code></pre><h2>Build from source</h2><p>The engine requires a JDK to build. Linux installation and the user service have additional prerequisites. Follow the current <a href="https://github.com/gkrost/unidrive-cli#build">build instructions</a> and <a href="https://github.com/gkrost/unidrive-cli/tree/main/dist#readme">installer guide</a> for requirements and setup.</p><h2>Release signing key</h2><p>The <a href="unidrive-releases.gpg">release public key</a> is provided at its existing URL. Its fingerprint is:</p><pre><code>C114 9DEF CF77 CF57 EB78 B3FB 749F EDA7 6CB3 6B2F</code></pre><p>Before trusting a key or a package, confirm the fingerprint through an independent trusted channel. A key and fingerprint published on the same site do not independently authenticate each other. Instructions for signed packages will be published when those releases are available.</p><p class="stamp">Build: <span data-build>development</span></p></main><footer><div class="wrap footer"><span>UniDrive · Apache 2.0</span><div><a href="../">Home</a><a href="https://github.com/gkrost/unidrive-cli/blob/main/SECURITY.md">Security</a></div></div></footer></body></html>
+gpg --verify unidrive-${ver}.jar.sha256.asc unidrive-${ver}.jar.sha256 &amp;&amp; gpg --verify unidrive-${ver}.jar.asc unidrive-${ver}.jar &amp;&amp; sha256sum --ignore-missing -c unidrive-${ver}.jar.sha256 &amp;&amp; java -jar unidrive-${ver}.jar --help</code></pre>
+    <p>What the commands fetch and check, in order:</p>
+    <ol class="steps">
+      <li>The jar, its detached signature, the checksum manifest and the manifest's signature from the <a href="https://github.com/gkrost/unidrive-cli/releases/tag/v0.0.5">GitHub release</a>. The release also carries a CycloneDX component inventory, <code>unidrive-0.0.5.bom.json</code>, which the manifest lists too.</li>
+      <li>The release public key from this site, and its fingerprint, which you compare with the one below and with an independent channel.</li>
+      <li>Both signatures, then the jar's checksum. Only then does the jar run.</li>
+    </ol>
+
+    <h2 id="key">Release signing key</h2>
+    <p>The <a href="unidrive-releases.gpg">release public key</a> is provided at its existing URL. Its fingerprint is:</p>
+<pre><code>C114 9DEF CF77 CF57 EB78 B3FB 749F EDA7 6CB3 6B2F</code></pre>
+    <p>Before trusting a key or a package, confirm the fingerprint through an independent trusted channel. A key and fingerprint published on the same site do not independently authenticate each other. Instructions for signed packages will be published when those releases are available.</p>
+    <p>Only builds that verify against this key are UniDrive releases. Do not sign in to cloud accounts with a build you cannot verify.</p>
+
+    <h2 id="source">Build from source</h2>
+    <p>The engine requires a JDK to build. Linux installation and the user service have additional prerequisites. Follow the current <a href="https://github.com/gkrost/unidrive-cli#build">build instructions</a> and <a href="https://github.com/gkrost/unidrive-cli/tree/main/dist#readme">installer guide</a> for requirements and setup.</p>
+
+    <h2 id="next">The next release</h2>
+    <p>v0.0.6 is upcoming and not tagged yet. Until its signed assets are published, v0.0.5 is the latest download. The <a href="../releases/#v0.0.6">release notes</a> list what v0.0.6 changes, including upgrade notes for sign-in and Internxt notifications.</p>
+
+    <p class="stamp">Build: <span data-build>development</span></p>
+  </div>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <div class="foot-grid">
+      <div>
+        <p class="foot-title">UniDrive engine</p>
+        <p>An open-source cloud sync engine under Apache 2.0. This site loads no external scripts or fonts and does no tracking.</p>
+      </div>
+      <div>
+        <p class="foot-title">Site</p>
+        <ul><li><a href="../">Home</a></li><li><a href="../releases/">Release notes</a></li><li><a href="../android.html">Android status</a></li></ul>
+      </div>
+      <div>
+        <p class="foot-title">Project</p>
+        <ul><li><a href="https://github.com/gkrost/unidrive-cli">Source</a></li><li><a href="https://github.com/gkrost/unidrive-cli/issues">Issues</a></li><li><a href="https://github.com/gkrost/unidrive-cli/blob/main/LICENSE">Licence</a></li></ul>
+      </div>
+      <div>
+        <p class="foot-title">Security</p>
+        <ul><li><a href="https://github.com/gkrost/unidrive-cli/blob/main/SECURITY.md">Policy</a></li><li><a href="../.well-known/security.txt">security.txt</a></li><li><a href="mailto:oss@unidrive.krost.org">oss@unidrive.krost.org</a></li></ul>
+      </div>
+    </div>
+    <div class="foot-base"><span>UniDrive · open source under Apache 2.0</span></div>
+  </div>
+</footer>
+</body>
+</html>

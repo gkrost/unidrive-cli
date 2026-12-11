@@ -1,1 +1,83 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Status of the UniDrive Android app."><meta property="og:title" content="UniDrive on Android"><meta property="og:description" content="Development status of the Android app."><meta property="og:type" content="website"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>UniDrive on Android</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"></head><body><header class="top"><nav class="wrap nav" aria-label="Main navigation"><a class="brand" href="./">uni<span>drive</span></a><div class="links"><a href="./#how">How it works</a><a href="./#platforms">Platforms</a><a href="https://github.com/gkrost/unidrive-cli">GitHub ↗</a></div></nav></header><main class="wrap prose"><div class="eyebrow">Android</div><h1>UniDrive on Android.</h1><p class="lead">The Android app is in development. There is no public APK.</p><div class="notice"><strong>Release status.</strong> The v0.0.3 release provides the Java CLI. A public Android APK is not part of that release, and the Android source is not yet public.</div><h2>What exists</h2><p>The app shares the core, sync and provider modules of the UniDrive engine through Gradle composite builds. It connects to OneDrive (browser sign-in with OAuth and PKCE) and Internxt (email, password and a two-factor code when required). It lists synced files and tracks remote-only items with placeholder sidecar files, keeping sync state in an SQLite database on the device. A sync worker that runs the shared engine is built.</p><h2>What does not exist yet</h2><ul><li>Scheduling the sync worker in the background is not wired up.</li><li>Local change detection with FileObserver is planned, not built.</li><li>Gallery insertion code exists, but the app does not call it yet.</li><li>The Activity tab is a placeholder.</li></ul><p>For what you can run today, see the <a href="install/">install page</a>.</p></main></main><footer><div class="wrap footer"><span>UniDrive · Apache 2.0</span><div><a href="./">Home</a><a href="https://github.com/gkrost/unidrive-cli/blob/main/SECURITY.md">Security</a></div></div></footer></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Status of the UniDrive Android app.">
+<meta property="og:title" content="UniDrive on Android">
+<meta property="og:description" content="Development status of the Android app.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#f8f7f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1114" media="(prefers-color-scheme: dark)">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>UniDrive on Android</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="./"><svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect class="mark-bg" width="64" height="64" rx="15"/><path class="mark-fg" d="M17 18v18c0 9 6 13 15 13s15-4 15-13V18h-8v18c0 4-2 6-7 6s-7-2-7-6V18z"/></svg>unidrive <small>engine</small></a>
+    <nav class="site-nav" aria-label="Main navigation">
+      <ul>
+        <li><a href="./#how">Engine</a></li>
+        <li><a href="./#platforms">Platforms</a></li>
+        <li><a href="install/">Install</a></li>
+        <li><a href="releases/">Releases</a></li>
+        <li><a href="./#security">Security</a></li>
+        <li><a href="https://github.com/gkrost/unidrive-cli">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap doc">
+  <div class="doc-head">
+    <p class="kicker">Platforms · Android <span class="badge muted">In development</span></p>
+    <h1>UniDrive on Android.</h1>
+    <p class="lead">The Android app is in development. There is no public APK.</p>
+  </div>
+
+  <div class="prose">
+    <div class="note warn"><p><strong>Release status.</strong> The published releases (the latest is v0.0.5) provide the Java CLI. A public Android APK is not part of them, and the Android source is not yet public.</p></div>
+
+    <h2 id="exists">What exists</h2>
+    <p>The app shares the core, sync and provider modules of the UniDrive engine through Gradle composite builds. It connects to OneDrive (browser sign-in with OAuth and PKCE) and Internxt (email, password and a two-factor code when required). It lists synced files and tracks remote-only items with placeholder sidecar files, keeping sync state in an SQLite database on the device. A sync worker that runs the shared engine is built.</p>
+
+    <h2 id="missing">What does not exist yet</h2>
+    <ul>
+      <li>Scheduling the sync worker in the background is not wired up.</li>
+      <li>Local change detection with FileObserver is planned, not built.</li>
+      <li>Gallery insertion code exists, but the app does not call it yet.</li>
+      <li>The Activity tab is a placeholder.</li>
+    </ul>
+    <p>For what you can run today, see the <a href="install/">install page</a>.</p>
+  </div>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <div class="foot-grid">
+      <div>
+        <p class="foot-title">UniDrive engine</p>
+        <p>An open-source cloud sync engine under Apache 2.0. This site loads no external scripts or fonts and does no tracking.</p>
+      </div>
+      <div>
+        <p class="foot-title">Site</p>
+        <ul><li><a href="./">Home</a></li><li><a href="install/">Install</a></li><li><a href="releases/">Release notes</a></li></ul>
+      </div>
+      <div>
+        <p class="foot-title">Project</p>
+        <ul><li><a href="https://github.com/gkrost/unidrive-cli">Source</a></li><li><a href="https://github.com/gkrost/unidrive-cli/issues">Issues</a></li><li><a href="https://github.com/gkrost/unidrive-cli/blob/main/LICENSE">Licence</a></li></ul>
+      </div>
+      <div>
+        <p class="foot-title">Security</p>
+        <ul><li><a href="https://github.com/gkrost/unidrive-cli/blob/main/SECURITY.md">Policy</a></li><li><a href=".well-known/security.txt">security.txt</a></li><li><a href="mailto:oss@unidrive.krost.org">oss@unidrive.krost.org</a></li></ul>
+      </div>
+    </div>
+    <div class="foot-base"><span>UniDrive · open source under Apache 2.0</span><span class="stamp">Build: <span data-build>development</span></span></div>
+  </div>
+</footer>
+</body>
+</html>

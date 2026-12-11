@@ -1,9 +1,244 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="UniDrive is an open-source cloud sync engine for Internxt and OneDrive."><meta property="og:title" content="UniDrive — one engine, your clouds"><meta property="og:description" content="An open-source cloud sync engine for Internxt and OneDrive."><meta property="og:type" content="website"><meta property="og:url" content="https://unidrive.krost.org/"><meta name="theme-color" content="#f7f8f4"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>UniDrive — one engine, your clouds</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css"></head>
-<body><header class="top"><nav class="wrap nav" aria-label="Main navigation"><a class="brand" href="./">uni<span>drive</span></a><div class="links"><a href="#how">How it works</a><a href="#platforms">Platforms</a><a href="install/">Install</a><a href="releases/">Release notes</a><a href="https://github.com/gkrost/unidrive-cli">GitHub ↗</a></div></nav></header>
-<main><div class="wrap hero"><div><div class="eyebrow">Open source · Apache 2.0</div><h1>One engine.<br>Your clouds.</h1><p class="lead">UniDrive brings Internxt and OneDrive together in an open-source sync engine, built to run quietly on your own machine.</p><div class="actions"><a class="button" href="install/">Get started →</a><a class="button alt" href="https://github.com/gkrost/unidrive-cli">Explore the source</a></div><p class="stamp">Signed CLI release: <a href="install/">v0.0.3</a> · Site build: <span data-build>development</span></p></div><div class="diagram" aria-label="UniDrive connects cloud providers with local files"><div class="diagram-head"><span>One sync engine</span><span>Two clouds</span></div><div class="two"><div class="node"><strong>Internxt</strong><small>Cloud storage</small></div><div class="node"><strong>OneDrive</strong><small>Cloud storage</small></div></div><div class="arrow">↓ &nbsp; ↑</div><div class="node engine"><strong>UniDrive engine</strong><small>Sync, state and provider connections</small></div><div class="arrow">↓ &nbsp; ↑</div><div class="node"><strong>Your files</strong><small>On your device</small></div></div></div>
-<section class="section" id="how"><div class="wrap"><div class="section-head"><div class="eyebrow">01 / The engine</div><div><h2>Built around your files.</h2><p class="section-intro">A shared engine handles cloud connections and sync. Platform clients use it to bring those files closer to the tools you already use.</p></div></div><div class="grid"><article class="card"><span class="number">01</span><h3>Two-way sync</h3><p>Changes move between your local files and your configured cloud account.</p></article><article class="card"><span class="number">02</span><h3>One engine, multiple providers</h3><p>Internxt and OneDrive are the focus. The repository also contains S3 and Dropbox providers.</p></article><article class="card"><span class="number">03</span><h3>Open by design</h3><p>Read the source, inspect how it works, and contribute. The engine collects no telemetry.</p></article></div></div></section>
-<section class="section" id="xtra"><div class="wrap"><div class="callout"><div><div class="eyebrow">Preview · in development</div><h2>X-tra: client-side encryption.</h2><p>X-tra encrypts the content of your files on your machine before it reaches the provider. It is a feature in development, off by default and set per profile; file names and the folder tree stay in clear. The README has the algorithms and keys.</p></div><a class="button alt" href="https://github.com/gkrost/unidrive-cli#client-side-encryption-x-tra">README →</a></div></div></section>
-<section class="section" id="platforms"><div class="wrap"><div class="section-head"><div class="eyebrow">02 / Platforms</div><div><h2>One core, different surfaces.</h2><p class="section-intro">The engine and its platform integrations are at different stages. UniDrive is pre-release software.</p></div></div><div class="grid"><article class="card"><span class="number">LINUX</span><h3>Daemon and CLI</h3><p>Run the signed Java CLI or build the engine from source for use as a user service. A separate FUSE integration provides a mount.</p></article><article class="card"><span class="number">WINDOWS</span><h3>Desktop integration</h3><p>A Windows client uses the engine to connect cloud files with Explorer.</p></article><article class="card"><span class="number">ANDROID</span><h3>In development</h3><p>The app uses the shared engine. See <a href="android.html">Android development status</a> for supported features and availability.</p></article></div></div></section>
-<section class="section"><div class="wrap"><div class="callout"><div><div class="eyebrow">Start here</div><h2>See what is available.</h2><p>Find source-build instructions and the status of packaged releases.</p></div><a class="button" href="install/">Installation →</a></div></div></section></main>
-<footer><div class="wrap footer"><span>UniDrive · Open source under Apache 2.0</span><div><a href="https://github.com/gkrost/unidrive-cli">Source</a><a href="https://github.com/gkrost/unidrive-cli/blob/main/SECURITY.md">Security</a><a href="install/">Install</a></div></div></footer></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="UniDrive is an open-source cloud sync engine for Internxt, OneDrive, Dropbox and S3-compatible storage. Apache 2.0, no telemetry.">
+<meta property="og:title" content="UniDrive: an open-source sync engine for your clouds">
+<meta property="og:description" content="An open-source cloud sync engine for Internxt, OneDrive, Dropbox and S3-compatible storage.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://unidrive.krost.org/">
+<meta name="theme-color" content="#f8f7f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1114" media="(prefers-color-scheme: dark)">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>UniDrive: an open-source sync engine for your clouds</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="./"><svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect class="mark-bg" width="64" height="64" rx="15"/><path class="mark-fg" d="M17 18v18c0 9 6 13 15 13s15-4 15-13V18h-8v18c0 4-2 6-7 6s-7-2-7-6V18z"/></svg>unidrive <small>engine</small></a>
+    <nav class="site-nav" aria-label="Main navigation">
+      <ul>
+        <li><a href="#how">Engine</a></li>
+        <li><a href="#platforms">Platforms</a></li>
+        <li><a href="install/">Install</a></li>
+        <li><a href="releases/">Releases</a></li>
+        <li><a href="#security">Security</a></li>
+        <li><a href="https://github.com/gkrost/unidrive-cli">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap hero">
+    <div>
+      <p class="kicker">Open source · Apache 2.0 · pre-release 0.0.x</p>
+      <h1>An open-source sync engine for your clouds.</h1>
+      <p class="lead">UniDrive keeps local folders in step with Internxt, OneDrive, Dropbox and S3-compatible storage. It runs as a user daemon on your own machine, on the JVM, and sends no telemetry.</p>
+      <div class="actions">
+        <a class="btn" href="install/">Install and verify</a>
+        <a class="btn ghost" href="https://github.com/gkrost/unidrive-cli">Read the source</a>
+      </div>
+      <ul class="release-strip" aria-label="Release status">
+        <li><span class="what">Latest signed</span><a href="releases/#v0.0.5">v0.0.5</a><span class="badge ok">Released</span><span class="stamp">5 December 2026</span></li>
+        <li><span class="what">Next</span><a href="releases/#v0.0.6">v0.0.6</a><span class="badge warn">Upcoming · not tagged yet</span></li>
+      </ul>
+    </div>
+
+    <figure class="stack">
+      <figcaption>How the pieces fit</figcaption>
+      <div class="layer">
+        <p class="layer-name">Front-ends</p>
+        <ul class="chips">
+          <li>CLI and Linux daemon<span>this repository</span></li>
+          <li>Linux FUSE mount<span>unidrive-mount-linux</span></li>
+          <li class="closed">UniDrive for Windows<span>separate, closed source</span></li>
+          <li>Android<span>in development</span></li>
+        </ul>
+      </div>
+      <div class="layer engine">
+        <p class="layer-name">UniDrive engine · local IPC</p>
+        <ul class="chips">
+          <li>Sync<span>two-way</span></li>
+          <li>State<span>local SQLite</span></li>
+          <li>Hydration<span>files on demand</span></li>
+          <li>X-tra<span>preview</span></li>
+        </ul>
+      </div>
+      <div class="layer">
+        <p class="layer-name">Providers</p>
+        <ul class="chips">
+          <li>Internxt Drive</li>
+          <li>Microsoft OneDrive</li>
+          <li>Dropbox</li>
+          <li>S3-compatible</li>
+        </ul>
+      </div>
+    </figure>
+  </div>
+
+  <section class="band" id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <div class="band-head">
+        <div>
+          <p class="kicker">01 · The engine</p>
+          <h2 id="how-title">One core, several clouds.</h2>
+        </div>
+        <p>A single engine holds the provider connections, the sync state and the rules for what moves where. Front-ends talk to it over a local IPC socket, so the same core sits behind a terminal, a Linux mount and a desktop app.</p>
+      </div>
+      <div class="cards">
+        <article class="card">
+          <h3>Two-way sync</h3>
+          <p>Local changes go up, remote changes come down. The engine keeps its sync state in a local SQLite database, so a restart picks up where it stopped.</p>
+        </article>
+        <article class="card">
+          <h3>Four cloud providers</h3>
+          <p>Internxt Drive (zero-knowledge, end-to-end encrypted), Microsoft OneDrive through the Graph API, Dropbox and S3-compatible buckets. A local-directory provider serves tests.</p>
+        </article>
+        <article class="card">
+          <h3>Zero telemetry</h3>
+          <p>The engine is pure JVM code and collects no telemetry. It talks to the providers you configure.</p>
+        </article>
+        <article class="card">
+          <h3>Credentials in the platform store</h3>
+          <p>Internxt credentials go only to the host's native store (Secret Service, DPAPI, Keychain) and fail closed. <code>unidrive doctor</code> names how each credential is protected.</p>
+        </article>
+        <article class="card">
+          <h3>A user daemon</h3>
+          <p>On Linux the engine runs as a <code>systemd --user</code> service, without root. Each profile is one account with its own folder and settings.</p>
+        </article>
+        <article class="card">
+          <h3>Signed releases</h3>
+          <p>Every release jar ships with detached signatures, a checksum manifest and a CycloneDX component inventory. <a href="install/">Verify it before you run it.</a></p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="xtra" aria-labelledby="xtra-title">
+    <div class="wrap">
+      <div class="panel">
+        <div>
+          <p class="kicker">Preview · in development</p>
+          <h2 id="xtra-title">X-tra: client-side encryption.</h2>
+          <p>X-tra encrypts the content of your files on your machine before it reaches the provider, over any of the providers above. It is a feature in development, off by default and set per profile; file names and the folder tree stay in clear, and so do file sizes.</p>
+          <p>The README lists the algorithms, the keys and how to recover them.</p>
+          <div class="actions"><a class="btn ghost" href="https://github.com/gkrost/unidrive-cli#client-side-encryption-x-tra">X-tra in the README</a></div>
+        </div>
+        <ul class="facts">
+          <li><strong>Status</strong>Preview, in development</li>
+          <li><strong>Default</strong>Off, switched on per profile</li>
+          <li><strong>Encrypts</strong>File content</li>
+          <li><strong>Names</strong>In clear. An opt-in for name encryption is prepared on main, and this engine still refuses to turn it on.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="platforms" aria-labelledby="platforms-title">
+    <div class="wrap">
+      <div class="band-head">
+        <div>
+          <p class="kicker">02 · Platforms</p>
+          <h2 id="platforms-title">Where the engine runs.</h2>
+        </div>
+        <p>The engine and the front-ends built on it are at different stages. All of UniDrive is pre-release software.</p>
+      </div>
+      <div class="cards two">
+        <article class="card">
+          <span class="badge ok">Open source</span>
+          <h3>Linux: daemon and CLI</h3>
+          <p>Run the signed Java CLI with Java 25 or newer, or build the engine from source and install it as a user service.</p>
+          <p><a href="install/">Install and verify</a></p>
+        </article>
+        <article class="card">
+          <span class="badge ok">Open source</span>
+          <h3>Linux: FUSE mount</h3>
+          <p>A separate integration mounts a profile as a folder through FUSE and talks to the engine over IPC.</p>
+          <p><a href="https://github.com/gkrost/unidrive-mount-linux">unidrive-mount-linux</a></p>
+        </article>
+        <article class="card closed">
+          <span class="badge closed">Separate product · closed source</span>
+          <h3>UniDrive for Windows</h3>
+          <p>A closed-source Windows app built on this engine. It puts cloud accounts into Explorer and uses the engine over IPC. It is not part of this repository or its licence.</p>
+          <p><a href="https://uni-drive.app">uni-drive.app</a></p>
+        </article>
+        <article class="card">
+          <span class="badge muted">In development</span>
+          <h3>Android</h3>
+          <p>An app that shares the engine's core, sync and provider modules. There is no public APK.</p>
+          <p><a href="android.html">Android development status</a></p>
+        </article>
+      </div>
+      <div class="boundary">
+        <div>
+          <h3>Open source, Apache 2.0</h3>
+          <ul>
+            <li>The engine, the CLI and the Linux daemon (<a href="https://github.com/gkrost/unidrive-cli">unidrive-cli</a>)</li>
+            <li>The Linux FUSE mount (<a href="https://github.com/gkrost/unidrive-mount-linux">unidrive-mount-linux</a>)</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Closed source</h3>
+          <ul>
+            <li>The UniDrive for Windows app, a separate product that uses the engine</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="security" aria-labelledby="security-title">
+    <div class="wrap">
+      <div class="band-head">
+        <div>
+          <p class="kicker">03 · Security and contact</p>
+          <h2 id="security-title">Report privately. Verify what you run.</h2>
+        </div>
+        <p>The engine signs in to cloud accounts on your behalf. Its releases are signed, and security reports stay private until a fix is published.</p>
+      </div>
+      <div class="cards two">
+        <article class="card">
+          <h3>Report a vulnerability</h3>
+          <p>Use GitHub's private <a href="https://github.com/gkrost/unidrive-cli/security/advisories/new">Report a vulnerability</a> form. Do not open a public issue, and leave credentials and tokens out of the report.</p>
+          <p>If you cannot use the form, or for other questions about the open-source engine, write to <a href="mailto:oss@unidrive.krost.org">oss@unidrive.krost.org</a>. The <a href="https://github.com/gkrost/unidrive-cli/blob/main/SECURITY.md">security policy</a> and <a href=".well-known/security.txt">security.txt</a> have the details.</p>
+        </article>
+        <article class="card">
+          <h3>Verify every release</h3>
+          <p>Only builds that verify against the release key are UniDrive releases. Do not sign in to cloud accounts with a build you cannot verify.</p>
+          <p>The <a href="install/#key">install page</a> has the key, its fingerprint and the verification steps.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <div class="foot-grid">
+      <div>
+        <p class="foot-title">UniDrive engine</p>
+        <p>An open-source cloud sync engine under Apache 2.0. This site loads no external scripts or fonts and does no tracking.</p>
+      </div>
+      <div>
+        <p class="foot-title">Site</p>
+        <ul><li><a href="install/">Install</a></li><li><a href="releases/">Release notes</a></li><li><a href="android.html">Android status</a></li></ul>
+      </div>
+      <div>
+        <p class="foot-title">Project</p>
+        <ul><li><a href="https://github.com/gkrost/unidrive-cli">Source</a></li><li><a href="https://github.com/gkrost/unidrive-cli/issues">Issues</a></li><li><a href="https://github.com/gkrost/unidrive-cli/blob/main/LICENSE">Licence</a></li></ul>
+      </div>
+      <div>
+        <p class="foot-title">Security</p>
+        <ul><li><a href="https://github.com/gkrost/unidrive-cli/blob/main/SECURITY.md">Policy</a></li><li><a href=".well-known/security.txt">security.txt</a></li><li><a href="mailto:oss@unidrive.krost.org">oss@unidrive.krost.org</a></li></ul>
+      </div>
+    </div>
+    <div class="foot-base"><span>UniDrive · open source under Apache 2.0</span><span class="stamp">Build: <span data-build>development</span></span></div>
+  </div>
+</footer>
+</body>
+</html>
