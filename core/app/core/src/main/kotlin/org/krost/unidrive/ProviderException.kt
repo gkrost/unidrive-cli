@@ -99,7 +99,17 @@ open class RemoteContentRefusedDownloadException(
     val reason: String,
     cause: Throwable? = null,
     requestId: String? = null,
-) : PermanentDownloadFailureException(message, cause, requestId)
+) : PermanentDownloadFailureException(message, cause, requestId) {
+    companion object {
+        /**
+         * The stable reason of a refusal whose cause is the shard URL's scheme, not the bytes (#1352). The
+         * provider and the engine share the constant: the engine lifts a download whose refusal carries it
+         * (the row is retried on the next pass) instead of quarantining it; a real content mismatch — any
+         * other reason — still quarantines.
+         */
+        const val INSECURE_SHARD_URL_REASON = "its shard is not served over https"
+    }
+}
 
 /**
  * A [RemoteContentRefusedDownloadException] that holds for as long as the object keeps its version: no time
@@ -147,6 +157,22 @@ open class PermanentUploadFailureException(
     cause: Throwable? = null,
     requestId: String? = null,
 ) : ProviderException(message, cause, requestId)
+
+/**
+ * #1352: the provider refuses the upload because the shard URL it would use is not https — the server's
+ * property, not the bytes'. The engine stamps it with the retry deadline a plan-limit refusal gets, so it
+ * lifts without a change of the file once the server serves https again.
+ */
+open class InsecureShardUrlUploadException(
+    message: String,
+    cause: Throwable? = null,
+    requestId: String? = null,
+) : PermanentUploadFailureException(message, cause, requestId) {
+    companion object {
+        /** The stable token of this refusal, on the row's stored refusal beside its retry deadline. */
+        const val REASON = "insecure_shard_url"
+    }
+}
 
 /**
  * The provider refuses this entry because of its NAME: the drive treats it as identical to a sibling's

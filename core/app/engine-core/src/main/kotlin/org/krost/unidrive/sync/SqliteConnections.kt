@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.io.LogPath
 import org.slf4j.Logger
 import java.nio.file.Files
 import java.nio.file.Path
@@ -102,7 +103,12 @@ object SqliteConnections {
                 if (!isBusy(e)) throw e
                 "unchanged (${e.message})"
             }
-        if (!mode.equals("wal", ignoreCase = true)) log.warn("{} stays in journal mode {}: SQLite did not switch it to WAL", file, mode)
+        // At WARN the mode is named only by its token: the busy case wraps the exception's message, which is message text
+        // (issue #1161). The full mode stays on the DEBUG line beside it.
+        if (!mode.equals("wal", ignoreCase = true)) {
+            log.warn("{} stays in journal mode {}: SQLite did not switch it to WAL", LogPath.of(file), mode?.substringBefore(" ("))
+            log.debug("{} stays in journal mode {}: SQLite did not switch it to WAL", file, mode)
+        }
     }
 
     fun isBusy(e: SQLException): Boolean = e.message.orEmpty().let { it.contains("SQLITE_BUSY") || it.contains("database is locked") }
@@ -124,7 +130,11 @@ object SqliteConnections {
         for (path in (if (includeMainFile) listOf(file) else emptyList()) + names.map(file::resolveSibling)) {
             if (!Files.exists(path)) continue
             val outcome = connector.restrictToOwner(path) ?: return
-            if (!outcome.restricted) log.warn("Could not restrict {} to the current user: {}", path, outcome)
+            if (!outcome.restricted) {
+                // The outcome's reason wraps exception text; WARN keeps the outcome's kind only (issue #1161).
+                log.warn("Could not restrict {} to the current user: {}", LogPath.of(path), outcome.javaClass.simpleName)
+                log.debug("Could not restrict {} to the current user: {}", path, outcome)
+            }
         }
     }
 }

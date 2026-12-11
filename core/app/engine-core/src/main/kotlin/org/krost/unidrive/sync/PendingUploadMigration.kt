@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.io.LogPath
 import java.sql.Connection
 
 /**
@@ -76,34 +77,47 @@ object PendingUploadKeys {
  * silently re-keyed (e.g. an incremental delta carrying only the other of two same-named items), so that is a WARN.
  * [incomingId] is null for a pending upload: its minted key is no remote id and is not printed.
  */
+// The path goes out as its LogPath hash, and on a DEBUG line beside it in clear (issue #1161); these lines are built by
+// interpolation, so the guard's argument rule cannot see them.
 internal fun org.slf4j.Logger.warnRekeyed(
     path: String,
     incomingId: String?,
     evicted: Map<String, Boolean>,
 ) {
-    for ((id, wasPending) in evicted) if (!wasPending) warn(rekeyWarning(path, incomingId, id))
+    for ((id, wasPending) in evicted) {
+        if (!wasPending) {
+            warn(rekeyWarning(path, incomingId, id))
+            debug(rekeyWarning(path, incomingId, id, shownPath = path))
+        }
+    }
 }
 
 internal fun rekeyWarning(
     path: String,
     incomingId: String?,
     evictedId: String,
+    shownPath: String = LogPath.of(path),
 ): String =
     if (incomingId == null) {
-        "#401: a pending upload at path $path evicted alive cloud row remote_id=$evictedId (the file that was tracked there is replaced by unsent bytes)"
+        "#401: a pending upload at path $shownPath evicted alive cloud row remote_id=$evictedId (the file that was tracked there is replaced by unsent bytes)"
     } else {
-        "#401: upsert of path $path evicted alive row remote_id=$evictedId (incoming remote_id=$incomingId) — " +
+        "#401: upsert of path $shownPath evicted alive row remote_id=$evictedId (incoming remote_id=$incomingId) — " +
             "a tracked cloud item was re-keyed to a different remote id at the same path"
     }
 
 /**
  * gkrost/unidrive-cli#1000: a pending copy upserted after its upload completed. The write is refused and the completed row stays.
  */
-internal fun org.slf4j.Logger.warnStalePendingCopy(path: String) =
-    warn("#1000: refused the upsert of a pending row at path $path: a cloud row with the same local bytes is already there (a copy read before its upload completed)")
+internal fun org.slf4j.Logger.warnStalePendingCopy(path: String) {
+    warn("#1000: refused the upsert of a pending row at path ${LogPath.of(path)}: a cloud row with the same local bytes is already there (a copy read before its upload completed)")
+    debug("#1000: refused the upsert of a pending row at path $path: a cloud row with the same local bytes is already there (a copy read before its upload completed)")
+}
 
 /** gkrost/unidrive-cli#845: a cloud id that equals the minted key of a pending row; the write is refused, the pending row stays. */
 internal fun org.slf4j.Logger.errorKeyCollision(
     path: String,
     key: String,
-) = error("#845: refused the upsert of path $path: its cloud id equals the key of a pending upload ($key); the pending row is kept")
+) {
+    error("#845: refused the upsert of path ${LogPath.of(path)}: its cloud id equals the key of a pending upload ($key); the pending row is kept")
+    debug("#845: refused the upsert of path $path: its cloud id equals the key of a pending upload ($key); the pending row is kept")
+}

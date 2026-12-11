@@ -280,6 +280,15 @@ internal object ProfileSettings {
                 toToml = { _, raw -> xtraAlgorithmToml(raw) },
                 read = { rp -> JsonPrimitive(effectiveXtraAlgorithm(rp)) },
             ),
+            Spec(
+                key = XtraNameEncryption.KEY,
+                description = "encryption of file and folder names and of the folder tree on top of xtra_encryption: true or false (default false); " +
+                    "turning it on needs ${XtraNameEncryption.ACK_OPTION} <version> after reading `unidrive xtra name-disclaimer`, " +
+                    "xtra_encryption with aes-gcm-sym and a profile that has not synced yet",
+                needsDaemonRestart = true,
+                toToml = { _, raw -> booleanToml(XtraNameEncryption.KEY, raw) },
+                read = { rp -> JsonPrimitive(rp.xtra_name_encryption ?: false) },
+            ),
         )
 
     private val byKey = SPECS.associateBy { it.key }
@@ -620,7 +629,7 @@ internal fun writeConfigAtomically(
     name = "set",
     description = [
         "Change one documented key of a profile in config.toml (label, sync_path, hydration_cache_max_bytes, verify_integrity, " +
-            "daemon_poll_seconds, max_concurrent_transfers, max_concurrent_large_downloads, honor_gitignore, ignore_rules, trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, xtra_encryption, xtra_algorithm, authority_url, application_id). " +
+            "daemon_poll_seconds, max_concurrent_transfers, max_concurrent_large_downloads, honor_gitignore, ignore_rules, trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, xtra_encryption, xtra_algorithm, xtra_name_encryption, authority_url, application_id). " +
             "ignore_rules takes its rules from standard input, " +
             "one per line (an empty input clears them), not from an argument. Credentials and fixed keys (type, mode, sync_root) are refused. " +
             "A running daemon does not reload the config: restart it.",
@@ -650,6 +659,15 @@ class ProfileSetCommand : Callable<Int> {
         description = ["Change xtra_encryption / xtra_algorithm although the profile has sync state, or turn xtra_encryption on although the remote is not empty or cannot be listed (stored files are not re-encrypted)"],
     )
     var force: Boolean = false
+
+    @Option(
+        names = [XtraNameEncryption.ACK_OPTION],
+        paramLabel = "<version>",
+        description = [
+            "Turning xtra_name_encryption on, or re-accepting while it is on: the version of the disclaimer you read and accept (unidrive xtra name-disclaimer)",
+        ],
+    )
+    var acknowledgeDisclaimer: Int? = null
 
     @Option(names = ["--json"], description = ["Print the result (or the refusal) as one JSON object on stdout"])
     var json: Boolean = false
@@ -705,7 +723,14 @@ class ProfileSetCommand : Callable<Int> {
         val line = if (unset) null else input?.let { "$key = ${spec.toToml(name, it)}" }
         val edited =
             when (val r = editProfileKey(text, name, key, line)) {
-                is ProfileKeyEdit.Edited -> ProfileSettings.withNewProfileAlgorithm(key, current, r.text, name, configPath.parent)
+                is ProfileKeyEdit.Edited ->
+                    XtraNameEncryption.withAcknowledgement(
+                        key,
+                        current,
+                        ProfileSettings.withNewProfileAlgorithm(key, current, r.text, name, configPath.parent),
+                        name,
+                        acknowledgeDisclaimer,
+                    )
                 ProfileKeyEdit.NoSuchProfile -> throw ProfileCommandError("profile_not_found", "profile '$name' is not configured")
                 ProfileKeyEdit.UnsupportedLayout ->
                     throw ProfileCommandError("unsupported_layout", "$key spans several lines in config.toml; edit it by hand")
@@ -719,6 +744,8 @@ class ProfileSetCommand : Callable<Int> {
             } ?: throw ProfileCommandError("invalid_value", "the value for $key does not produce a valid config")
         ProfileSettings.refuseSharedVirtualRoot(key, reread)
         ProfileSettings.checkXtraEdit(key, spec, current, reread, configPath.parent, name, force)
+        XtraNameEncryption.checkEdit(key, current, reread, acknowledgeDisclaimer, configPath.parent, name, force)
+        XtraNameEncryption.probeOnTurnOn(key, current, reread, name) { XtraEnableProbe.check(profileCmd.parent, name) }
         XtraEnableProbe.guard(profileCmd.parent, name, key, force, current, reread, configPath.parent)
         try {
             writeConfigAtomically(configPath, edited)
@@ -730,6 +757,7 @@ class ProfileSetCommand : Callable<Int> {
             val profileDir = configPath.parent.resolve(name)
             if (reread.xtra_encryption == true) XtraEncryptionMarker.set(profileDir) else XtraEncryptionMarker.clear(profileDir)
         }
+        XtraNamesMarker.follow(key, reread, configPath.parent.resolve(name))
 
         val restart = spec.needsDaemonRestart
         buildJsonObject {

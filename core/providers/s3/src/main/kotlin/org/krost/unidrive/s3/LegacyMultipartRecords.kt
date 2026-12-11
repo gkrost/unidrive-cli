@@ -1,5 +1,6 @@
 package org.krost.unidrive.s3
 
+import org.krost.unidrive.io.LogPath
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -32,7 +33,11 @@ internal object LegacyMultipartRecords {
         } catch (e: IllegalArgumentException) {
             MultipartStore.log.warn(
                 "S3 multipart record {} cannot be read ({}) and is set aside; the upload it describes stays open on S3 until a lifecycle rule ends it",
-                file.fileName, e.javaClass.simpleName,
+                LogPath.of(file.fileName.toString()), e.javaClass.simpleName,
+            )
+            MultipartStore.log.debug(
+                "S3 multipart record {} cannot be read ({}) and is set aside; the upload it describes stays open on S3 until a lifecycle rule ends it",
+                file.fileName, e.message,
             )
             null
         }
@@ -43,6 +48,9 @@ internal object LegacyMultipartRecords {
     fun setAside(file: Path) {
         val aside = file.resolveSibling(file.fileName.toString() + ".corrupt")
         runCatching { Files.move(file, aside, StandardCopyOption.REPLACE_EXISTING) }
-            .onFailure { MultipartStore.log.warn("S3 multipart record {} could not be set aside ({}); it is tried again at the next start", file.fileName, it.javaClass.simpleName) }
+            .onFailure {
+                MultipartStore.log.warn("S3 multipart record {} could not be set aside ({}); it is tried again at the next start", LogPath.of(file.fileName.toString()), it.javaClass.simpleName)
+                MultipartStore.log.debug("S3 multipart record {} could not be set aside ({}); it is tried again at the next start", file.fileName, it.message)
+            }
     }
 }

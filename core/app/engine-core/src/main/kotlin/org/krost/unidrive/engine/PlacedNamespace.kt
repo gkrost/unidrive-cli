@@ -1,6 +1,7 @@
 package org.krost.unidrive.engine
 
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.StateDatabase
 import org.slf4j.Logger
 import java.util.concurrent.ConcurrentHashMap
@@ -49,7 +50,10 @@ abstract class PlacedNamespace protected constructor(
             defaultName
         } else {
             RootNames.usable(configuredName)
-                ?: defaultName.also { log.warn("{} '{}' is not a usable folder name; using '{}'", settingKey, configuredName, it) }
+                ?: defaultName.also {
+                    log.warn("{} '{}' is not a usable folder name; using '{}'", settingKey, LogPath.of(configuredName), it)
+                    log.debug("{} '{}' is not a usable folder name; using '{}'", settingKey, configuredName, it)
+                }
         }
 
     /** True when the provider marks [item] as one of this namespace's. */
@@ -280,7 +284,8 @@ abstract class PlacedNamespace protected constructor(
         val candidate = RootNames.firstFree(configuredName, taken, ignoreCase)
         if (candidate != configuredName && warnedCollision != candidate) {
             warnedCollision = candidate
-            log.warn("A top-level item is already named '{}': {} is shown as '{}'", configuredName, shownAs, candidate)
+            log.warn("A top-level item is already named '{}': {} is shown as '{}'", LogPath.of(configuredName), shownAs, LogPath.of(candidate))
+            log.debug("A top-level item is already named '{}': {} is shown as '{}'", configuredName, shownAs, candidate)
         }
         return candidate
     }

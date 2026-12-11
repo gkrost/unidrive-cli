@@ -49,7 +49,10 @@ object HistoryFileMigration {
             move(old, new)
         } catch (e: IOException) {
             for ((from, to) in moved.asReversed()) runCatching { move(to, from) }
-            log.warn("Could not rename {} to {} ({}: {}); using {} as it is", LEGACY_NAME, CURRENT_NAME, e.javaClass.simpleName, e.message, LEGACY_NAME)
+            // The message of a move failure is the file's path, so it stays on the DEBUG line beside (issue #1161);
+            // the two names in the template are fixed constants, the same for every install.
+            log.warn("Could not rename {} to {} ({}); using {} as it is", LEGACY_NAME, CURRENT_NAME, e.javaClass.simpleName, LEGACY_NAME)
+            log.debug("Could not rename {} to {} ({}: {}); using {} as it is", LEGACY_NAME, CURRENT_NAME, e.javaClass.simpleName, e.message, LEGACY_NAME)
             return old
         }
         log.info("Renamed {} to {}", LEGACY_NAME, CURRENT_NAME)

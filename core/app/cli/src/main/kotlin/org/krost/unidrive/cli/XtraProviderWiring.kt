@@ -35,6 +35,8 @@ internal fun Main.wrapWithXtra(
         refuseIfXtraEncryptionDropped(tokenPath.fileName.toString(), rp, tokenPath)
         return provider
     }
+    // Name encryption (#1007) is gated before anything else of an encrypted profile: an engine without it refuses to run.
+    refuseIfXtraNamesBlocked(tokenPath.fileName.toString(), rp, tokenPath)
     val name = ProfileSettings.effectiveXtraAlgorithm(rp)
     val algorithm = XtraAlgorithm.named(name) ?: run {
         val known = XtraAlgorithm.entries.joinToString(", ") { it.configName }

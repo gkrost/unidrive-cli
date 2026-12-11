@@ -12,6 +12,7 @@ import org.krost.unidrive.ContentProof
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.RemoteConflictException
 import org.krost.unidrive.ScanContext
 import org.slf4j.LoggerFactory
@@ -112,7 +113,8 @@ class LocalFsProvider(
                 }
             } catch (e: java.io.IOException) {
                 // Without the marker the next start behaves as today: a missing root is created.
-                log.warn("localfs: cannot record that the root was seen ({}): {}", marker, e.message)
+                log.warn("localfs: cannot record that the root was seen ({}): {}", LogPath.of(marker), e.javaClass.simpleName)
+                log.debug("localfs: cannot record that the root was seen ({}): {}", marker, e.message)
             }
         }
     }
@@ -628,14 +630,17 @@ class LocalFsProvider(
         ) {
             hasUnreadable = true
             if (record(path)) {
-                log.warn("localfs: skipping unreadable path {} ({}); this enumeration is incomplete", path, e.message)
+                log.warn("localfs: skipping unreadable path {} ({}); this enumeration is incomplete", LogPath.of(path), e.javaClass.simpleName)
+                log.debug("localfs: skipping unreadable path {} ({}); this enumeration is incomplete", path, e.message)
             }
             if (unreadableSeen.size < skipNamesKept) unreadableSeen.add(path.toString())
         }
 
         fun summarize() {
             if (hasUnreadable) {
-                log.warn(
+                // The skipped paths are local paths, and the local path is the cloud path: count at WARN, name at DEBUG.
+                log.warn("localfs: enumeration skipped {} unreadable path(s); reporting the listing as incomplete", seen.size)
+                log.debug(
                     "localfs: enumeration skipped {} unreadable path(s), first: {}; reporting the listing as incomplete",
                     seen.size,
                     seen.take(5),

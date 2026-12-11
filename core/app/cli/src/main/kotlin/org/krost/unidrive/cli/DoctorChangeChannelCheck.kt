@@ -9,7 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * running daemon's `daemon.status` `notifications` member (see [runningDaemonStatusReply]) — read-only, no
  * provider call, nothing retried by it. Null says nothing: no daemon, a provider without a channel
  * (`unsupported`), or a channel that is up (`connected`, `connecting`). Every `off` state gets the line — a
- * client the endpoint stopped for the process, the deliberate switch (`INTERNXT_NOTIFICATIONS=off`), a
+ * client the endpoint stopped for the process, the default (`INTERNXT_NOTIFICATIONS` not set to `on`), a
  * signed-out profile, a channel never asked for: `daemon.status` cannot tell them apart without new IPC
  * surface, and the line is true of all of them: changes arrive by the timed walk only. OK severity: the
  * poll is the designed safety net, not a failure.

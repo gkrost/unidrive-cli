@@ -1,6 +1,7 @@
 package org.krost.unidrive.internxt
 
 import kotlinx.coroutines.CancellationException
+import org.krost.unidrive.io.LogPath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
@@ -145,7 +146,8 @@ internal suspend fun ensureStagingSpace(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.warn("upload of {}: the free space of the staging volume cannot be read ({}); not checked", remotePath, e.message)
+                log.warn("upload of {}: the free space of the staging volume cannot be read ({}); not checked", LogPath.of(remotePath), e.javaClass.simpleName)
+                log.debug("upload of {}: the free space of the staging volume cannot be read ({}); not checked", remotePath, e.message)
                 null
             }
         } ?: return

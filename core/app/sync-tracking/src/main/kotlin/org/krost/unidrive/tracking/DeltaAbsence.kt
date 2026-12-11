@@ -1,6 +1,7 @@
 package org.krost.unidrive.tracking
 
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 
 /**
@@ -60,7 +61,8 @@ internal class DeltaAbsence(
             val priorAtPath = out[targetPath]
             if (priorAtPath?.exists == true && priorAtPath.remoteFileId != item.id) {
                 // A stale tombstone must not mask a newer object occupying the same path.
-                log.warn("Ignoring stale tombstone id={} for live path {}", item.id, targetPath)
+                log.warn("Ignoring stale tombstone id={} for live path {}", item.id, LogPath.of(targetPath))
+                log.debug("Ignoring stale tombstone id={} for live path {}", item.id, targetPath)
                 continue
             }
             out[targetPath] = RemoteObservation(false, item.id, null, null, null, null)
