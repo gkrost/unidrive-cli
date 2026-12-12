@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
 import org.krost.unidrive.io.grantProblem
@@ -435,7 +436,7 @@ class IpcAuth(
             profile: String,
             clientNonce: String,
             serverNonce: String,
-        ): String = hmac(key, "unidrive-ipc-v2|client|$scope|${boundProfile(profile)}|$clientNonce|$serverNonce")
+        ): String = hmac(key, "${FrozenNames.IPC_AUTH_LABEL}|client|$scope|${boundProfile(profile)}|$clientNonce|$serverNonce")
 
         fun serverProof(
             key: ByteArray,
@@ -444,7 +445,7 @@ class IpcAuth(
             clientNonce: String,
             serverNonce: String,
             clientProof: String,
-        ): String = hmac(key, "unidrive-ipc-v2|server|$scope|${boundProfile(profile)}|$clientNonce|$serverNonce|$clientProof")
+        ): String = hmac(key, "${FrozenNames.IPC_AUTH_LABEL}|server|$scope|${boundProfile(profile)}|$clientNonce|$serverNonce|$clientProof")
 
         // The UTF-8 byte length makes the message unambiguous for any profile name (also one with '|').
         private fun boundProfile(profile: String): String = "${profile.toByteArray(Charsets.UTF_8).size}:$profile"

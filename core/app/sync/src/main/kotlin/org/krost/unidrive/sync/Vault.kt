@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
 import org.krost.unidrive.io.VaultEnvelope
@@ -52,7 +53,7 @@ class Vault(
         /** The suffix of the marker file beside the vault that says the vault carries [XTRA_ENTRY]. */
         private const val XTRA_MARKER_SUFFIX = ".xtra"
         private const val SEALING_MARKER_SUFFIX = ".sealing"
-        private const val SEAL_SECTION = "unidrive:credential-seal"
+        private const val SEAL_SECTION = FrozenNames.CREDENTIAL_SEAL_VAULT_SECTION
         private val processLock = Any()
 
         /** Known credential field names that should be vaulted. */

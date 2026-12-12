@@ -1,6 +1,7 @@
 package org.krost.unidrive.engine
 
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.FrozenNames
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -43,7 +44,7 @@ class BackupsNamespace(
 
     companion object {
         /** The remote id of the root's row: the stable internal key, whatever the root is called. */
-        const val ROOT_ID: String = "unidrive:backups"
+        const val ROOT_ID: String = FrozenNames.BACKUPS_NAMESPACE_ID
 
         /** The name of the root when the profile does not set one. */
         const val DEFAULT_NAME: String = "Backups"

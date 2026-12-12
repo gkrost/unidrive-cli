@@ -1,0 +1,133 @@
+package org.krost.unidrive
+
+/**
+ * Names that are stored data or a wire label, never a product name (#1480). They are bytes in encrypted files, in key
+ * files, in the credential stores, in state.db, on the cloud accounts, in the IPC handshake, or names of files already on
+ * users' disks. Renaming one breaks decryption, sign-in or the client, or orphans data on every account, so they keep
+ * "unidrive" through the product rename (#1461). FrozenNamesTest pins the bytes of each; a rename fails CI.
+ *
+ * Other repositories carry the same bytes: the Windows client (IPC labels and client names, namespace ids, the socket
+ * folder, the legacy logon files), the Linux mount (IPC labels, the socket, [FUSE_FSNAME]) and the MCP bridge.
+ */
+object FrozenNames {
+    // ── X-tra encrypted files and key files ─────────────────────────────────────────────────────────────────────
+
+    /** Prefix of the associated data of every Tink streaming seal (TinkStreamingStrategy). */
+    const val XTRA_TINK_AAD_PREFIX = "unidrive-xtra-tink"
+
+    /** Associated data of every file-key wrap of the symmetric strategy (XtraSymmetricKeyStore). */
+    const val XTRA_SYM_WRAP_LABEL = "unidrive-xtra aes-gcm-sym file key v1"
+
+    /** The first four bytes of every X-tra-encrypted file (XtraHeader). */
+    const val XTRA_HEADER_MAGIC = "XTRA"
+
+    /** The key-id magic in the Tink header's wrapped-key slot (TinkStreamingStrategy). */
+    const val XTRA_TINK_KEY_ID_MAGIC = "TKID"
+
+    /** The magics of the versioned [org.krost.unidrive.io.VaultEnvelope]: the vault and the three X-tra key files. */
+    const val VAULT_MAGIC = "UD-VAULT"
+    const val XTRA_RSA_KEY_MAGIC = "UD-XTRSA"
+    const val XTRA_AGE_KEY_MAGIC = "UD-XTAGE"
+    const val XTRA_TINK_KEY_MAGIC = "UD-XTTNK"
+
+    // ── Credentials ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    /** HKDF info of the credential-seal data key (KeyedCredentialProtector). */
+    const val CREDENTIAL_SEAL_HKDF_INFO = "unidrive/credential-seal/v1"
+
+    /** The vault section that holds the credential-seal key and switch. */
+    const val CREDENTIAL_SEAL_VAULT_SECTION = "unidrive:credential-seal"
+
+    /** Prefixes of a stored credential file, one per protector. */
+    const val CREDENTIAL_PREFIX_DPAPI = "unidrive-dpapi-v1:"
+    const val CREDENTIAL_PREFIX_KEYED = "unidrive-keyed-v1:"
+    const val CREDENTIAL_PREFIX_SECRET_SERVICE = "unidrive-secret-service-v1:"
+    const val CREDENTIAL_PREFIX_KEYCHAIN = "unidrive-keychain-v1:"
+
+    /** The value of the `application` attribute of every Secret Service entry. */
+    const val SECRET_SERVICE_APPLICATION = "unidrive"
+
+    /** The macOS Keychain service of the provider credentials. */
+    const val KEYCHAIN_SERVICE = "org.krost.unidrive.provider-credentials"
+
+    /** systemd credential names: `LoadCredentialEncrypted=` binds the name into the encrypted blob (the dist/ units). */
+    const val SYSTEMD_CREDENTIAL_VAULT_PASS = "unidrive-vault-pass"
+    const val SYSTEMD_CREDENTIAL_XTRA_PASS = "unidrive-xtra-pass"
+
+    // ── IPC ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /** The label of the IPC authentication proofs (IpcAuth). */
+    const val IPC_AUTH_LABEL = "unidrive-ipc-v2"
+
+    /** The label of a presence proof (PresenceProofs). */
+    const val IPC_PRESENCE_LABEL = "unidrive-presence-v1"
+
+    /** The socket folder in the Windows temp folder, and the prefix of the POSIX fallback `unidrive-ipc-<uid>`. */
+    const val IPC_SOCKET_DIR_WINDOWS = "unidrive-ipc"
+    const val IPC_SOCKET_DIR_POSIX_PREFIX = "unidrive-ipc-"
+
+    /** A profile's socket is `unidrive-<disk name>.sock`; ProfileDiskName measures its length, so the caches hang on it. */
+    const val IPC_SOCKET_PREFIX = "unidrive-"
+    const val IPC_SOCKET_SUFFIX = ".sock"
+
+    /** The client names of the IPC hello: this CLI's, and the Windows client's (its IpcAuth.cs; no engine call site). */
+    const val IPC_CLIENT_CLI = "unidrive-cli"
+    const val IPC_CLIENT_WINDOWS = "unidrive-win"
+
+    // ── Files and folders on disk and on the cloud ──────────────────────────────────────────────────────────────
+
+    /** S3 object metadata key of the content digest (`x-amz-meta-unidrive-sha256-v1`). */
+    const val S3_SHA256_METADATA_KEY = "unidrive-sha256-v1"
+
+    /** The rule file users keep in their folders and on the cloud. */
+    const val IGNORE_FILE_NAME = ".unidrive.ignore"
+
+    /** The operational folders in a sync root, and the prefix every operational name starts with. */
+    const val TRASH_DIR_NAME = ".unidrive-trash"
+    const val VERSIONS_DIR_NAME = ".unidrive-versions"
+    const val OPERATIONAL_PREFIX = ".unidrive-"
+
+    /** The suffix of every staging file (`*.unidrive-tmp`) the sweepers match. */
+    const val STAGING_SUFFIX = ".unidrive-tmp"
+
+    /** The FUSE fsname the Linux mount sets (its run.rs) and StaleMountDetector matches in /proc/self/mounts. */
+    const val FUSE_FSNAME = "unidrive"
+
+    /** The log files: the shared `unidrive.<date>.log` (logback.xml) and a long-running process's `unidrive-<profile>.log`. */
+    const val LOG_FILE_BASE_NAME = "unidrive"
+    const val PROFILE_LOG_PREFIX = "unidrive-"
+
+    /** Files an earlier deploy put into the Windows Startup folder, which the cleanup matches by name (LegacyLogonEntry). */
+    const val LEGACY_STARTUP_VBS = "unidrive.vbs"
+    const val LEGACY_WATCH_CMD = "unidrive-watch.cmd"
+
+    // ── state.db and cross-process values ───────────────────────────────────────────────────────────────────────
+
+    /** Namespace ids stored as `remote_id` in state.db and read by the client. */
+    const val TRASH_NAMESPACE_ID = "unidrive:trash"
+    const val BACKUPS_NAMESPACE_ID = "unidrive:backups"
+    const val VIEW_NAMESPACE_PREFIX = "unidrive:view:"
+
+    /** The salt of `scope.set`'s scope version, compared across processes (ScopeSwap). */
+    const val SCOPE_VERSION_SALT = "unidrive-scope-v1\n"
+
+    /** The prefix of an Internxt one-off upload key, stored in the upload tombstone. */
+    const val INTERNXT_STREAM_KEY_PREFIX = "unidrive-stream:"
+
+    // ── Internal (no client use), pinned so a rename does not move data or break a running setup ────────────────
+
+    /** The cache sub-folders under `$XDG_CACHE_HOME` (HydrationCacheLayout). */
+    const val HYDRATION_CACHE_DIR = "unidrive/hydration"
+    const val IGNORE_RULES_CACHE_DIR = "unidrive/ignore-rules"
+
+    /** System properties. */
+    const val CLIENT_VERSION_PROPERTY = "unidrive.client.version"
+    const val SECRET_SERVICE_PROPERTY = "unidrive.secret-service"
+
+    /** The startup caches beside the jar (DaemonAutospawn, dist/install.sh). */
+    const val AOT_CACHE_FILE = "unidrive.aot"
+    const val CDS_ARCHIVE_FILE = "unidrive.jsa"
+
+    /** The JFR event category (StateDatabaseHold). */
+    const val JFR_CATEGORY = "unidrive"
+}

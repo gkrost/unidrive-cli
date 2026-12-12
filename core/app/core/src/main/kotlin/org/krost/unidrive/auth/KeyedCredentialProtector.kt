@@ -10,6 +10,7 @@ import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import org.krost.unidrive.FrozenNames
 
 /**
  * The credential seal key: a random 256-bit secret kept in the vault, and whether sealing is on. The AES-256
@@ -25,7 +26,7 @@ public class CredentialSealKey(secret: ByteArray, public val enabled: Boolean) {
 
     companion object {
         const val SECRET_BYTES = 32
-        private val INFO = "unidrive/credential-seal/v1".toByteArray(StandardCharsets.UTF_8)
+        private val INFO = FrozenNames.CREDENTIAL_SEAL_HKDF_INFO.toByteArray(StandardCharsets.UTF_8)
 
         fun generateSecret(): ByteArray = ByteArray(SECRET_BYTES).also { SecureRandom().nextBytes(it) }
 
@@ -210,7 +211,7 @@ public class KeyedCredentialProtector(
     private fun lockedMessage(id: String): String = "$id is sealed under the vault key; unlock the vault first (vault.unlock)"
 
     companion object {
-        const val PREFIX = "unidrive-keyed-v1:"
+        const val PREFIX = FrozenNames.CREDENTIAL_PREFIX_KEYED
 
         /** Whether [file] carries the sealed marker (false when it does not exist or cannot be read). */
         fun isSealed(file: Path): Boolean =

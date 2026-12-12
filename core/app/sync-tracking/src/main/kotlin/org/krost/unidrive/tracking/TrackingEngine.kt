@@ -821,7 +821,7 @@ class TrackingEngine(
 
     /** True when [path] matches any configured exclude glob (shared default-ignore-list semantics). */
     private fun isExcluded(path: String): Boolean =
-        path.startsWith("/.unidrive-trash/") || excludePatterns.any { Reconciler.matchesGlob(path, it) }
+        path.startsWith("/${org.krost.unidrive.FrozenNames.TRASH_DIR_NAME}/") || excludePatterns.any { Reconciler.matchesGlob(path, it) }
 
     private fun makeLocalObs(p: Path, track: TrackingRecord? = null): LocalObservation {
         val attrs = Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes::class.java)

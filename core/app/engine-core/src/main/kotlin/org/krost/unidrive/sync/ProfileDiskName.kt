@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.Os
 import org.krost.unidrive.io.OwnerOnly
 import java.nio.file.Path
@@ -29,7 +30,7 @@ object ProfileDiskName {
         profileName: String,
         socketDirectory: Path,
     ): String {
-        if (socketDirectory.resolve("unidrive-$profileName.sock").toString().length <= MAX_SOCKET_PATH_LENGTH) return profileName
+        if (socketDirectory.resolve(FrozenNames.IPC_SOCKET_PREFIX + profileName + FrozenNames.IPC_SOCKET_SUFFIX).toString().length <= MAX_SOCKET_PATH_LENGTH) return profileName
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(profileName.toByteArray(Charsets.UTF_8)), 0, 4)
     }
 

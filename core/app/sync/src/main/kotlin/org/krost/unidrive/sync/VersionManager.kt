@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.engineKey
 import org.krost.unidrive.io.engineRelative
 import java.nio.file.FileAlreadyExistsException
@@ -14,7 +15,7 @@ class VersionManager(
     // A test seam for the clock that names the snapshots. Production code takes the default.
     private val now: () -> Instant = Instant::now,
 ) {
-    private val versionsDir: Path = syncRoot.resolve(".unidrive-versions")
+    private val versionsDir: Path = syncRoot.resolve(FrozenNames.VERSIONS_DIR_NAME)
 
     // Test seam (gkrost/unidrive-cli#436): called on the thread that copies a snapshot, with the file it copies, so a
     // test can tell that the sync engine does not copy on its event loop. Production code never sets it.

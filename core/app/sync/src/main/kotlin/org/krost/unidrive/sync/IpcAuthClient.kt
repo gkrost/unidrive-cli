@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import org.krost.unidrive.FrozenNames
 
 /** Where a profile's daemon listens and where its IPC token files are (the profile's config folder). */
 data class IpcEndpoint(
@@ -41,7 +42,7 @@ class IpcAuthException(
  * [IOException], as before.
  */
 object IpcAuthClient {
-    const val CLI_CLIENT: String = "unidrive-cli"
+    const val CLI_CLIENT: String = FrozenNames.IPC_CLIENT_CLI
     const val HANDSHAKE_TIMEOUT_MS: Long = 5_000
 
     fun connect(

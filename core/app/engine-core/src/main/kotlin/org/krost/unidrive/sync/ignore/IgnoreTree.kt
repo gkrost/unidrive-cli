@@ -5,6 +5,7 @@ import java.nio.file.NoSuchFileException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import org.krost.unidrive.FrozenNames
 
 /** The built-in rules, in git syntax. */
 object IgnoreDefaults {
@@ -16,9 +17,9 @@ object IgnoreDefaults {
      * The engine's own folders at the sync root. Checked before everything else: no rule can re-include them. Every
      * one starts with [OPERATIONAL_PREFIX], so other paths skip the check.
      */
-    val OPERATIONAL: List<String> = listOf("/.unidrive-trash", "/.unidrive-versions")
+    val OPERATIONAL: List<String> = listOf("/" + FrozenNames.TRASH_DIR_NAME, "/" + FrozenNames.VERSIONS_DIR_NAME)
 
-    const val OPERATIONAL_PREFIX = ".unidrive-"
+    const val OPERATIONAL_PREFIX = FrozenNames.OPERATIONAL_PREFIX
 
     /**
      * Content defaults, the lowest layer: any rule of the account or of a rule file overrides them (`!.git`).

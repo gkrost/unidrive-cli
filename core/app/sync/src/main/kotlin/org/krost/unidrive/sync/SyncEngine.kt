@@ -2911,7 +2911,7 @@ open class SyncEngine(
         // Check the provider's result before it can replace the last good local copy. A broken provider may
         // return normally after writing short bytes; its own staging contract is not the mirror's safety net.
         Files.createDirectories(destination.parent)
-        val staging = destination.resolveSibling(stagingSiblingName(destination.fileName.toString(), ".mirror.unidrive-tmp"))
+        val staging = destination.resolveSibling(stagingSiblingName(destination.fileName.toString(), ".mirror${org.krost.unidrive.FrozenNames.STAGING_SUFFIX}"))
         try {
             val receipt = Transfers.downloadByIdOrPathWithHash(provider, item, remotePath, staging, targetMtimeMillis, fileTally, downloadEventRetries)
             requireCompleteDownload(remotePath, item, receipt)

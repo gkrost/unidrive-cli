@@ -2,6 +2,7 @@ package org.krost.unidrive.cli
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.engine.RemoteErrors
 import org.krost.unidrive.sync.StateDatabase
@@ -200,7 +201,7 @@ internal object LegacyConversion {
     internal var afterMove: ((Path) -> Unit)? = null
 
     /** The staging suffix of [copyAside]'s sibling, the house `*.unidrive-tmp` every sweeper matches. */
-    private const val STAGING_SUFFIX = ".unidrive-tmp"
+    private const val STAGING_SUFFIX = FrozenNames.STAGING_SUFFIX
 
     @Serializable
     data class MovedFile(

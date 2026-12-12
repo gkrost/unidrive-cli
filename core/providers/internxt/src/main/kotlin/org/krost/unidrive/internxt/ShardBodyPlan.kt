@@ -7,6 +7,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.PermanentDownloadFailureException
 import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.RemoteIncompleteDownloadException
@@ -149,7 +150,7 @@ private suspend fun stageShard(
     // archive#529: a name near the 255-byte component limit cannot take the suffix — stage short.
     val tmpPath =
         partial?.partialPath
-            ?: destination.parent.resolve(org.krost.unidrive.io.stagingSiblingName(destination.fileName.toString(), ".unidrive-tmp"))
+            ?: destination.parent.resolve(org.krost.unidrive.io.stagingSiblingName(destination.fileName.toString(), FrozenNames.STAGING_SUFFIX))
     var finished = false
     try {
         val start = partial?.offset ?: 0L

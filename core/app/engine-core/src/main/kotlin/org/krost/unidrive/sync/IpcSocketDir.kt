@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.OwnerOnly
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
@@ -25,7 +26,7 @@ import java.nio.file.attribute.PosixFilePermissions
  * Public for the same reason (Kotlin `internal` is module-scoped; :app:sync reads it across the boundary).
  */
 object IpcSocketDir {
-    const val WINDOWS_DIR_NAME = "unidrive-ipc"
+    const val WINDOWS_DIR_NAME = FrozenNames.IPC_SOCKET_DIR_WINDOWS
 
     /**
      * The environment variable that names the socket folder, instead of the temp folder's `unidrive-ipc`. A folder a
@@ -58,7 +59,7 @@ object IpcSocketDir {
     private const val PERMISSION_BITS = 0b111_111_111
     private const val OWNER_ONLY_MODE = 0b111_000_000
 
-    fun posixFallbackName(uid: Int): String = "unidrive-ipc-$uid"
+    fun posixFallbackName(uid: Int): String = FrozenNames.IPC_SOCKET_DIR_POSIX_PREFIX + uid
 
     /** What is known about an existing folder, read without following a symbolic link. */
     data class DirFacts(

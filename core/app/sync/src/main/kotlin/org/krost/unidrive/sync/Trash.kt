@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.LinkedEntries
 import org.slf4j.LoggerFactory
 import java.io.IOException
@@ -93,7 +94,7 @@ object Trash {
                     if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) throw e
                 }
             }
-            val staging = Files.createTempDirectory(filesDir, ".unidrive-trash-")
+            val staging = Files.createTempDirectory(filesDir, FrozenNames.TRASH_DIR_NAME + "-")
             try {
                 val stagedCopy = staging.resolve("item")
                 copy(path, stagedCopy)

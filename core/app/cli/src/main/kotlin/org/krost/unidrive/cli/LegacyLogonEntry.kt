@@ -3,6 +3,7 @@ package org.krost.unidrive.cli
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import org.krost.unidrive.FrozenNames
 
 /**
  * The Windows logon entry an earlier `:app:cli:deploy` wrote: `unidrive.vbs` in the user's Startup folder, which
@@ -16,8 +17,8 @@ import java.nio.file.Path
 object LegacyLogonEntry {
     enum class Outcome { ABSENT, REMOVED, KEPT_FOREIGN, DELETE_FAILED }
 
-    private const val STARTUP_FILE = "unidrive.vbs"
-    private const val WATCH_FILE = "unidrive-watch.cmd"
+    private const val STARTUP_FILE = FrozenNames.LEGACY_STARTUP_VBS
+    private const val WATCH_FILE = FrozenNames.LEGACY_WATCH_CMD
 
     // Both files were a few hundred bytes; anything bigger is not ours and is not read.
     private const val MAX_BYTES = 4096L

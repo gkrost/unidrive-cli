@@ -3,6 +3,7 @@ package org.krost.unidrive.cli
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.auth.AtRestProtection
 import org.krost.unidrive.auth.CredentialProtectors
 import org.krost.unidrive.auth.CredentialSeal
@@ -73,7 +74,7 @@ internal fun Main.openVaultForSealing(): VaultOpening {
             resolvePassphrase(
                 secretKind = "vault",
                 envName = VAULT_PASSPHRASE_ENV,
-                credentialName = "unidrive-vault-pass",
+                credentialName = FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS,
                 configDir = baseConfigDir,
                 helperConfig = if (indicated) rawGeneral().unlock_helper else null,
                 prompt = "Vault passphrase: ",

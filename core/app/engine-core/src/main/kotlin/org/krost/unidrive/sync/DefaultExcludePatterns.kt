@@ -1,5 +1,7 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.FrozenNames
+
 /**
  * The default exclude patterns of the engine, home of [SyncConfig.DEFAULT_EXCLUDE_PATTERNS] (#265 E1): the remote
  * operation guard of the shared core has to accept the same set the mirror engine excludes, and the mirror's
@@ -16,8 +18,8 @@ object DefaultExcludePatterns {
      */
     val PATTERNS: List<String> = listOf(
         // unidrive-internal
-        "/.unidrive-trash/**",
-        "/.unidrive-versions/**",
+        "/${FrozenNames.TRASH_DIR_NAME}/**",
+        "/${FrozenNames.VERSIONS_DIR_NAME}/**",
         // version-control metadata directories (whole subtree, at any depth).
         // The `**/.git/**` form matches both the directory itself (preVisit
         // SKIP_SUBTREE) and every nested object, so a checked-out repo under
@@ -39,7 +41,7 @@ object DefaultExcludePatterns {
         "**/*.swp",           // vim swap
         "**/*.swx",           // vim swap
         "**/*.tmp",           // generic temp
-        "**/*.unidrive-tmp",  // a provider's staging file of a download (also .ud-<hex>.unidrive-tmp), archive#1049 X2
+        "**/*${FrozenNames.STAGING_SUFFIX}",  // a provider's staging file of a download (also .ud-<hex>.unidrive-tmp), archive#1049 X2
         "**/*.unidrive-download-*", // the tracking engine's staging file of a download (.<name>.unidrive-download-<uuid>), #100
         "**/*~",              // generic backup
         // #757; kept in step with IgnoreDefaults.CONTENT (IgnoreTreeTest asserts the same set)

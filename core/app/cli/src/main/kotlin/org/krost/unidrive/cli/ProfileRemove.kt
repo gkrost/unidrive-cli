@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcEndpoint
 import org.krost.unidrive.sync.IpcServer
@@ -564,7 +565,7 @@ private fun vaultPassphraseFor(
         resolvePassphrase(
             secretKind = "vault",
             envName = VAULT_PASSPHRASE_ENV,
-            credentialName = "unidrive-vault-pass",
+            credentialName = FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS,
             configDir = configDir,
             helperConfig = raw.general.unlock_helper,
             prompt = "Vault passphrase: ",

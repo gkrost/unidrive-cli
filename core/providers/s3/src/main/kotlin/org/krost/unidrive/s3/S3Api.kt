@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.krost.unidrive.AuthenticationException
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.HttpDefaults
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.RemoteConflictException
@@ -234,7 +235,7 @@ class S3Api(
                 response.headers["x-amz-server-side-encryption"]?.startsWith("aws:kms") == true ||
                 response.headers["x-amz-server-side-encryption-customer-algorithm"] != null,
             encryptionKnown = true,
-            proofSha256 = response.headers["x-amz-meta-unidrive-sha256-v1"],
+            proofSha256 = response.headers["x-amz-meta-" + FrozenNames.S3_SHA256_METADATA_KEY],
         )
     }
 

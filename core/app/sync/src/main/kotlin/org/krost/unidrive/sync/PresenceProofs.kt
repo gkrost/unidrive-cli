@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
@@ -340,7 +341,7 @@ class PresenceProofs(
             verb: String,
             paramsHash: String,
             nonce: String,
-        ): ByteArray = "unidrive-presence-v1|${profile.toByteArray(Charsets.UTF_8).size}:$profile|$verb|$paramsHash|$nonce".toByteArray(Charsets.UTF_8)
+        ): ByteArray = "${FrozenNames.IPC_PRESENCE_LABEL}|${profile.toByteArray(Charsets.UTF_8).size}:$profile|$verb|$paramsHash|$nonce".toByteArray(Charsets.UTF_8)
 
         /** base64url (unpadded) of SHA-256 over the UTF-8 of [canonical] of [params]. */
         fun paramsHash(params: JsonObject): String = IpcAuth.encode(MessageDigest.getInstance("SHA-256").digest(canonical(params).toByteArray(Charsets.UTF_8)))

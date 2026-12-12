@@ -3,6 +3,7 @@ package org.krost.unidrive.cli
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import org.krost.unidrive.FrozenNames
 
 object StaleMountDetector {
     private val procMounts: Path = Paths.get("/proc/self/mounts")
@@ -82,7 +83,7 @@ object StaleMountDetector {
         val mountpoint = parts[1]
         val fstype = parts[2]
         if (fstype != "fuse" && !fstype.startsWith("fuse.")) return null
-        if (device != "unidrive") return null
+        if (device != FrozenNames.FUSE_FSNAME) return null
         return mountpoint
     }
 

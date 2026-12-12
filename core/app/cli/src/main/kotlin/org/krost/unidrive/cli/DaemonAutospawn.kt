@@ -1,5 +1,6 @@
 package org.krost.unidrive.cli
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.Os
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.sync.IpcAuth
@@ -395,7 +396,7 @@ internal fun startupCacheFlags(
     jar: Path,
     agentArmed: Boolean,
 ): List<String> {
-    val aot = jar.resolveSibling("unidrive.aot")
+    val aot = jar.resolveSibling(FrozenNames.AOT_CACHE_FILE)
     if (!agentArmed && Files.isRegularFile(aot)) {
         return listOf("-XX:AOTCache=$aot", "-Xlog:aot=off")
     }
@@ -403,7 +404,7 @@ internal fun startupCacheFlags(
     if (dir != null && Files.isDirectory(dir) && Files.isWritable(dir)) {
         return listOf(
             "-XX:+AutoCreateSharedArchive",
-            "-XX:SharedArchiveFile=${dir.resolve("unidrive.jsa")}",
+            "-XX:SharedArchiveFile=${dir.resolve(FrozenNames.CDS_ARCHIVE_FILE)}",
             "-Xlog:cds*=off",
         )
     }
