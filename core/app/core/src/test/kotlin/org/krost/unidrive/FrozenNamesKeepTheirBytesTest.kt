@@ -187,4 +187,16 @@ class FrozenNamesKeepTheirBytesTest {
 
     @Test
     fun `JFR_CATEGORY keeps its bytes`() = pinned("unidrive", "756e696472697665", FrozenNames.JFR_CATEGORY)
+
+    @Test
+    fun `DOWNLOAD_STAGING_INFIX keeps its bytes`() = pinned(".unidrive-download-", "2e756e6964726976652d646f776e6c6f61642d", FrozenNames.DOWNLOAD_STAGING_INFIX)
+
+    @Test
+    fun `REPLACE_PARKING_SUFFIX keeps its bytes`() = pinned(".unidrive-replaced", "2e756e6964726976652d7265706c61636564", FrozenNames.REPLACE_PARKING_SUFFIX)
+
+    @Test
+    fun `REQUEST_ID_HEADER keeps its bytes`() = pinned("X-Unidrive-Request-Id", "582d556e6964726976652d526571756573742d4964", FrozenNames.REQUEST_ID_HEADER)
+
+    @Test
+    fun `SECRET_SERVICE_LABEL keeps its bytes`() = pinned("Unidrive provider credentials", "556e6964726976652070726f76696465722063726564656e7469616c73", FrozenNames.SECRET_SERVICE_LABEL)
 }

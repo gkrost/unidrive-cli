@@ -42,7 +42,7 @@ object DefaultExcludePatterns {
         "**/*.swx",           // vim swap
         "**/*.tmp",           // generic temp
         "**/*${FrozenNames.STAGING_SUFFIX}",  // a provider's staging file of a download (also .ud-<hex>.unidrive-tmp), archive#1049 X2
-        "**/*.unidrive-download-*", // the tracking engine's staging file of a download (.<name>.unidrive-download-<uuid>), #100
+        "**/*${FrozenNames.DOWNLOAD_STAGING_INFIX}*", // the tracking engine's staging file of a download (.<name>.unidrive-download-<uuid>), #100
         "**/*~",              // generic backup
         // #757; kept in step with IgnoreDefaults.CONTENT (IgnoreTreeTest asserts the same set)
         "**/ehthumbs_vista.db",      // Windows

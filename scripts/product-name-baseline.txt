@@ -40,8 +40,8 @@
 2 core/app/cli/src/main/resources/logback.xml
 1 core/app/core/src/main/kotlin/org/krost/unidrive/ClientVersion.kt
 1 core/app/core/src/main/kotlin/org/krost/unidrive/CloudProvider.kt
-2 core/app/core/src/main/kotlin/org/krost/unidrive/auth/LinuxSecretServiceCredentialProtector.kt
-2 core/app/core/src/main/kotlin/org/krost/unidrive/http/RequestIdPlugin.kt
+1 core/app/core/src/main/kotlin/org/krost/unidrive/auth/LinuxSecretServiceCredentialProtector.kt
+1 core/app/core/src/main/kotlin/org/krost/unidrive/http/RequestIdPlugin.kt
 1 core/app/core/src/main/kotlin/org/krost/unidrive/http/ResumableStaging.kt
 1 core/app/core/src/main/kotlin/org/krost/unidrive/http/UnidriveHttpClient.kt
 2 core/app/core/src/main/kotlin/org/krost/unidrive/io/VaultEnvelope.kt

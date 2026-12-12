@@ -477,7 +477,7 @@ class HydrationImpl(
         private const val HTTP_PAYMENT_REQUIRED = 402
 
         // gkrost/unidrive-cli#182: the name a replaced file has while the source takes its name ([parkingPathFor]).
-        private const val REPLACE_PARKING_SUFFIX = ".unidrive-replaced"
+        private const val REPLACE_PARKING_SUFFIX = org.krost.unidrive.FrozenNames.REPLACE_PARKING_SUFFIX
         private const val REPLACE_PARKING_ATTEMPTS = 100
         private const val HTTP_CONFLICT = 409
         private const val PROVIDER_CAUSE_DEPTH = 5

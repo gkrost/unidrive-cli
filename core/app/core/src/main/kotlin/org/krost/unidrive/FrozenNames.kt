@@ -47,6 +47,9 @@ object FrozenNames {
     /** The value of the `application` attribute of every Secret Service entry. */
     const val SECRET_SERVICE_APPLICATION = "unidrive"
 
+    /** The label of every Secret Service entry, shown in the user's keyring manager and matched by their own tools. */
+    const val SECRET_SERVICE_LABEL = "Unidrive provider credentials"
+
     /** The macOS Keychain service of the provider credentials. */
     const val KEYCHAIN_SERVICE = "org.krost.unidrive.provider-credentials"
 
@@ -74,6 +77,9 @@ object FrozenNames {
     const val IPC_CLIENT_CLI = "unidrive-cli"
     const val IPC_CLIENT_WINDOWS = "unidrive-win"
 
+    /** The correlation header sent with every provider request (RequestIdPlugin); provider support quotes it back. */
+    const val REQUEST_ID_HEADER = "X-Unidrive-Request-Id"
+
     // ── Files and folders on disk and on the cloud ──────────────────────────────────────────────────────────────
 
     /** S3 object metadata key of the content digest (`x-amz-meta-unidrive-sha256-v1`). */
@@ -89,6 +95,13 @@ object FrozenNames {
 
     /** The suffix of every staging file (`*.unidrive-tmp`) the sweepers match. */
     const val STAGING_SUFFIX = ".unidrive-tmp"
+
+    /** The infix of the tracking engine's download staging file (`.<name>.unidrive-download-<uuid>`), matched by the
+     *  default excludes, the ignore tree and the resumable-staging sweep. */
+    const val DOWNLOAD_STAGING_INFIX = ".unidrive-download-"
+
+    /** The suffix of a file the hydration parks beside its target while replacing it (HydrationImpl). */
+    const val REPLACE_PARKING_SUFFIX = ".unidrive-replaced"
 
     /** The FUSE fsname the Linux mount sets (its run.rs) and StaleMountDetector matches in /proc/self/mounts. */
     const val FUSE_FSNAME = "unidrive"

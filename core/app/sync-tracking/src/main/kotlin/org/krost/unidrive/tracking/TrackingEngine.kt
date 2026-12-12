@@ -340,7 +340,7 @@ class TrackingEngine(
         trackingSet.upsert(pending)
 
         Files.createDirectories(dest.parent ?: syncRoot)
-        val staged = dest.resolveSibling(".${dest.fileName}.unidrive-download-${UUID.randomUUID()}")
+        val staged = dest.resolveSibling(".${dest.fileName}${org.krost.unidrive.FrozenNames.DOWNLOAD_STAGING_INFIX}${UUID.randomUUID()}")
         // The remote's identity is read BEFORE the bytes: the row must record
         // the etag of the version that was actually downloaded, not of
         // whatever a probe after the transfer happens to see. Verification
@@ -553,7 +553,7 @@ class TrackingEngine(
             // The remote's identity is read BEFORE the bytes (same discipline as
             // applyDownload): the row records the version that was actually written.
             val meta = provider.getMetadata(path)
-            val staged = dest.resolveSibling(".${dest.fileName}.unidrive-download-${UUID.randomUUID()}")
+            val staged = dest.resolveSibling(".${dest.fileName}${org.krost.unidrive.FrozenNames.DOWNLOAD_STAGING_INFIX}${UUID.randomUUID()}")
             try {
                 val written = provider.download(path, staged)
                 val matchesMetadata =
