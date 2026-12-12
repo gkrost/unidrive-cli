@@ -32,7 +32,7 @@ HEAD = ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<li><a href="{base}install/" aria-current="page">Install</a></li>\n<li><a href="{base}releases/">Release notes</a></li>\n'
         '<li><a href="https://github.com/gkrost/unidrive-cli">GitHub</a></li>\n</ul>\n</nav>\n</header>\n'
         '<main id="main">\n<h1 id="how-title">{heading}</h1>\n')
-FOOT = ('</main>\n<footer><div class="foot-base"><span>UniDrive · open source</span>'
+FOOT = ('</main>\n<footer><div class="foot-base"><span>Universal Drive · open source</span>'
         '<span class="stamp">Build: <span data-build>development</span></span></div></footer>\n</body>\n</html>\n')
 BODY = {
     'index.html': (
@@ -387,6 +387,24 @@ class RealSiteTest(unittest.TestCase):
                 runpy.run_path(str(CHECK), run_name='__main__')
             self.assertIn(f'Checked {5 + 3 * len(self.languages)} pages', stdout.getvalue())
             self.assertFalse((target / 'i18n').exists())
+
+    def test_every_built_page_names_the_product_universal_drive(self):
+        # gkrost/unidrive-cli#1481: the product is Universal Drive on every page and in every language. The release
+        # notes keep the old name only in their past entries; their header and footer carry the new one like every page.
+        with tempfile.TemporaryDirectory() as directory:
+            target = pathlib.Path(directory) / 'site-build'
+            shutil.copytree(SITE, target, ignore=shutil.ignore_patterns('i18n'))
+            i18n.generate(SITE, target)
+            for page in sorted(target.rglob('*.html')):
+                rel = page.relative_to(target).as_posix()
+                with self.subTest(page=rel):
+                    text = page.read_text(encoding='utf-8')
+                    self.assertIn('Universal Drive <small>engine</small>', text)
+                    if rel != 'releases/index.html':
+                        self.assertNotIn('UniDrive', text)
+        for folder, language in self.languages:
+            with self.subTest(language=folder):
+                self.assertNotIn('UniDrive', json.dumps(language, ensure_ascii=False))
 
 
 if __name__ == '__main__':
