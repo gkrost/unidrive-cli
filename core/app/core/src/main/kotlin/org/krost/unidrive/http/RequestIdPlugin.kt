@@ -300,20 +300,6 @@ val RequestId =
         }
     }
 
-/**
- * True for the cancel a failing sibling caused: coroutines cancel the other children of a scope with a
- * `CancellationException` whose cause is the failure that brought the scope down ("Parent job is Cancelling"). A
- * cancel the caller asked for (`Job.cancel()`, a lost hedge) carries no such cause. A timeout or transport failure
- * in the chain is classified before this is asked, so only the plain cancel reaches it.
- */
-internal fun Throwable.isCancelledBySiblingFailure(): Boolean {
-    if (this !is java.util.concurrent.CancellationException) return false
-    val chain = generateSequence<Throwable>(this) { it.cause?.takeIf { cause -> cause !== it } }.take(CAUSE_DEPTH_LIMIT)
-    return chain.drop(1).any { it !is java.util.concurrent.CancellationException }
-}
-
-private const val CAUSE_DEPTH_LIMIT = 8
-
 /** Settings of [RequestId]; every one is optional. */
 class RequestIdConfig {
     /** Where attempts are reported once the tap has a sink; null for a client that reports nothing. */

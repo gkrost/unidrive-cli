@@ -391,6 +391,188 @@ class RequestIdPluginTest {
             assertEquals(listOf(Level.WARN), abandoned.map { it.level })
         }
 
+    // #1387: the failure that brought the group down is the one line left at WARN; quieting its cancelled siblings
+    // must not quiet it.
+    @Test
+    fun `the failing sibling's own 400 stays the one WARN of its group`() =
+        runTest {
+            val engine =
+                MockEngine { request ->
+                    if (request.url.encodedPath == "/fail") respond("bad", HttpStatusCode.BadRequest) else awaitCancellation()
+                }
+            val client = HttpClient(engine) { install(RequestId) { profile = "alpha" } }
+            val events =
+                capturedEvents {
+                    runCatching {
+                        coroutineScope {
+                            repeat(3) { launch { client.get("https://example.invalid/meta") } }
+                            runCurrent()
+                            launch {
+                                val reply = client.get("https://example.invalid/fail")
+                                error("HTTP ${reply.status.value}")
+                            }
+                        }
+                    }
+                }
+            client.close()
+            val warns = events.filter { it.level == Level.WARN }.map { it.formattedMessage }
+            assertEquals(1, warns.size, "only the 400 warns: $warns")
+            assertTrue(warns[0].startsWith("← req=") && " 400 " in warns[0], "the WARN is the failing reply: $warns")
+            assertEquals(3, events.count { it.formattedMessage.startsWith("request abandoned") && it.level == Level.DEBUG })
+        }
+
+    // #1387: a sibling that dies of a timeout cancels the others as a 400 does. The timed-out attempt is the one
+    // timeout WARN; the attempts it cancelled did not time out and are DEBUG lines of kind "cancelled".
+    @Test
+    fun `requests cancelled because a sibling timed out log at DEBUG as cancelled, not as timeouts`() =
+        runTest {
+            val engine =
+                MockEngine { request ->
+                    if (request.url.encodedPath == "/slow") throw java.net.SocketTimeoutException("read timed out")
+                    awaitCancellation()
+                }
+            val client = HttpClient(engine) { install(RequestId) { profile = "alpha" } }
+            val events =
+                capturedEvents {
+                    runCatching {
+                        coroutineScope {
+                            repeat(3) { launch { client.get("https://example.invalid/meta") } }
+                            runCurrent()
+                            launch { client.get("https://example.invalid/slow") }
+                        }
+                    }
+                }
+            client.close()
+            val abandoned = events.filter { it.formattedMessage.startsWith("request abandoned") }
+            val warned = abandoned.filter { it.level == Level.WARN }.map { it.formattedMessage }
+            assertEquals(1, warned.size, "only the attempt that timed out warns: $warned")
+            assertTrue("(timeout)" in warned[0], "it is named a timeout: $warned")
+            val quiet = abandoned.filter { it.level == Level.DEBUG }.map { it.formattedMessage }
+            assertEquals(3, quiet.size, "one DEBUG line per cancelled sibling: $quiet")
+            assertTrue(quiet.all { "(cancelled)" in it }, "a cancelled sibling is not a timeout: $quiet")
+        }
+
+    // #1387: a sibling's failure can cancel an attempt after its headers came, while the caller reads the body.
+    @Test
+    fun `a request cancelled by a failing sibling while its body streams logs at DEBUG`() =
+        runTest {
+            val engine =
+                MockEngine { _ ->
+                    respond(ByteChannel(autoFlush = true), HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, "100"))
+                }
+            val client = HttpClient(engine) { install(RequestId) { profile = "alpha" } }
+            val streaming = List(2) { CompletableDeferred<Unit>() }
+            val events =
+                capturedEvents {
+                    runCatching {
+                        coroutineScope {
+                            streaming.forEach { started ->
+                                launch {
+                                    client.prepareGet("https://example.invalid/blob").execute { reply ->
+                                        started.complete(Unit)
+                                        reply.bodyAsText()
+                                    }
+                                }
+                            }
+                            streaming.forEach { it.await() }
+                            launch { error("the sibling's own failure") }
+                        }
+                    }
+                }
+            client.close()
+            val abandoned = events.filter { it.formattedMessage.startsWith("request abandoned") }
+            assertEquals(listOf(Level.DEBUG, Level.DEBUG), abandoned.map { it.level }, "${abandoned.map { it.formattedMessage }}")
+        }
+
+    // A shutdown cancels the running pass with a reason of its own (SyncShutdown's STOP_REASON) and no failure:
+    // every request it cuts is abandoned and warns, as before #1387.
+    @Test
+    fun `requests cut by a shutdown still log at WARN`() =
+        runTest {
+            val engine = MockEngine { _ -> awaitCancellation() }
+            val client = HttpClient(engine) { install(RequestId) { profile = "alpha" } }
+            val events =
+                capturedEvents {
+                    val run = launch { coroutineScope { repeat(2) { launch { client.get("https://example.invalid/a") } } } }
+                    runCurrent()
+                    run.cancel(kotlinx.coroutines.CancellationException("Stopped by signal"))
+                    run.join()
+                }
+            client.close()
+            val abandoned = events.filter { it.formattedMessage.startsWith("request abandoned") }
+            assertEquals(listOf(Level.WARN, Level.WARN), abandoned.map { it.level })
+        }
+
+    @Test
+    fun `a request cut by the caller's withTimeout still logs a timeout WARN`() =
+        runTest {
+            val engine = MockEngine { _ -> awaitCancellation() }
+            val client = HttpClient(engine) { install(RequestId) { profile = "alpha" } }
+            val events =
+                capturedEvents {
+                    runCatching { withTimeout(1_000) { client.get("https://example.invalid/a") } }
+                }
+            client.close()
+            val abandoned = events.filter { it.formattedMessage.startsWith("request abandoned") }
+            assertEquals(listOf(Level.WARN), abandoned.map { it.level })
+            assertTrue("(timeout)" in abandoned[0].formattedMessage, abandoned[0].formattedMessage)
+        }
+
+    // Ktor's request timeout cancels the call with a CancellationException whose cause is its own timeout exception.
+    @Test
+    fun `a request cut by Ktor's request timeout still logs a timeout WARN`() =
+        runTest {
+            val engine = MockEngine { _ -> awaitCancellation() }
+            val client =
+                HttpClient(engine) {
+                    install(io.ktor.client.plugins.HttpTimeout) { requestTimeoutMillis = 50 }
+                    install(RequestId) { profile = "alpha" }
+                }
+            val events = capturedEvents { runCatching { client.get("https://example.invalid/a") } }
+            client.close()
+            val abandoned = events.filter { it.formattedMessage.startsWith("request abandoned") }
+            assertEquals(listOf(Level.WARN), abandoned.map { it.level }, "${abandoned.map { it.formattedMessage }}")
+            assertTrue("(timeout)" in abandoned[0].formattedMessage, abandoned[0].formattedMessage)
+        }
+
+    // The upload watchdog cancels the request it cuts with a CancellationException whose cause is its verdict, an
+    // IOException: a cancel with a failure behind it, but the engine giving up on a request, not a sibling's doing.
+    @Test
+    fun `a request cut by the upload watchdog still logs at WARN`() =
+        runTest {
+            val engine = MockEngine { _ -> awaitCancellation() }
+            val client = HttpClient(engine) { install(RequestId) { profile = "alpha" } }
+            val events =
+                capturedEvents {
+                    val cut =
+                        runCatching {
+                            withUploadWatchdog(UploadProgress(1024), idleWindowMs = 50, responseWaitMs = 50, tickMs = 10) {
+                                client.put("https://example.invalid/upload")
+                            }
+                        }.exceptionOrNull()
+                    assertTrue(cut is UploadWatchdogException, "the watchdog cut it: $cut")
+                }
+            client.close()
+            val abandoned = events.filter { it.formattedMessage.startsWith("request abandoned") }
+            assertEquals(listOf(Level.WARN), abandoned.map { it.level }, "${abandoned.map { it.formattedMessage }}")
+        }
+
+    // Every event of the RequestId logger, DEBUG included, while [block] runs.
+    private suspend fun capturedEvents(block: suspend () -> Unit): List<ILoggingEvent> {
+        val logger = LoggerFactory.getLogger("org.krost.unidrive.http.RequestId") as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        val before = logger.level
+        logger.level = Level.DEBUG
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = before
+        }
+        return appender.list.toList()
+    }
+
     // gkrost/unidrive-cli#74: the attempts open now are counted while they run, so daemon.status's `requests`
     // object can say what the client is waiting for. The entry closes however the attempt ends.
     @Test
