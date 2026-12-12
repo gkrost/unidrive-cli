@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     kotlin("jvm")
     alias(libs.plugins.kotlin.serialization)
@@ -42,4 +44,42 @@ dependencies {
 
 tasks.test {
     useJUnit()
+}
+
+// #1480: the product names, generated from core/gradle.properties (productName, siteUrl) the way :app:cli generates
+// BuildInfo, so a rename edits one line. The file is read directly: a composite build that includes core/ (the Android
+// app's) does not load an included build's gradle.properties. The command, the jar and the stored names (FrozenNames)
+// never come from here.
+val generateProductNames =
+    tasks.register("generateProductNames") {
+        val outputDir = layout.buildDirectory.dir("generated/src/main/kotlin")
+        val propertiesFile = rootProject.layout.projectDirectory.file("gradle.properties")
+        inputs.file(propertiesFile)
+        outputs.dir(outputDir)
+        doLast {
+            val props = Properties().apply { propertiesFile.asFile.reader(Charsets.UTF_8).use { load(it) } }
+            val values = listOf("productName", "siteUrl").map { props.getProperty(it) ?: error("core/gradle.properties has no $it") }
+            require(values.none { v -> v.any { it in "\"\\$" || it.isISOControl() } }) { "productName and siteUrl must be plain text: $values" }
+            val dir = outputDir.get().asFile.resolve("org/krost/unidrive")
+            dir.mkdirs()
+            dir.resolve("ProductNames.kt").writeText(
+                """
+                |package org.krost.unidrive
+                |
+                |/** The product names, generated from gradle.properties (#1480). */
+                |object ProductNames {
+                |    const val PRODUCT_NAME = "${values[0]}"
+                |    const val SITE_URL = "${values[1]}"
+                |}
+                """.trimMargin() + "\n",
+            )
+        }
+    }
+
+sourceSets.main {
+    kotlin.srcDir(generateProductNames.map { layout.buildDirectory.dir("generated/src/main/kotlin") })
+}
+
+tasks.named("compileKotlin") {
+    dependsOn(generateProductNames)
 }
