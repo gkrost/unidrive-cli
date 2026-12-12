@@ -2,6 +2,7 @@ package org.krost.unidrive.cli
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -19,6 +20,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -128,6 +130,50 @@ class VaultSealMigrationTest {
         val json = sealJson("off")
         assertFalse(sealed("one") || sealed("two"), "no token file is sealed after off")
         assertEquals("migrated", json.profile("one").getValue("files").jsonPrimitive.content)
+    }
+
+    /** Sealing is on, and the marker beside the vault is a non-empty directory, so no remove can succeed (#1386). */
+    private fun stickMarker(): Path {
+        val marker = dir.resolve("vault.enc.sealing")
+        Files.deleteIfExists(marker)
+        Files.createDirectory(marker)
+        Files.writeString(marker.resolve("occupant"), "x")
+        return marker
+    }
+
+    @Test
+    fun `seal off whose stale marker cannot be removed is a committed write and reports the marker as a warning`() {
+        sealJson("on")
+        assertTrue(sealed("one"))
+        val marker = stickMarker()
+        val (code, out, err) = runCapturing("vault", "seal-credentials", "off", "--passphrase-stdin", "--json")
+        assertEquals(0, code, "the vault moved, so the write is committed and not a failure; reply $out ${err.take(200)}")
+        val reply = Json.parseToJsonElement(out.trim()).jsonObject
+        assertTrue(reply.getValue("ok").jsonPrimitive.boolean, out)
+        assertEquals("off", reply.getValue("sealing").jsonPrimitive.content)
+        assertFalse(reply["warnings"]?.jsonArray.isNullOrEmpty(), "the stale marker is reported, as change-passphrase reports it: $out")
+        assertFalse(sealed("one"), "the credential files are rewritten platform-only by the same command")
+        assertTrue(Files.isDirectory(marker), "the stale marker over-locks until the next read repairs it")
+    }
+
+    @Test
+    fun `seal off with an unremovable marker prints the report and the warning and exits 0`() {
+        sealJson("on")
+        stickMarker()
+        val (code, out, err) = runCapturing("vault", "seal-credentials", "off", "--passphrase-stdin")
+        assertEquals(0, code, "stdout $out stderr ${err.take(200)}")
+        assertTrue("Credential sealing is off" in out, out)
+        assertTrue("one" in out && "two" in out, "the per-profile lines follow: $out")
+        assertTrue(err.contains("Warning") && err.contains("sealing marker"), err)
+        assertFalse(sealed("one") || sealed("two"), "the credential files are rewritten platform-only by the same command")
+    }
+
+    @Test
+    fun `seal on and off with a removable marker report no warning`() {
+        val on = sealJson("on")
+        val off = sealJson("off")
+        assertNull(on["warnings"], on.toString())
+        assertNull(off["warnings"], off.toString())
     }
 
     @Test
