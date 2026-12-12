@@ -80,6 +80,30 @@ class StagedDownloadTest {
         }
 
     @Test
+    fun `a hashing download answers the SHA-256 of the body and the stats the finished file has`() =
+        runTest {
+            // #1406: the digest is taken as the body is written, over buffer boundaries too.
+            val payload = ByteArray(512 * 1024 + 4099) { (it * 7 % 251).toByte() }
+
+            val got = writeStagedDownloadHashing(ByteReadChannel(payload), destination, payload.size.toLong(), "test download")
+
+            val expected = java.security.MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
+            assertEquals(payload.size.toLong(), got.bytes)
+            assertEquals(expected, got.sha256)
+            assertEquals(Files.size(destination), got.stagedSize)
+            assertEquals(Files.getLastModifiedTime(destination).toMillis(), got.stagedMtimeMillis)
+        }
+
+    @Test
+    fun `a hashing download of a truncated body is refused and leaves no staging file`() =
+        runTest {
+            assertFailsWith<RemoteIncompleteDownloadException> {
+                writeStagedDownloadHashing(ByteReadChannel(ByteArray(10)), destination, 20L, "test download")
+            }
+            assertEquals(emptyList(), folder())
+        }
+
+    @Test
     fun `an unknown or negative declared length is not checked`() =
         runTest {
             assertEquals(3L, writeStagedDownload(ByteReadChannel("abc".toByteArray()), destination, null, "test download"))

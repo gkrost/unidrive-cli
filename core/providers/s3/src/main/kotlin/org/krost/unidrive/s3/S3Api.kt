@@ -49,7 +49,9 @@ import org.krost.unidrive.http.progressTrackingSourceRangeBody
 import org.krost.unidrive.http.throttleWaitMs
 import org.krost.unidrive.http.withUploadWatchdog
 import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.http.StagedDownloadResult
 import org.krost.unidrive.http.writeStagedDownload
+import org.krost.unidrive.http.writeStagedDownloadHashing
 import org.krost.unidrive.s3.SigV4Signer.Companion.uriEncode
 import org.w3c.dom.Element
 import java.nio.file.Files
@@ -254,7 +256,26 @@ class S3Api(
     suspend fun get(
         key: String,
         destination: Path,
-    ): Long {
+    ): Long = fetch(key, destination, hashing = false).bytes
+
+    /** [get] that also answers the SHA-256 of the bytes, computed as they are written (#1406), and the stats of the file it left. */
+    suspend fun getHashing(
+        key: String,
+        destination: Path,
+        remotePath: String,
+    ): StagedDownloadResult =
+        try {
+            fetch(key, destination, hashing = true)
+        } catch (e: S3Exception) {
+            if (e.status == 404) throw org.krost.unidrive.PermanentDownloadFailureException("S3 has no object at '$remotePath' any more", e, e.requestId)
+            throw e
+        }
+
+    private suspend fun fetch(
+        key: String,
+        destination: Path,
+        hashing: Boolean,
+    ): StagedDownloadResult {
         S3Keys.requireAddressable(key)
         return budget.retrying { corrected, retries ->
             val statement =
@@ -278,7 +299,14 @@ class S3Api(
                         // entered on. Under runTest that is virtual time, the cap fires at once while the real body is still arriving. On IO it is the wall clock.
                         val written =
                             withContext(Dispatchers.IO) {
-                                withTimeoutOrNull(limitMs) { writeStagedDownload(response.bodyAsChannel(), destination, declared, "S3 download of '$key'") }
+                                withTimeoutOrNull(limitMs) {
+                                    val what = "S3 download of '$key'"
+                                    if (hashing) {
+                                        writeStagedDownloadHashing(response.bodyAsChannel(), destination, declared, what)
+                                    } else {
+                                        StagedDownloadResult(writeStagedDownload(response.bodyAsChannel(), destination, declared, what), null, 0L, 0L)
+                                    }
+                                }
                             } ?: throw HttpRequestTimeoutException(response.call.request.url.toString(), limitMs)
                         RetryOutcome.Done(written)
                     }
