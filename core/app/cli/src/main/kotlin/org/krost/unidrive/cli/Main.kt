@@ -30,8 +30,7 @@ import java.nio.file.Paths
 
 @Command(
     name = "unidrive",
-    // #1480: ProductNames.PRODUCT_NAME once phase 0 generates it.
-    description = ["Universal Drive - unified cloud storage client"],
+    description = ["${org.krost.unidrive.ProductNames.PRODUCT_NAME} - unified cloud storage client"],
     mixinStandardHelpOptions = true,
     versionProvider = Main.VersionProvider::class,
     subcommands = [

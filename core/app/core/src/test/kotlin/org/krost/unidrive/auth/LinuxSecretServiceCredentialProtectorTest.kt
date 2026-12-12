@@ -35,6 +35,7 @@ class LinuxSecretServiceCredentialProtectorTest {
             case "${'$'}command" in
               store)
                 revision="${'$'}7"
+                printf '%s' "${'$'}1" > '$dir'/last-label
                 cat > '$state'/"${'$'}revision"
                 ;;
               lookup)
@@ -72,6 +73,18 @@ class LinuxSecretServiceCredentialProtectorTest {
         assertEquals(value, protector.decode("/profile/credentials.json", first).plaintext)
         assertEquals("rotated", protector.decode("/profile/credentials.json", second).plaintext)
         assertTrue(first.startsWith("unidrive-secret-service-v1:"))
+    }
+
+    // #1481: the label is display text in the user's keyring manager, so it names the product; entries are found by their
+    // attributes, which stay frozen, so an entry stored under the old label still resolves.
+    @Test
+    fun `the keyring entry's label names the product`() {
+        val protector = LinuxSecretServiceCredentialProtector(executable.toString())
+        val stored = protector.protect("/profile/credentials.json", "secret")
+
+        assertEquals("--label=${org.krost.unidrive.ProductNames.PRODUCT_NAME} provider credentials", Files.readString(dir.resolve("last-label")))
+        assertEquals("--label=Universal Drive provider credentials", Files.readString(dir.resolve("last-label")))
+        assertEquals("secret", protector.decode("/profile/credentials.json", stored).plaintext)
     }
 
     @Test

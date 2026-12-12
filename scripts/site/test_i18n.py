@@ -391,6 +391,7 @@ class RealSiteTest(unittest.TestCase):
     def test_every_built_page_names_the_product_universal_drive(self):
         # gkrost/unidrive-cli#1481: the product is Universal Drive on every page and in every language. The release
         # notes keep the old name only in their past entries; their header and footer carry the new one like every page.
+        old_name = 'UniDrive'
         with tempfile.TemporaryDirectory() as directory:
             target = pathlib.Path(directory) / 'site-build'
             shutil.copytree(SITE, target, ignore=shutil.ignore_patterns('i18n'))
@@ -401,10 +402,10 @@ class RealSiteTest(unittest.TestCase):
                     text = page.read_text(encoding='utf-8')
                     self.assertIn('Universal Drive <small>engine</small>', text)
                     if rel != 'releases/index.html':
-                        self.assertNotIn('UniDrive', text)
+                        self.assertNotIn(old_name, text)
         for folder, language in self.languages:
             with self.subTest(language=folder):
-                self.assertNotIn('UniDrive', json.dumps(language, ensure_ascii=False))
+                self.assertNotIn(old_name, json.dumps(language, ensure_ascii=False))
 
 
 if __name__ == '__main__':

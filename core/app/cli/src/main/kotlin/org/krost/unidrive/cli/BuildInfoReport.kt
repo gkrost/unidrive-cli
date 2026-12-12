@@ -47,8 +47,7 @@ object BuildInfoReport {
      */
     fun versionLines(): Array<String> = arrayOf(versionLine(), PRODUCT_LINE)
 
-    // #1480: ProductNames.PRODUCT_NAME once phase 0 generates it.
-    const val PRODUCT_LINE = "Universal Drive engine"
+    const val PRODUCT_LINE = "${org.krost.unidrive.ProductNames.PRODUCT_NAME} engine"
 
     /** The `build` object of `doctor --json`: the version string, the channel and the commit. */
     fun json(): JsonObject =
