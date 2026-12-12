@@ -43,6 +43,7 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.RemoteConflictException
 import org.krost.unidrive.RemoteItemNotFoundException
+import org.krost.unidrive.RemoteNotAFolderException
 import org.krost.unidrive.ScanContext
 import org.krost.unidrive.ShareInfo
 import org.krost.unidrive.TokenRevocation
@@ -232,7 +233,18 @@ class DropboxProvider(
                 "Dropbox was still listing '$path' after $MAX_PAGES pages; the listing stopped incomplete",
                 MAX_PAGES,
             )
-        var page = api.rpc("files/list_folder", listArgs(apiPath(path), recursive = false, includeDeleted = false))
+        var page =
+            try {
+                api.rpc("files/list_folder", listArgs(apiPath(path), recursive = false, includeDeleted = false))
+            } catch (e: DropboxApiException) {
+                // #1453: Dropbox answers a file with HTTP 409 `path/not_folder` and a missing path with `path/not_found`;
+                // both become the typed signals the engine's RemoteErrors reads, never the raw 409.
+                throw when {
+                    e.isA("path/not_folder") -> RemoteNotAFolderException("Not a folder on Dropbox: $path", e, e.requestId, e.status)
+                    e.isA("path/not_found") -> RemoteItemNotFoundException("Item not found: $path", e, e.requestId)
+                    else -> e
+                }
+            }
         while (true) {
             page["entries"]?.jsonArray?.forEach { out += items.toCloudItem(it.jsonObject) }
             if (page["has_more"]?.jsonPrimitive?.booleanOrNull != true) return out

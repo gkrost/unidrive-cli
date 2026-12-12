@@ -198,8 +198,13 @@ class OneDriveProvider(
         log.debug("OneDrive change notifications: channel closed")
     }
 
+    // #1453: Graph's refusal to list the children of a file reaches the caller as the typed RemoteNotAFolderException.
     override suspend fun listChildren(path: String): List<CloudItem> =
-        graphApi.listChildren(path).mapNotNull(listing::visibleItem).map { it.toCloudItem() }
+        try {
+            graphApi.listChildren(path)
+        } catch (e: GraphApiException) {
+            throw e.asNotAFolder(path) ?: e
+        }.mapNotNull(listing::visibleItem).map { it.toCloudItem() }
 
     override suspend fun getMetadata(path: String): CloudItem = itemAt(path).toCloudItem()
 

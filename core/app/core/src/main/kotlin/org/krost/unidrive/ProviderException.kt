@@ -272,6 +272,19 @@ open class RemoteItemNotFoundException(
     httpStatus: Int? = 404,
 ) : ProviderException(message, cause, requestId, httpStatus)
 
+/**
+ * The provider's own answer that the item addressed as a folder is not one (#1453): OneDrive answers the children of a
+ * file with HTTP 422 `notSupported`, Dropbox with HTTP 409 `path/not_folder`. The item exists, so this is never
+ * absence. The typed signal behind `RemoteErrors.isNotAFolder`: callers match this type, never the message text.
+ * [httpStatus] is the provider's own status.
+ */
+open class RemoteNotAFolderException(
+    message: String,
+    cause: Throwable? = null,
+    requestId: String? = null,
+    httpStatus: Int? = null,
+) : ProviderException(message, cause, requestId, httpStatus)
+
 /** A remote item changed after the caller captured its write token. */
 open class RemoteConflictException(
     message: String,

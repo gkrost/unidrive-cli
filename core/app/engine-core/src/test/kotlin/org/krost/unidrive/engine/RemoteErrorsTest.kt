@@ -3,6 +3,8 @@ package org.krost.unidrive.engine
 import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.PermanentDownloadFailureException
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.RemoteItemNotFoundException
+import org.krost.unidrive.RemoteNotAFolderException
 import java.io.FileNotFoundException
 import java.io.IOException
 import kotlin.test.Test
@@ -75,5 +77,39 @@ class RemoteErrorsTest {
         assertFalse(RemoteErrors.hasHttpStatus404(ProviderException("Item not found: /a")))
         assertFalse(RemoteErrors.hasHttpStatus404(FileNotFoundException("no such item")))
         assertFalse(RemoteErrors.hasHttpStatus404(PermanentDownloadFailureException("gone")))
+    }
+
+    // Graph's answer to the children URL of a file, as the OneDrive service folds it into the message (#1453).
+    private val graphNotAFolder =
+        """API error: 422 Unprocessable Entity - {"error":{"code":"notSupported",""" +
+            """"message":"Children cannot be listed from an item that is not a folder. To get details on an item use the GET method on the item itself","innerError":{}}}"""
+
+    @Test
+    fun `a RemoteNotAFolderException is the not-a-folder refusal whatever its message or status`() {
+        assertTrue(RemoteErrors.isNotAFolder(RemoteNotAFolderException("reworded", httpStatus = 422)))
+        assertTrue(RemoteErrors.isNotAFolder(RemoteNotAFolderException("Dropbox: path/not_folder", httpStatus = 409)))
+        assertTrue(RemoteErrors.isNotAFolder(RemoteNotAFolderException("no status")))
+    }
+
+    @Test
+    fun `a wrapped RemoteNotAFolderException is the not-a-folder refusal`() {
+        assertTrue(RemoteErrors.isNotAFolder(RuntimeException("wrapped", RemoteNotAFolderException("not a folder", httpStatus = 422))))
+    }
+
+    @Test
+    fun `the not-a-folder refusal is read off the type, never off the message text`() {
+        // Graph's whole answer, code token and status included, on an untyped exception: the provider did not say it.
+        assertFalse(RemoteErrors.isNotAFolder(ProviderException(graphNotAFolder, httpStatus = 422)))
+        assertFalse(RemoteErrors.isNotAFolder(ProviderException("path/not_folder/..", httpStatus = 409)))
+        assertFalse(RemoteErrors.isNotAFolder(IOException("connection reset")))
+        assertFalse(RemoteErrors.isNotAFolder(RemoteItemNotFoundException("Item not found: /a")))
+    }
+
+    // The item exists: nothing that asks isNotFound (the engine, the mount, the download classification) may read the
+    // refusal as a gone item. If this is loosened, a live file is treated as deleted.
+    @Test
+    fun `the not-a-folder refusal is not absence`() {
+        assertFalse(RemoteErrors.isNotFound(RemoteNotAFolderException(graphNotAFolder, httpStatus = 422)))
+        assertFalse(RemoteErrors.isNotFound(RemoteNotAFolderException("path/not_folder/..", httpStatus = 409)))
     }
 }

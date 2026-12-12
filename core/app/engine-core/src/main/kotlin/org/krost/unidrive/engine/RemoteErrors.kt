@@ -1,6 +1,7 @@
 package org.krost.unidrive.engine
 
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.RemoteNotAFolderException
 
 /**
  * How a failed provider call is classified as "the remote item does not exist".
@@ -12,6 +13,9 @@ import org.krost.unidrive.ProviderException
  * [isNotFound] is the one rule for "the provider says the item does not exist"; the mirror engine,
  * the mount, the download classification and the CLI all ask it (archive#1256 A), so a provider whose
  * absence is spelled another way is recognised everywhere or nowhere.
+ *
+ * [isNotAFolder] names one other fact, which the CLI's live listing asks alone: the provider's refusal to list the
+ * children of a file (#1453), a typed signal. It is not absence.
  */
 object RemoteErrors {
     /**
@@ -61,6 +65,14 @@ object RemoteErrors {
 
     /** True when [e], or the exception it wraps, carries HTTP status 404 (see [isNotFound] for where it is read). */
     fun hasHttpStatus404(e: Throwable): Boolean = httpStatusOf(e) == HTTP_NOT_FOUND || (e.cause?.let { httpStatusOf(it) } == HTTP_NOT_FOUND)
+
+    /**
+     * True when [e], or the exception it wraps, is the provider's refusal to list the children of an item that is not a
+     * folder (#1453): a [RemoteNotAFolderException], which OneDrive throws for Graph's 422
+     * `notSupported` and Dropbox for `path/not_folder`. The item exists, so [isNotFound] is false for it and stays so.
+     * The type is the signal, never the message text.
+     */
+    fun isNotAFolder(e: Throwable): Boolean = e is RemoteNotAFolderException || e.cause is RemoteNotAFolderException
 
     private fun singleNotFound(e: Throwable): Boolean = isAlreadyGone(e) || e is java.io.FileNotFoundException || httpStatusOf(e) == HTTP_NOT_FOUND
 
