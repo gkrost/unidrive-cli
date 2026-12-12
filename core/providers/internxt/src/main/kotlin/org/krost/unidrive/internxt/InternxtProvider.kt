@@ -806,7 +806,7 @@ class InternxtProvider(
         if (version != "03-aes") {
             throw ProviderException(
                 "Unsupported encryptVersion '$version' for $remotePath. " +
-                    "This unidrive build only decrypts files written with the standard '03-aes' format. " +
+                    "This Universal Drive build only decrypts files written with the standard '03-aes' format. " +
                     "If you have legacy files that need to be read, file an issue with this version string.",
             )
         }

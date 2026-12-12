@@ -152,8 +152,8 @@ class SqliteTrackingSet(
         val recorded = readSchemaVersion()
         if (recorded != null) {
             check(recorded <= SCHEMA_VERSION) {
-                "tracking.db was written by a newer unidrive (schema $recorded, this build supports $SCHEMA_VERSION); " +
-                    "upgrade unidrive or use a different tracking db."
+                "tracking.db was written by a newer Universal Drive (schema $recorded, this build supports $SCHEMA_VERSION); " +
+                    "upgrade Universal Drive or use a different tracking db."
             }
         }
         createTables()
@@ -171,7 +171,7 @@ class SqliteTrackingSet(
                 if (!rs.next()) return null
                 val value = rs.getString(1)
                 return value?.toIntOrNull()
-                    ?: error("tracking.db has an invalid schema version '$value'; upgrade unidrive or use a different tracking db.")
+                    ?: error("tracking.db has an invalid schema version '$value'; upgrade Universal Drive or use a different tracking db.")
             }
         }
     }

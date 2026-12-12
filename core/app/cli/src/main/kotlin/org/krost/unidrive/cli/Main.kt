@@ -29,7 +29,8 @@ import java.nio.file.Paths
 
 @Command(
     name = "unidrive",
-    description = ["UniDrive - unified cloud storage client"],
+    // #1480: ProductNames.PRODUCT_NAME once phase 0 generates it.
+    description = ["Universal Drive - unified cloud storage client"],
     mixinStandardHelpOptions = true,
     versionProvider = Main.VersionProvider::class,
     subcommands = [
@@ -235,7 +236,7 @@ open class Main : Runnable {
 
 
     /**
-     * UD-242: unified "no unidrive config" error surface used by every subcommand that
+     * UD-242: unified "no Universal Drive config" error surface used by every subcommand that
      * requires a config.toml. Prints a single actionable line by default; `-v`/`--verbose`
      * appends the legacy 8-line diagnostic dump (APPDATA / HOME / Files.exists / Files.size
      * plus the MSIX-sandbox hint) that used to always print.
@@ -501,7 +502,7 @@ open class Main : Runnable {
     }
 
     class VersionProvider : CommandLine.IVersionProvider {
-        override fun getVersion(): Array<String> = arrayOf(BuildInfoReport.versionLine())
+        override fun getVersion(): Array<String> = BuildInfoReport.versionLines()
     }
 
     companion object {
@@ -791,7 +792,7 @@ internal fun renderConfigMissingMessage(
 ): String =
     buildString {
         appendLine(
-            "Error: no unidrive config found. " +
+            "Error: no Universal Drive config found. " +
                 "Run 'unidrive profile add' or " +
                 "'unidrive profile add --type <type> --name <name> --mode mount|mirror' " +
                 "to create your first profile.",

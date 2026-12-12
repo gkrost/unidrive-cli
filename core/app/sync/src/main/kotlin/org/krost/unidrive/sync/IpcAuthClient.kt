@@ -77,7 +77,7 @@ object IpcAuthClient {
         tokenFile: Path,
     ): ByteArray =
         key ?: throw IpcAuthException(
-            "no IPC token at $tokenFile: the daemon on this socket did not issue one (it is not the unidrive daemon of this " +
+            "no IPC token at $tokenFile: the daemon on this socket did not issue one (it is not the Universal Drive daemon of this " +
                 "profile, or an engine without IPC authentication); restart the daemon",
         )
 
@@ -114,7 +114,7 @@ object IpcAuthClient {
             val serverProof = step2.string("proof") ?: ""
             if (step2.string("scope") != scope.wire || !IpcAuth.constantTimeEquals(expected, serverProof)) {
                 throw IpcAuthException(
-                    "the daemon's proof does not match the IPC token; the socket may not belong to the unidrive daemon of this profile",
+                    "the daemon's proof does not match the IPC token; the socket may not belong to the Universal Drive daemon of this profile",
                 )
             }
             return

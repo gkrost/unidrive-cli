@@ -10,13 +10,13 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * A vault.enc or X-tra key file of a format version this build does not read (a newer unidrive wrote it). An
+ * A vault.enc or X-tra key file of a format version this build does not read (a newer Universal Drive wrote it). An
  * IllegalStateException, so every caller answers it as a damaged file, never as a wrong passphrase.
  */
 class UnsupportedVaultVersionException(
     val version: Int,
     label: String = "Vault file",
-) : IllegalStateException("$label has format version $version, which this unidrive cannot read.")
+) : IllegalStateException("$label has format version $version, which this version of Universal Drive cannot read.")
 
 /**
  * The on-disk envelope of vault.enc and of the three X-tra key files; each file kind has its own 8-byte magic

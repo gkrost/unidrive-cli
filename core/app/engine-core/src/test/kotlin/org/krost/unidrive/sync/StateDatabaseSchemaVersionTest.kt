@@ -53,7 +53,7 @@ class StateDatabaseSchemaVersionTest {
     private fun openedBy(
         supported: Int,
         recorded: Int,
-    ) = check(recorded <= supported) { "state.db was written by a newer unidrive (schema $recorded, this build supports $supported)" }
+    ) = check(recorded <= supported) { "state.db was written by a newer Universal Drive (schema $recorded, this build supports $supported)" }
 
     private val hintColumns =
         setOf("hint_file_id", "hint_bucket", "hint_encrypt_version", "hint_size", "hint_modified", "hint_updated_at")
@@ -215,7 +215,7 @@ class StateDatabaseSchemaVersionTest {
         }
 
         val writable = assertFailsWith<IllegalStateException> { StateDatabase(file).initialize() }
-        assertTrue("newer unidrive" in writable.message.orEmpty(), writable.message)
+        assertTrue("newer Universal Drive" in writable.message.orEmpty(), writable.message)
         assertFailsWith<IllegalStateException> { StateDatabase(file, readOnly = true).initialize() }
         assertEquals(newer, stampedVersion(file), "the refusal does not stamp the version down")
     }
