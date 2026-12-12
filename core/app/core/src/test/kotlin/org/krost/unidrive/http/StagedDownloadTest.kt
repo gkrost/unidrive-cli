@@ -55,6 +55,31 @@ class StagedDownloadTest {
         }
 
     @Test
+    fun `a body that arrives in small chunks is written whole across buffer boundaries`() =
+        runTest {
+            // #1407: the chunks are gathered into 512 KiB writes; a length that is no multiple of the buffer ends in a partial one.
+            val payload = ByteArray(2 * 512 * 1024 + 4099) { (it * 7 % 251).toByte() }
+            val body = ByteChannel()
+            val sender =
+                async {
+                    var at = 0
+                    while (at < payload.size) {
+                        val n = minOf(8 * 1024, payload.size - at)
+                        body.writeFully(payload, at, at + n)
+                        at += n
+                    }
+                    body.close()
+                }
+
+            val written = writeStagedDownload(body, destination, payload.size.toLong(), "test download")
+            sender.await()
+
+            assertEquals(payload.size.toLong(), written)
+            assertContentEquals(payload, Files.readAllBytes(destination))
+            assertEquals(listOf("f.bin"), folder())
+        }
+
+    @Test
     fun `an unknown or negative declared length is not checked`() =
         runTest {
             assertEquals(3L, writeStagedDownload(ByteReadChannel("abc".toByteArray()), destination, null, "test download"))

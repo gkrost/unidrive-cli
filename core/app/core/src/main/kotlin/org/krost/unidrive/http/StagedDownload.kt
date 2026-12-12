@@ -17,7 +17,8 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 
-private const val STAGED_DOWNLOAD_BUFFER_BYTES = 64 * 1024
+// The body arrives in chunks of a few KiB; they are gathered here so the file takes one write per 512 KiB, not one per chunk (#1407).
+private const val STAGED_DOWNLOAD_BUFFER_BYTES = 512 * 1024
 private const val STAGING_SUFFIX = FrozenNames.STAGING_SUFFIX
 
 /**
@@ -85,13 +86,20 @@ internal suspend fun writeStagedDownload(
                 FileChannel.open(staging, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use { out ->
                     val buf = ByteArray(STAGED_DOWNLOAD_BUFFER_BYTES)
                     var n = 0L
-                    while (true) {
-                        val r = channel.readAvailable(buf)
-                        if (r <= 0) break
-                        val bytes = ByteBuffer.wrap(buf, 0, r)
+                    var filled = 0
+                    fun drain() {
+                        val bytes = ByteBuffer.wrap(buf, 0, filled)
                         while (bytes.hasRemaining()) out.write(bytes)
-                        n += r
+                        n += filled
+                        filled = 0
                     }
+                    while (true) {
+                        val r = channel.readAvailable(buf, filled, buf.size - filled)
+                        if (r <= 0) break
+                        filled += r
+                        if (filled == buf.size) drain()
+                    }
+                    if (filled > 0) drain()
                     // Only a body that is complete is worth the flush; a failed one is deleted below.
                     steps.force(out)
                     n

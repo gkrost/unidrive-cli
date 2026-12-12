@@ -339,4 +339,70 @@ class ResumableStagingTest {
         assertEquals(0L, fresh.offset)
         fresh.release()
     }
+
+    // #1407: chunks of a few KiB are gathered; the file takes one write per buffer, never a byte out of order.
+    private val big = ByteArray(2 * 1024 * 1024 + 123) { (it * 31 % 251).toByte() }
+
+    @Test
+    fun `small writes are gathered and reach the file whole and in order`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, ResumeIdentity("item-1", "etag-A", big.size.toLong())))
+        var at = 0
+        while (at < big.size) {
+            val n = minOf(8 * 1024, big.size - at)
+            staging.write(big, at, n)
+            at += n
+        }
+        assertEquals(big.size.toLong(), staging.offset, "the offset counts the gathered bytes")
+        assertTrue(Files.size(staging.partialPath) < big.size, "the tail is still gathered, not written chunk by chunk")
+        assertTrue(Files.size(staging.partialPath) > 0, "full buffers were written")
+
+        val finished = staging.finish()
+
+        assertContentEquals(big, Files.readAllBytes(finished))
+    }
+
+    @Test
+    fun `a released partial keeps every gathered byte for the retry`() {
+        val total = 1_200_000
+        val id = ResumeIdentity("item-1", "etag-A", 5_000_000L)
+        val staging = assertNotNull(ResumableStaging.open(destination, id))
+        var at = 0
+        while (at < total) {
+            val n = minOf(8 * 1024, total - at)
+            staging.write(big, at, n)
+            at += n
+        }
+        staging.release()
+
+        assertEquals(total.toLong(), ResumableStaging.keptOffset(destination, id))
+        val again = assertNotNull(ResumableStaging.open(destination, id, expectedOffset = total.toLong()))
+        again.release() // the lock is mandatory on Windows: read the file after it is let go
+        assertContentEquals(big.copyOf(total), Files.readAllBytes(again.partialPath))
+    }
+
+    @Test
+    fun `a write as large as the buffer is written through after the gathered bytes`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, ResumeIdentity("item-1", "etag-A", big.size.toLong())))
+        staging.write(big, 0, 10)
+        staging.write(big, 10, big.size - 10)
+
+        assertContentEquals(big, Files.readAllBytes(staging.finish()))
+    }
+
+    @Test
+    fun `a full resumed download hashes and replays the same bytes with gathered writes`() = runBlocking {
+        val id = ResumeIdentity("item-1", "etag-A", big.size.toLong())
+        val first = assertNotNull(ResumableStaging.open(destination, id))
+        first.write(big, 0, 700_000)
+        first.release()
+        val staging = assertNotNull(ResumableStaging.open(destination, id, expectedOffset = 700_000))
+        val replayed = java.io.ByteArrayOutputStream()
+        staging.replayPrefix { b, n -> replayed.write(b, 0, n) }
+        assertContentEquals(big.copyOf(700_000), replayed.toByteArray())
+        staging.append(ByteReadChannel(big.copyOfRange(700_000, big.size)))
+        assertEquals(big.size.toLong(), staging.offset)
+        staging.commit(destination)
+
+        assertContentEquals(big, Files.readAllBytes(destination))
+    }
 }
