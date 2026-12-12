@@ -203,7 +203,9 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
   - `vault seal-credentials on` seals the Internxt mnemonic (`credentials.json`) and the OneDrive and Dropbox OAuth
     tokens (`token.json`, and a pending `auth begin` sign-in) under a key kept in the vault (the command rewrites every
     profile's files and `config.toml` secrets at once, and reports per profile `migrated`, `pending` (a running daemon
-    holds it) or `failed`; `--json` carries the same), inside the platform
+    holds it) or `failed`; `--json` carries the same; when `off` cannot remove the marker `vault.enc.sealing` beside
+    the vault, the command still succeeds and warns, and a locked start treats sealing as on until the marker goes),
+    inside the platform
     protection (DPAPI, Keychain, Secret Service; on a Linux host where no Secret Service answers the seal sits over the
     owner-only file). **Recovery:** if the vault is lost (deleted, or its
     passphrase forgotten), the sealed files cannot be read from disk any more. Sign in again with
