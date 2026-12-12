@@ -1,5 +1,6 @@
 package org.krost.unidrive.cli
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.auth.CredentialSealKey
 import org.krost.unidrive.ProviderRegistry
@@ -15,7 +16,7 @@ import java.util.Base64
  * off; keeping the key random (not derived from the passphrase) means `change-passphrase` and a Hello re-enrollment
  * leave the sealed files readable.
  */
-internal const val CREDENTIAL_SEAL_SECTION = "unidrive:credential-seal"
+internal const val CREDENTIAL_SEAL_SECTION = FrozenNames.CREDENTIAL_SEAL_VAULT_SECTION
 
 private const val SEAL_KEY_FIELD = "key"
 private const val SEAL_ENABLED_FIELD = "enabled"

@@ -1,5 +1,6 @@
 package org.krost.unidrive.auth
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.Os
 import java.util.Locale
 
@@ -60,7 +61,7 @@ object CredentialProtectors {
     }
 
     /** System property that switches the Linux at-rest default's Secret Service off (`off`). */
-    const val SECRET_SERVICE_PROPERTY = "unidrive.secret-service"
+    const val SECRET_SERVICE_PROPERTY = FrozenNames.SECRET_SERVICE_PROPERTY
 
     private fun secretServiceEnabled(): Boolean = !System.getProperty(SECRET_SERVICE_PROPERTY).equals("off", ignoreCase = true)
 

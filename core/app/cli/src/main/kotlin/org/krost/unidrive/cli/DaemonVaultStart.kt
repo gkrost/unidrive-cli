@@ -1,5 +1,6 @@
 package org.krost.unidrive.cli
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.ProviderRegistry
 import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.sync.ConfigSecrets
@@ -28,7 +29,7 @@ internal fun Main.vaultPassphraseResolution(): PassphraseResolution =
     resolvePassphrase(
         secretKind = "vault",
         envName = VAULT_PASSPHRASE_ENV,
-        credentialName = "unidrive-vault-pass",
+        credentialName = FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS,
         configDir = baseConfigDir,
         helperConfig = rawGeneral().unlock_helper,
         prompt = "Vault passphrase: ",
@@ -84,7 +85,7 @@ private fun Main.vaultPassphraseResolutionFor(
     resolvePassphrase(
         secretKind = "vault",
         envName = VAULT_PASSPHRASE_ENV,
-        credentialName = "unidrive-vault-pass",
+        credentialName = FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS,
         configDir = baseConfigDir,
         helperConfig = general.unlock_helper,
         prompt = "Vault passphrase: ",
@@ -276,7 +277,7 @@ private fun Main.profileNeedsVaultedXtraPassphrase(profile: ProfileInfo): Boolea
     if (!Vault(baseConfigDir.resolve("vault.enc")).carriesXtra) return false
     if (!LifecycleHooks.env(org.krost.unidrive.io.XTRA_PASSPHRASE_ENV).isNullOrBlank()) return false
     val credentials = LifecycleHooks.env("CREDENTIALS_DIRECTORY")
-    return credentials.isNullOrBlank() || !Files.isRegularFile(Path.of(credentials).resolve("unidrive-xtra-pass"))
+    return credentials.isNullOrBlank() || !Files.isRegularFile(Path.of(credentials).resolve(FrozenNames.SYSTEMD_CREDENTIAL_XTRA_PASS))
 }
 
 internal fun org.krost.unidrive.sync.RawProvider?.hasSealedSecretField(): Boolean =

@@ -469,7 +469,7 @@ class VerifyCommand : Callable<Int> {
 
         /** Where the hydration caches live; a test points it at its own folder. */
         internal var cacheRoot: () -> Path = { SyncEngine.defaultHydrationCacheRoot() }
-        private const val REPORT_TEMP_PREFIX = ".unidrive-verify-"
+        private const val REPORT_TEMP_PREFIX = org.krost.unidrive.FrozenNames.VERIFY_REPORT_TEMP_PREFIX
         private const val REPORT_TEMP_SUFFIX = ".json.tmp"
     }
 }

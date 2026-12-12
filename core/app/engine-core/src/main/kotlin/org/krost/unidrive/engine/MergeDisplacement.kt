@@ -137,7 +137,7 @@ internal class MergeDisplacement(
     }
 
     private companion object {
-        const val PARK_SUFFIX = ".unidrive-rename"
+        const val PARK_SUFFIX = org.krost.unidrive.FrozenNames.RENAME_PARK_SUFFIX
         const val PARK_ATTEMPTS = 100
     }
 }

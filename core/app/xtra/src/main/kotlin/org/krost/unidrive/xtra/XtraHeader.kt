@@ -3,6 +3,7 @@ package org.krost.unidrive.xtra
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import org.krost.unidrive.FrozenNames
 
 /**
  * The self-describing header every X-tra-encrypted file starts with:
@@ -14,7 +15,7 @@ import java.nio.ByteBuffer
  * a reader rebuilds from the fields it parsed are the bytes the writer wrote.
  */
 object XtraHeader {
-    private val MAGIC = "XTRA".toByteArray()
+    private val MAGIC = FrozenNames.XTRA_HEADER_MAGIC.toByteArray()
     private const val VERSION: Byte = 0x01
 
     sealed class ReadResult {

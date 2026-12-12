@@ -1,6 +1,7 @@
 package org.krost.unidrive.cli
 
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.XTRA_PASSPHRASE_ENV
 import org.krost.unidrive.io.VAULT_PASSPHRASE_ENV
 import org.krost.unidrive.sync.RawProvider
@@ -116,7 +117,7 @@ internal fun Main.xtraPassphrase(sources: PassphraseSources, reason: String = XT
     when (val resolution = resolvePassphrase(
         secretKind = "xtra",
         envName = XTRA_PASSPHRASE_ENV,
-        credentialName = "unidrive-xtra-pass",
+        credentialName = FrozenNames.SYSTEMD_CREDENTIAL_XTRA_PASS,
         configDir = baseConfigDir,
         helperConfig = rawGeneral().unlock_helper,
         prompt = "X-tra passphrase: ",
@@ -137,7 +138,7 @@ internal fun Main.xtraPassphrase(sources: PassphraseSources, reason: String = XT
                 throw LifecycleError(
                     "xtra_passphrase_required",
                     "$reason but no passphrase is available: ${resolution.detail}; set UNIDRIVE_XTRA_PASS, " +
-                        "a systemd credential named unidrive-xtra-pass, `unidrive vault xtra-set`, or [general] unlock_helper",
+                        "a systemd credential named ${FrozenNames.SYSTEMD_CREDENTIAL_XTRA_PASS}, `unidrive vault xtra-set`, or [general] unlock_helper",
                 )
             } else if (resolution.consoleWasPresent) {
                 System.err.println("Error: could not read passphrase.")
@@ -147,7 +148,7 @@ internal fun Main.xtraPassphrase(sources: PassphraseSources, reason: String = XT
             } else {
                 System.err.println("Error: $reason but no passphrase is available: ${resolution.detail}.")
                 System.err.println(
-                    "Configure UNIDRIVE_XTRA_PASS, a systemd credential named unidrive-xtra-pass, " +
+                    "Configure UNIDRIVE_XTRA_PASS, a systemd credential named ${FrozenNames.SYSTEMD_CREDENTIAL_XTRA_PASS}, " +
                         "`unidrive vault xtra-set`, or [general] unlock_helper (docs/dev/specs/unlock-helper-protocol.md).",
                 )
                 error("no X-tra passphrase available")
@@ -198,7 +199,7 @@ private fun Main.vaultPassphraseNoPrompt(sources: PassphraseSources): CharArray?
         resolvePassphrase(
             secretKind = "vault",
             envName = VAULT_PASSPHRASE_ENV,
-            credentialName = "unidrive-vault-pass",
+            credentialName = FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS,
             configDir = baseConfigDir,
             helperConfig = rawGeneral().unlock_helper,
             prompt = "Vault passphrase: ",

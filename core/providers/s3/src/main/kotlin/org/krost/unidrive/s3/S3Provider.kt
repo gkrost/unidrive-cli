@@ -301,7 +301,7 @@ class S3Provider(
         val digest = digests.sha256
         val contentMd5 = digests.md5
         ensureSourceUnchanged(source, "'$remotePath' changed while its upload proof was prepared")
-        val meta = mapOf("mtime" to S3Api.epochText(mtime), "unidrive-sha256-v1" to digest)
+        val meta = mapOf("mtime" to S3Api.epochText(mtime), org.krost.unidrive.FrozenNames.S3_SHA256_METADATA_KEY to digest)
         if (ifMatchETag != null && !config.vendor.conditionalWrites) requireUnchanged(key, ifMatchETag)
         val ifMatch = ifMatchETag?.takeIf { config.vendor.conditionalWrites }
         // gkrost/unidrive-cli#57: a create (nothing to replace, no token) must not replace an object that appeared after the plan.
@@ -563,7 +563,7 @@ class S3Provider(
         partSize: Long,
         meta: Map<String, String>,
     ): Pair<String, Map<Int, S3Part>> {
-        val proofSha256 = meta.getValue("unidrive-sha256-v1")
+        val proofSha256 = meta.getValue(org.krost.unidrive.FrozenNames.S3_SHA256_METADATA_KEY)
         abortStaleUploads(key)
         val pending = uploads.find(key)
         if (pending != null) {

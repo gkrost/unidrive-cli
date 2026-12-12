@@ -11,6 +11,7 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.elementNames
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.Os
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.slf4j.LoggerFactory
@@ -594,9 +595,9 @@ data class SyncConfig(
         ): Path {
             if (explicitOverride != null) return explicitOverride
             if (envConfigDir != null) return Paths.get(envConfigDir)
-            val xdg = Paths.get(home, ".config", "unidrive")
+            val xdg = Paths.get(home, ".config", FrozenNames.DATA_DIR_NAME)
             if (xdgConfigExists(xdg.resolve("config.toml"))) return xdg
-            return if (appData != null) Paths.get(appData, "unidrive") else xdg
+            return if (appData != null) Paths.get(appData, FrozenNames.DATA_DIR_NAME) else xdg
         }
 
         fun load(

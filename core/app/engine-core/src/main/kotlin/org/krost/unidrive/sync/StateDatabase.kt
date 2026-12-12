@@ -3731,7 +3731,7 @@ class StateDatabase(
     companion object {
         private val log = LoggerFactory.getLogger(StateDatabase::class.java)
 
-        private const val SNAPSHOT_DIR_PREFIX = "unidrive-dryrun-"
+        private const val SNAPSHOT_DIR_PREFIX = org.krost.unidrive.FrozenNames.DRYRUN_SNAPSHOT_DIR_PREFIX
 
         /** Rows one transaction removes when the staged rows of a scan cannot be dropped as a whole table (see [ScanStaging.clear]). */
         internal const val SCAN_CLEAR_CHUNK_ROWS = 5_000

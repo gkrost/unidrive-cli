@@ -373,7 +373,7 @@ class LauncherTemplateTest {
             assertTrue(args.any { it.startsWith("-XX:SharedArchiveFile=") && it.endsWith("unidrive.jsa") }, args.toString())
             assertTrue("-Xlog:cds*=off" in args, "the first run's CDS messages stay off stdout: $args")
             assertTrue(args.indexOf("-XX:+AutoCreateSharedArchive") < args.indexOf("-jar"), args.toString())
-            assertFalse(Files.exists(jarDir.resolve(".unidrive-cds-probe")), "the write probe leaves nothing behind")
+            assertFalse(Files.exists(jarDir.resolve(org.krost.unidrive.FrozenNames.CDS_PROBE_FILE)), "the write probe leaves nothing behind")
         } finally {
             jarDir.toFile().deleteRecursively()
         }

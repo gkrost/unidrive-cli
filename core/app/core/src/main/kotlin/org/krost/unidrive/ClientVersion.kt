@@ -8,7 +8,7 @@ package org.krost.unidrive
  * providers fall back to their fixed default version.
  */
 object ClientVersion {
-    const val PROPERTY = "unidrive.client.version"
+    const val PROPERTY = FrozenNames.CLIENT_VERSION_PROPERTY
 
     fun announce(version: String) {
         System.setProperty(PROPERTY, version)

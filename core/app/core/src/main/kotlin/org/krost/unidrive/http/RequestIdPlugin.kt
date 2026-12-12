@@ -194,7 +194,7 @@ val RequestId =
             val id = "%08x".format(requestIdSequence.getAndIncrement() and 0xFFFFFFFFL)
             request.attributes.put(CreatedNanosKey, System.nanoTime())
             request.attributes.put(RequestIdKey, id)
-            request.headers.append("X-Unidrive-Request-Id", id)
+            request.headers.append(org.krost.unidrive.FrozenNames.REQUEST_ID_HEADER, id)
             if (log.isDebugEnabled) {
                 log.debug(
                     "→ req={} {} {}",

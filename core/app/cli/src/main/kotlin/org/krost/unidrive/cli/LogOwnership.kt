@@ -7,6 +7,7 @@ import ch.qos.logback.core.rolling.RollingFileAppender
 import ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy
 import ch.qos.logback.core.util.FileSize
 import java.nio.file.Path
+import org.krost.unidrive.FrozenNames
 
 /**
  * gkrost/unidrive-cli#897: a logback RollingFileAppender is not multi-process safe, so a rolling log has exactly one
@@ -19,7 +20,7 @@ internal object LogOwnership {
     const val OWNED_APPENDER = "OWNED_FILE"
 
     /** `unidrive-<profile>.log`; a profile name is a config key, but nothing here lets one climb out of the log folder. */
-    fun ownedFileName(profile: String): String = "unidrive-" + profile.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".log"
+    fun ownedFileName(profile: String): String = FrozenNames.PROFILE_LOG_PREFIX + profile.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".log"
 
     /** The started appender that rolls `<logDir>/unidrive-<profile>.log` by size and day, five files, 50 MB in all. */
     fun ownedAppender(

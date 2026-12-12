@@ -1,5 +1,7 @@
 # Issue triage 2026-12-11
 
+**Superseded (2026-12-12):** the #1461 answers to Q6 to Q9 below (`UD_*`, renamed jar and units) are replaced by the "Decided state (2026-12-12)" in #1461: the command, the jar, all `UNIDRIVE_*` and the directories stay; the units are renamed with the old names as aliases (#1484).
+
 The delta to the audit of 2026-12-10 (#1443) and what that audit missed. Read-only on GitHub: every close, merge, label change and comment below is a proposal for the maintainer, who applies it after checking.
 
 - Base: `origin/main` at `b96d7f5f` (2026-12-11). Every "done" claim was checked in the code or in `git log`, not in issue text.
@@ -534,5 +536,6 @@ Recommended option first.
 - Q4 #1247: stored `shared:` rows stay held.
 - Q5 #1450: `pin` on a mount profile is a stored rule, eager.
 - Q6 to Q9 #1461: the CLI command `unidrive` stays; `~/.unidrive` stays (documented); env vars become `UD_*` with `UNIDRIVE_*` still read, units and jar renamed with aliases, the launcher keeps its name `unidrive`; one freeze window after the open PRs merge.
+  - Superseded on 2026-12-12 by the "Decided state (2026-12-12)" in #1461; see the note at the top.
 - Q10: #1008's spike before #1007 freezes its format. Q11: the six #1161 sites by hand. Q12: IG-5 dropped.
 - Docs: the ops workflow scripts removed (PR #1473); `docs/releases/` removed, a provider table in the README and `mode` in the example config (PR #1472). S3 environment keys: the env path is dropped, filed as #1475.

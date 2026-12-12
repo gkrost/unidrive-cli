@@ -1,6 +1,8 @@
 package org.krost.unidrive.localfs
 
-private val STAGING_TAIL = Regex("""\.[0-9a-f]{8}\.unidrive-tmp""")
+import org.krost.unidrive.FrozenNames
+
+private val STAGING_TAIL = Regex("""\.[0-9a-f]{8}""" + Regex.escape(FrozenNames.STAGING_SUFFIX))
 private const val STAGING_TAIL_LENGTH = 22
 
 /**

@@ -6,6 +6,7 @@ import java.util.HexFormat
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import org.krost.unidrive.FrozenNames
 
 /** Linux Secret Service backend, driven through libsecret's `secret-tool` CLI. */
 class LinuxSecretServiceCredentialProtector(
@@ -34,7 +35,7 @@ class LinuxSecretServiceCredentialProtector(
     }
 
     override fun delete(id: String) {
-        run(listOf("clear", "application", "unidrive", "credential", keyFor(id)), "")
+        run(listOf("clear", "application", FrozenNames.SECRET_SERVICE_APPLICATION, "credential", keyFor(id)), "")
     }
 
     override fun discard(id: String, reference: String) {
@@ -59,7 +60,7 @@ class LinuxSecretServiceCredentialProtector(
         }
 
     private fun lookup(key: String, revision: String): String =
-        run(listOf("lookup", "application", "unidrive", "credential", key, "revision", revision), "")
+        run(listOf("lookup", "application", FrozenNames.SECRET_SERVICE_APPLICATION, "credential", key, "revision", revision), "")
             .trimEnd('\n', '\r')
 
     private fun storeArgs(key: String, revision: String): List<String> =
@@ -67,7 +68,7 @@ class LinuxSecretServiceCredentialProtector(
             "store",
             "--label=Unidrive provider credentials",
             "application",
-            "unidrive",
+            FrozenNames.SECRET_SERVICE_APPLICATION,
             "credential",
             key,
             "revision",
@@ -75,7 +76,7 @@ class LinuxSecretServiceCredentialProtector(
         )
 
     private fun clear(key: String, revision: String) {
-        run(listOf("clear", "application", "unidrive", "credential", key, "revision", revision), "")
+        run(listOf("clear", "application", FrozenNames.SECRET_SERVICE_APPLICATION, "credential", key, "revision", revision), "")
     }
 
     private val streamDrains = java.util.concurrent.Executors.newThreadPerTaskExecutor(java.lang.Thread.ofVirtual().factory())
@@ -161,7 +162,7 @@ class LinuxSecretServiceCredentialProtector(
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(id.toByteArray(StandardCharsets.UTF_8)))
 
     companion object {
-        const val STORED_PREFIX = "unidrive-secret-service-v1:"
+        const val STORED_PREFIX = FrozenNames.CREDENTIAL_PREFIX_SECRET_SERVICE
         private const val PROBE_ID = "unidrive-secret-service-probe"
         private const val NO_ENTRY_MESSAGE = "Linux Secret Service has no entry for this credential (it was removed); sign in again"
     }

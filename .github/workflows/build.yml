@@ -103,6 +103,37 @@ jobs:
       - name: Semgrep scan
         run: semgrep scan --config .semgrep.yml --config .semgrep/rules --metrics=off
 
+  # gkrost/unidrive-cli#1480: the product-name ratchet (scripts/check-product-name.sh). Its own job, without the `changes`
+  # gate: README, docs and the site are where product names live, and a docs-only pull request skips `check`. Every
+  # file must match its count in the baseline. On a pull request the base branch's copy of the script also holds each
+  # file to the base branch's baseline, so a pull request can neither raise the baseline nor widen ALLOWED for itself.
+  product-name:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tests of the ratchet
+        run: bash scripts/test-check-product-name.sh
+      - name: Product-name ratchet
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          scripts/check-product-name.sh
+          if [ "$EVENT" = pull_request ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_REF"
+            base_script=$(mktemp)
+            if git show FETCH_HEAD:scripts/check-product-name.sh > "$base_script"; then
+              echo "Running the base branch's check-product-name.sh against the base branch's baseline"
+            else
+              echo "The base branch has no check-product-name.sh yet: running this pull request's copy"
+              cp scripts/check-product-name.sh "$base_script"
+            fi
+            bash "$base_script" --base FETCH_HEAD
+          fi
+
   # Docs-only changes (Markdown and docs/) must not start a Gradle build. `check` is a REQUIRED status check (repository
   # ruleset), so the workflow itself cannot be path-filtered: a workflow that never starts leaves the required check
   # pending forever. Instead the heavy jobs are skipped; a skipped job satisfies a required check.

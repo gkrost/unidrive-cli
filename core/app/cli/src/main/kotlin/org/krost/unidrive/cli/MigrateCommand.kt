@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.cli.LegacyInventory.PathClass
 import org.krost.unidrive.cli.StatusAudit.formatBytesBinary
 import org.krost.unidrive.io.Os
@@ -121,7 +122,7 @@ class MigrateInventoryCommand : Runnable {
         // The Windows client keeps its recovery files under %LOCALAPPDATA%\unidrive\state; other platforms have none.
         internal fun defaultClientStateDir(): Path? {
             if (!Os.isWindows()) return null
-            return System.getenv("LOCALAPPDATA")?.let { Paths.get(it, "unidrive", "state") }
+            return System.getenv("LOCALAPPDATA")?.let { Paths.get(it, FrozenNames.DATA_DIR_NAME, "state") }
         }
 
         private fun paths(

@@ -6,6 +6,7 @@ import jdk.jfr.Event
 import jdk.jfr.Label
 import jdk.jfr.Name
 import jdk.jfr.Timespan
+import org.krost.unidrive.FrozenNames
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -22,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 @Name(STATE_DATABASE_HOLD_EVENT)
 @Label("StateDatabase monitor hold")
-@Category("unidrive", "StateDatabase")
+@Category(FrozenNames.JFR_CATEGORY, "StateDatabase")
 @Description("A call kept the StateDatabase monitor for a long time: every other reader and writer waited for it.")
 internal class StateDatabaseHold : Event() {
     @field:Label("Method")

@@ -10,6 +10,7 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.ConditionalWrite
 import org.krost.unidrive.ContentProof
 import org.krost.unidrive.DeltaPage
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.io.LogPath
@@ -376,7 +377,7 @@ class LocalFsProvider(
         create: Boolean,
         fill: (Path) -> Unit,
     ) {
-        val staging = to.resolveSibling(stagingSiblingName(to.fileName.toString(), ".${java.util.UUID.randomUUID().toString().take(8)}.unidrive-tmp"))
+        val staging = to.resolveSibling(stagingSiblingName(to.fileName.toString(), ".${java.util.UUID.randomUUID().toString().take(8)}${FrozenNames.STAGING_SUFFIX}"))
         try {
             fill(staging)
             staging.toFile().setWritable(true)
