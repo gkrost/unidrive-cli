@@ -42,6 +42,7 @@ import org.slf4j.MDC
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -419,6 +420,53 @@ class RequestIdPluginTest {
             assertEquals(1, warns.size, "only the 400 warns: $warns")
             assertTrue(warns[0].startsWith("← req=") && " 400 " in warns[0], "the WARN is the failing reply: $warns")
             assertEquals(3, events.count { it.formattedMessage.startsWith("request abandoned") && it.level == Level.DEBUG })
+        }
+
+    // #1387 part 3: a 400 names the endpoint class it came from, so one 400 can be told from the next: the allow-listed
+    // class (method and templated path, never an id), after the size segment so existing parsers of the line still match.
+    private val driveEndpoints = EndpointClassifier(setOf("example.invalid"), setOf("drive", "files", "meta"))
+
+    @Test
+    fun `the WARN line of a 4xx reply names the endpoint class of the request`() =
+        runTest {
+            val engine = MockEngine { respond("bad", HttpStatusCode.BadRequest) }
+            val client = HttpClient(engine) { install(RequestId) { endpoints = driveEndpoints } }
+            val events = capturedEvents { client.get("https://example.invalid/drive/files/6f1c0a52-aaaa-bbbb-cccc-0123456789ab/meta") }
+            client.close()
+            val warn = events.single { it.level == Level.WARN }.formattedMessage
+            assertTrue(warn.startsWith("← req=") && " 400 " in warn, warn)
+            assertTrue(warn.endsWith(" endpoint=GET /drive/files/{id}/meta"), "the class ends the line: $warn")
+            assertFalse("6f1c0a52" in warn, "never the id: $warn")
+        }
+
+    @Test
+    fun `the WARN line of a 4xx reply without Content-Length names the endpoint class too`() =
+        runTest {
+            val engine =
+                MockEngine { respond(ByteReadChannel("bad"), HttpStatusCode.BadRequest, headersOf("Content-Type", "application/json")) }
+            val client = HttpClient(engine) { install(RequestId) { endpoints = driveEndpoints } }
+            val events = capturedEvents { client.get("https://example.invalid/drive/files/abc/meta").bodyAsText() }
+            client.close()
+            val warn = events.single { it.level == Level.WARN }.formattedMessage
+            assertTrue(" 400 " in warn && "dn=3" in warn, warn)
+            assertTrue(warn.endsWith(" endpoint=GET /drive/files/{id}/meta"), "the class ends the line: $warn")
+        }
+
+    @Test
+    fun `a success line is unchanged, and an unclassified client names the opaque class`() =
+        runTest {
+            val engine = MockEngine { request -> if (request.url.encodedPath == "/ok") respond("fine") else respond("bad", HttpStatusCode.BadRequest) }
+            val client = HttpClient(engine) { install(RequestId) }
+            val events =
+                capturedEvents {
+                    client.get("https://example.invalid/ok")
+                    client.get("https://example.invalid/bad")
+                }
+            client.close()
+            val lines = events.map { it.formattedMessage }.filter { it.startsWith("←") }
+            assertEquals(2, lines.size, "$lines")
+            assertTrue("endpoint=" !in lines.first { " 200 " in it }, "a success line is unchanged: $lines")
+            assertTrue(lines.first { " 400 " in it }.endsWith(" endpoint=GET external"), "the default hides every path: $lines")
         }
 
     // #1387: a sibling that dies of a timeout cancels the others as a 400 does. The timed-out attempt is the one
