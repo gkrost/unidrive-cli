@@ -131,12 +131,12 @@ class VaultLifecycleReviewTest {
     }
 
     @Test
-    fun `an environment-mapped secret does not make the profile vault-dependent`() {
+    fun `an S3 secret in the environment does not make the profile independent of the vault`() {
         val dir = TestScratch.directory("vault-env-review")
         val main = Main().apply { configDir = dir.toString() }
         val profile = ProfileInfo("p", "s3", dir, RawProvider(type = "s3", access_key_id = "synthetic-review-id"))
         LifecycleHooks.env = { name -> if (name == "AWS_SECRET_ACCESS_KEY") "synthetic-review-secret" else null }
-        assertFalse(main.profileNeedsVaultedFields(profile), "the provider's environment mapping supplies its missing secret")
+        assertTrue(main.profileNeedsVaultedFields(profile), "no start reads AWS_* (#1475): the environment does not supply the missing secret")
     }
 
     @Test

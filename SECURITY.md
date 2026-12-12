@@ -48,7 +48,7 @@ What the code on the default branch does, so that a report can say what it chang
   naming the field. The provider secret fields of
   `config.toml` (S3 `access_key_id` / `secret_access_key`, `password`, `client_id`, `client_secret`) are protected field
   by field the same way: DPAPI on Windows, the Keychain on macOS, the Secret Service on Linux where one answers, and plain
-  where none does; S3 keys can also come from the environment. `profile add --secret-stdin` writes the protected form at
+  where none does; no S3 key is read from the environment. `profile add --secret-stdin` writes the protected form at
   once, and a plaintext field is protected by the next daemon or sync start. A field protected on another computer is
   refused, never sent as a credential. Provider notes:
   [`core/providers/onedrive`](core/providers/onedrive/README.md), [`core/providers/internxt`](core/providers/internxt/README.md).

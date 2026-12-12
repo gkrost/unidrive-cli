@@ -19,15 +19,15 @@ secret_access_key = "..."
 # s3_no_head = false                     # see "Skipping the HEAD after an upload" below
 ```
 
-`unidrive profile add` takes `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `S3_BUCKET` from the environment for a key no `--option` gives, and does not write them to `config.toml`. The provider does not read the environment when the profile starts: without the keys in `config.toml` (or the vault) the start is refused with `Required property '<key>' is missing`.
+The bucket and the keys come from `config.toml` (protected per field, see below), written by `profile add` from `--option bucket=...`, `--option access_key_id=...` and `--secret-stdin` for the secret; `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `S3_BUCKET` are not read, neither by `profile add` nor when the profile starts (#1475). A profile whose keys are missing from `config.toml` (or the vault) is refused at start with `Required property '<key>' is missing`.
 
-`unidrive profile add --type s3 --mode mount --option bucket=... --json` creates the profile without a terminal: the secret is piped in with `--secret-stdin` (or taken from the environment as above, with the same limit at start). The endpoint is the regional one (`https://s3.fr-par.scw.cloud`), never one that begins with the bucket name.
+`unidrive profile add --type s3 --mode mount --option bucket=... --json` creates the profile without a terminal: the secret is piped in with `--secret-stdin`. The endpoint is the regional one (`https://s3.fr-par.scw.cloud`), never one that begins with the bucket name.
 
 ### At rest
 
 The key pair in `config.toml` is stored per platform as follows (the same as `SECURITY.md` and the root README):
 
-- **Linux:** the Secret Service where one answers: `profile add --secret-stdin` writes the references at once, and plain fields written earlier are moved there at the next daemon or sync start. Where none answers (a headless daemon) the fields stay plain text in `config.toml`, which is owner-only (`0600`, in a `0700` folder); `profile add` says so in its `warnings` and `unidrive doctor` names it. A key pair taken from the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) is not written to the file at all.
+- **Linux:** the Secret Service where one answers: `profile add --secret-stdin` writes the references at once, and plain fields written earlier are moved there at the next daemon or sync start. Where none answers (a headless daemon) the fields stay plain text in `config.toml`, which is owner-only (`0600`, in a `0700` folder); `profile add` says so in its `warnings` and `unidrive doctor` names it.
 - **Windows:** `access_key_id` and `secret_access_key` are written as DPAPI references for the current Windows user (a field protected on another computer is refused, never sent), in a file that is owner-only for the user, SYSTEM and Administrators.
 - **With sealing on** (`unidrive vault seal-credentials on`): each field is also sealed with AES-GCM under a key kept in the vault, over the platform protection above (on Linux without a Secret Service over the plain field). `profile add` opens the vault first, so the fields are sealed as they are written. A sealed field cannot be read while the vault is locked, and is lost with the vault: put the key pair into `config.toml` again.
 - **Out of the file altogether:** `unidrive vault encrypt` moves the secrets from `config.toml` into the passphrase-encrypted `vault.enc`.

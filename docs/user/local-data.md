@@ -24,7 +24,6 @@ Not encrypted at rest by anything on this page, with sealing or without: the sta
 | `device-flow.json`, `pending_dropbox_flow.json` | profile folder | A sign-in that has begun (OneDrive device-code state; the Dropbox PKCE verifier). A sign-out removes them. | Like `token.json`. | Like `token.json`. | Sealed like `token.json`. |
 | `account_name` | profile folder | The name (e-mail) of the signed-in account, so `profile list` shows it without a network call. Personal data; never logged. | Owner-only. Not encrypted. | Owner-only. Not encrypted. | Not sealed. |
 | `account_id`, `account_id_unproven`, `account_id_none` | profile folder | The provider's stable id of the account the sync state belongs to, so a sign-in as another user is refused; a marker that the id was not yet proven by a sign-in; a marker that the provider answered without an id (asked again after seven days). | Owner-only. Not encrypted. | Owner-only. Not encrypted. | Not sealed. |
-| S3 keys from the environment | process environment only | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Not written to disk by the engine. | Not written to disk by the engine. | Not applicable. |
 
 A sign-out (`logout`) deletes the credential files of the profile (not `account_name`, which goes with the state) and, for Dropbox, revokes the token first.
 

@@ -444,15 +444,44 @@ class ProfileAddJsonTest {
     private fun s3(vararg extra: String) = arrayOf("profile", "add", "--type", "s3", "--name", "scw", "--mode", "mount", *extra, "--json")
 
     @Test
-    fun `an S3 profile takes the key pair from the environment and writes none of it`() {
-        fakeEnv("AWS_ACCESS_KEY_ID" to "AKIDENV", "AWS_SECRET_ACCESS_KEY" to "ENV-SECRET-VALUE")
+    fun `profile add s3 with AWS env vars set writes the keys it was given and reads none from the environment`() {
+        fakeEnv("AWS_ACCESS_KEY_ID" to "AKIDENV", "AWS_SECRET_ACCESS_KEY" to "ENV-SECRET-VALUE", "S3_BUCKET" to "envbucket")
 
-        assertEquals(0, run(*s3("--option", "bucket=mybucket")), err.toString())
+        val code = runWithStdin("GIVEN-SECRET-VALUE\n", *s3("--option", "bucket=mybucket", "--option", "access_key_id=AKIDGIVEN", "--secret-stdin"))
 
+        assertEquals(0, code, out.toString() + err.toString())
         val text = Files.readString(configFile)
-        assertFalse("ENV-SECRET-VALUE" in text || "AKIDENV" in text, text)
+        // The keys are protected on disk where a protector exists (DPAPI on Windows), so read them back decoded.
+        val written = org.krost.unidrive.sync.ConfigSecrets.decode(SyncConfig.parseRaw(text).providers.getValue("scw"), "scw", configFile)!!
+        assertEquals("mybucket", written.bucket)
+        assertEquals("AKIDGIVEN", written.access_key_id)
+        assertEquals("GIVEN-SECRET-VALUE", written.secret_access_key)
+        assertFalse("ENV-SECRET-VALUE" in text || "AKIDENV" in text || "envbucket" in text, text)
         assertFalse("ENV-SECRET-VALUE" in out.toString() + err.toString())
-        assertTrue(json().getValue("warnings").jsonArray.any { "AWS_ACCESS_KEY_ID" in it.jsonPrimitive.content })
+        assertFalse(json().getValue("warnings").jsonArray.any { "AWS_" in it.jsonPrimitive.content || "when the account starts" in it.jsonPrimitive.content })
+    }
+
+    @Test
+    fun `profile add s3 does not take a missing key from the environment and names the options that give it`() {
+        fakeEnv("AWS_ACCESS_KEY_ID" to "AKIDENV", "AWS_SECRET_ACCESS_KEY" to "ENV-SECRET-VALUE", "S3_BUCKET" to "envbucket")
+
+        assertEquals(1, run(*s3("--option", "bucket=mybucket")))
+
+        assertEquals("missing_option", errorToken())
+        val message = json().getValue("message").jsonPrimitive.content
+        assertTrue("access_key_id" in message && "--secret-stdin" in message, message)
+        assertFalse("AWS_" in message || "ENV-SECRET-VALUE" in message, message)
+        assertFalse(Files.exists(configFile))
+    }
+
+    @Test
+    fun `profile add dropbox still takes UNIDRIVE_DROPBOX_CLIENT_ID from the environment`() {
+        fakeEnv("UNIDRIVE_DROPBOX_CLIENT_ID" to "env-app-key")
+
+        assertEquals(0, run("profile", "add", "--type", "dropbox", "--name", "db", "--mode", "mount", "--json"), out.toString() + err.toString())
+
+        assertFalse("env-app-key" in Files.readString(configFile))
+        assertTrue(json().getValue("warnings").jsonArray.any { "UNIDRIVE_DROPBOX_CLIENT_ID" in it.jsonPrimitive.content })
     }
 
     @Test
@@ -494,29 +523,29 @@ class ProfileAddJsonTest {
         val r = json()
         assertEquals("missing_option", r.getValue("error").jsonPrimitive.content)
         val message = r.getValue("message").jsonPrimitive.content
-        for (part in listOf("bucket", "access_key_id", "AWS_ACCESS_KEY_ID", "secret_access_key", "AWS_SECRET_ACCESS_KEY", "--secret-stdin", "region", "endpoint")) {
+        for (part in listOf("bucket", "access_key_id", "secret_access_key", "--secret-stdin", "region", "endpoint")) {
             assertTrue(part in message, "'$part' missing from: $message")
         }
     }
 
     @Test
     fun `an invalid bucket name is refused at add`() {
-        fakeEnv("AWS_ACCESS_KEY_ID" to "K", "AWS_SECRET_ACCESS_KEY" to "S")
+        fakeEnv()
 
-        assertEquals(1, run(*s3("--option", "bucket=bad bucket!")))
+        assertEquals(1, runWithStdin("S\n", *s3("--option", "bucket=bad bucket!", "--option", "access_key_id=K", "--secret-stdin")))
         assertEquals("invalid_bucket", errorToken())
         assertFalse(Files.exists(configFile))
     }
 
     @Test
     fun `a virtual-hosted endpoint is refused and the regional endpoint accepted`() {
-        fakeEnv("AWS_ACCESS_KEY_ID" to "K", "AWS_SECRET_ACCESS_KEY" to "S")
+        fakeEnv()
 
-        assertEquals(1, run(*s3("--option", "bucket=mybucket", "--option", "endpoint=https://mybucket.s3.fr-par.scw.cloud")))
+        assertEquals(1, runWithStdin("S\n", *s3("--option", "bucket=mybucket", "--option", "access_key_id=K", "--secret-stdin", "--option", "endpoint=https://mybucket.s3.fr-par.scw.cloud")))
         assertEquals("endpoint_virtual_hosted", errorToken())
         assertTrue("regional endpoint" in json().getValue("message").jsonPrimitive.content)
 
-        assertEquals(0, run(*s3("--option", "bucket=mybucket", "--option", "endpoint=https://s3.fr-par.scw.cloud")), out.toString())
+        assertEquals(0, runWithStdin("S\n", *s3("--option", "bucket=mybucket", "--option", "access_key_id=K", "--secret-stdin", "--option", "endpoint=https://s3.fr-par.scw.cloud")), out.toString())
     }
 
     @Test

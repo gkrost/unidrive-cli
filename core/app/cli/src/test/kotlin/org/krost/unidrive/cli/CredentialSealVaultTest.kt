@@ -214,7 +214,7 @@ class CredentialSealVaultTest {
     fun `a profile whose config secret field is sealed needs the vault (#859)`() {
         val rp = RawProvider(type = "s3", bucket = "b", access_key_id = "AKIA", secret_access_key = KeyedCredentialProtector.PREFIX + "c2VhbGVk")
         val profile = ProfileInfo("s3a", "s3", dir, rp)
-        withEnvFreeS3 { assertTrue(main().profileNeedsVaultedFields(profile), "a sealed secret_access_key keeps the profile locked until vault.unlock") }
+        assertTrue(main().profileNeedsVaultedFields(profile), "a sealed secret_access_key keeps the profile locked until vault.unlock")
     }
 
     @Test
@@ -241,12 +241,6 @@ class CredentialSealVaultTest {
         val text = Files.readString(dir.resolve("config.toml"))
         assertFalse(text.contains("s3-secret"), text)
         assertTrue(text.contains(KeyedCredentialProtector.PREFIX), text)
-    }
-
-    private fun withEnvFreeS3(block: () -> Unit) {
-        // The S3 keys may also come from AWS_* in the environment; this test only holds when they do not.
-        org.junit.Assume.assumeTrue(System.getenv("AWS_SECRET_ACCESS_KEY") == null)
-        block()
     }
 
     @Test
