@@ -1452,7 +1452,10 @@ class InternxtProvider(
             withContext(Dispatchers.IO) { tombstoneStore.read(pathHashStr) }
         // The small-file path (InternxtSmallUpload.kt) takes a cold start (no record left to resume) of a file the single PUT takes.
         val smallSize = fileSize <= minOf(smallUploadMaxBytes, config.uploadCutoffMb.toLong() * 1_024L * 1_024L)
-        val contentFingerprint = if (existingTomb == null && smallSize) null else tombstoneStore.contentFingerprintOrDiscard(upSource, pathHashStr)
+        // A cold start has no record to compare with, so it reads nothing here: the encrypt pass below already hashes every plaintext byte
+        // it encrypts, and the record takes that value when the pass ends (one read of the file, not two). Only an existing record needs the
+        // fingerprint before the pass: it is what tells a resume that the bytes under the pinned keystream are the same.
+        val contentFingerprint = if (existingTomb == null) null else tombstoneStore.contentFingerprintOrDiscard(upSource, pathHashStr)
         val localMtimeMillis = localMtime.toEpochMilli()
         val nowMillis = System.currentTimeMillis()
         // archive#311: mtime+size do not prove content identity — in-place writers
@@ -1584,6 +1587,7 @@ class InternxtProvider(
                 withContext(Dispatchers.IO) { Files.size(tempFile) } != currentTomb.encryptedSize)
         val encryptedSize: Long
         val hashHex: String
+        var encryptedPlainSha256: String? = null // the plaintext hash of the pass that ran, null when the ciphertext was resumed
         if (needsEncrypt) {
             ensureStagingSpace(tempFile, fileSize, remotePath, usableSpaceOf, log)
             val encryptStarted = System.nanoTime()
@@ -1616,6 +1620,7 @@ class InternxtProvider(
                     )
                 }
                 sourceSha256.set(plainSha256)
+                encryptedPlainSha256 = plainSha256
                 val elapsed = (System.nanoTime() - encryptStarted) / 1_000_000
                 FileEvents.event(FileEvents.Phase.SOURCE_READ, remotePath, bytes = encryptedSize, ms = elapsed,
                     extra = listOf("via" to "encrypt"))
@@ -1634,10 +1639,13 @@ class InternxtProvider(
                 // resume path will trigger re-encrypt anyway).
                 throw e
             }
+            // The record pins what was encrypted: the hash of the bytes this pass read (archive#311), whether the upfront read of an
+            // existing record, or none (a cold start), gave a value before it.
             currentTomb = currentTomb.copy(
                 stage = UploadTombstone.Stage.PUT_PENDING,
                 encryptedSize = encryptedSize,
                 hashHex = hashHex,
+                contentFingerprintHex = encryptedPlainSha256 ?: currentTomb.contentFingerprintHex,
                 tombstoneWrittenAtMillis = System.currentTimeMillis(),
             )
             withContext(Dispatchers.IO) { tombstoneStore.write(pathHashStr, currentTomb) }
