@@ -319,8 +319,9 @@ on to the processes the engine starts, except the daemon it autospawns.
 
 Not read. Neither `unidrive profile add --type s3` nor the start of an S3 profile
 takes a value from them (#1475): the bucket and the keys come from `config.toml`
-(protected per field) or `profile add --secret-stdin`, and a profile that lacks
-one is refused with `Required property '<field>' is missing`. See
+(protected per field), written by `profile add` from `--option bucket=...`,
+`--option access_key_id=...` and `--secret-stdin` for the secret. A profile that
+lacks one is refused at start with `Required property '<field>' is missing`. See
 `core/providers/s3/README.md`.
 
 ### `UNIDRIVE_DROPBOX_CLIENT_ID`, `UNIDRIVE_DROPBOX_OAUTH_PORT`
