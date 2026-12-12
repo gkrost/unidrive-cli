@@ -24,6 +24,13 @@ within one install, so the lines about one file can be matched; without the key 
 path. A site that hashes its WARN logs the clear path at DEBUG beside it. Not every site hashes yet (#1161;
 `core/app/cli/src/test/resources/log-path-guard-baseline.txt` lists the ones left).
 
+An HTTP attempt that ends without an answer logs one WARN, `request abandoned (<kind>): <provider> <endpoint class>
+[<profile>] after <n> ms`, with kind `timeout` or `cancelled` and no request id, path or query (`RequestIdPlugin`). An
+attempt that was cancelled because another request of its group failed (a parallel fetch whose sibling got a 400 or
+timed out) logs the same line at DEBUG, ending `, cancelled by a failing sibling`, and counts as `cancelled` in the
+metrics: the sibling's own failure is the WARN to read (#1387). A cancel by the caller, a shutdown, the upload watchdog's
+cut and the attempt's own timeout stay WARN.
+
 ## Wall clocks
 
 The log's timestamps are local: logback renders the file pattern's `%d` (`yyyy-MM-dd HH:mm:ss.SSS`) in the JVM's default
