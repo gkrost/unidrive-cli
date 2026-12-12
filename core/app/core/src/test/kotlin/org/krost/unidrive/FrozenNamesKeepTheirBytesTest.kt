@@ -217,4 +217,22 @@ class FrozenNamesKeepTheirBytesTest {
 
     @Test
     fun `WRITE_PROBE_PREFIX keeps its bytes`() = pinned(".unidrive-write-probe", "2e756e6964726976652d77726974652d70726f6265", FrozenNames.WRITE_PROBE_PREFIX)
+
+    @Test
+    fun `ARCHIVE_PREV_INFIX keeps its bytes`() = pinned(".unidrive-prev-", "2e756e6964726976652d707265762d", FrozenNames.ARCHIVE_PREV_INFIX)
+
+    @Test
+    fun `MOVE_TEMP_PREFIX keeps its bytes`() = pinned(".unidrive-move-", "2e756e6964726976652d6d6f76652d", FrozenNames.MOVE_TEMP_PREFIX)
+
+    @Test
+    fun `RENAME_PARK_SUFFIX keeps its bytes`() = pinned(".unidrive-rename", "2e756e6964726976652d72656e616d65", FrozenNames.RENAME_PARK_SUFFIX)
+
+    @Test
+    fun `CASE_PARK_PREFIX keeps its bytes`() = pinned(".unidrive-case-", "2e756e6964726976652d636173652d", FrozenNames.CASE_PARK_PREFIX)
+
+    @Test
+    fun `VERIFY_REPORT_TEMP_PREFIX keeps its bytes`() = pinned(".unidrive-verify-", "2e756e6964726976652d7665726966792d", FrozenNames.VERIFY_REPORT_TEMP_PREFIX)
+
+    @Test
+    fun `CDS_PROBE_FILE keeps its bytes`() = pinned(".unidrive-cds-probe", "2e756e6964726976652d6364732d70726f6265", FrozenNames.CDS_PROBE_FILE)
 }

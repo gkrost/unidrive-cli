@@ -103,6 +103,24 @@ object FrozenNames {
     /** The prefix of the probe file a local-folder root is tested for writes with (RootAccess). */
     const val WRITE_PROBE_PREFIX = ".unidrive-write-probe"
 
+    /** Internxt's keep-overwritten archive of a replaced file, `<name>.unidrive-prev-<stamp>`, kept on users' clouds (InternxtNames). */
+    const val ARCHIVE_PREV_INFIX = ".unidrive-prev-"
+
+    /** Internxt's temporary name of a file being moved, `.unidrive-move-<id>`, the move's occupancy token (InternxtProvider). */
+    const val MOVE_TEMP_PREFIX = ".unidrive-move-"
+
+    /** The suffix a displaced entry is parked under during a rename, `<name>.unidrive-rename[.<n>]` (MergeDisplacement, RemoteGather). */
+    const val RENAME_PARK_SUFFIX = ".unidrive-rename"
+
+    /** Dropbox's temporary name for a case-only rename, `.unidrive-case-<id>` (DropboxProvider). */
+    const val CASE_PARK_PREFIX = ".unidrive-case-"
+
+    /** The temporary file `verify` writes its report through (VerifyCommand). */
+    const val VERIFY_REPORT_TEMP_PREFIX = ".unidrive-verify-"
+
+    /** The file the PowerShell launcher probes the CDS archive with, beside the jar (dist/launcher/unidrive.ps1.tmpl). */
+    const val CDS_PROBE_FILE = ".unidrive-cds-probe"
+
     /** The infix of the tracking engine's download staging file (`.<name>.unidrive-download-<uuid>`), matched by the
      *  default excludes, the ignore tree and the resumable-staging sweep. */
     const val DOWNLOAD_STAGING_INFIX = ".unidrive-download-"

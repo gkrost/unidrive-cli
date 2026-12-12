@@ -63,7 +63,7 @@ ALLOWED=(
   'unidrive-[^[:space:]"`/]*\.sock'
   'unidrive-sha256-v1'
   '\.unidrive\.ignore'
-  '\.unidrive-(trash|versions|download|replaced|write-probe)'
+  '\.unidrive-(trash|versions|download|replaced|write-probe|prev|move|rename|case|verify|cds-probe)'
   'unidrive-tmp'
   'unidrive-(vault|xtra)-pass'
   'unidrive[.-][^[:space:]"`/]*\.log'
@@ -170,19 +170,35 @@ else
 fi
 recorded_total=$(total <<< "$recorded")
 
-# Prints "<now> <recorded> <path>" for every file whose count differs from its record; $1 = above: only the files above.
+# Prints "<now> <recorded> <path>" for every file whose count differs from its record.
 compare() {
-  awk -v only="${1:-}" '
+  awk '
     FNR == NR { if (!/^#/ && NF == 2) rec[$2] = $1; next }
     { now[$2] = $1 }
     END {
-      for (p in now) if (now[p] != rec[p] + 0 && (only == "" || now[p] > rec[p] + 0)) printf "  %5d %5d  %s\n", now[p], rec[p] + 0, p
-      if (only == "") for (p in rec) if (!(p in now)) printf "  %5d %5d  %s\n", 0, rec[p], p
+      for (p in now) if (now[p] != rec[p] + 0) printf "  %5d %5d  %s\n", now[p], rec[p] + 0, p
+      for (p in rec) if (!(p in now)) printf "  %5d %5d  %s\n", 0, rec[p], p
     }
   ' <(printf '%s\n' "$recorded") <(printf '%s\n' "$current") | LC_ALL=C sort -k3
 }
 
-above=$(compare above)
+# Prints "<now> <recorded> <path>" for the counts that may not pass: a file above its record, or new paths whose counts
+# together exceed those of the recorded paths that are gone. A moved file (#1484 moves unit files) keeps its count under
+# its new path, so a move passes; a move that grows does not.
+grown() {
+  awk '
+    FNR == NR { if (!/^#/ && NF == 2) rec[$2] = $1; next }
+    { now[$2] = $1 }
+    END {
+      for (p in rec) if (!(p in now)) gone += rec[p]
+      for (p in now) if (p in rec) { if (now[p] > rec[p]) printf "  %5d %5d  %s\n", now[p], rec[p], p }
+                     else { added += now[p]; fresh[p] = now[p] }
+      if (added > gone) for (p in fresh) printf "  %5d %5d  %s\n", fresh[p], 0, p
+    }
+  ' <(printf '%s\n' "$recorded") <(printf '%s\n' "$current") | LC_ALL=C sort -k3
+}
+
+above=$(grown)
 if [[ -n $above ]]; then
   if [[ $mode == lower ]]; then
     echo "check-product-name: these files hold more product-name strings than recorded; the baseline is never raised" >&2

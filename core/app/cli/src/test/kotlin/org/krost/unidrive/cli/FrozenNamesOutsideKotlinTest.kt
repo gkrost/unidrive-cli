@@ -64,6 +64,11 @@ class FrozenNamesOutsideKotlinTest {
     }
 
     @Test
+    fun `the PowerShell launcher probes the CDS archive with CDS_PROBE_FILE`() {
+        assertTrue("'${FrozenNames.CDS_PROBE_FILE}'" in repoFile("dist/launcher/unidrive.ps1.tmpl"))
+    }
+
+    @Test
     fun `a profile's socket is named unidrive-disk-name-sock`() {
         // The disk name is the profile's, or its 8-hex hash when the test's temp folder makes the path too long.
         val name = IpcServer.socketBaseName("w")

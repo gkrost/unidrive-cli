@@ -2010,7 +2010,7 @@ class RemoteGather(
     ): String? {
         var n = 0
         while (n < 100) {
-            val candidate = if (n == 0) "$from.unidrive-rename" else "$from.unidrive-rename.$n"
+            val candidate = if (n == 0) "$from${org.krost.unidrive.FrozenNames.RENAME_PARK_SUFFIX}" else "$from${org.krost.unidrive.FrozenNames.RENAME_PARK_SUFFIX}.$n"
             n++
             if (forbidden.any { pathCovers(it, candidate) || pathCovers(candidate, it) }) continue
             if (db.getEntry(candidate) != null) continue

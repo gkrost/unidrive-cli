@@ -3095,7 +3095,7 @@ class InternxtProvider(
         // so two moves would otherwise pick the same temporary name.
         val temp =
             generateSequence(0) { it + 1 }
-                .map { n -> ".unidrive-move-${metadata.id}${if (n == 0) "" else "-$n"}$ext" }
+                .map { n -> "${org.krost.unidrive.FrozenNames.MOVE_TEMP_PREFIX}${metadata.id}${if (n == 0) "" else "-$n"}$ext" }
                 .first { it !in sourceNames && it !in destNames }
         return MoveOrder.ViaTemp(temp)
     }

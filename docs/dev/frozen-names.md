@@ -13,7 +13,10 @@ cannot reference the constants (systemd units, logback.xml, launchers, install.s
 The folders stay too: `DATA_DIR_NAME` is the folder under `~/.config`, `~/.local/share`, `%APPDATA%` and
 `%LOCALAPPDATA%` that holds the config, tokens, state.db and logs, and `MOUNT_BINARY_NAME` and `SYSTEM_LIB_DIR` name
 the Linux mount's binary and its system folder. So do the temp-folder prefixes a later run sweeps by name (X-tra
-staging, the dry-run snapshot, the relocation scratch) and the write probe. The Secret Service label is not frozen: the
+staging, the dry-run snapshot, the relocation scratch) and the write probe, and the operational names other code or
+the default excludes match: Internxt's `.unidrive-prev-` archives (on users' clouds) and `.unidrive-move-` names, the
+`.unidrive-rename` parking suffix, Dropbox's `.unidrive-case-` names, `verify`'s `.unidrive-verify-` report file and the
+PowerShell launcher's `.unidrive-cds-probe`. The Secret Service label is not frozen: the
 entries are found by their attributes, and #1481 renames it.
 
 The product name itself comes from `core/gradle.properties` (`productName`, `siteUrl`), generated into
@@ -25,7 +28,9 @@ files with a date in the name and the ADRs, audits and benchmarks; the living do
 
 `scripts/product-name-baseline.txt` records the count per file, and every file must match it: a new name fails even
 when a rename elsewhere lowered the total, and a lower count fails until `scripts/check-product-name.sh --lower`
-records it and the baseline is committed with the rename. On a pull request CI also runs the base branch's copy of the
+records it and the baseline is committed with the rename. A moved file keeps its count under its new path: `--lower`
+and the base-branch check accept new paths as long as their counts do not exceed those of the recorded paths that are
+gone, and no existing file grows. On a pull request CI also runs the base branch's copy of the
 script against the base branch's baseline, so a pull request can neither raise the baseline nor widen `ALLOWED` for
 itself. A name that stays by decision goes into `ALLOWED` in a pull request of its own. `--list` shows every counted
 line.

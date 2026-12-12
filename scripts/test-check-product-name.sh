@@ -104,6 +104,26 @@ else
   bad "--lower" "$(cat "$tmp/out")"
 fi
 
+# A moved file keeps its count under its new path: the base branch's check and --lower accept it, and once --lower
+# records the new path the tree passes. A move that also grows is refused.
+git mv -f m/src/main/Product.txt m/src/main/Moved.txt
+echo "Another UniDrive." >> m/src/main/Moved.txt
+if ! check --lower && grep -q 'never raised' "$tmp/out" && grep -qE '^ +2 +0  m/src/main/Moved.txt$' "$tmp/out"; then
+  ok "a moved file that grows is refused"
+else
+  bad "move and grow" "$(cat "$tmp/out")"
+fi
+printf 'UniDrive is a sync engine.\n' > m/src/main/Moved.txt
+if ! check && grep -q -- '--lower' "$tmp/out" && check --base main && check --lower &&
+  grep -q '^1 m/src/main/Moved.txt$' scripts/product-name-baseline.txt && ! grep -q 'Product.txt' scripts/product-name-baseline.txt &&
+  check && check --base main; then
+  ok "a moved file passes against the base branch, and --lower records it under its new path"
+else
+  bad "move" "$(cat "$tmp/out")"
+fi
+git mv -f m/src/main/Moved.txt m/src/main/Product.txt
+check --lower
+
 # Near misses of the allow-list: a bare quoted name, an operational name not in FrozenNames, prose that starts like a
 # command, and an undated file under docs/dev all count; dated history and the ADRs do not.
 mkdir -p docs/dev/adr

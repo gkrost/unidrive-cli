@@ -33,7 +33,6 @@
 4 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/SyncCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/SyncShutdown.kt
 2 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/TrashCommand.kt
-1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/VerifyCommand.kt
 2 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/XtraCommand.kt
 7 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/XtraNameEncryption.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/ext/internal/CliExtensionRegistrarImpl.kt
@@ -45,8 +44,6 @@
 1 core/app/core/src/main/kotlin/org/krost/unidrive/http/RequestIdPlugin.kt
 1 core/app/core/src/main/kotlin/org/krost/unidrive/http/UnidriveHttpClient.kt
 2 core/app/core/src/main/kotlin/org/krost/unidrive/io/VaultEnvelope.kt
-1 core/app/engine-core/src/main/kotlin/org/krost/unidrive/engine/MergeDisplacement.kt
-2 core/app/engine-core/src/main/kotlin/org/krost/unidrive/engine/RemoteGather.kt
 2 core/app/engine-core/src/main/kotlin/org/krost/unidrive/sync/DefaultExcludePatterns.kt
 1 core/app/engine-core/src/main/kotlin/org/krost/unidrive/sync/ScanStaging.kt
 6 core/app/engine-core/src/main/kotlin/org/krost/unidrive/sync/StateDatabase.kt
@@ -62,7 +59,6 @@
 1 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/NotifyProgressReporter.kt
 1 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/ProcessLock.kt
 2 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncConfig.kt
-1 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncConfigRaw.kt
 4 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt
 1 core/app/xtra/src/main/kotlin/org/krost/unidrive/xtra/AgeV1Strategy.kt
 1 core/app/xtra/src/main/kotlin/org/krost/unidrive/xtra/XtraStaging.kt
@@ -71,14 +67,12 @@
 1 core/providers/dropbox/README.md
 2 core/providers/dropbox/src/main/kotlin/org/krost/unidrive/dropbox/DropboxConfig.kt
 1 core/providers/dropbox/src/main/kotlin/org/krost/unidrive/dropbox/DropboxItems.kt
-1 core/providers/dropbox/src/main/kotlin/org/krost/unidrive/dropbox/DropboxProvider.kt
-10 core/providers/internxt/README.md
+8 core/providers/internxt/README.md
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtApiService.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtConfig.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtHeaders.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtNameRules.kt
-2 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtNames.kt
-5 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt
+2 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/NotificationsClient.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/NotificationsSocket.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/ShardHashExpectation.kt
@@ -90,7 +84,7 @@
 3 dist/README.md
 11 dist/install.sh
 4 dist/launcher/jvm-flags.txt
-2 dist/launcher/unidrive.ps1.tmpl
+1 dist/launcher/unidrive.ps1.tmpl
 3 dist/launcher/unidrive.sh.tmpl
 1 dist/unidrive-mount@.service
 1 dist/unidrive.service
