@@ -47,6 +47,15 @@ class ReleaseVerificationDocsTest {
     }
 
     @Test
+    fun README_SECURITY_NOTICE_and_the_release_notes_name_the_product_Universal_Drive() {
+        // gkrost/unidrive-cli#1481: the product name in these texts; the command and the asset names stay `unidrive`.
+        for (file in listOf("README.md", "SECURITY.md", "NOTICE", ".github/workflows/release.yml")) {
+            assertTrue("Universal Drive" in text(file), "$file names Universal Drive")
+            assertTrue("UniDrive" !in text(file), "$file no longer says UniDrive")
+        }
+    }
+
+    @Test
     fun README_and_SECURITY_say_not_to_sign_in_with_a_build_that_does_not_verify() {
         for (file in listOf("README.md", "SECURITY.md")) {
             val normalized = text(file).replace(Regex("""\s+"""), " ")

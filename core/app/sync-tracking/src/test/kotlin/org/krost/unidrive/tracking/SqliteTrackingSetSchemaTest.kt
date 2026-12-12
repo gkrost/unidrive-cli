@@ -62,7 +62,7 @@ class SqliteTrackingSetSchemaTest {
         assertTrue(
             ex.message!!.contains("schema ${SqliteTrackingSet.SCHEMA_VERSION + 1}") &&
                 ex.message!!.contains("supports ${SqliteTrackingSet.SCHEMA_VERSION}") &&
-                ex.message!!.contains("upgrade unidrive"),
+                ex.message!!.contains("upgrade Universal Drive"),
             "the refusal must name both versions and the way out, got: ${ex.message}",
         )
         assertEquals(

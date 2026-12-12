@@ -17,7 +17,7 @@ the problem instead.
 
 ## Scope
 
-UniDrive is a cloud-sync engine that authenticates to third-party providers
+The Universal Drive engine is a cloud-sync engine that authenticates to third-party providers
 (Internxt, OneDrive, Dropbox, S3-compatible storage) on the user's behalf and
 stores their data locally and in the cloud. Reports that are especially in scope:
 
@@ -118,12 +118,12 @@ C114 9DEF CF77 CF57 EB78 B3FB 749F EDA7 6CB3 6B2F
 
 The install page shows the same fingerprint. Both copies live in this repository and a test keeps them equal, so they
 guard against a typo, not against a changed repository or site; confirm the fingerprint through a channel that is
-independent of both. Only builds that verify against this key are UniDrive releases: do not sign in to
+independent of both. Only builds that verify against this key are Universal Drive releases: do not sign in to
 cloud accounts with a build you cannot verify.
 
 ## Supported versions
 
-UniDrive has published preview releases only (0.0.x; the latest is
+The Universal Drive engine has published preview releases only (0.0.x; the latest is
 [v0.0.6](https://github.com/gkrost/unidrive-cli/releases/tag/v0.0.6)). Security fixes are applied to the
 default branch and ship with the next release; there are no separately maintained release branches to
 backport to. Once a stable release is out, this section will record which versions are supported.

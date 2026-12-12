@@ -436,7 +436,7 @@ private fun requireRemoteTrash(provider: CloudProvider) {
     if (provider.capabilities().none { it is Capability.RemoteTrash }) {
         throw LifecycleError(
             "remote_trash_unsupported",
-            "the provider of this profile does not expose its trash to unidrive (no remote-trash capability); " +
+            "the provider of this profile does not expose its trash to Universal Drive (no remote-trash capability); " +
                 "empty it in the provider's own app",
         )
     }

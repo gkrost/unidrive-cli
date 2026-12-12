@@ -309,7 +309,7 @@ class DaemonRuntime(
             val staleMounts = StaleMountDetector.detectStaleFuseUnidriveMounts()
             if (staleMounts.isNotEmpty()) {
                 System.err.println(
-                    "WARNING: detected ${staleMounts.size} stale unidrive FUSE mount(s) " +
+                    "WARNING: detected ${staleMounts.size} stale Universal Drive FUSE mount(s) " +
                         "(likely from a kill -9'd `unidrive mount` parent or prior daemon): " +
                         staleMounts.joinToString(),
                 )

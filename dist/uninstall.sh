@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# UniDrive end-user uninstaller. Mirror of install.sh.
+# Universal Drive end-user uninstaller. Mirror of install.sh.
 #
 # Removes:
 #   ~/.local/bin/unidrive
@@ -13,7 +13,7 @@
 #
 set -euo pipefail
 
-echo "Uninstalling UniDrive..."
+echo "Uninstalling Universal Drive..."
 
 # Stop and disable every unidrive unit (single, per-profile and mount instances) if systemctl is around
 if command -v systemctl >/dev/null 2>&1; then

@@ -1,4 +1,4 @@
-/* UniDrive engine site. Static, no external fonts or scripts. Light and dark follow the system setting. */
+/* Universal Drive engine site. Static, no external fonts or scripts. Light and dark follow the system setting. */
 :root{
   color-scheme:light dark;
   --bg:#f8f7f3;--surface:#ffffff;--sunk:#efeee8;--ink:#15181c;--muted:#566069;--line:#dedcd4;--line-strong:#c6c3b8;

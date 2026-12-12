@@ -83,7 +83,7 @@ class StatusReadsWhatItCanTest {
         val exit = CommandLine(Main()).execute("-c", configDir.toString(), "-p", "localtest", "status", "--pending")
         val text = out.toString(Charsets.UTF_8)
         assertEquals(0, exit, text)
-        assertFalse(text.contains("older unidrive"), text)
+        assertFalse(text.contains("older Universal Drive"), text)
         assertTrue(text.contains("Download: 1 file(s)"), text)
         assertEquals(before, sha(), "state.db untouched")
     }
@@ -117,7 +117,7 @@ class StatusReadsWhatItCanTest {
             }
         val text = out.toString(Charsets.UTF_8)
         assertTrue(exit != 0, "a refused state.db is not an answer: $text")
-        assertTrue(err.toString(Charsets.UTF_8).contains("older unidrive"), "the refusal is printed")
+        assertTrue(err.toString(Charsets.UTF_8).contains("older Universal Drive"), "the refusal is printed")
         assertFalse(text.contains("gap", ignoreCase = true) || text.contains("tracked", ignoreCase = true), "no audit numbers: $text")
         assertEquals(before, sha(), "state.db untouched")
     }

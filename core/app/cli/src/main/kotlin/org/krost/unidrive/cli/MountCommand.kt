@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
  */
 @Command(
     name = "mount",
-    description = ["Mount a unidrive profile as a FUSE filesystem (Linux co-daemon)"],
+    description = ["Mount a Universal Drive profile as a FUSE filesystem (Linux co-daemon)"],
     mixinStandardHelpOptions = true,
 )
 class MountCommand : Runnable {

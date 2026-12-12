@@ -154,7 +154,7 @@ paragraphs apply only when the switch is on.
 
 ### `INTERNXT_NOTIFICATIONS_URL`, `INTERNXT_CLIENT_VERSION`, `INTERNXT_CRYPTO_KEY`
 
-Overrides for what unidrive presents to the Internxt gateway; leave them unset.
+Overrides for what Universal Drive presents to the Internxt gateway; leave them unset.
 `INTERNXT_NOTIFICATIONS_URL` is the websocket host above. `INTERNXT_CLIENT_VERSION`
 replaces the `internxt-version` header (default: the build's own version) and
 exists only for the case that the gateway rejects that string.

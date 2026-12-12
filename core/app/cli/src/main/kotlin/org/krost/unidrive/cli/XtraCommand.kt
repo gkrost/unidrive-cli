@@ -686,7 +686,7 @@ private fun refuseInsideSyncRoot(
     // A mountpoint from the mount table is already a real path; resolving it would reach into the FUSE file system.
     val hit =
         configuredRootHolding(configDir, target)
-            ?: XtraExportHooks.liveMounts().firstOrNull { target.startsWith(it) }?.let { "the unidrive mount at $it" }
+            ?: XtraExportHooks.liveMounts().firstOrNull { target.startsWith(it) }?.let { "the Universal Drive mount at $it" }
             ?: return
     throw LifecycleError("inside_sync_root", "$directory lies inside $hit; the export would be uploaded next to the data it decrypts")
 }

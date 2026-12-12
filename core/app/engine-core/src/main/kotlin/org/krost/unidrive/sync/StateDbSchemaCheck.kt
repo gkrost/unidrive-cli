@@ -135,7 +135,7 @@ internal object StateDbSchemaCheck {
         }
         if (missing.isNotEmpty()) {
             val shown = missing.take(MISSING_SHOWN).joinToString("; ") + if (missing.size > MISSING_SHOWN) "; ..." else ""
-            error("state.db at $dbPath was written by an older unidrive ($shown); run `unidrive sync` (or start the daemon) once to upgrade it.")
+            error("state.db at $dbPath was written by an older Universal Drive ($shown); run `unidrive sync` (or start the daemon) once to upgrade it.")
         }
         if (gaps.isEmpty()) return
         c.createStatement().use { st ->

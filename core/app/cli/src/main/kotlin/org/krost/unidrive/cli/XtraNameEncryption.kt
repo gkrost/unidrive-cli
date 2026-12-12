@@ -45,22 +45,22 @@ internal object XtraNameEncryption {
         Read this before you turn on name encryption for this account.
 
         What it does
-        - UniDrive encrypts the name of every file and folder before it reaches the provider, and hides how your folders are nested. The provider stores your files under random-looking names in a flat layout.
+        - Universal Drive encrypts the name of every file and folder before it reaches the provider, and hides how your folders are nested. The provider stores your files under random-looking names in a flat layout.
         - File contents stay encrypted by X-tra as before. Name encryption works only together with X-tra content encryption and its symmetric key (aes-gcm-sym).
 
         What it does not hide
         - The provider still sees how many files you store, how large they are, when you upload or change them, and the network address you connect from.
 
         What changes for you
-        - Only UniDrive with your X-tra key shows the real names. The provider's website and apps, its search, previews, sharing links and version history show only encrypted names. Files shared from the provider's website cannot be used by the people you share them with.
-        - Every computer that opens this account needs UniDrive and the same X-tra key and passphrase.
-        - Let only UniDrive write to this account. Other programs that sync it, such as the provider's own app, see the encrypted names, and their renames, moves or conflict copies can make files unreadable.
+        - Only Universal Drive with your X-tra key shows the real names. The provider's website and apps, its search, previews, sharing links and version history show only encrypted names. Files shared from the provider's website cannot be used by the people you share them with.
+        - Every computer that opens this account needs Universal Drive and the same X-tra key and passphrase.
+        - Let only Universal Drive write to this account. Other programs that sync it, such as the provider's own app, see the encrypted names, and their renames, moves or conflict copies can make files unreadable.
         - Listing folders and opening files need more requests to the provider, so browsing is slower.
         - Very long names are stored in a shortened form, and the provider's limits on name and path length apply to the encrypted names, which are longer than the real ones.
 
         The risks you accept
-        - If you lose the X-tra key or its passphrase, the names and the contents of your files cannot be recovered: not by UniDrive, not by the provider. Back up the key first (unidrive xtra export-key).
-        - Name encryption can be turned on only for an account that holds no files yet. Files already stored are not converted. Turning it off later does not decrypt the names already stored, and UniDrive can then no longer read them. Turning it off is final for this account: its remote then holds files, so name encryption cannot be turned on for it again.
+        - If you lose the X-tra key or its passphrase, the names and the contents of your files cannot be recovered: not by Universal Drive, not by the provider. Back up the key first (unidrive xtra export-key).
+        - Name encryption can be turned on only for an account that holds no files yet. Files already stored are not converted. Turning it off later does not decrypt the names already stored, and Universal Drive can then no longer read them. Turning it off is final for this account: its remote then holds files, so name encryption cannot be turned on for it again.
         - Name encryption is new and has not been reviewed by an independent auditor. Do not rely on it as the only protection for data whose names must never become known.
 
         By turning it on you confirm that you have read and understood this text and that you accept these limits and risks.

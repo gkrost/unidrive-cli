@@ -41,6 +41,14 @@ object BuildInfoReport {
             BuildInfo.COMMIT,
         )
 
+    /**
+     * What `--version` prints: the [versionLine] first, unchanged, because readers of `--version` match it by its leading
+     * `unidrive <version>`, then the product name on a line of its own.
+     */
+    fun versionLines(): Array<String> = arrayOf(versionLine(), PRODUCT_LINE)
+
+    const val PRODUCT_LINE = "${org.krost.unidrive.ProductNames.PRODUCT_NAME} engine"
+
     /** The `build` object of `doctor --json`: the version string, the channel and the commit. */
     fun json(): JsonObject =
         buildJsonObject {

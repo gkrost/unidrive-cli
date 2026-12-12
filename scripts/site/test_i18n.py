@@ -19,6 +19,14 @@ import i18n
 HERE = pathlib.Path(__file__).resolve().parent
 SITE = HERE.parents[1] / 'site'
 CHECK = HERE / 'check.py'
+# gkrost/unidrive-cli#1481: the product's former name, which only the release notes' past entries keep.
+OLD_NAME = 'UniDrive'
+HISTORY = re.compile(r'<article class="release" id="v0\.0\.6".*?</article>|<section class="prose" id="measurements".*?</section>', re.S)
+
+
+def outside_history(html):
+    """The page without the release notes' historical entries (v0.0.6 and the measurements)."""
+    return HISTORY.sub('', html)
 ORIGIN = 'https://unidrive.krost.org'
 TRANSLATED = {'index.html', 'install/index.html'}
 
@@ -32,7 +40,7 @@ HEAD = ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<li><a href="{base}install/" aria-current="page">Install</a></li>\n<li><a href="{base}releases/">Release notes</a></li>\n'
         '<li><a href="https://github.com/gkrost/unidrive-cli">GitHub</a></li>\n</ul>\n</nav>\n</header>\n'
         '<main id="main">\n<h1 id="how-title">{heading}</h1>\n')
-FOOT = ('</main>\n<footer><div class="foot-base"><span>UniDrive · open source</span>'
+FOOT = ('</main>\n<footer><div class="foot-base"><span>Universal Drive · open source</span>'
         '<span class="stamp">Build: <span data-build>development</span></span></div></footer>\n</body>\n</html>\n')
 BODY = {
     'index.html': (
@@ -387,6 +395,34 @@ class RealSiteTest(unittest.TestCase):
                 runpy.run_path(str(CHECK), run_name='__main__')
             self.assertIn(f'Checked {5 + 3 * len(self.languages)} pages', stdout.getvalue())
             self.assertFalse((target / 'i18n').exists())
+
+    def test_every_built_page_names_the_product_universal_drive(self):
+        # gkrost/unidrive-cli#1481: the product is Universal Drive on every page and in every language, and browser
+        # translation leaves the brand alone. Only the release notes' past entries keep the old name.
+        with tempfile.TemporaryDirectory() as directory:
+            target = pathlib.Path(directory) / 'site-build'
+            shutil.copytree(SITE, target, ignore=shutil.ignore_patterns('i18n'))
+            i18n.generate(SITE, target)
+            for page in sorted(target.rglob('*.html')):
+                rel = page.relative_to(target).as_posix()
+                with self.subTest(page=rel):
+                    text = page.read_text(encoding='utf-8')
+                    self.assertIn('Universal Drive <small>engine</small>', text)
+                    for brand in re.findall(r'<a class="brand"[^>]*>', text):
+                        self.assertIn('translate="no"', brand)
+                    self.assertNotIn(OLD_NAME, outside_history(text))
+        for folder, language in self.languages:
+            with self.subTest(language=folder):
+                self.assertNotIn(OLD_NAME, json.dumps(language, ensure_ascii=False))
+
+    def test_only_the_release_history_may_keep_the_old_name(self):
+        page = ('<head><title>Releases - Universal Drive engine</title></head>'
+                f'<article class="release" id="v0.0.6"><p>{OLD_NAME} for Windows</p></article>'
+                f'<section class="prose" id="measurements"><h3>{OLD_NAME} and Internxt</h3></section>'
+                '<footer class="site-foot">Universal Drive</footer>')
+        self.assertNotIn(OLD_NAME, outside_history(page))
+        self.assertIn(OLD_NAME, outside_history(page.replace('<footer class="site-foot">Universal', f'<footer class="site-foot">{OLD_NAME} Universal')))
+        self.assertIn(OLD_NAME, outside_history(page.replace('<title>Releases', f'<title>{OLD_NAME} Releases')))
 
 
 if __name__ == '__main__':

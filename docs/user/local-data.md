@@ -1,6 +1,6 @@
 # Local data: what the engine keeps on disk
 
-This page lists every local data store the UniDrive engine writes, what each holds, and how it is protected at rest on Linux and on Windows, by default and with credential sealing on. It describes the code on the default branch; [`SECURITY.md`](../../SECURITY.md) is the security summary and the root [`README.md`](../../README.md) the command reference.
+This page lists every local data store the Universal Drive engine writes, what each holds, and how it is protected at rest on Linux and on Windows, by default and with credential sealing on. It describes the code on the default branch; [`SECURITY.md`](../../SECURITY.md) is the security summary and the root [`README.md`](../../README.md) the command reference.
 
 **Nothing in these stores is sent anywhere except to your own cloud provider.** The engine has no telemetry, no update check and no analytics endpoint. The only hosts it talks to are the ones of the provider you configure (Microsoft Graph and the Microsoft sign-in for OneDrive, the Dropbox API hosts, the Internxt hosts, the S3 endpoint of the profile) and, during a sign-in, the browser's own redirect back to a loopback address on your computer. The file named `history.db` below is local only: it is the transfer history that `history.list` shows, never uploaded.
 

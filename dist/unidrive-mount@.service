@@ -4,7 +4,7 @@
 # No privilege or mount-namespace hardening here on purpose: mounting goes through the setuid
 # fusermount3, which NoNewPrivileges would block, and a private mount namespace would hide the mount.
 [Unit]
-Description=UniDrive FUSE mount of profile %i
+Description=Universal Drive FUSE mount of profile %i
 After=unidrive@%i.service network-online.target
 Wants=unidrive@%i.service network-online.target
 StartLimitIntervalSec=1h

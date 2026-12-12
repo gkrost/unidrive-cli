@@ -85,7 +85,7 @@ class NotifyProgressReporter(
             val cmd =
                 listOf(
                     "notify-send",
-                    "--app-name=UniDrive",
+                    "--app-name=Universal Drive",
                     "--urgency=$urgency",
                     summary,
                     body,

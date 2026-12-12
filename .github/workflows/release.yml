@@ -234,7 +234,7 @@ jobs:
           # narrative is published by the distribution repository's release workflow (Plan P4)
           # which pulls this JAR + the Rust binary tarballs.
           body: |
-            UniDrive CLI ${{ github.ref_name }}
+            Universal Drive CLI ${{ github.ref_name }}
 
             [Release history and upgrade notes](https://unidrive.krost.org/releases/)
             · [Installation and signature verification](https://unidrive.krost.org/install/)

@@ -1,4 +1,4 @@
-# unidrive config.toml. Copy to the config directory and edit.
+# Universal Drive config.toml. Copy to the config directory and edit.
 # Keys mirror config.schema.json. A profile needs a `mode` (`type` defaults to the profile name); every other
 # key is optional.
 
@@ -18,7 +18,7 @@
 #                                      # only false turns it off (max_delete_percentage = 0 leaves it on)
 #
 # exclude_patterns (here and per profile; both lists apply) are matched against a path below the sync root, written
-# with "/" ("Docs/a.txt"). A leading "/" is optional and changes nothing. The syntax is unidrive's own, not the
+# with "/" ("Docs/a.txt"). A leading "/" is optional and changes nothing. The syntax is Universal Drive's own, not the
 # JDK's or git's:
 #   *       any run of characters within one name, never a "/"
 #   ?       one character that is not a "/"

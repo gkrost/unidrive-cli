@@ -141,7 +141,7 @@ class ConfigMissingDiagnosticTest {
             // UD-242 unified wording — locks the first line so a future refactor
             // doesn't silently break shell scripts greping for it.
             assertTrue(
-                msg.lineSequence().first().startsWith("Error: no unidrive config found"),
+                msg.lineSequence().first().startsWith("Error: no Universal Drive config found"),
                 "first line should be the UD-242 unified wording; got: ${msg.lineSequence().first()}",
             )
             assertTrue(msg.contains("Searched: $configFile"))
