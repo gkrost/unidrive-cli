@@ -90,7 +90,7 @@ fun StateDatabase.purgeTombstones(
                     stmt.setString(1, secondsOf(olderThan))
                     stmt.setString(2, secondsOf(keepMountDeletesSince))
                     stmt.setInt(3, chunkRows)
-                    stmt.executeUpdate()
+                    stmt.executeUpdate().also { deadRows.add(-it) }
                 }
             }
         total += removed

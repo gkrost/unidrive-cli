@@ -20,9 +20,15 @@ data class DeadLiveGauge(
     val deadShare: Double get() = if (live + dead == 0L) 0.0 else dead.toDouble() / (live + dead)
 }
 
-/** The gauge of this state.db: one `COUNT(*) GROUP BY status` read, no write. */
-fun StateDatabase.deadLiveGauge(): DeadLiveGauge =
-    readForReport("deadLiveGauge") { c ->
+/**
+ * The gauge of this state.db from the two numbers the database object keeps in step with its writes
+ * ([StateDatabase.getEntryCount], [StateDatabase.deadEntryCount]): no table read unless one of them must be counted again.
+ */
+fun StateDatabase.deadLiveGauge(): DeadLiveGauge = DeadLiveGauge(getEntryCount().toLong(), deadEntryCount())
+
+/** The exact gauge: one `COUNT(*) GROUP BY status` read over the table, no write. `doctor` uses it, which also checks the counters. */
+fun StateDatabase.deadLiveGaugeScan(): DeadLiveGauge =
+    readForReport("deadLiveGaugeScan") { c ->
         c.createStatement().use { stmt ->
             stmt.executeQuery("SELECT status, COUNT(*) FROM sync_entries WHERE status IN ('EXISTS', 'DELETED') GROUP BY status").use { rs ->
                 var live = 0L
@@ -46,9 +52,9 @@ fun DeadLiveGauge.summary(): String {
 
 /**
  * The gauge of this state.db for a status reply; null when the read fails (a status reply does not fail over a
- * gauge — the reply leaves `state_rows` out). Uncached on purpose: a status reply must show the rows as they are
- * now. The scan costs about 0.4 s at 2 million rows (measured). The wire member itself is the typed model's
- * (`StateRows`, gkrost/unidrive-cli#266).
+ * gauge — the reply leaves `state_rows` out). The rows as they are now, at no cost per call: both numbers move with the
+ * writes of this process and are counted again after a commit of another connection (see [DeadRowCount]).
+ * The wire member itself is the typed model's (`StateRows`, gkrost/unidrive-cli#266).
  */
 fun StateDatabase.deadLiveGaugeOrNull(): DeadLiveGauge? = runCatching { deadLiveGauge() }.getOrNull()
 
