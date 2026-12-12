@@ -60,18 +60,46 @@ else
 fi
 
 # A branch that raises its own baseline still fails against the base branch's.
-printf '9 m/src/main/Product.txt\n' > scripts/product-name-baseline.txt
-if check && ! check --base main && grep -q 'baseline 4' "$tmp/out"; then
-  ok "--base holds the count to the base branch's baseline"
+printf '4 m/src/main/Product.txt\n1 m/src/main/Allowed.kt\n' > scripts/product-name-baseline.txt
+if check && ! check --base main && grep -qE '^ +1 +0  m/src/main/Allowed.kt$' "$tmp/out"; then
+  ok "--base holds each file to the base branch's baseline"
 else
   bad "--base" "$(cat "$tmp/out")"
 fi
 git checkout -q -- scripts/product-name-baseline.txt m/src/main/Allowed.kt
 
+# Renaming one site and adding one in another file keeps the total, but not the counts per file.
+printf 'UniDrive is a sync engine.\nUnidrive, UNIDRIVE and Universal Drive are product names here.\n' > m/src/main/Product.txt
+echo "A new UniDrive mention." >> m/src/main/Allowed.kt
+if ! check && grep -qE '^ +1 +0  m/src/main/Allowed.kt$' "$tmp/out"; then
+  ok "renaming one name and adding one elsewhere fails"
+else
+  bad "rename one, add one" "$(cat "$tmp/out")"
+fi
+
+# A rise in one file is not hidden by a larger fall in another, in the check and in --lower.
 printf 'UniDrive is a sync engine.\n' > m/src/main/Product.txt
-if check && grep -q 'lock the gain in' "$tmp/out" && check --lower && check && grep -q '1 product-name strings, at the baseline' "$tmp/out" &&
-  grep -q '^1 m/src/main/Product.txt$' scripts/product-name-baseline.txt; then
-  ok "a lower count passes and --lower records it"
+if ! check && grep -qE '^ +1 +0  m/src/main/Allowed.kt$' "$tmp/out"; then
+  ok "a rise in one file hidden by a fall elsewhere fails"
+else
+  bad "hidden rise" "$(cat "$tmp/out")"
+fi
+if ! check --lower && grep -q '^4 m/src/main/Product.txt$' scripts/product-name-baseline.txt; then
+  ok "--lower refuses a rise in one file hidden by a fall elsewhere"
+else
+  bad "--lower hidden rise" "$(cat "$tmp/out")"
+fi
+git checkout -q -- m/src/main/Allowed.kt scripts/product-name-baseline.txt
+
+# A lower count fails until the baseline records it; then the tree passes, also against the base branch.
+if ! check && grep -q -- '--lower' "$tmp/out"; then
+  ok "a lower count without --lower fails"
+else
+  bad "lower without --lower" "$(cat "$tmp/out")"
+fi
+if check --lower && check && grep -q '1 product-name strings, at the baseline' "$tmp/out" &&
+  grep -q '^1 m/src/main/Product.txt$' scripts/product-name-baseline.txt && check --base main; then
+  ok "--lower records a lower count, which passes against the base branch"
 else
   bad "--lower" "$(cat "$tmp/out")"
 fi

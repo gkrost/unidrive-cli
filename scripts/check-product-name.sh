@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # check-product-name.sh: the product-name ratchet of the rename to Universal Drive (#1480, #1461).
 #
-#   scripts/check-product-name.sh              fail when the tracked files hold more product-name strings than the baseline
-#   scripts/check-product-name.sh --base REF   the same, against the baseline as it is at REF (CI: the pull request's base)
-#   scripts/check-product-name.sh --lower      rewrite the baseline to the current counts; refused when the total grew
+#   scripts/check-product-name.sh              fail unless every file holds exactly its recorded count of product-name strings
+#   scripts/check-product-name.sh --base REF   fail when a file holds more than its count in the baseline at REF
+#   scripts/check-product-name.sh --lower      rewrite the baseline to the current counts; refused when any file grew
 #   scripts/check-product-name.sh --list       print every counted line (path:line: text), to find what to rename
 #
 # Counted: every "unidrive", in any case (UniDrive, Unidrive, UNIDRIVE, ...), in a tracked text file, after the
 # allow-list below has taken out the names that stay by decision. The baseline (scripts/product-name-baseline.txt)
-# records the count per file; the check fails when the total exceeds the baseline's total, and then prints the files
-# above their recorded count. The total may only go down: after a rename lowers it, run --lower and commit the baseline.
-# A legitimate new name of an allowed kind (a frozen name, a directory, an env var ...) belongs in ALLOWED, not in the
-# baseline.
+# records the count per file, and each file is held to its own count: a new name in one file is not hidden by a rename
+# in another. A count that went down fails too, until scripts/check-product-name.sh --lower records it in the baseline
+# and the baseline is committed with the rename. CI runs the base branch's copy of this script with --base on a pull
+# request, so a pull request can neither raise the baseline nor widen ALLOWED for itself. A name that stays by decision
+# belongs in ALLOWED, in a pull request of its own, never in the baseline.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -94,7 +95,7 @@ ALLOWED=(
   '[Uu]nidrive[A-Z0-9_][A-Za-z0-9_]*'
 )
 
-usage() { sed -n '2,8p' "$0" >&2; exit 2; }
+usage() { sed -n '2,7p' "$0" >&2; exit 2; }
 
 mode=check
 base=
@@ -145,33 +146,55 @@ if [[ -n $base ]]; then
 else
   recorded=$(< "$BASELINE")
 fi
-allowed_total=$(total <<< "$recorded")
+recorded_total=$(total <<< "$recorded")
+
+# Prints "<now> <recorded> <path>" for every file whose count differs from its record; $1 = above: only the files above.
+compare() {
+  awk -v only="${1:-}" '
+    FNR == NR { if (!/^#/ && NF == 2) rec[$2] = $1; next }
+    { now[$2] = $1 }
+    END {
+      for (p in now) if (now[p] != rec[p] + 0 && (only == "" || now[p] > rec[p] + 0)) printf "  %5d %5d  %s\n", now[p], rec[p] + 0, p
+      if (only == "") for (p in rec) if (!(p in now)) printf "  %5d %5d  %s\n", 0, rec[p], p
+    }
+  ' <(printf '%s\n' "$recorded") <(printf '%s\n' "$current") | LC_ALL=C sort -k3
+}
+
+above=$(compare above)
+if [[ -n $above ]]; then
+  if [[ $mode == lower ]]; then
+    echo "check-product-name: these files hold more product-name strings than recorded; the baseline is never raised" >&2
+  else
+    echo "check-product-name: $now product-name strings (UniDrive/unidrive) in tracked files, baseline ${base:+at $base }$recorded_total (#1480)." >&2
+    echo "Files above their recorded count (now, recorded, path):" >&2
+  fi
+  printf '%s\n' "$above" >&2
+  echo "Use the product name (ProductNames.PRODUCT_NAME in code). A name that stays by decision goes into ALLOWED in" >&2
+  echo "scripts/check-product-name.sh, in a pull request of its own. scripts/check-product-name.sh --list shows every counted line." >&2
+  exit 1
+fi
 
 if [[ $mode == lower ]]; then
-  if ((now > allowed_total)); then
-    echo "check-product-name: $now product-name strings, baseline $allowed_total; the baseline is never raised" >&2
-    exit 1
-  fi
   {
     echo "# Product-name strings per file, counted by scripts/check-product-name.sh (#1480). Only goes down:"
     echo "# rewrite it with scripts/check-product-name.sh --lower after a rename lowered the count."
     printf '%s\n' "$current"
   } > "$BASELINE"
-  echo "check-product-name: baseline lowered from $allowed_total to $now"
+  echo "check-product-name: baseline lowered from $recorded_total to $now"
   exit 0
 fi
 
-if ((now > allowed_total)); then
-  echo "check-product-name: $now product-name strings (UniDrive/unidrive) in tracked files, baseline $allowed_total (#1480)." >&2
-  echo "Files above their recorded count (now, recorded, path):" >&2
-  awk 'FNR == NR { if (!/^#/ && NF == 2) rec[$2] = $1; next } $1 > rec[$2] + 0 { printf "  %5d %5d  %s\n", $1, rec[$2] + 0, $2 }' \
-    <(printf '%s\n' "$recorded") <(printf '%s\n' "$current") >&2
-  echo "Use the product name (ProductNames.PRODUCT_NAME in code), or add a name that stays by decision to ALLOWED in $0." >&2
-  echo "scripts/check-product-name.sh --list shows every counted line." >&2
+# Against the base branch only a rise fails: the pull request's own baseline records its renames.
+if [[ -n $base ]]; then
+  echo "check-product-name: $now product-name strings, no file above its count in the baseline at $base ($recorded_total)"
+  exit 0
+fi
+
+below=$(compare)
+if [[ -n $below ]]; then
+  echo "check-product-name: $now product-name strings, baseline $recorded_total; the baseline no longer matches (now, recorded, path):" >&2
+  printf '%s\n' "$below" >&2
+  echo "Lock the gain in: run scripts/check-product-name.sh --lower and commit $BASELINE." >&2
   exit 1
 fi
-if ((now < allowed_total)); then
-  echo "check-product-name: $now product-name strings, baseline $allowed_total; lock the gain in with scripts/check-product-name.sh --lower"
-else
-  echo "check-product-name: $now product-name strings, at the baseline"
-fi
+echo "check-product-name: $now product-name strings, at the baseline"
