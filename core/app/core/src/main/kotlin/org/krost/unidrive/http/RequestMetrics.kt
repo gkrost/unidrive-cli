@@ -54,11 +54,13 @@ enum class AttemptOutcome(
 
         /**
          * The transport class of a failure, read from the exception and its causes (Ktor wraps the JDK's).
-         * Order matters: a TLS failure is also an I/O failure, a timeout can arrive as a cancellation.
+         * Order matters: a TLS failure is also an I/O failure, a timeout can arrive as a cancellation, and a cancel a
+         * failing sibling caused carries that sibling's failure (a timeout, a reset) as its cause (#1387).
          */
         fun ofFailure(failure: Throwable): AttemptOutcome {
             val chain = generateSequence(failure) { it.cause?.takeIf { cause -> cause !== it } }.take(MAX_CAUSE_DEPTH).toList()
             return when {
+                failure.isCancelledBySiblingFailure() -> CANCELLED
                 chain.any { it.isTimeout() } -> TIMEOUT
                 chain.any { it is SSLException } -> TLS
                 chain.any { it is UnknownHostException } -> DNS
@@ -194,3 +196,19 @@ internal class RetryTracker(
         private const val FNV_PRIME = 0x100000001b3L
     }
 }
+
+/**
+ * True for the cancel a failing sibling caused (#1387): when a child's failure brings a scope down, coroutines cancel
+ * the other children with a `JobCancellationException` ("Parent job is Cancelling") whose cause is that failure. A
+ * cancel someone asked for is not one: `Job.cancel()` and a shutdown carry no failure, and a cancel with a verdict of
+ * its own (the upload watchdog's cut, Ktor's request timeout) is a plain `CancellationException`, which coroutines hand
+ * to the children unchanged. The class is internal to kotlinx.coroutines, so it is matched by name.
+ */
+internal fun Throwable.isCancelledBySiblingFailure(): Boolean {
+    if (javaClass.name != JOB_CANCELLATION_EXCEPTION) return false
+    val chain = generateSequence(this) { it.cause?.takeIf { cause -> cause !== it } }.take(SIBLING_CAUSE_DEPTH)
+    return chain.drop(1).any { it !is CancellationException }
+}
+
+private const val JOB_CANCELLATION_EXCEPTION = "kotlinx.coroutines.JobCancellationException"
+private const val SIBLING_CAUSE_DEPTH = 8

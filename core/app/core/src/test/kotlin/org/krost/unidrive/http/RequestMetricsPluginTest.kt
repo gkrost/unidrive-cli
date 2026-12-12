@@ -12,6 +12,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
@@ -184,6 +185,38 @@ class RequestMetricsPluginTest {
                 ),
                 outcomes,
             )
+        }
+
+    // #1387: a sibling's timeout or reset cancels the other attempts of its group, and the cancel carries that failure
+    // as its cause. Those attempts did not time out: they are CANCELLED. A cancel with a timeout of the attempt's own
+    // (Ktor's request timeout) stays TIMEOUT, and a cancel with a verdict but no failing sibling stays CANCELLED.
+    @Test
+    fun `a cancel a sibling's timeout caused is cancelled, the attempt's own timeout stays a timeout`() =
+        runBlocking {
+            suspend fun cancelBySibling(failure: Throwable): Throwable {
+                val seen = kotlinx.coroutines.CompletableDeferred<Throwable>()
+                runCatching {
+                    kotlinx.coroutines.coroutineScope {
+                        launch {
+                            try {
+                                kotlinx.coroutines.awaitCancellation()
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                seen.complete(e)
+                                throw e
+                            }
+                        }
+                        launch { throw failure }
+                    }
+                }
+                return seen.await()
+            }
+            assertEquals(AttemptOutcome.CANCELLED, AttemptOutcome.ofFailure(cancelBySibling(java.net.SocketTimeoutException("read timed out"))))
+            assertEquals(AttemptOutcome.CANCELLED, AttemptOutcome.ofFailure(cancelBySibling(SocketException("Connection reset"))))
+            val ownTimeout = io.ktor.client.plugins.HttpRequestTimeoutException("https://example.invalid/a", 50)
+            assertEquals(AttemptOutcome.TIMEOUT, AttemptOutcome.ofFailure(kotlinx.coroutines.CancellationException(ownTimeout.message, ownTimeout)))
+            val watchdogCut = kotlinx.coroutines.CancellationException("Upload stalled", java.io.IOException("Upload stalled"))
+            assertEquals(AttemptOutcome.CANCELLED, AttemptOutcome.ofFailure(watchdogCut))
+            assertTrue(!watchdogCut.isCancelledBySiblingFailure(), "a verdict's cancel is not a sibling's")
         }
 
     @Test

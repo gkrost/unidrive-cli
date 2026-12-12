@@ -108,20 +108,37 @@ val RequestId =
                 bytesUp: Long?,
                 bytesDown: Long?,
                 throttled: Boolean,
+                failure: Throwable? = null,
             ) {
                 val endNanos = System.nanoTime()
                 openRequest?.close()
                 // An abandoned request leaves no ← line; this WARN names kind, class and duration, never id or path.
+                // A cancel that a sibling's failure caused (#1387) is the group's doing: the failure itself is the
+                // signal, so the cancelled attempts go to DEBUG, one line each.
                 if (outcome == AttemptOutcome.TIMEOUT || outcome == AttemptOutcome.CANCELLED) {
                     val profileSegment = profile?.let { " [$it]" } ?: ""
-                    log.warn(
-                        "request abandoned ({}): {} {}{} after {} ms",
-                        outcome.wire,
-                        provider,
-                        endpointClass,
-                        profileSegment,
-                        nanosToMs(endNanos - startNanos),
-                    )
+                    val bySibling = outcome == AttemptOutcome.CANCELLED && failure?.isCancelledBySiblingFailure() == true
+                    if (bySibling) {
+                        if (log.isDebugEnabled) {
+                            log.debug(
+                                "request abandoned ({}): {} {}{} after {} ms, cancelled by a failing sibling",
+                                outcome.wire,
+                                provider,
+                                endpointClass,
+                                profileSegment,
+                                nanosToMs(endNanos - startNanos),
+                            )
+                        }
+                    } else {
+                        log.warn(
+                            "request abandoned ({}): {} {}{} after {} ms",
+                            outcome.wire,
+                            provider,
+                            endpointClass,
+                            profileSegment,
+                            nanosToMs(endNanos - startNanos),
+                        )
+                    }
                 }
                 val sink = metrics?.sink ?: return
                 retries.ended(retryKey, outcome.retryable, endNanos)
@@ -150,7 +167,7 @@ val RequestId =
                     proceed(request)
                 } catch (e: Throwable) {
                     // No answer came; a counted upload still names the bytes that left (declared bodies stay null).
-                    report(AttemptOutcome.ofFailure(e), headersMs = null, bytesUp = countedUp?.bytesWritten(), bytesDown = null, throttled = false)
+                    report(AttemptOutcome.ofFailure(e), headersMs = null, bytesUp = countedUp?.bytesWritten(), bytesDown = null, throttled = false, failure = e)
                     throw e
                 }
             val headersMs = nanosToMs(System.nanoTime() - startNanos)
@@ -166,7 +183,7 @@ val RequestId =
                 // never finished logs its ← line here, so every attempt pairs a → with a ←.
                 val bytesDown = if (cause == null) response.contentLength() ?: counted?.bytesRead() else null
                 if (cause == null) counted?.logCountSoFar() else counted?.logUnknown()
-                report(outcome, headersMs, bytesUp, bytesDown, throttled)
+                report(outcome, headersMs, bytesUp, bytesDown, throttled, cause)
             }
             val job = response.coroutineContext[Job]
             if (job == null) finish(null) else job.invokeOnCompletion { finish(it) }
