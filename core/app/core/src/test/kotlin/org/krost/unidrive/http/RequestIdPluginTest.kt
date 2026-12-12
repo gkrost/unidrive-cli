@@ -336,6 +336,61 @@ class RequestIdPluginTest {
             assertTrue("cancelled" in abandoned[0], "the kind is named: $lines")
         }
 
+    // gkrost/unidrive-cli#1387: a parallel group whose one request fails cancels its siblings; each of them was one
+    // WARN (1,126 lines behind 64 HTTP 400s in a day), which buried the failure that started it. The cancel a
+    // sibling's failure caused is the group's doing, not an abandoned request: DEBUG, still one line per attempt.
+    @Test
+    fun `requests cancelled because a sibling failed log at DEBUG and not at WARN`() =
+        runTest {
+            val engine = MockEngine { _ -> awaitCancellation() }
+            val client = HttpClient(engine) { install(RequestId) { profile = "alpha" } }
+            val logger = LoggerFactory.getLogger("org.krost.unidrive.http.RequestId") as Logger
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            val before = logger.level
+            logger.level = Level.DEBUG
+            logger.addAppender(appender)
+            try {
+                runCatching {
+                    coroutineScope {
+                        repeat(3) { launch { client.get("https://example.invalid/a") } }
+                        runCurrent() // all three are on their way when the sibling fails
+                        launch { throw IllegalStateException("the sibling's own failure") }
+                    }
+                }
+            } finally {
+                logger.detachAppender(appender)
+                logger.level = before
+                client.close()
+            }
+            val abandoned = appender.list.filter { it.formattedMessage.startsWith("request abandoned") }
+            assertEquals(3, abandoned.size, "one line per cancelled attempt: ${appender.list.map { it.formattedMessage }}")
+            assertTrue(abandoned.all { it.level == Level.DEBUG }, "none of them at WARN: ${abandoned.map { it.level }}")
+            assertTrue(abandoned.all { "cancelled" in it.formattedMessage }, "the kind stays named")
+        }
+
+    @Test
+    fun `a request cancelled by its caller with no failing sibling still logs at WARN`() =
+        runTest {
+            val engine = MockEngine { _ -> awaitCancellation() }
+            val client = HttpClient(engine) { install(RequestId) { profile = "alpha" } }
+            val logger = LoggerFactory.getLogger("org.krost.unidrive.http.RequestId") as Logger
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            try {
+                coroutineScope {
+                    val call = launch { client.get("https://example.invalid/a") }
+                    runCurrent()
+                    call.cancel()
+                    call.join()
+                }
+            } finally {
+                logger.detachAppender(appender)
+                client.close()
+            }
+            val abandoned = appender.list.filter { it.formattedMessage.startsWith("request abandoned") }
+            assertEquals(listOf(Level.WARN), abandoned.map { it.level })
+        }
+
     // gkrost/unidrive-cli#74: the attempts open now are counted while they run, so daemon.status's `requests`
     // object can say what the client is waiting for. The entry closes however the attempt ends.
     @Test

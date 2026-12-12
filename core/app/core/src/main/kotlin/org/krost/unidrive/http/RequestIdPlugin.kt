@@ -108,20 +108,37 @@ val RequestId =
                 bytesUp: Long?,
                 bytesDown: Long?,
                 throttled: Boolean,
+                failure: Throwable? = null,
             ) {
                 val endNanos = System.nanoTime()
                 openRequest?.close()
                 // An abandoned request leaves no ← line; this WARN names kind, class and duration, never id or path.
+                // A cancel that a sibling's failure caused (#1387) is the group's doing: the failure itself is the
+                // signal, so the cancelled attempts go to DEBUG, one line each.
                 if (outcome == AttemptOutcome.TIMEOUT || outcome == AttemptOutcome.CANCELLED) {
                     val profileSegment = profile?.let { " [$it]" } ?: ""
-                    log.warn(
-                        "request abandoned ({}): {} {}{} after {} ms",
-                        outcome.wire,
-                        provider,
-                        endpointClass,
-                        profileSegment,
-                        nanosToMs(endNanos - startNanos),
-                    )
+                    val bySibling = outcome == AttemptOutcome.CANCELLED && failure?.isCancelledBySiblingFailure() == true
+                    if (bySibling) {
+                        if (log.isDebugEnabled) {
+                            log.debug(
+                                "request abandoned ({}): {} {}{} after {} ms, cancelled by a failing sibling",
+                                outcome.wire,
+                                provider,
+                                endpointClass,
+                                profileSegment,
+                                nanosToMs(endNanos - startNanos),
+                            )
+                        }
+                    } else {
+                        log.warn(
+                            "request abandoned ({}): {} {}{} after {} ms",
+                            outcome.wire,
+                            provider,
+                            endpointClass,
+                            profileSegment,
+                            nanosToMs(endNanos - startNanos),
+                        )
+                    }
                 }
                 val sink = metrics?.sink ?: return
                 retries.ended(retryKey, outcome.retryable, endNanos)
@@ -150,7 +167,7 @@ val RequestId =
                     proceed(request)
                 } catch (e: Throwable) {
                     // No answer came; a counted upload still names the bytes that left (declared bodies stay null).
-                    report(AttemptOutcome.ofFailure(e), headersMs = null, bytesUp = countedUp?.bytesWritten(), bytesDown = null, throttled = false)
+                    report(AttemptOutcome.ofFailure(e), headersMs = null, bytesUp = countedUp?.bytesWritten(), bytesDown = null, throttled = false, failure = e)
                     throw e
                 }
             val headersMs = nanosToMs(System.nanoTime() - startNanos)
@@ -166,7 +183,7 @@ val RequestId =
                 // never finished logs its ← line here, so every attempt pairs a → with a ←.
                 val bytesDown = if (cause == null) response.contentLength() ?: counted?.bytesRead() else null
                 if (cause == null) counted?.logCountSoFar() else counted?.logUnknown()
-                report(outcome, headersMs, bytesUp, bytesDown, throttled)
+                report(outcome, headersMs, bytesUp, bytesDown, throttled, cause)
             }
             val job = response.coroutineContext[Job]
             if (job == null) finish(null) else job.invokeOnCompletion { finish(it) }
@@ -282,6 +299,20 @@ val RequestId =
             subject = CountedHttpResponse(response, counted.channel)
         }
     }
+
+/**
+ * True for the cancel a failing sibling caused: coroutines cancel the other children of a scope with a
+ * `CancellationException` whose cause is the failure that brought the scope down ("Parent job is Cancelling"). A
+ * cancel the caller asked for (`Job.cancel()`, a lost hedge) carries no such cause. A timeout or transport failure
+ * in the chain is classified before this is asked, so only the plain cancel reaches it.
+ */
+internal fun Throwable.isCancelledBySiblingFailure(): Boolean {
+    if (this !is java.util.concurrent.CancellationException) return false
+    val chain = generateSequence<Throwable>(this) { it.cause?.takeIf { cause -> cause !== it } }.take(CAUSE_DEPTH_LIMIT)
+    return chain.drop(1).any { it !is java.util.concurrent.CancellationException }
+}
+
+private const val CAUSE_DEPTH_LIMIT = 8
 
 /** Settings of [RequestId]; every one is optional. */
 class RequestIdConfig {
