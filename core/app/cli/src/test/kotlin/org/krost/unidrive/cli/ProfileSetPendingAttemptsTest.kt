@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.sync.MAX_PENDING_ATTEMPTS
@@ -106,6 +107,20 @@ class ProfileSetPendingAttemptsTest {
         assertEquals(0, run("profile", "set", "work", "max_pending_attempts", "--unset", "--json"), stderr())
         assertEquals(oneProfile, config())
         assertEquals(8, SyncConfig.parse(config(), "work").maxPendingAttempts("work"), "unset = the default 8")
+    }
+
+    // A front-end reads the current value from `profile list --json`: null while unset, the number once set.
+    @Test
+    fun `profile list json reports max_pending_attempts, null while unset`() {
+        writeConfig(oneProfile)
+        fun listed() =
+            run("profile", "list", "--json").let { code ->
+                assertEquals(0, code, stderr())
+                json().getValue("profiles").jsonArray.single().jsonObject.getValue("max_pending_attempts")
+            }
+        assertEquals(JsonNull, listed())
+        assertEquals(0, run("profile", "set", "work", "max_pending_attempts", "3", "--json"), stderr())
+        assertEquals(3, listed().jsonPrimitive.int)
     }
 
     @Test

@@ -676,6 +676,12 @@ class SyncEngineTest {
         assertPendingDeleteAttempts(limit = 1)
     }
 
+    // The profile may raise the count above the constant, not only lower it.
+    @Test
+    fun `a pending attempt limit above the default allows more retries than the default`() = runTest {
+        assertPendingDeleteAttempts(limit = PendingLocal.MAX_ATTEMPTS + 4)
+    }
+
     private suspend fun assertPendingDeleteAttempts(limit: Int) {
         val placeholder = FlakyPlaceholder(syncRoot, failDeletes = true)
         val flaky = flakyEngine(placeholder, maxPendingAttempts = limit)
@@ -685,7 +691,7 @@ class SyncEngineTest {
         provider.deltaItems = listOf(cloudItem("/poison.txt", size = 100, deleted = true))
         provider.deltaCursor = "cursor-2"
         flaky.syncOnce()
-        for (i in 3..8) {
+        for (i in 3..(limit + 6)) {
             provider.deltaItems = emptyList()
             provider.deltaCursor = "cursor-$i"
             flaky.syncOnce()
