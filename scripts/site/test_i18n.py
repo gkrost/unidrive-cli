@@ -38,7 +38,7 @@ HEAD = ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<header>\n  <a class="brand" href="{home}" translate="no">uni<small>drive</small></a>\n'
         '<nav aria-label="Main navigation">\n<ul>\n<li><a href="{base}#how">Engine</a></li>\n'
         '<li><a href="{base}install/" aria-current="page">Install</a></li>\n<li><a href="{base}releases/">Release notes</a></li>\n'
-        '<li><a href="https://github.com/gkrost/unidrive-cli">GitHub</a></li>\n</ul>\n</nav>\n</header>\n'
+        '<li><a href="https://github.com/gkrost/universal-drive-core">GitHub</a></li>\n</ul>\n</nav>\n</header>\n'
         '<main id="main">\n<h1 id="how-title">{heading}</h1>\n')
 FOOT = ('</main>\n<footer><div class="foot-base"><span>Universal Drive · open source</span>'
         '<span class="stamp">Build: <span data-build>development</span></span></div></footer>\n</body>\n</html>\n')
@@ -311,7 +311,7 @@ class CopyTest(unittest.TestCase):
                         self.assertEqual(want, site_path(posixpath.join(folder, posixpath.dirname(name)), after))
 
     def test_a_link_that_names_no_path_or_another_site_is_left_alone(self):
-        for link in ('#how', 'https://github.com/gkrost/unidrive-cli', 'mailto:oss@unidrive.krost.org', '//cdn.example/x.css', '/style.css'):
+        for link in ('#how', 'https://github.com/gkrost/universal-drive-core', 'mailto:oss@unidrive.krost.org', '//cdn.example/x.css', '/style.css'):
             with self.subTest(link=link):
                 self.assertEqual(link, i18n.rebase(link, 'install/index.html', 'xx', TRANSLATED))
 

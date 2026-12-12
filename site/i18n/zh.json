@@ -111,7 +111,7 @@
     "An app that shares the engine's core, sync and provider modules. There is no public APK.": "一款共享引擎核心、同步和提供商模块的应用。目前没有公开的 APK。",
     "Android development status": "Android 开发状态",
     "Open source, Apache 2.0": "开源，Apache 2.0 许可",
-    "The engine, the CLI and the Linux daemon (<a>unidrive-cli</a>)": "引擎、CLI 和 Linux 守护进程（<a>unidrive-cli</a>）",
+    "The engine, the CLI and the Linux daemon (<a>universal-drive-core</a>)": "引擎、CLI 和 Linux 守护进程（<a>universal-drive-core</a>）",
     "The Linux FUSE mount (<a>unidrive-mount-linux</a>)": "Linux FUSE 挂载（<a>unidrive-mount-linux</a>）",
     "Closed source": "闭源",
     "The Universal Drive for Windows app, a separate product that uses the engine": "Windows 版 Universal Drive 应用，一个使用该引擎的独立产品",

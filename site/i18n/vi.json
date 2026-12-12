@@ -111,7 +111,7 @@
     "An app that shares the engine's core, sync and provider modules. There is no public APK.": "Một ứng dụng dùng chung các module lõi, đồng bộ hóa và nhà cung cấp của engine. Chưa có APK công khai.",
     "Android development status": "Tình trạng phát triển trên Android",
     "Open source, Apache 2.0": "Mã nguồn mở, Apache 2.0",
-    "The engine, the CLI and the Linux daemon (<a>unidrive-cli</a>)": "Engine, CLI và daemon Linux (<a>unidrive-cli</a>)",
+    "The engine, the CLI and the Linux daemon (<a>universal-drive-core</a>)": "Engine, CLI và daemon Linux (<a>universal-drive-core</a>)",
     "The Linux FUSE mount (<a>unidrive-mount-linux</a>)": "Mount FUSE trên Linux (<a>unidrive-mount-linux</a>)",
     "Closed source": "Mã nguồn đóng",
     "The Universal Drive for Windows app, a separate product that uses the engine": "Ứng dụng Universal Drive cho Windows, một sản phẩm riêng dùng engine",

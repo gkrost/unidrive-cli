@@ -29,7 +29,7 @@ import tomllib
 import urllib.request
 from pathlib import Path
 
-UA = "unidrive-dep-audit (+https://github.com/gkrost/unidrive-cli)"
+UA = "unidrive-dep-audit (+https://github.com/gkrost/universal-drive-core)"
 CENTRAL = "https://repo.maven.apache.org/maven2/"
 PORTAL = "https://plugins.gradle.org/m2/"
 STALE_DAYS = 365

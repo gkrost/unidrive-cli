@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please report security vulnerabilities privately through GitHub's
-**[Report a vulnerability](https://github.com/gkrost/unidrive-cli/security/advisories/new)**
+**[Report a vulnerability](https://github.com/gkrost/universal-drive-core/security/advisories/new)**
 form (the **Security** tab → *Report a vulnerability*). Private vulnerability
 reporting is enabled on this repository, so the report and any discussion stay
 confidential until a fix is published.
@@ -30,7 +30,7 @@ stores their data locally and in the cloud. Reports that are especially in scope
 ## How credentials and content are handled today
 
 What the code on the default branch does, so that a report can say what it changes. Open hardening work carries the
-[`security`](https://github.com/gkrost/unidrive-cli/issues?q=is%3Aopen+label%3Asecurity) label.
+[`security`](https://github.com/gkrost/universal-drive-core/issues?q=is%3Aopen+label%3Asecurity) label.
 
 - **Tokens and keys at rest.** Internxt credentials go to the host's native store (Linux Secret Service through
   `secret-tool`, Windows DPAPI for the current user, macOS login Keychain); an unavailable or locked store is a failure,
@@ -96,7 +96,7 @@ What the code on the default branch does, so that a report can say what it chang
   protocol-1 fallback: a client that finds no token
   file talks without the handshake, with a logged warning (every daemon of this engine requires the handshake, so
   this only helps against an older engine). The engine side of removing it is done
-  ([#33](https://github.com/gkrost/unidrive-cli/issues/33), closed); the bridge drops its fallback in a release of its
+  ([#33](https://github.com/gkrost/universal-drive-core/issues/33), closed); the bridge drops its fallback in a release of its
   own. With `[general] require_presence` set to `destructive` or
   `admin`, the daemon also asks for a presence proof before guarded verbs: a signature by the user's platform
   credential (Windows Hello) over a single-use nonce bound to the verb and its parameters, valid for 60 s. The first
@@ -124,7 +124,7 @@ cloud accounts with a build you cannot verify.
 ## Supported versions
 
 The Universal Drive engine has published preview releases only (0.0.x; the latest is
-[v0.0.6](https://github.com/gkrost/unidrive-cli/releases/tag/v0.0.6)). Security fixes are applied to the
+[v0.0.6](https://github.com/gkrost/universal-drive-core/releases/tag/v0.0.6)). Security fixes are applied to the
 default branch and ship with the next release; there are no separately maintained release branches to
 backport to. Once a stable release is out, this section will record which versions are supported.
 
