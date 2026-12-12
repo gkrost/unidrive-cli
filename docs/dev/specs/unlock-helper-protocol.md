@@ -263,7 +263,10 @@ change to it over IPC (below) instead of refusing, so the running daemon uses th
 **Verbs** (admin class, full scope only). `vault.internxt_password.set {"passphrase","email","password"}` answers
 `{"ok":true}`; `vault.internxt_password.clear {"passphrase"}` answers `{"ok":true,"removed":<bool>}`. The daemon opens
 vault.enc with the passphrase, rewrites it under the config lock every vault writer takes, and keeps the result as its
-in-memory vault data; the passphrase is not kept. Refusals: `missing_passphrase`, `invalid_passphrase`, `missing_email`,
+in-memory vault data; the passphrase is not kept. When the rewrite committed but the stale sealing marker beside the vault
+could not be removed (gkrost/unidrive-cli#1386, #1494), both success lines carry one more member, `"stale_marker":true`
+(absent otherwise; a client that does not know it ignores it), and the command prints the same warning as without a
+daemon: on stderr, or in `warnings[]` with `--json`. Refusals: `missing_passphrase`, `invalid_passphrase`, `missing_email`,
 `missing_password`, `invalid_password` (empty or not a string), `vault_absent`, `login_not_supported` (the daemon's
 profile is no Internxt profile), `vault_locked` (unlock first; nothing is written), `vault_bad_passphrase` (after the
 growing wrong-passphrase delay, ipc-authentication.md section 4a), `vault_write_failed`. These are verbs because a running daemon cannot re-read vault.enc on its own

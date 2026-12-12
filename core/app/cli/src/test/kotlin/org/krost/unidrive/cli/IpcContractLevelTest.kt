@@ -251,7 +251,12 @@ class IpcContractLevelTest {
                 // Shared too: the read scope's provider budget (gkrost/unidrive-cli#1119) — a read-scope connection past it is
                 // refused `rate_limited` with `retry_after_ms` (auth/read-budget.ndjson). A refusal at the gate adds no verb,
                 // capability or daemon.status member the surface below computes, so like the other refusal tokens it rides the
+                // capability or daemon.status member the surface below computes, so like the other refusal tokens it rides the
                 // unreleased level without a raise of its own.
+                // Also (gkrost/unidrive-cli#1494): the optional `stale_marker: true` member of the success lines of
+                // vault.internxt_password.set and .clear, present when the vault write committed but its stale sealing marker
+                // stayed. An optional reply member of an existing verb: the surface below does not compute it, and a client that
+                // does not know it ignores it, so it adds no entry and no raise.
                 setOf("capability:vault-locked:v1"),
             )
     }
