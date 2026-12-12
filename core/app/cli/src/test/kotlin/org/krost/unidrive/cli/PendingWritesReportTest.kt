@@ -13,6 +13,7 @@ import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.StateDatabaseConnector
 import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
+import org.krost.unidrive.sync.recordPendingWriteSize
 import org.krost.unidrive.testing.TestScratch
 import picocli.CommandLine
 import java.io.ByteArrayOutputStream
@@ -268,6 +269,42 @@ class PendingWritesReportTest {
         val r = Json.parseToJsonElement(out.trim()).jsonObject
         assertEquals("lo", r.str("profile"))
         assertEquals("ok", r.str("answer"))
+    }
+
+    // gkrost/unidrive-cli#1452: the human report leaves out a row whose refusal still holds for its bytes. open_write stamps a
+    // rewritten never-uploaded row with the size of the new bytes, and the row counts as an upload that waits again.
+    @Test
+    fun `status pending counts a refused file among the waiting uploads again once its row is stamped for bytes of another size`() {
+        Files.createDirectories(stateDb.parent)
+        StateDatabase(stateDb).also { db ->
+            try {
+                db.initialize()
+                // What the mount leaves on a never-uploaded file whose upload the provider refused: the failed stamp, and the
+                // refusal with the refused bytes' watermark, which a never-uploaded row takes as its baseline.
+                db.upsertEntry(row("/a.bin", 9, null))
+                db.markUploadFailed("/a.bin", Instant.parse("2026-01-01T00:00:00Z"))
+                db.markUploadRefused("/a.bin", "1767225600000|9|1767226200000|blocked by the parent folder's name")
+            } finally {
+                db.close()
+            }
+        }
+        val refused = runCli("-c", dir.toString(), "-p", "lo", "status", "--pending")
+        assertEquals(0, refused.first, refused.third)
+        assertTrue("Upload refused: /a.bin — blocked by the parent folder's name" in refused.second, refused.second)
+
+        // The client writes other bytes and closes the file: open_write stamps the row with their size.
+        StateDatabase(stateDb).also { db ->
+            try {
+                db.initialize()
+                db.recordPendingWriteSize("/a.bin", 12L)
+            } finally {
+                db.close()
+            }
+        }
+        val written = runCli("-c", dir.toString(), "-p", "lo", "status", "--pending")
+        assertEquals(0, written.first, written.third)
+        assertFalse("Upload refused" in written.second, written.second)
+        assertTrue("Upload:   1 file(s), 12 B" in written.second, written.second)
     }
 
     // SQLite opens a WAL database with an empty -wal and a -shm even read-only; state.db itself must be byte- and mtime-identical.

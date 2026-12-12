@@ -54,6 +54,7 @@ import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.changeStamp
 import org.krost.unidrive.sync.model.RenameIntent
 import org.krost.unidrive.sync.model.ReplaceIntent
+import org.krost.unidrive.sync.recordPendingWriteSize
 import org.krost.unidrive.telemetry.TransferDirection
 import org.krost.unidrive.telemetry.TransferHandle
 import org.krost.unidrive.telemetry.TransferHistory
@@ -838,6 +839,9 @@ class HydrationImpl(
         // row's now), so that the replay at the next start sends it from that base and nothing downloads over it.
         // An edit begun by open_write_begin has been noted since then.
         if (entry.remoteId != null) stateDb.markEdited(path, baseEtag ?: writeToken.orEmpty())
+        // gkrost/unidrive-cli#1452: the row of a file the cloud has never seen takes its copy's size here, so `status` counts the
+        // bytes as pending while the upload waits or runs; no copy to size (that upload fails) leaves the create-time 0.
+        if (entry.remoteId == null) runCatching { Files.size(cachePath) }.getOrNull()?.let { stateDb.recordPendingWriteSize(path, it) }
         val precondition = baseEtag ?: stateDb.getEntry(path)?.editBase?.ifEmpty { null } // live drive F1: never unconditional
 
         // Crash-recovery replay: the co-daemon's cache_scanner fires open_write with
@@ -1204,6 +1208,9 @@ class HydrationImpl(
         } catch (e: Exception) {
             return failedUploadCompletion(path, handleId, e, tx)
         }
+        // gkrost/unidrive-cli#1452: a row the cloud has never seen takes its copy's size before its first attempt (the statement's own
+        // guard leaves a cloud-backed row out). The start's replay, a retry round and a parent's back offer submit it without an open_write.
+        runCatching { stateDb.recordPendingWriteSize(path, Files.size(cachePath)) }
         var lastFailure: Exception? = null
         // archive#1217: an attempt that landed its item while a rename moved the row, and whose move to the new path failed:
         // the next attempt retries that move instead of uploading the bytes a second time.
