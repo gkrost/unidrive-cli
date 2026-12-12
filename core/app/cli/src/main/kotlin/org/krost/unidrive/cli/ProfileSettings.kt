@@ -15,6 +15,7 @@ import org.krost.unidrive.engine.NameKey
 import org.krost.unidrive.engine.TrashNamespace
 import org.krost.unidrive.sync.MAX_CONCURRENT_TRANSFERS as MAX_CONCURRENT_TRANSFERS_CEILING
 import org.krost.unidrive.sync.MAX_CONCURRENT_LARGE_DOWNLOADS as MAX_CONCURRENT_LARGE_DOWNLOADS_CEILING
+import org.krost.unidrive.sync.MAX_PENDING_ATTEMPTS as MAX_PENDING_ATTEMPTS_CEILING
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.ProfileKeyEdit
 import org.krost.unidrive.sync.RawProvider
@@ -57,6 +58,7 @@ internal object ProfileSettings {
     const val DAEMON_POLL_SECONDS = "daemon_poll_seconds"
     const val MAX_CONCURRENT_TRANSFERS = "max_concurrent_transfers"
     const val MAX_CONCURRENT_LARGE_DOWNLOADS = "max_concurrent_large_downloads"
+    const val MAX_PENDING_ATTEMPTS = "max_pending_attempts"
     const val HONOR_GITIGNORE = "honor_gitignore"
     const val IGNORE_RULES = "ignore_rules"
     const val TRASH_FOLDER_NAME = "trash_folder_name"
@@ -159,6 +161,14 @@ internal object ProfileSettings {
                 needsDaemonRestart = true,
                 toToml = { _, raw -> maxConcurrentLargeDownloadsToml(raw) },
                 read = { rp -> rp.max_concurrent_large_downloads?.let(::JsonPrimitive) ?: JsonNull },
+            ),
+            Spec(
+                key = MAX_PENDING_ATTEMPTS,
+                description = "Maximum total attempts to apply a remote delete, folder creation, or move locally, including the first attempt. " +
+                    "A value of 1 allows zero retries. Range 1 to $MAX_PENDING_ATTEMPTS_CEILING. Default 8.",
+                needsDaemonRestart = true,
+                toToml = { _, raw -> maxPendingAttemptsToml(raw) },
+                read = { rp -> rp.max_pending_attempts?.let(::JsonPrimitive) ?: JsonNull },
             ),
             Spec(
                 key = HONOR_GITIGNORE,
@@ -490,6 +500,17 @@ internal object ProfileSettings {
         return n.toString()
     }
 
+    private fun maxPendingAttemptsToml(raw: String): String {
+        val n = raw.trim().takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.toLongOrNull()
+        if (n == null || n < 1 || n > MAX_PENDING_ATTEMPTS_CEILING.toLong()) {
+            throw ProfileCommandError(
+                "invalid_value",
+                "$MAX_PENDING_ATTEMPTS must be a whole number from 1 to $MAX_PENDING_ATTEMPTS_CEILING, got '$raw'",
+            )
+        }
+        return n.toString()
+    }
+
     private fun booleanToml(
         key: String,
         raw: String,
@@ -629,9 +650,10 @@ internal fun writeConfigAtomically(
     name = "set",
     description = [
         "Change one documented key of a profile in config.toml (label, sync_path, hydration_cache_max_bytes, verify_integrity, " +
-            "daemon_poll_seconds, max_concurrent_transfers, max_concurrent_large_downloads, honor_gitignore, ignore_rules, trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, xtra_encryption, xtra_algorithm, xtra_name_encryption, authority_url, application_id). " +
+            "daemon_poll_seconds, max_concurrent_transfers, max_concurrent_large_downloads, max_pending_attempts, honor_gitignore, ignore_rules, trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, xtra_encryption, xtra_algorithm, xtra_name_encryption, authority_url, application_id). " +
             "ignore_rules takes its rules from standard input, " +
             "one per line (an empty input clears them), not from an argument. Credentials and fixed keys (type, mode, sync_root) are refused. " +
+            "max_pending_attempts caps total attempts to apply a remote delete, folder creation, or move locally, including the first attempt. A value of 1 allows zero retries. " +
             "A running daemon does not reload the config: restart it.",
         "verify_integrity checks downloaded files against the provider's recorded hash when available. " +
             "An unset profile inherits [general].verify_integrity, which defaults to false.",

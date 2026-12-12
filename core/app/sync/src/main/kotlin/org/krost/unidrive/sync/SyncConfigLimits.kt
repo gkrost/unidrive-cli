@@ -14,6 +14,9 @@ const val MAX_CONCURRENT_TRANSFERS: Int = 16
 /** The ceiling of `max_concurrent_large_downloads` as typed; the engine then clamps to the provider's audited cap. */
 const val MAX_CONCURRENT_LARGE_DOWNLOADS: Int = 16
 
+/** The ceiling of `max_pending_attempts`. */
+const val MAX_PENDING_ATTEMPTS: Int = 100
+
 /**
  * The mount uploads' waiting-queue bound a profile without `upload_queue_depth` gets — the value
  * HydrationImpl's own DEFAULT_UPLOAD_QUEUE_DEPTH default runs at (:app:hydration does not depend on this
@@ -56,6 +59,10 @@ fun SyncConfig.maxConcurrentLargeDownloadsOverride(profileName: String): Int? =
  */
 fun SyncConfig.uploadQueueDepth(profileName: String): Int =
     providers[profileName]?.uploadQueueDepth ?: DEFAULT_UPLOAD_QUEUE_DEPTH
+
+/** The total attempts to apply a remote change locally, counting its first attempt. */
+fun SyncConfig.maxPendingAttempts(profileName: String): Int =
+    providers[profileName]?.maxPendingAttemptsOverride ?: org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS
 
 /**
  * issue#72: how long a hydration-cache file of this profile stays un-evictable after its last use, in ms

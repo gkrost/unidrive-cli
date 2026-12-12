@@ -173,7 +173,8 @@ class Reconciler(
     var lastUnhydratedFolderDeletes: List<String> = emptyList()
         private set
 
-    private val unappliedRemoteChanges =
+    // Internal so the engine can set the profile's retry count (max_pending_attempts) on it.
+    internal val unappliedRemoteChanges =
         UnappliedRemoteChanges(
             db,
             excludePatterns,

@@ -19,6 +19,7 @@ import org.krost.unidrive.sync.downloadStallTimeout
 import org.krost.unidrive.sync.tombstoneRetentionDays
 import org.krost.unidrive.sync.maxConcurrentLargeDownloadsOverride
 import org.krost.unidrive.sync.maxConcurrentTransfersOverride
+import org.krost.unidrive.sync.maxPendingAttempts
 import org.krost.unidrive.sync.verifyIntegritySetting
 import org.krost.unidrive.sync.uploadQueueDepth
 import picocli.CommandLine.Command
@@ -267,6 +268,7 @@ class DaemonRunCommand : Runnable {
             cacheAccessGraceMs = config.cacheAccessGraceMs(profile.name), tombstoneRetentionDays = config.tombstoneRetentionDays(profile.name),
             deleteGuards = deleteGuardsFor(config, profile.name),
             profileMode = mode,
+            maxPendingAttempts = config.maxPendingAttempts(profile.name),
             // archive#655: the quota snapshot's TTL (profile config quota_refresh_minutes, default 15
             // min, 0 = off) and whether the provider reports an ACCOUNT quota at all (localfs
             // probes machine storage — daemon.status carries no quota field for it).

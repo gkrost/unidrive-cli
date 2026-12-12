@@ -176,11 +176,11 @@ class DaemonRuntime(
     // gkrost/unidrive-cli#72: how long a stop waits for the uploads that are transferring before it cancels them
     // (HydrationImpl.UPLOAD_DRAIN_MS); a seam for tests, which need no ten-second waits.
     private val uploadDrainMs: Long = HydrationImpl.UPLOAD_DRAIN_MS,
-    // #1161: the per-install config folder the log-path key lives in. `daemon run` passes the base config folder, so the
-    // daemon hashes under the same key as the one-shot commands beside it; the default (the lock's profile folder) keeps
-    // a runtime a test builds self-contained.
+    // #1161: the per-install config folder the log-path key lives in. `daemon run` passes the base config folder, the
+    // one-shot commands' key; the default (the lock's profile folder) keeps a runtime a test builds self-contained.
     private val configDir: Path = ipcTokenDir,
     private val verifyIntegrity: Boolean = false,
+    private val maxPendingAttempts: Int = org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS,
 ) {
     private val log = LoggerFactory.getLogger(DaemonRuntime::class.java)
 
@@ -402,7 +402,7 @@ class DaemonRuntime(
                     // gkrost/unidrive-cli#392: the provider TYPE the engine looks its audited limits up by (transfer cap,
                     // download budget). Left blank before, every daemon ran at the fallback of 4 whatever the provider.
                     providerId = cloud.id,
-                    verifyIntegrity = verifyIntegrity,
+                    verifyIntegrity = verifyIntegrity, maxPendingAttempts = maxPendingAttempts,
                     maxBandwidthKbps = maxBandwidthKib,
                     maxConcurrentTransfersOverride = maxConcurrentTransfersOverride,
                     maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,

@@ -83,6 +83,26 @@ class SyncConfigValidationTest {
     }
 
     @Test
+    fun `an out-of-range max_pending_attempts is refused naming the key and the range`() {
+        for (value in listOf(-1, 0, MAX_PENDING_ATTEMPTS + 1)) {
+            val message = refusal("[providers.p]\nmax_pending_attempts = $value\n")
+            assertTrue("max_pending_attempts = $value: must be a whole number from 1 to $MAX_PENDING_ATTEMPTS" in message, message)
+        }
+        val quoted = refusal("[providers.p]\nmax_pending_attempts = \"3\"\n")
+        assertTrue("'max_pending_attempts' must be a whole number" in quoted, quoted)
+        for (value in listOf(1, MAX_PENDING_ATTEMPTS)) {
+            assertEquals(value, SyncConfig.parse("[providers.p]\nmax_pending_attempts = $value\n", "p").maxPendingAttempts("p"))
+        }
+    }
+
+    @Test
+    fun `max_pending_attempts is per profile and unset is the constant`() {
+        val config = SyncConfig.parse("[providers.a]\nmax_pending_attempts = 3\n[providers.b]\n", "a")
+        assertEquals(3, config.maxPendingAttempts("a"))
+        assertEquals(org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS, config.maxPendingAttempts("b"))
+    }
+
+    @Test
     fun `a profile without the daemon limit keys gets the current constants`() {
         val config = SyncConfig.parse("[providers.p]\ntype = \"internxt\"\n", "p")
         assertNull(config.maxConcurrentTransfersOverride("p"), "null = the provider's audited cap stays in force")

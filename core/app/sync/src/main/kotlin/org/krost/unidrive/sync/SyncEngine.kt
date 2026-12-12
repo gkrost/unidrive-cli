@@ -214,6 +214,7 @@ open class SyncEngine(
     // policy of either file system on any host. Together with the provider's declaration it makes the profile's case
     // policy (caseFolds).
     private val localFoldsCase: Boolean = NameKey.localFoldsCase(syncRoot),
+    private val maxPendingAttempts: Int = PendingLocal.MAX_ATTEMPTS,
 ) : MountHost,
     EnumerationEntryPoint {
     private val log = LoggerFactory.getLogger(SyncEngine::class.java)
@@ -480,6 +481,7 @@ open class SyncEngine(
         sameContent = { localFile, item -> HashVerifier.compare(localFile, item.hash, provider.hashAlgorithm()) },
     ).also { r ->
         r.foldCase = caseFolds
+        r.unappliedRemoteChanges.maxPendingAttempts = maxPendingAttempts
         // archive#660: the mirror's ignore rules, applied wherever the exclude patterns are.
         if (mirrorRules != null) r.isIgnored = ::ignoredByRules
         // archive#503: the local names the last scan refused as an NFC clash, asked by the reconciler's folder walk
@@ -4771,10 +4773,9 @@ open class SyncEngine(
                     }
                     else -> return
                 }
-            // The same action failing again counts up; at PendingLocal.MAX_ATTEMPTS the reconciler stops planning it.
             val previous = db.pendingLocalMarkAt(path)
             val attempt = if (previous != null && PendingLocal.base(previous) == mark) PendingLocal.attempts(previous) + 1 else 1
-            if (attempt == PendingLocal.MAX_ATTEMPTS) log.warn("{} failed {} times; it is not retried again", action.path, attempt)
+            if (attempt == maxPendingAttempts) log.warn("{} failed {} times; it is not retried again", action.path, attempt)
             if (!db.setPendingLocal(path, PendingLocal.withAttempts(mark, attempt))) {
                 log.warn("Could not mark {} for a later retry: no alive row", action.path)
             }

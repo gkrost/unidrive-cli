@@ -23,6 +23,10 @@ internal class UnappliedRemoteChanges(
 ) {
     private val log = LoggerFactory.getLogger(UnappliedRemoteChanges::class.java)
 
+    // #1323 row 3: the profile's max_pending_attempts, the total attempts a change gets with its first one counted.
+    // A property, as Reconciler.foldCase, so the reconciler's constructor stays as it is.
+    internal var maxPendingAttempts: Int = PendingLocal.MAX_ATTEMPTS
+
     fun replan(
         actions: MutableList<SyncAction>,
         remoteChanges: Map<String, CloudItem>,
@@ -43,7 +47,7 @@ internal class UnappliedRemoteChanges(
         }
         for ((entry, mark) in marked) {
             if (skip(entry, syncPaths)) continue
-            if (PendingLocal.attempts(mark) >= PendingLocal.MAX_ATTEMPTS) {
+            if (PendingLocal.attempts(mark) >= maxPendingAttempts) {
                 recoverExhausted(actions, entry, mark)
                 continue
             }

@@ -14,6 +14,7 @@ import org.krost.unidrive.AccountOwner
 import org.krost.unidrive.engine.ScopeState
 import org.krost.unidrive.onedrive.OneDriveProvider
 import org.krost.unidrive.sync.ConflictLog
+import org.krost.unidrive.sync.maxPendingAttempts
 import org.krost.unidrive.sync.verifyIntegritySetting
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcProgressReporter
@@ -575,11 +576,10 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                 maxDeleteAbsolute = config.maxDeleteAbsolute,
                 maxDeletePerSubtreePercent = config.maxDeletePerSubtreePercent,
                 maxDeleteMajority = config.maxDeleteMajority,
-                verifyIntegrity = config.verifyIntegritySetting(profile.name),
+                verifyIntegrity = config.verifyIntegritySetting(profile.name), maxPendingAttempts = config.maxPendingAttempts(profile.name),
                 providerId = profile.type,
-                // Cache namespace keyed per-account (profile.name), not per-type:
-                // two accounts of the same provider type must not share one
-                // hydration cache dir and collide on identical remote paths.
+                // Cache namespace keyed per-account (profile.name), not per-type: two accounts of the same
+                // provider type must not share one hydration cache dir and collide on identical remote paths.
                 cacheKey = profile.name,
                 useTrash = config.useTrash,
                 includeShared = profile.rawProvider?.include_shared == true,

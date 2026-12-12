@@ -101,6 +101,12 @@
             "minimum": 1,
             "maximum": 16
           },
+          "max_pending_attempts": {
+            "description": "Maximum total attempts to apply a remote delete, folder creation, or move locally, including the first attempt. A value of 1 allows zero retries. Default 8.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
           "upload_queue_depth": {
             "description": "How many mount uploads may wait to run before an open_write is held back until a slot frees (back-pressure towards the client). Mount profiles only. Default 256.",
             "type": "integer",

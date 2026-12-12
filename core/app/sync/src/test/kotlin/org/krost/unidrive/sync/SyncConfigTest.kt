@@ -8,6 +8,15 @@ import kotlin.test.*
 import org.krost.unidrive.testing.TestScratch
 
 class SyncConfigTest {
+    @Test
+    fun `a positional provider queue depth still sets the upload queue depth`() {
+        val provider = SyncConfig.ProviderConfig(emptyList(), emptyList(), emptyMap(), emptyList(), null, null, 2, 23)
+
+        assertEquals(2, provider.maxConcurrentLargeDownloadsOverride)
+        assertEquals(23, provider.uploadQueueDepth)
+        assertNull(provider.maxPendingAttemptsOverride)
+    }
+
     private lateinit var tmpDir: Path
 
     @BeforeTest
