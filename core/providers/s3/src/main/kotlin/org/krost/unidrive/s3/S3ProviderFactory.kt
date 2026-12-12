@@ -122,13 +122,6 @@ class S3ProviderFactory : ProviderFactory {
             PromptSpec(key = "secret_access_key", label = "Secret access key", isMasked = true),
         )
 
-    override fun envVarMappings(): Map<String, String> =
-        mapOf(
-            "S3_BUCKET" to "bucket",
-            "AWS_ACCESS_KEY_ID" to "access_key_id",
-            "AWS_SECRET_ACCESS_KEY" to "secret_access_key",
-        )
-
     private companion object {
         val BUCKET_NAME = Regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
     }

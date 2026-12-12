@@ -317,15 +317,11 @@ on to the processes the engine starts, except the daemon it autospawns.
 
 ### `S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
 
-Read by `unidrive profile add --type s3` for a field that no `--option` gives:
-the profile is created and the value is not written to `config.toml`. When the
-config does hold the field, a command prints a warning that the environment
-variable is ignored. The provider itself does not read them when a profile
-starts: a profile whose `config.toml` (or vault) lacks the field is refused
-with `Required property '<field>' is missing`, whatever the environment holds.
-See `core/providers/s3/README.md`.
-- **Code:** `core/providers/s3/src/main/kotlin/org/krost/unidrive/s3/S3ProviderFactory.kt` (`envVarMappings`),
-  `core/app/cli/src/main/kotlin/org/krost/unidrive/cli/ProfileCreate.kt`.
+Not read. Neither `unidrive profile add --type s3` nor the start of an S3 profile
+takes a value from them (#1475): the bucket and the keys come from `config.toml`
+(protected per field) or `profile add --secret-stdin`, and a profile that lacks
+one is refused with `Required property '<field>' is missing`. See
+`core/providers/s3/README.md`.
 
 ### `UNIDRIVE_DROPBOX_CLIENT_ID`, `UNIDRIVE_DROPBOX_OAUTH_PORT`
 
