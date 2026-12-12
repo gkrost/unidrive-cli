@@ -35,6 +35,11 @@ private fun stdinLineOrNull(): CharArray? {
 internal const val STALE_MARKER_WARNING =
     "the new passphrase is in effect (the old one no longer opens the vault), but the stale sealing marker beside the vault could not be removed; it stays until the next vault read repairs it"
 
+/** Sealing was switched in the vault and the credential files were rewritten, but the stale sealing marker could not be removed. */
+internal const val SEAL_STALE_MARKER_WARNING =
+    "the sealing setting is changed in the vault, but the stale sealing marker beside the vault could not be removed; " +
+        "a locked start keeps treating sealing as on until the next vault read repairs it"
+
 private fun requireStdinSecret(flag: String): CharArray =
     stdinLineOrNull() ?: throw LifecycleError("invalid_request", "$flag was given but standard input held no passphrase")
 
@@ -317,10 +322,12 @@ internal fun vaultSealCredentialsJson(
         requireFlags(passphraseStdin, message = "--json needs --passphrase-stdin; it never prompts")
         val passphrase = requireStdinSecret("--passphrase-stdin")
         try {
-            val written =
+            // writeReporting: a committed write whose stale marker could not be removed is reported, not thrown
+            // (#1386, as #1362 does for change-passphrase); the credential files are rewritten either way.
+            val (written, outcome) =
                 badPassphraseAsRefusal {
                     ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
-                        withCredentialSeal(vault.read(passphrase), enabled).also { vault.write(passphrase, it) }
+                        withCredentialSeal(vault.read(passphrase), enabled).let { it to vault.writeReporting(passphrase, it) }
                     }
                 }
             val (profiles, configSecrets) = migrateUnderVaultPolicy(configDir, written).toJson()
@@ -329,6 +336,9 @@ internal fun vaultSealCredentialsJson(
                 put("sealing", if (enabled) "on" else "off")
                 put("profiles", profiles)
                 put("config_secrets", configSecrets)
+                if (outcome is VaultWriteOutcome.CommittedMarkerStale) {
+                    putJsonArray("warnings") { add(JsonPrimitive(SEAL_STALE_MARKER_WARNING)) }
+                }
             }
         } finally {
             passphrase.fill('\u0000')

@@ -849,9 +849,10 @@ class VaultSealCredentialsCommand : java.util.concurrent.Callable<Int> {
         val passphrase =
             if (passphraseStdin) readPassphraseStdin("--passphrase-stdin") else readPassphrase("Vault passphrase: ")
         // The vault writers serialize on the config lock (vault encrypt / decrypt / forget).
-        val written =
+        // writeReporting (#1386): a stale marker that cannot be removed is a warning after the report, not a failure.
+        val (written, outcome) =
             ConfigFileTransaction.withLock(baseDir.resolve("config.toml")) {
-                withCredentialSeal(vault.read(passphrase), enabled).also { vault.write(passphrase, it) }
+                withCredentialSeal(vault.read(passphrase), enabled).let { it to vault.writeReporting(passphrase, it) }
             }
         val report = migrateUnderVaultPolicy(baseDir, written)
         println(
@@ -865,6 +866,7 @@ class VaultSealCredentialsCommand : java.util.concurrent.Callable<Int> {
             },
         )
         report.humanLines().forEach(::println)
+        if (outcome is org.krost.unidrive.sync.VaultWriteOutcome.CommittedMarkerStale) System.err.println("Warning: $SEAL_STALE_MARKER_WARNING.")
         return 0
     }
 }

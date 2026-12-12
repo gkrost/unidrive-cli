@@ -2,6 +2,7 @@ package org.krost.unidrive.cli
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -19,6 +20,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -128,6 +130,95 @@ class VaultSealMigrationTest {
         val json = sealJson("off")
         assertFalse(sealed("one") || sealed("two"), "no token file is sealed after off")
         assertEquals("migrated", json.profile("one").getValue("files").jsonPrimitive.content)
+    }
+
+    /** Sealing is on, and the marker beside the vault is a non-empty directory, so no remove can succeed (#1386). */
+    private fun stickMarker(): Path {
+        val marker = dir.resolve("vault.enc.sealing")
+        Files.deleteIfExists(marker)
+        Files.createDirectory(marker)
+        Files.writeString(marker.resolve("occupant"), "x")
+        return marker
+    }
+
+    @Test
+    fun `seal off whose stale marker cannot be removed is a committed write and reports the marker as a warning`() {
+        sealJson("on")
+        assertTrue(sealed("one"))
+        val marker = stickMarker()
+        val (code, out, err) = runCapturing("vault", "seal-credentials", "off", "--passphrase-stdin", "--json")
+        assertEquals(0, code, "the vault moved, so the write is committed and not a failure; reply $out ${err.take(200)}")
+        val reply = Json.parseToJsonElement(out.trim()).jsonObject
+        assertTrue(reply.getValue("ok").jsonPrimitive.boolean, out)
+        assertEquals("off", reply.getValue("sealing").jsonPrimitive.content)
+        assertFalse(reply["warnings"]?.jsonArray.isNullOrEmpty(), "the stale marker is reported, as change-passphrase reports it: $out")
+        assertFalse(sealed("one"), "the credential files are rewritten platform-only by the same command")
+        assertEquals("migrated", reply.getValue("config_secrets").jsonPrimitive.content, "config.toml is migrated in the same command: $out")
+        assertEquals("false", vaultSeal()?.get("enabled"), "the vault itself says sealing off: the write committed")
+        assertTrue(Files.isDirectory(marker), "the stale marker over-locks until the next read repairs it")
+    }
+
+    @Test
+    fun `seal off with an unremovable marker prints the report and the warning and exits 0`() {
+        sealJson("on")
+        stickMarker()
+        val (code, out, err) = runCapturing("vault", "seal-credentials", "off", "--passphrase-stdin")
+        assertEquals(0, code, "stdout $out stderr ${err.take(200)}")
+        assertTrue("Credential sealing is off" in out, out)
+        assertTrue(out.contains("Profile one: files migrated") && out.contains("Profile two: files migrated"), "the per-profile lines follow: $out")
+        assertTrue(err.contains("Warning") && err.contains("sealing marker"), err)
+        assertFalse(out.contains("Warning"), "the warning goes to stderr, the report alone to stdout: $out")
+        assertFalse(sealed("one") || sealed("two"), "the credential files are rewritten platform-only by the same command")
+    }
+
+    @Test
+    fun `seal on and off with a removable marker report no warning`() {
+        val on = sealJson("on")
+        val off = sealJson("off")
+        assertNull(on["warnings"], on.toString())
+        assertNull(off["warnings"], off.toString())
+    }
+
+    /** The seal section of the vault as it is on disk, or null when the vault has none. */
+    private fun vaultSeal(): Map<String, String>? = Vault(dir.resolve("vault.enc")).read(pass.toCharArray())[CREDENTIAL_SEAL_SECTION]
+
+    /**
+     * The vault's commit lock is a non-empty directory, so every vault write fails before the replace (the old vault
+     * stands); a read does not need the lock. The marker's own create failure is pinned in `VaultTest` (a read of a
+     * sealing-off vault removes whatever stands at the marker's name, so this level cannot plant one).
+     */
+    private fun blockVaultWrites() {
+        val lock = dir.resolve("vault.enc.lock")
+        Files.deleteIfExists(lock)
+        Files.createDirectory(lock)
+        Files.writeString(lock.resolve("occupant"), "x")
+    }
+
+    @Test
+    fun `seal on whose vault write fails is a failure that seals no file under the uncommitted key`() {
+        blockVaultWrites()
+        for (extra in listOf(arrayOf("--json"), emptyArray())) {
+            val (code, out, err) = runCapturing("vault", "seal-credentials", "on", "--passphrase-stdin", *extra)
+            assertEquals(1, code, "${extra.toList()}: stdout $out stderr ${err.take(200)}")
+            assertFalse(out.contains("\"ok\":true") || out.contains("Credential sealing is on"), "no success is reported: $out")
+            assertTrue(vaultSeal()?.get("enabled") != "true", "${extra.toList()}: the old vault stands, sealing off")
+            assertFalse(Files.exists(dir.resolve("vault.enc.sealing")), "${extra.toList()}: no marker appeared")
+            assertFalse(sealed("one") || sealed("two"), "${extra.toList()}: no file is sealed under a key the vault does not hold")
+        }
+    }
+
+    @Test
+    fun `seal off whose vault write fails is a failure that keeps sealing on and every file sealed`() {
+        sealJson("on")
+        blockVaultWrites()
+        for (extra in listOf(arrayOf("--json"), emptyArray())) {
+            val (code, out, err) = runCapturing("vault", "seal-credentials", "off", "--passphrase-stdin", *extra)
+            assertEquals(1, code, "${extra.toList()}: stdout $out stderr ${err.take(200)}")
+            assertFalse(out.contains("\"ok\":true") || out.contains("Credential sealing is off"), "no success is reported: $out")
+            assertEquals("true", vaultSeal()?.get("enabled"), "${extra.toList()}: the old vault stands, sealing on")
+            assertTrue(Files.isRegularFile(dir.resolve("vault.enc.sealing")), "${extra.toList()}: the marker stays with it")
+            assertTrue(sealed("one") && sealed("two"), "${extra.toList()}: the migration did not run, every file stays sealed")
+        }
     }
 
     @Test
