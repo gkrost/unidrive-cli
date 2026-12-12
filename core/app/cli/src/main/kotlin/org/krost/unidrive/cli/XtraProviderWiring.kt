@@ -138,7 +138,7 @@ internal fun Main.xtraPassphrase(sources: PassphraseSources, reason: String = XT
                 throw LifecycleError(
                     "xtra_passphrase_required",
                     "$reason but no passphrase is available: ${resolution.detail}; set UNIDRIVE_XTRA_PASS, " +
-                        "a systemd credential named unidrive-xtra-pass, `unidrive vault xtra-set`, or [general] unlock_helper",
+                        "a systemd credential named ${FrozenNames.SYSTEMD_CREDENTIAL_XTRA_PASS}, `unidrive vault xtra-set`, or [general] unlock_helper",
                 )
             } else if (resolution.consoleWasPresent) {
                 System.err.println("Error: could not read passphrase.")
@@ -148,7 +148,7 @@ internal fun Main.xtraPassphrase(sources: PassphraseSources, reason: String = XT
             } else {
                 System.err.println("Error: $reason but no passphrase is available: ${resolution.detail}.")
                 System.err.println(
-                    "Configure UNIDRIVE_XTRA_PASS, a systemd credential named unidrive-xtra-pass, " +
+                    "Configure UNIDRIVE_XTRA_PASS, a systemd credential named ${FrozenNames.SYSTEMD_CREDENTIAL_XTRA_PASS}, " +
                         "`unidrive vault xtra-set`, or [general] unlock_helper (docs/dev/specs/unlock-helper-protocol.md).",
                 )
                 error("no X-tra passphrase available")

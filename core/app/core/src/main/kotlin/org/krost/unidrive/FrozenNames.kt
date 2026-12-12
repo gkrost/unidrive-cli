@@ -47,9 +47,6 @@ object FrozenNames {
     /** The value of the `application` attribute of every Secret Service entry. */
     const val SECRET_SERVICE_APPLICATION = "unidrive"
 
-    /** The label of every Secret Service entry, shown in the user's keyring manager and matched by their own tools. */
-    const val SECRET_SERVICE_LABEL = "Unidrive provider credentials"
-
     /** The macOS Keychain service of the provider credentials. */
     const val KEYCHAIN_SERVICE = "org.krost.unidrive.provider-credentials"
 
@@ -77,7 +74,8 @@ object FrozenNames {
     const val IPC_CLIENT_CLI = "unidrive-cli"
     const val IPC_CLIENT_WINDOWS = "unidrive-win"
 
-    /** The correlation header sent with every provider request (RequestIdPlugin); provider support quotes it back. */
+    /** The correlation header sent with every provider request (RequestIdPlugin); provider support quotes it back.
+     *  Frozen by owner decision, although it goes on the wire to the providers. */
     const val REQUEST_ID_HEADER = "X-Unidrive-Request-Id"
 
     // ── Files and folders on disk and on the cloud ──────────────────────────────────────────────────────────────
@@ -96,6 +94,15 @@ object FrozenNames {
     /** The suffix of every staging file (`*.unidrive-tmp`) the sweepers match. */
     const val STAGING_SUFFIX = ".unidrive-tmp"
 
+    /** Prefixes of the temp folders in `java.io.tmpdir` that a later run sweeps by name: the X-tra plaintext staging
+     *  (XtraStaging), the dry-run state.db snapshot (StateDatabase) and the relocation scratch (CloudRelocator). */
+    const val XTRA_STAGING_DIR_PREFIX = "unidrive-xtra-"
+    const val DRYRUN_SNAPSHOT_DIR_PREFIX = "unidrive-dryrun-"
+    const val RELOCATE_TEMP_DIR_PREFIX = "unidrive-relocate-"
+
+    /** The prefix of the probe file a local-folder root is tested for writes with (RootAccess). */
+    const val WRITE_PROBE_PREFIX = ".unidrive-write-probe"
+
     /** The infix of the tracking engine's download staging file (`.<name>.unidrive-download-<uuid>`), matched by the
      *  default excludes, the ignore tree and the resumable-staging sweep. */
     const val DOWNLOAD_STAGING_INFIX = ".unidrive-download-"
@@ -105,6 +112,14 @@ object FrozenNames {
 
     /** The FUSE fsname the Linux mount sets (its run.rs) and StaleMountDetector matches in /proc/self/mounts. */
     const val FUSE_FSNAME = "unidrive"
+
+    /** The folder under each per-user root that holds the config, the tokens, state.db and the logs:
+     *  `~/.config/unidrive`, `~/.local/share/unidrive`, `%APPDATA%\unidrive`, `%LOCALAPPDATA%\unidrive` (logback.xml's LOG_DIR). */
+    const val DATA_DIR_NAME = "unidrive"
+
+    /** The Linux mount's binary, and the system folder it is installed into (or `~/.local/lib/<DATA_DIR_NAME>`). */
+    const val MOUNT_BINARY_NAME = "unidrive-mount"
+    const val SYSTEM_LIB_DIR = "/usr/lib/unidrive"
 
     /** The log files: the shared `unidrive.<date>.log` (logback.xml) and a long-running process's `unidrive-<profile>.log`. */
     const val LOG_FILE_BASE_NAME = "unidrive"

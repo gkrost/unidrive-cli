@@ -1,5 +1,6 @@
 package org.krost.unidrive.xtra
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.PathUploadSource
 import org.krost.unidrive.UploadSource
 import org.krost.unidrive.io.createOwnerOnlyTempDirectory
@@ -20,7 +21,7 @@ import java.util.concurrent.TimeUnit
  * `xtra-*.tmp` files of versions that staged in the temp root itself, each when untouched for a day.
  */
 internal object XtraStaging {
-    private const val DIR_PREFIX = "unidrive-xtra-"
+    private const val DIR_PREFIX = FrozenNames.XTRA_STAGING_DIR_PREFIX
     private val staleMillis = TimeUnit.DAYS.toMillis(1)
 
     @Volatile private var dir: Path? = null

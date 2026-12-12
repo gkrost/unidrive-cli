@@ -66,7 +66,7 @@ class LinuxSecretServiceCredentialProtector(
     private fun storeArgs(key: String, revision: String): List<String> =
         listOf(
             "store",
-            "--label=${FrozenNames.SECRET_SERVICE_LABEL}",
+            "--label=Unidrive provider credentials",
             "application",
             FrozenNames.SECRET_SERVICE_APPLICATION,
             "credential",

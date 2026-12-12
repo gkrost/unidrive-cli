@@ -41,6 +41,20 @@ class FrozenNamesOutsideKotlinTest {
     }
 
     @Test
+    fun `logback writes into the DATA_DIR_NAME folder`() {
+        val xml =
+            javaClass.classLoader.getResourceAsStream("logback.xml")?.use { String(it.readAllBytes()) }
+                ?: fail("logback.xml not on the test classpath")
+        assertTrue("<property name=\"LOG_DIR\" value=\"\${LOCALAPPDATA:-\${user.home}/.local/share}/${FrozenNames.DATA_DIR_NAME}\"/>" in xml)
+    }
+
+    @Test
+    fun `install sh deletes the stale startup caches by AOT_CACHE_FILE and CDS_ARCHIVE_FILE`() {
+        val lines = repoFile("dist/install.sh").lines().map { it.trim() }
+        assertTrue("rm -f \"\${INSTALL_LIB}/${FrozenNames.CDS_ARCHIVE_FILE}\" \"\${INSTALL_LIB}/${FrozenNames.AOT_CACHE_FILE}\"" in lines)
+    }
+
+    @Test
     fun `the launchers name the startup caches AOT_CACHE_FILE and CDS_ARCHIVE_FILE`() {
         val sh = repoFile("dist/launcher/unidrive.sh.tmpl")
         assertTrue("/${FrozenNames.CDS_ARCHIVE_FILE}\"" in sh)

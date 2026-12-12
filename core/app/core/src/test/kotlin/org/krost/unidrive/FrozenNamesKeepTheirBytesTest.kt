@@ -198,5 +198,23 @@ class FrozenNamesKeepTheirBytesTest {
     fun `REQUEST_ID_HEADER keeps its bytes`() = pinned("X-Unidrive-Request-Id", "582d556e6964726976652d526571756573742d4964", FrozenNames.REQUEST_ID_HEADER)
 
     @Test
-    fun `SECRET_SERVICE_LABEL keeps its bytes`() = pinned("Unidrive provider credentials", "556e6964726976652070726f76696465722063726564656e7469616c73", FrozenNames.SECRET_SERVICE_LABEL)
+    fun `DATA_DIR_NAME keeps its bytes`() = pinned("unidrive", "756e696472697665", FrozenNames.DATA_DIR_NAME)
+
+    @Test
+    fun `MOUNT_BINARY_NAME keeps its bytes`() = pinned("unidrive-mount", "756e6964726976652d6d6f756e74", FrozenNames.MOUNT_BINARY_NAME)
+
+    @Test
+    fun `SYSTEM_LIB_DIR keeps its bytes`() = pinned("/usr/lib/unidrive", "2f7573722f6c69622f756e696472697665", FrozenNames.SYSTEM_LIB_DIR)
+
+    @Test
+    fun `XTRA_STAGING_DIR_PREFIX keeps its bytes`() = pinned("unidrive-xtra-", "756e6964726976652d787472612d", FrozenNames.XTRA_STAGING_DIR_PREFIX)
+
+    @Test
+    fun `DRYRUN_SNAPSHOT_DIR_PREFIX keeps its bytes`() = pinned("unidrive-dryrun-", "756e6964726976652d64727972756e2d", FrozenNames.DRYRUN_SNAPSHOT_DIR_PREFIX)
+
+    @Test
+    fun `RELOCATE_TEMP_DIR_PREFIX keeps its bytes`() = pinned("unidrive-relocate-", "756e6964726976652d72656c6f636174652d", FrozenNames.RELOCATE_TEMP_DIR_PREFIX)
+
+    @Test
+    fun `WRITE_PROBE_PREFIX keeps its bytes`() = pinned(".unidrive-write-probe", "2e756e6964726976652d77726974652d70726f6265", FrozenNames.WRITE_PROBE_PREFIX)
 }

@@ -1,5 +1,6 @@
 package org.krost.unidrive.cli
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.childProcessBuilder
 import org.krost.unidrive.io.stripPassphrases
 import org.krost.unidrive.sync.IpcAuth
@@ -142,9 +143,9 @@ class MountCommand : Runnable {
         fun searchLocations(): List<Path> =
             listOf(
                 // The per-user location the tarball and `install.sh` write.
-                Paths.get(System.getProperty("user.home"), ".local", "lib", "unidrive", "unidrive-mount"),
+                Paths.get(System.getProperty("user.home"), ".local", "lib", FrozenNames.DATA_DIR_NAME, FrozenNames.MOUNT_BINARY_NAME),
                 // The system-wide location the deb/rpm/AUR packages write.
-                Paths.get("/", "usr", "lib", "unidrive", "unidrive-mount"),
+                Paths.get(FrozenNames.SYSTEM_LIB_DIR, FrozenNames.MOUNT_BINARY_NAME),
             )
 
         /**

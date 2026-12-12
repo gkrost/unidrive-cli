@@ -122,7 +122,7 @@ object StaleMountDetector {
      */
     internal fun cmdlineServesMount(args: List<String>, mountpoint: String): Boolean {
         if (args.isEmpty()) return false
-        val isUnidriveMount = args[0].substringAfterLast('/') == "unidrive-mount"
+        val isUnidriveMount = args[0].substringAfterLast('/') == FrozenNames.MOUNT_BINARY_NAME
         if (!isUnidriveMount) return false
         val mountIdx = args.indexOf("--mount")
         return mountIdx >= 0 && mountIdx + 1 < args.size && args[mountIdx + 1] == mountpoint
@@ -155,7 +155,7 @@ object StaleMountDetector {
      */
     internal fun cmdlineServesSocket(args: List<String>, socketPath: String): Boolean {
         if (args.isEmpty()) return false
-        val isUnidriveMount = args[0].substringAfterLast('/') == "unidrive-mount"
+        val isUnidriveMount = args[0].substringAfterLast('/') == FrozenNames.MOUNT_BINARY_NAME
         if (!isUnidriveMount) return false
         val ipcIdx = args.indexOf("--ipc")
         return ipcIdx >= 0 && ipcIdx + 1 < args.size && args[ipcIdx + 1] == socketPath

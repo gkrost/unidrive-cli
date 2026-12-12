@@ -237,7 +237,12 @@ class ResumableStaging private constructor(
         private const val NAME_MAX_BYTES = 255
         private val CONTENT_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
 
-        private val ONE_ATTEMPT_NAME = Regex("""\.(?:hydrating|unidrive-download)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$""")
+        // `.hydrating-<uuid>`, or the tracking engine's download staging name, matched by the constant it is written with (#1480).
+        private val ONE_ATTEMPT_NAME =
+            Regex(
+                """(?:\.hydrating-|""" + Regex.escape(FrozenNames.DOWNLOAD_STAGING_INFIX) +
+                    """)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$""",
+            )
 
         private fun namesFor(destination: Path): Pair<Path, Path>? {
             val name = destination.fileName?.toString() ?: return null

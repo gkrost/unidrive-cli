@@ -255,9 +255,9 @@ object DaemonAutospawn {
             val localAppData =
                 env("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
                     ?: Path.of(props("user.home"), "AppData", "Local").toString()
-            Path.of(localAppData, "unidrive", "diagnostics")
+            Path.of(localAppData, FrozenNames.DATA_DIR_NAME, "diagnostics")
         } else {
-            Path.of(props("user.home"), ".local", "share", "unidrive", "diagnostics")
+            Path.of(props("user.home"), ".local", "share", FrozenNames.DATA_DIR_NAME, "diagnostics")
         }
     }
 

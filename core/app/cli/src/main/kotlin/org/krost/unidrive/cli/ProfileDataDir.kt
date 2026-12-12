@@ -1,5 +1,6 @@
 package org.krost.unidrive.cli
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.Os
 import org.krost.unidrive.sync.ConflictLog
 import java.nio.file.Path
@@ -17,9 +18,9 @@ internal fun profileDataDir(
     userHome: String = System.getProperty("user.home"),
 ): Path =
     if (windows) {
-        Paths.get(env("LOCALAPPDATA") ?: userHome, "unidrive", profileName)
+        Paths.get(env("LOCALAPPDATA") ?: userHome, FrozenNames.DATA_DIR_NAME, profileName)
     } else {
-        Paths.get(env("HOME") ?: userHome, ".local", "share", "unidrive", profileName)
+        Paths.get(env("HOME") ?: userHome, ".local", "share", FrozenNames.DATA_DIR_NAME, profileName)
     }
 
 /**
