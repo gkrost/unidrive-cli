@@ -59,7 +59,7 @@ internal fun keepOverwrittenArchiveName(
             .ofPattern("yyyy-MM-dd'T'HH-mm-ss")
             .withZone(ZoneOffset.UTC)
             .format(now)
-    val tail = ".unidrive-prev-$stamp" + (if (counter <= 1) "" else "-$counter")
+    val tail = "${org.krost.unidrive.FrozenNames.ARCHIVE_PREV_INFIX}$stamp" + (if (counter <= 1) "" else "-$counter")
     return fitGeneratedStem(plainName, tail, type, strict) + tail
 }
 

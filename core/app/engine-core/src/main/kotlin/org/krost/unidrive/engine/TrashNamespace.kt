@@ -1,6 +1,7 @@
 package org.krost.unidrive.engine
 
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.FrozenNames
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -32,7 +33,7 @@ class TrashNamespace(
 
     companion object {
         /** The remote id of the root's row: the stable internal key, whatever the root is called. */
-        const val ROOT_ID: String = "unidrive:trash"
+        const val ROOT_ID: String = FrozenNames.TRASH_NAMESPACE_ID
 
         /** True when [remoteId] is a key of the namespace's own folders: the root's, or one on the way down to a trashed item. */
         fun isOwnKey(remoteId: String): Boolean = PlacedNamespace.ownKey(ROOT_ID, remoteId)

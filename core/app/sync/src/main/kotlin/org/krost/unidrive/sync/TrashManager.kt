@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.LinkedEntries
 import org.krost.unidrive.io.engineKey
 import org.krost.unidrive.io.engineRelative
@@ -16,7 +17,7 @@ import kotlin.io.path.*
 class TrashManager(
     private val syncRoot: Path,
 ) {
-    private val trashDir: Path = syncRoot.resolve(".unidrive-trash")
+    private val trashDir: Path = syncRoot.resolve(FrozenNames.TRASH_DIR_NAME)
 
     // The source and the trash key both come from the contained path: a remote name with `..`
     // segments must never move a file from outside the sync root, nor into a slot outside the trash.

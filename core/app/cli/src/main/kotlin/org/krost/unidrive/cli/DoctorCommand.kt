@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.engine.CursorState
 import org.krost.unidrive.engine.CursorStateView
 import org.krost.unidrive.engine.QuotaState
@@ -416,7 +417,7 @@ class DoctorCommand : Runnable {
         var scanned = 0
         var excluded = 0
         val sampleOrphans = mutableListOf<String>()
-        val sidecarDirs = setOf(".unidrive-trash", ".unidrive-versions")
+        val sidecarDirs = setOf(FrozenNames.TRASH_DIR_NAME, FrozenNames.VERSIONS_DIR_NAME)
         Files.walk(syncRoot).use { stream ->
             for (p in stream.iterator()) {
                 if (p == syncRoot) continue

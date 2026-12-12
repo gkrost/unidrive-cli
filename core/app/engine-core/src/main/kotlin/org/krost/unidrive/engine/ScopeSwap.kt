@@ -1,6 +1,7 @@
 package org.krost.unidrive.engine
 
 import kotlinx.coroutines.delay
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.sync.SyncScope
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -199,7 +200,7 @@ class ScopeSwap(
          * back for optimistic concurrency.
          */
         fun versionOf(scope: List<String>): String {
-            val digest = MessageDigest.getInstance("SHA-256").digest(("unidrive-scope-v1\n" + SyncScope.normalize(scope).joinToString("\n")).toByteArray(Charsets.UTF_8))
+            val digest = MessageDigest.getInstance("SHA-256").digest((FrozenNames.SCOPE_VERSION_SALT + SyncScope.normalize(scope).joinToString("\n")).toByteArray(Charsets.UTF_8))
             return digest.joinToString("") { "%02x".format(it) }.take(VERSION_HEX_CHARS)
         }
 

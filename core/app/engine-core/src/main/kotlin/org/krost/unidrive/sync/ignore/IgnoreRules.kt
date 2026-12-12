@@ -1,6 +1,7 @@
 package org.krost.unidrive.sync.ignore
 
 import java.text.Normalizer
+import org.krost.unidrive.FrozenNames
 
 /**
  * One rule line, as `git check-ignore -v` reports it.
@@ -42,7 +43,7 @@ class IgnoreRules private constructor(
     internal val compiled: List<CompiledRule>,
 ) {
     companion object {
-        const val DEFAULT_SOURCE = ".unidrive.ignore"
+        const val DEFAULT_SOURCE = FrozenNames.IGNORE_FILE_NAME
 
         /**
          * Parses rule-file [text] with the line syntax of `gitignore`:

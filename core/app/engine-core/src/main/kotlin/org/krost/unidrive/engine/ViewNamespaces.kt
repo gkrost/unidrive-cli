@@ -1,5 +1,6 @@
 package org.krost.unidrive.engine
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.ViewKind
 import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.PathNormalizer
@@ -203,7 +204,7 @@ class ViewNamespaces(
 
     companion object {
         /** What every key of a view root and of an entry in a view starts with. */
-        const val ROOT_KEY_PREFIX: String = "unidrive:view:"
+        const val ROOT_KEY_PREFIX: String = FrozenNames.VIEW_NAMESPACE_PREFIX
 
         /** The views of a profile that shows none. */
         val NONE: ViewNamespaces = ViewNamespaces()

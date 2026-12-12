@@ -5,6 +5,7 @@ import java.nio.file.NoSuchFileException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import org.krost.unidrive.FrozenNames
 
 /** The built-in rules, in git syntax. */
 object IgnoreDefaults {
@@ -16,9 +17,9 @@ object IgnoreDefaults {
      * The engine's own folders at the sync root. Checked before everything else: no rule can re-include them. Every
      * one starts with [OPERATIONAL_PREFIX], so other paths skip the check.
      */
-    val OPERATIONAL: List<String> = listOf("/.unidrive-trash", "/.unidrive-versions")
+    val OPERATIONAL: List<String> = listOf("/" + FrozenNames.TRASH_DIR_NAME, "/" + FrozenNames.VERSIONS_DIR_NAME)
 
-    const val OPERATIONAL_PREFIX = ".unidrive-"
+    const val OPERATIONAL_PREFIX = FrozenNames.OPERATIONAL_PREFIX
 
     /**
      * Content defaults, the lowest layer: any rule of the account or of a rule file overrides them (`!.git`).
@@ -30,7 +31,7 @@ object IgnoreDefaults {
         listOf(
             ".git", ".svn", ".hg", ".bzr",
             ".directory.lock", ".DS_Store", "._*", "Thumbs.db", "ehthumbs.db", "desktop.ini",
-            "~\$*", "*.part", "*.crdownload", "*.swp", "*.swx", "*.tmp", "*.unidrive-tmp", "*.unidrive-download-*", "*~",
+            "~\$*", "*.part", "*.crdownload", "*.swp", "*.swx", "*.tmp", "*${FrozenNames.STAGING_SUFFIX}", "*${FrozenNames.DOWNLOAD_STAGING_INFIX}*", "*~",
             // #757: Windows shell caches and volume folders, LibreOffice locks, macOS volume metadata. `Icon\r` (a folder's
             // custom icon) is written with its CR doubled: the parser strips one trailing CR as a line ending.
             "ehthumbs_vista.db", "IconCache.db", "Thumbs.db:encryptable", "\$RECYCLE.BIN", "System Volume Information",

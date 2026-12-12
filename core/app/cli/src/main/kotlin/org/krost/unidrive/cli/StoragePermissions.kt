@@ -1,6 +1,7 @@
 package org.krost.unidrive.cli
 
 import org.krost.unidrive.AccountName
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.OwnerOnly
 import org.slf4j.LoggerFactory
@@ -88,7 +89,7 @@ internal object StoragePermissions {
     }
 
     fun defaultLogDir(): Path =
-        Paths.get(System.getenv("LOCALAPPDATA") ?: Paths.get(System.getProperty("user.home"), ".local", "share").toString(), "unidrive")
+        Paths.get(System.getenv("LOCALAPPDATA") ?: Paths.get(System.getProperty("user.home"), ".local", "share").toString(), FrozenNames.DATA_DIR_NAME)
 
     // Changing a folder that already holds many files takes a while on Windows (the entries of every
     // file in it are re-derived), so a change is logged with its duration.

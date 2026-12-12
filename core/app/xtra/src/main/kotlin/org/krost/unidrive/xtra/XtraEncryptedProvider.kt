@@ -8,6 +8,7 @@ import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.ContentProof
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.PathUploadSource
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.DownloadReceipt
@@ -385,7 +386,7 @@ private suspend fun decryptStaged(
 ) {
     val absolute = destination.toAbsolutePath()
     Files.createDirectories(absolute.parent)
-    val staging = absolute.resolveSibling(stagingSiblingName(absolute.fileName.toString(), ".${UUID.randomUUID()}.unidrive-tmp"))
+    val staging = absolute.resolveSibling(stagingSiblingName(absolute.fileName.toString(), ".${UUID.randomUUID()}${FrozenNames.STAGING_SUFFIX}"))
     try {
         createOwnerOnlyStagingFile(staging)
         FileOutputStream(staging.toFile()).use { out ->

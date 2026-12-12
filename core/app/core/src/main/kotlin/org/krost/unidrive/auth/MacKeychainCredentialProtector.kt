@@ -1,5 +1,6 @@
 package org.krost.unidrive.auth
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.Os
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -64,7 +65,7 @@ class MacKeychainCredentialProtector : CredentialProtector {
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(id.toByteArray(StandardCharsets.UTF_8)))
 
     companion object {
-        const val STORED_PREFIX = "unidrive-keychain-v1:"
+        const val STORED_PREFIX = FrozenNames.CREDENTIAL_PREFIX_KEYCHAIN
     }
 }
 
@@ -309,7 +310,7 @@ private class MacKeychain {
     }
 
     companion object {
-        const val SERVICE = "org.krost.unidrive.provider-credentials"
+        const val SERVICE = FrozenNames.KEYCHAIN_SERVICE
         const val UTF8_ENCODING = 0x08000100
         const val ERR_SEC_SUCCESS = 0
         const val ERR_SEC_ITEM_NOT_FOUND = -25300

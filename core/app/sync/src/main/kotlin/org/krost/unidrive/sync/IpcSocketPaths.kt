@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.Os
 import org.krost.unidrive.io.OwnerOnly
 import java.nio.file.Files
@@ -17,7 +18,7 @@ internal object IpcSocketPaths {
     // A unix socket path holds 108 bytes with its terminating NUL; a longer one cannot be bound.
     const val MAX_UNIX_SOCKET_PATH_BYTES = 107
 
-    fun socketBaseName(profileName: String): String = "unidrive-${canonicalDiskName(profileName, diskNameDirectory())}.sock"
+    fun socketBaseName(profileName: String): String = FrozenNames.IPC_SOCKET_PREFIX + canonicalDiskName(profileName, diskNameDirectory()) + FrozenNames.IPC_SOCKET_SUFFIX
 
     /** archive#135: the one canonical on-disk name for a profile — see [ProfileDiskName.canonicalDiskName]. */
     fun canonicalDiskName(profileName: String): String = ProfileDiskName.canonicalDiskName(profileName)
@@ -99,9 +100,9 @@ internal object IpcSocketPaths {
         profileName: String,
         nameDir: Path,
     ): Path {
-        val result = dir.resolve("unidrive-${canonicalDiskName(profileName, nameDir)}.sock")
+        val result = dir.resolve(FrozenNames.IPC_SOCKET_PREFIX + canonicalDiskName(profileName, nameDir) + FrozenNames.IPC_SOCKET_SUFFIX)
         // Write .meta file when name was hashed so UI can recover the profile name
-        if (result.fileName.toString() != "unidrive-$profileName.sock") {
+        if (result.fileName.toString() != FrozenNames.IPC_SOCKET_PREFIX + profileName + FrozenNames.IPC_SOCKET_SUFFIX) {
             IpcSocketFiles.writeMetaFile(result, profileName)
         }
         return result

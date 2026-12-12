@@ -5,6 +5,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.runBlocking
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.RemoteIncompleteDownloadException
 import org.krost.unidrive.testing.TestScratch
 import java.io.IOException
@@ -217,6 +218,18 @@ class ResumableStagingTest {
     fun `a tracking download staging name is a one-attempt name`() {
         assertFalse(ResumableStaging.isPersistent(dir.resolve(".f.bin.unidrive-download-0b0c7a1e-1c1c-4c1c-8c1c-0b0c7a1e1c1c")))
         assertTrue(ResumableStaging.isPersistent(dir.resolve("f.bin")))
+    }
+
+    @Test
+    fun `the staging name TrackingEngine builds from DOWNLOAD_STAGING_INFIX is a one-attempt name`() {
+        // #1480: built as TrackingEngine builds it, so a rename of the regex literal alone fails here.
+        val uuid = "0b0c7a1e-1c1c-4c1c-8c1c-0b0c7a1e1c1c"
+        assertFalse(ResumableStaging.isPersistent(dir.resolve(".f.bin${FrozenNames.DOWNLOAD_STAGING_INFIX}$uuid")))
+        assertFalse(ResumableStaging.isPersistent(dir.resolve("f.bin.hydrating-$uuid")))
+        // Near misses: no leading dot before the infix, a dash missing, a short uuid.
+        assertTrue(ResumableStaging.isPersistent(dir.resolve("f.binunidrive-download-$uuid")))
+        assertTrue(ResumableStaging.isPersistent(dir.resolve(".f.bin.unidrive-download$uuid")))
+        assertTrue(ResumableStaging.isPersistent(dir.resolve(".f.bin${FrozenNames.DOWNLOAD_STAGING_INFIX}0b0c7a1e")))
     }
 
     @Test

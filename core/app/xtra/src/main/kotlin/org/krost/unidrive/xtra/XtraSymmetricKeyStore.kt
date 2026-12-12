@@ -1,5 +1,6 @@
 package org.krost.unidrive.xtra
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
 import java.nio.ByteBuffer
 import java.nio.file.Files
@@ -149,7 +150,7 @@ class XtraSymmetricKeyStore(
         const val KEY_FILE_LENGTH = 86
 
         /** The associated data of every file-key wrap: a wrap is never confused with another use of the master key. */
-        val WRAP_LABEL: ByteArray = "unidrive-xtra aes-gcm-sym file key v1".toByteArray(Charsets.US_ASCII)
+        val WRAP_LABEL: ByteArray = FrozenNames.XTRA_SYM_WRAP_LABEL.toByteArray(Charsets.US_ASCII)
     }
 }
 

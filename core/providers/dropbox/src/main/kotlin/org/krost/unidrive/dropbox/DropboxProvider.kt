@@ -601,7 +601,7 @@ class DropboxProvider(
     ): CloudItem {
         ready()
         if (fromPath != to && fromPath.equals(to, ignoreCase = true)) {
-            val parked = "${to.substringBeforeLast('/')}/.unidrive-case-${java.util.UUID.randomUUID().toString().take(8)}"
+            val parked = "${to.substringBeforeLast('/')}/${org.krost.unidrive.FrozenNames.CASE_PARK_PREFIX}${java.util.UUID.randomUUID().toString().take(8)}"
             moveOnce(from, parked)
             try {
                 return moveOnce(parked, to)

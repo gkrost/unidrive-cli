@@ -1,5 +1,6 @@
 package org.krost.unidrive.localfs
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.io.IOException
@@ -48,7 +49,7 @@ internal object RootAccess {
             return "root_not_readable"
         }
         try {
-            val probe = Files.createTempFile(root, ".unidrive-write-probe", null)
+            val probe = Files.createTempFile(root, FrozenNames.WRITE_PROBE_PREFIX, null)
             Files.deleteIfExists(probe)
         } catch (e: IOException) {
             log.warn("localfs root probe: cannot write {}: {}", LogPath.of(root), e.javaClass.simpleName)
@@ -63,7 +64,7 @@ internal object RootAccess {
         while (ancestor != null && !Files.exists(ancestor)) ancestor = ancestor.parent
         if (ancestor == null || !Files.isDirectory(ancestor)) return "root_not_creatable"
         return try {
-            Files.deleteIfExists(Files.createTempFile(ancestor, ".unidrive-write-probe", null))
+            Files.deleteIfExists(Files.createTempFile(ancestor, FrozenNames.WRITE_PROBE_PREFIX, null))
             null
         } catch (e: IOException) {
             log.warn("localfs root probe: cannot create {} under {}: {}", LogPath.of(root), LogPath.of(ancestor), e.javaClass.simpleName)

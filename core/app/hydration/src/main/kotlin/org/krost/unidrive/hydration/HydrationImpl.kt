@@ -477,7 +477,7 @@ class HydrationImpl(
         private const val HTTP_PAYMENT_REQUIRED = 402
 
         // gkrost/unidrive-cli#182: the name a replaced file has while the source takes its name ([parkingPathFor]).
-        private const val REPLACE_PARKING_SUFFIX = ".unidrive-replaced"
+        private const val REPLACE_PARKING_SUFFIX = org.krost.unidrive.FrozenNames.REPLACE_PARKING_SUFFIX
         private const val REPLACE_PARKING_ATTEMPTS = 100
         private const val HTTP_CONFLICT = 409
         private const val PROVIDER_CAUSE_DEPTH = 5
@@ -571,7 +571,7 @@ class HydrationImpl(
         // download); a crash leaves them behind.
         private const val STALE_TEMP_AGE_MS = 60L * 60 * 1000
         private val STAGING_DOWNLOAD_SUFFIX =
-            Regex("""\.hydrating-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.(?:part|resume|resume-new)\.unidrive-tmp)?$""")
+            Regex("""\.hydrating-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.(?:part|resume|resume-new)""" + Regex.escape(org.krost.unidrive.FrozenNames.STAGING_SUFFIX) + """)?$""")
     }
 
     private fun touch(path: String) {

@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.slf4j.LoggerFactory
@@ -390,7 +391,7 @@ class CloudRelocator(
             val errorCount = AtomicInteger(0)
             val emitMutex = Mutex()
             val transferSemaphore = Semaphore(maxConcurrentTransfers)
-            val tempDir = Files.createTempDirectory("unidrive-relocate-")
+            val tempDir = Files.createTempDirectory(FrozenNames.RELOCATE_TEMP_DIR_PREFIX)
             currentTempDir = tempDir // UD-269: published for shutdown-hook cleanup.
 
             suspend fun emitProgress() {
@@ -642,7 +643,7 @@ class CloudRelocator(
                 Files.list(tmpDir).use { stream ->
                     stream
                         .filter {
-                            it.fileName.toString().startsWith("unidrive-relocate-") && Files.isDirectory(it)
+                            it.fileName.toString().startsWith(FrozenNames.RELOCATE_TEMP_DIR_PREFIX) && Files.isDirectory(it)
                         }.forEach { dir ->
                             val age =
                                 runCatching {

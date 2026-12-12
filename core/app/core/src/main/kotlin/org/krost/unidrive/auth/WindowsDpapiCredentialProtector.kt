@@ -11,6 +11,7 @@ import java.lang.invoke.MethodHandle
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Base64
+import org.krost.unidrive.FrozenNames
 
 class WindowsDpapiCredentialProtector : CredentialProtector {
     override fun protect(id: String, plaintext: String): String {
@@ -147,7 +148,7 @@ class WindowsDpapiCredentialProtector : CredentialProtector {
     private fun entropy(id: String): ByteArray = MessageDigest.getInstance("SHA-256").digest(id.toByteArray(StandardCharsets.UTF_8))
 
     companion object {
-        const val PREFIX = "unidrive-dpapi-v1:"
+        const val PREFIX = FrozenNames.CREDENTIAL_PREFIX_DPAPI
         const val UI_FORBIDDEN = 0x1
         val JAVA_INT = ValueLayout.JAVA_INT
         val ADDRESS = ValueLayout.ADDRESS

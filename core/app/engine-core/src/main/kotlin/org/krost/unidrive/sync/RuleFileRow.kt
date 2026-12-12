@@ -1,5 +1,7 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.FrozenNames
+
 /**
  * gkrost/unidrive-cli#1167: what the ignore probe needs to know of a rule file's row, nothing else.
  *
@@ -12,7 +14,7 @@ data class RuleFileRow(
 )
 
 /** The rule file names the ignore probe reads, in the order [ruleFileRowsPredicate] and the sparse index spell them. */
-internal val RULE_FILE_NAMES: List<String> = listOf(".unidrive.ignore", ".gitignore")
+internal val RULE_FILE_NAMES: List<String> = listOf(FrozenNames.IGNORE_FILE_NAME, ".gitignore")
 
 /**
  * The WHERE terms that pick the alive rule-file rows named [names]: literal GLOBs (a bound parameter hides them from the

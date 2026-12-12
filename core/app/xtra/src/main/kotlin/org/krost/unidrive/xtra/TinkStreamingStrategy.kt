@@ -10,6 +10,7 @@ import com.google.crypto.tink.KeysetHandle
 import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.StreamingAead
 import com.google.crypto.tink.streamingaead.StreamingAeadConfig
+import org.krost.unidrive.FrozenNames
 
 /**
  * The Tink content algorithm of the X-tra layer (algorithm 3, config key `xtra_algorithm = "tink-aes-gcm"`):
@@ -256,7 +257,7 @@ class TinkStreamingStrategy(
             StreamingAeadConfig.register()
         }
 
-        private val FINGERPRINT_MAGIC = "TKID".toByteArray()
+        private val FINGERPRINT_MAGIC = FrozenNames.XTRA_TINK_KEY_ID_MAGIC.toByteArray()
 
         private const val VESTIGIAL_KEY_LENGTH = 256
         private const val HEADER_FIXED_BYTES = 10L
@@ -266,7 +267,7 @@ class TinkStreamingStrategy(
         private const val COPY_BUFFER = 64 * 1024
 
         // Domain separation: the header bytes alone could in principle be another context's associated data.
-        private val AAD_PREFIX = "unidrive-xtra-tink".toByteArray()
+        private val AAD_PREFIX = FrozenNames.XTRA_TINK_AAD_PREFIX.toByteArray()
 
         private fun associatedData(header: ByteArray): ByteArray = AAD_PREFIX + header
         private const val NO_MATCHING_KEY_MESSAGE = "No matching key found for the ciphertext in the stream."

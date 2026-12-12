@@ -4,6 +4,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.PermanentDownloadFailureException
 import org.krost.unidrive.io.withLocalIoRetry
 import java.io.OutputStream
@@ -225,9 +226,9 @@ class ResumableStaging private constructor(
     }
 
     companion object {
-        const val PARTIAL_SUFFIX = ".part.unidrive-tmp"
-        const val SIDECAR_SUFFIX = ".resume.unidrive-tmp"
-        private const val SIDECAR_NEW_SUFFIX = ".resume-new.unidrive-tmp"
+        const val PARTIAL_SUFFIX = ".part${FrozenNames.STAGING_SUFFIX}"
+        const val SIDECAR_SUFFIX = ".resume${FrozenNames.STAGING_SUFFIX}"
+        private const val SIDECAR_NEW_SUFFIX = ".resume-new${FrozenNames.STAGING_SUFFIX}"
 
         const val MAX_AGE_MS = 24L * 60 * 60 * 1000
         private const val CHECKPOINT_BYTES = 4L * 1024 * 1024
@@ -236,7 +237,12 @@ class ResumableStaging private constructor(
         private const val NAME_MAX_BYTES = 255
         private val CONTENT_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
 
-        private val ONE_ATTEMPT_NAME = Regex("""\.(?:hydrating|unidrive-download)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$""")
+        // `.hydrating-<uuid>`, or the tracking engine's download staging name, matched by the constant it is written with (#1480).
+        private val ONE_ATTEMPT_NAME =
+            Regex(
+                """(?:\.hydrating-|""" + Regex.escape(FrozenNames.DOWNLOAD_STAGING_INFIX) +
+                    """)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$""",
+            )
 
         private fun namesFor(destination: Path): Pair<Path, Path>? {
             val name = destination.fileName?.toString() ?: return null

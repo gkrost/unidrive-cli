@@ -6,6 +6,7 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import org.krost.unidrive.FrozenNames
 
 /**
  * The layout of a profile's hydration cache and rule-file folders on disk, home of `SyncEngine`'s cache-layout
@@ -19,7 +20,7 @@ object HydrationCacheLayout {
 
     fun hydrationCacheRoot(cacheRoot: Path, cacheKey: String): Path =
         cacheRoot
-            .resolve("unidrive/hydration")
+            .resolve(FrozenNames.HYDRATION_CACHE_DIR)
             // archive#135: the same canonical disk name the IPC socket uses, so the two never
             // disagree about what identifies a profile on disk for long profile names.
             .resolve(ProfileDiskName.canonicalDiskName(cacheKey.ifBlank { "default" }, ProfileDiskName.diskNameDirectory()))
@@ -27,13 +28,13 @@ object HydrationCacheLayout {
     /** archive#660: where a mount keeps the rule files it downloaded only to read them (beside the hydration cache, not in it). */
     fun ignoreRuleFilesRoot(cacheRoot: Path, cacheKey: String): Path =
         cacheRoot
-            .resolve("unidrive/ignore-rules")
+            .resolve(FrozenNames.IGNORE_RULES_CACHE_DIR)
             .resolve(ProfileDiskName.canonicalDiskName(cacheKey.ifBlank { "default" }, ProfileDiskName.diskNameDirectory()))
 
     /** Move a pre-canonical profile cache into the new directory before the daemon scans it. */
     fun migrateLegacyHydrationCacheRoot(cacheRoot: Path, cacheKey: String) {
         val key = cacheKey.ifBlank { "default" }
-        val parent = cacheRoot.resolve("unidrive/hydration")
+        val parent = cacheRoot.resolve(FrozenNames.HYDRATION_CACHE_DIR)
         val legacy = parent.resolve(key)
         val canonical = hydrationCacheRoot(cacheRoot, key)
         if (legacy == canonical || !Files.exists(legacy, LinkOption.NOFOLLOW_LINKS)) return

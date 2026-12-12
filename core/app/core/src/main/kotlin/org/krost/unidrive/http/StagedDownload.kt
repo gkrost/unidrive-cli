@@ -4,6 +4,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.RemoteIncompleteDownloadException
 import org.krost.unidrive.io.Os
 import org.krost.unidrive.io.ensureDirectory
@@ -17,7 +18,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 
 private const val STAGED_DOWNLOAD_BUFFER_BYTES = 64 * 1024
-private const val STAGING_SUFFIX = ".unidrive-tmp"
+private const val STAGING_SUFFIX = FrozenNames.STAGING_SUFFIX
 
 /**
  * Streams a download body into a staging file next to [destination] and moves it over [destination] in one atomic step,

@@ -1,6 +1,7 @@
 package org.krost.unidrive.cli
 
 import kotlinx.coroutines.runBlocking
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.http.Priority
 import org.krost.unidrive.io.engineKey
 import org.krost.unidrive.sync.ProfileMode
@@ -159,7 +160,7 @@ class SweepCommand : Runnable {
                     attrs: BasicFileAttributes,
                 ): FileVisitResult {
                     val relativePath = engineKey(syncRoot.relativize(dir))
-                    if (relativePath == "/.unidrive-trash" || relativePath == "/.unidrive-versions") {
+                    if (relativePath == "/" + FrozenNames.TRASH_DIR_NAME || relativePath == "/" + FrozenNames.VERSIONS_DIR_NAME) {
                         return FileVisitResult.SKIP_SUBTREE
                     }
                     return FileVisitResult.CONTINUE

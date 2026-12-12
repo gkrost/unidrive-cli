@@ -4,6 +4,7 @@ import kotlin.system.exitProcess
 import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.CredentialHealth
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.ProviderFactory
 import org.krost.unidrive.ProviderRegistry
 import org.krost.unidrive.sync.ConfigSecrets
@@ -286,7 +287,7 @@ open class Main : Runnable {
                         throw LifecycleError(
                             "vault_passphrase_required",
                             "vault.enc exists but no passphrase is available (${resolution.detail}); set UNIDRIVE_VAULT_PASS, " +
-                                "a systemd credential named unidrive-vault-pass, or [general] unlock_helper",
+                                "a systemd credential named ${FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS}, or [general] unlock_helper",
                             exitCode = MODE_REFUSAL_EXIT,
                         )
                     } else if (resolution.consoleWasPresent) {
@@ -304,7 +305,7 @@ open class Main : Runnable {
                         // Exit 78 is already treated as a clean stop by the shipped systemd units.
                         System.err.println("Error: vault.enc exists but no passphrase is available (${resolution.detail}).")
                         System.err.println(
-                            "Configure UNIDRIVE_VAULT_PASS, a systemd credential named unidrive-vault-pass, " +
+                            "Configure UNIDRIVE_VAULT_PASS, a systemd credential named ${FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS}, " +
                                 "or [general] unlock_helper (docs/dev/specs/unlock-helper-protocol.md).",
                         )
                         System.exit(MODE_REFUSAL_EXIT)

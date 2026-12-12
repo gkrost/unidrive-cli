@@ -1,5 +1,6 @@
 package org.krost.unidrive.hydration
 
+import org.krost.unidrive.FrozenNames
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
@@ -14,7 +15,7 @@ import java.util.UUID
  * found by listing the folder for the mount's name as a prefix.
  */
 internal object HydrationStaging {
-    const val PROVIDER_STAGING_SUFFIX = ".unidrive-tmp"
+    const val PROVIDER_STAGING_SUFFIX = FrozenNames.STAGING_SUFFIX
 
     // The most a provider appends to the name it is given: `.` + a UUID + the suffix (writeStagedDownload).
     private const val PROVIDER_RESERVE_BYTES = 1 + 36 + PROVIDER_STAGING_SUFFIX.length
@@ -96,7 +97,7 @@ internal class StagedDownload(
             Files.newDirectoryStream(path.parent) { p ->
                 val n = p.fileName.toString()
                 n.length > name.length && n.startsWith(name) && n.endsWith(HydrationStaging.PROVIDER_STAGING_SUFFIX) &&
-                    !n.endsWith(".resume.unidrive-tmp") && !n.endsWith(".resume-new.unidrive-tmp")
+                    !n.endsWith(".resume${FrozenNames.STAGING_SUFFIX}") && !n.endsWith(".resume-new${FrozenNames.STAGING_SUFFIX}")
             }.use { stream -> stream.maxByOrNull { sizeOrNull(it) ?: -1L } }
         }.getOrNull()
     }

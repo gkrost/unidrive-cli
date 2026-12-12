@@ -1325,7 +1325,7 @@ class InternxtProvider(
         onProgress: ((Long, Long) -> Unit)?,
     ): CloudItem {
         refuseIncompatibleName(remotePath)
-        val tombKey = source.resumeKey ?: "unidrive-stream:" + java.util.UUID.randomUUID()
+        val tombKey = source.resumeKey ?: org.krost.unidrive.FrozenNames.INTERNXT_STREAM_KEY_PREFIX + java.util.UUID.randomUUID()
         // gkrost/unidrive-cli#393: the encrypt pass is the one read of the source; the SHA-256 of the plaintext it saw is handed to the
         // engine on the result, which would otherwise read the whole file again to record it.
         val sourceSha256 = java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -3095,7 +3095,7 @@ class InternxtProvider(
         // so two moves would otherwise pick the same temporary name.
         val temp =
             generateSequence(0) { it + 1 }
-                .map { n -> ".unidrive-move-${metadata.id}${if (n == 0) "" else "-$n"}$ext" }
+                .map { n -> "${org.krost.unidrive.FrozenNames.MOVE_TEMP_PREFIX}${metadata.id}${if (n == 0) "" else "-$n"}$ext" }
                 .first { it !in sourceNames && it !in destNames }
         return MoveOrder.ViaTemp(temp)
     }

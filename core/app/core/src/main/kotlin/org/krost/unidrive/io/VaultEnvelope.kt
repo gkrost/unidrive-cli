@@ -8,6 +8,7 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import org.krost.unidrive.FrozenNames
 
 /**
  * A vault.enc or X-tra key file of a format version this build does not read (a newer Universal Drive wrote it). An
@@ -49,16 +50,16 @@ class VaultEnvelope private constructor(
 
         private val KIND_LABELS =
             mapOf(
-                "UD-VAULT" to "Vault file",
-                "UD-XTRSA" to "X-tra key file",
-                "UD-XTAGE" to "X-tra age key file",
-                "UD-XTTNK" to "X-tra Tink key file",
+                FrozenNames.VAULT_MAGIC to "Vault file",
+                FrozenNames.XTRA_RSA_KEY_MAGIC to "X-tra key file",
+                FrozenNames.XTRA_AGE_KEY_MAGIC to "X-tra age key file",
+                FrozenNames.XTRA_TINK_KEY_MAGIC to "X-tra Tink key file",
             )
 
-        val VAULT = of("UD-VAULT")
-        val XTRA_RSA = of("UD-XTRSA")
-        val XTRA_AGE = of("UD-XTAGE")
-        val XTRA_TINK = of("UD-XTTNK")
+        val VAULT = of(FrozenNames.VAULT_MAGIC)
+        val XTRA_RSA = of(FrozenNames.XTRA_RSA_KEY_MAGIC)
+        val XTRA_AGE = of(FrozenNames.XTRA_AGE_KEY_MAGIC)
+        val XTRA_TINK = of(FrozenNames.XTRA_TINK_KEY_MAGIC)
 
         private fun of(magic: String) = VaultEnvelope(magic, KIND_LABELS.getValue(magic))
     }
