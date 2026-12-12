@@ -43,7 +43,7 @@ class CliSmokeTest {
                 .bufferedReader()
                 .readText()
         assertTrue(output.contains("unidrive"), "Version output should contain 'unidrive'")
-        assertTrue(output.matches(Regex("unidrive \\d+\\.\\d+\\.\\d+.*")), "Version should match x.y.z format")
+        assertTrue(output.lines().first().matches(Regex("unidrive \\d+\\.\\d+\\.\\d+.*")), "Version should match x.y.z format")
     }
 
     @Test
@@ -60,7 +60,7 @@ class CliSmokeTest {
     }
 
     @Test
-    fun `help shows UniDrive`() {
+    fun `help shows Universal Drive`() {
         assumeTrue("requires :app:cli:shadowJar — run ./gradlew :app:cli:shadowJar first", jarPath.exists())
         val pb = runJar("--help")
         val output =
@@ -69,7 +69,7 @@ class CliSmokeTest {
                 .inputStream
                 .bufferedReader()
                 .readText()
-        assertTrue(output.contains("UniDrive"), "Help should mention UniDrive")
+        assertTrue(output.contains("Universal Drive"), "Help should mention Universal Drive")
         assertTrue(output.contains("sync"), "Help should list sync command")
     }
 

@@ -185,7 +185,7 @@ class StateDatabaseOpenCommitTest {
             val version = obs.dataVersion()
             val ex = assertFailsWith<IllegalStateException> { StateDatabase(file, readOnly = true).initialize() }
             val msg = ex.message.orEmpty()
-            assertTrue(msg.contains("older unidrive") && msg.contains("rename_intents") && msg.contains("unidrive sync"), "clear message, got: $msg")
+            assertTrue(msg.contains("older Universal Drive") && msg.contains("rename_intents") && msg.contains("unidrive sync"), "clear message, got: $msg")
             assertEquals(version, obs.dataVersion(), "no commit ran")
             assertEquals(before, footprint(file), "nothing migrated or written")
         }
@@ -200,7 +200,7 @@ class StateDatabaseOpenCommitTest {
             val version = obs.dataVersion()
             val ex = assertFailsWith<IllegalStateException> { StateDatabase(file, readOnly = true).initialize() }
             val msg = ex.message.orEmpty()
-            assertTrue(msg.contains("older unidrive") && msg.contains("schema 3") && msg.contains("unidrive sync"), "clear message, got: $msg")
+            assertTrue(msg.contains("older Universal Drive") && msg.contains("schema 3") && msg.contains("unidrive sync"), "clear message, got: $msg")
             assertEquals(version, obs.dataVersion(), "no commit ran")
             assertEquals(before, footprint(file), "nothing migrated or written")
         }
@@ -323,7 +323,7 @@ class StateDatabaseOpenCommitTest {
             val version = obs.dataVersion()
             val ex = assertFailsWith<IllegalStateException> { StateDatabase(file, readOnly = true).initialize() }
             val msg = ex.message.orEmpty()
-            assertTrue(msg.contains("older unidrive") && msg.contains("sync_entries.local_size") && msg.contains("unidrive sync"), "clear message, got: $msg")
+            assertTrue(msg.contains("older Universal Drive") && msg.contains("sync_entries.local_size") && msg.contains("unidrive sync"), "clear message, got: $msg")
             assertEquals(version, obs.dataVersion(), "no commit ran")
             assertEquals(before, footprint(file), "nothing written")
         }

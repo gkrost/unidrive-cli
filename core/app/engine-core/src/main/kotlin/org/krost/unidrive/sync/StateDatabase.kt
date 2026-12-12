@@ -399,10 +399,10 @@ class StateDatabase(
         try {
             val recorded = readSchemaVersionOf(c)
             check(recorded != null) {
-                "state.db at $dbPath has no schema version (written by an older unidrive); run `unidrive sync` once to upgrade it."
+                "state.db at $dbPath has no schema version (written by an older Universal Drive); run `unidrive sync` once to upgrade it."
             }
             check(recorded <= SCHEMA_VERSION) {
-                "state.db was written by a newer unidrive (schema $recorded, this build supports $SCHEMA_VERSION)."
+                "state.db was written by a newer Universal Drive (schema $recorded, this build supports $SCHEMA_VERSION)."
             }
             StateDbSchemaCheck.admit(dbPath, recorded, c, connector) // never migrated from here (#845)
         } catch (e: Throwable) {
@@ -623,8 +623,8 @@ class StateDatabase(
             // next upgrade would believe nothing changed and skip migrations. Refuse
             // before any write (mirrors the read-only and snapshot guards).
             check(it <= SCHEMA_VERSION) {
-                "state.db was written by a newer unidrive (schema $it, this build supports $SCHEMA_VERSION); " +
-                    "upgrade unidrive or use a different state db."
+                "state.db was written by a newer Universal Drive (schema $it, this build supports $SCHEMA_VERSION); " +
+                    "upgrade Universal Drive or use a different state db."
             }
         }
         createTables()
@@ -3948,7 +3948,7 @@ class StateDatabase(
                     DriverManager.getConnection(srcUri).use { c ->
                         readSchemaVersionOf(c)?.let { recorded ->
                             check(recorded <= SCHEMA_VERSION) {
-                                "state.db was written by a newer unidrive (schema $recorded, this build supports $SCHEMA_VERSION)."
+                                "state.db was written by a newer Universal Drive (schema $recorded, this build supports $SCHEMA_VERSION)."
                             }
                         }
                         c.createStatement().use { it.execute("VACUUM INTO '${copy.toAbsolutePath().toString().replace('\\', '/').replace("'", "''")}'") }

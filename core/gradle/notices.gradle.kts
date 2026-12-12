@@ -52,7 +52,7 @@ val licenseOverrides: Map<String, List<String>> =
 val noticesRemarks: Map<String, String> =
     mapOf(
         "ch.qos.logback:" to
-            "Dual-licensed (EPL-2.0 or LGPL-2.1-only); UniDrive uses it under the EPL-2.0. " +
+            "Dual-licensed (EPL-2.0 or LGPL-2.1-only); Universal Drive uses it under the EPL-2.0. " +
             "Unmodified binaries; source: https://github.com/qos-ch/logback",
         "org.json:json" to
             "Public domain from version 20231013 on. Source: https://github.com/stleary/JSON-java",
@@ -299,10 +299,10 @@ val generateThirdPartyNotices =
             }
 
             val sb = StringBuilder()
-            sb.appendLine("THIRD-PARTY NOTICES FOR UNIDRIVE")
+            sb.appendLine("THIRD-PARTY NOTICES FOR UNIVERSAL DRIVE")
             sb.appendLine()
-            sb.appendLine("The UniDrive command-line jar (unidrive-<version>.jar) bundles the open-source")
-            sb.appendLine("components listed below. UniDrive itself is licensed under the Apache License,")
+            sb.appendLine("The Universal Drive command-line jar (unidrive-<version>.jar) bundles the open-source")
+            sb.appendLine("components listed below. Universal Drive itself is licensed under the Apache License,")
             sb.appendLine("Version 2.0 (see LICENSE-unidrive.txt and NOTICE-unidrive.txt). The components")
             sb.appendLine("are distributed under their own licences, reproduced in full in part 3.")
             sb.appendLine("This file is generated at build time from the jar's runtime classpath.")

@@ -7,6 +7,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.krost.unidrive.FrozenNames
+import org.krost.unidrive.ProductNames
 
 /** Linux Secret Service backend, driven through libsecret's `secret-tool` CLI. */
 class LinuxSecretServiceCredentialProtector(
@@ -66,7 +67,7 @@ class LinuxSecretServiceCredentialProtector(
     private fun storeArgs(key: String, revision: String): List<String> =
         listOf(
             "store",
-            "--label=Unidrive provider credentials",
+            "--label=${ProductNames.PRODUCT_NAME} provider credentials",
             "application",
             FrozenNames.SECRET_SERVICE_APPLICATION,
             "credential",

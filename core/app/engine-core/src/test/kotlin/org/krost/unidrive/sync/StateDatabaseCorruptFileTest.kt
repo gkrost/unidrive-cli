@@ -61,7 +61,7 @@ class StateDatabaseCorruptFileTest {
         assertTrue("move" in msg && "aside" in msg, "names the recovery: $msg")
         assertTrue("rebuilds the state from the cloud" in msg, msg)
         assertTrue("lost" in msg, "says what the recovery costs: $msg")
-        assertFalse("unidrive sync" in msg || "older unidrive" in msg, "not the upgrade advice: $msg")
+        assertFalse("unidrive sync" in msg || "older Universal Drive" in msg, "not the upgrade advice: $msg")
         assertTrue(before.contentEquals(Files.readAllBytes(path)), "the open must not touch the file")
     }
 
@@ -85,7 +85,7 @@ class StateDatabaseCorruptFileTest {
         }
         val ex = assertFailsWith<IllegalStateException> { StateDatabase(path, readOnly = true).initialize() }
         assertFalse(ex is StateDbCorruptException, "an older schema is not a corrupt file")
-        assertTrue("older unidrive" in ex.message!! && "unidrive sync" in ex.message!!, ex.message)
+        assertTrue("older Universal Drive" in ex.message!! && "unidrive sync" in ex.message!!, ex.message)
     }
 
     @Test

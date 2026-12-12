@@ -151,7 +151,7 @@ class DoctorCommandTest {
         assertTrue("corrupt" in msg, msg)
         assertTrue("move" in msg && "aside" in msg && "cloud" in msg, "names the recovery: $msg")
         assertTrue("lost" in msg, "says what the recovery costs: $msg")
-        assertFalse("unidrive sync" in msg || "older unidrive" in msg, "not the upgrade advice: $msg")
+        assertFalse("unidrive sync" in msg || "older Universal Drive" in msg, "not the upgrade advice: $msg")
         assertTrue(before.contentEquals(Files.readAllBytes(dbPath)), "doctor must not write to state.db")
     }
 
@@ -162,7 +162,7 @@ class DoctorCommandTest {
         }
         val check = result(runDoctor(), "state-db")
         assertEquals(DoctorCommand.Severity.ERR, check.severity)
-        assertTrue("older unidrive" in check.summary && "unidrive sync" in check.summary, check.summary)
+        assertTrue("older Universal Drive" in check.summary && "unidrive sync" in check.summary, check.summary)
         assertFalse("corrupt" in check.summary, check.summary)
     }
 

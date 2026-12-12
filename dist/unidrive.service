@@ -1,5 +1,5 @@
 [Unit]
-Description=UniDrive profile background process
+Description=Universal Drive profile background process
 After=network-online.target
 Wants=network-online.target
 

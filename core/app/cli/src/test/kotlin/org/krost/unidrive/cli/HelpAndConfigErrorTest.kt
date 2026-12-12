@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
  * UD-241: every non-top-level subcommand accepts `--help` / `-h`, exits 0, and does not
  * emit "Unknown option" to stderr.
  *
- * UD-242: the unified "no unidrive config found" wording renders correctly in both
+ * UD-242: the unified "no Universal Drive config found" wording renders correctly in both
  * compact (default) and verbose modes. Covered by [renderConfigMissingMessage] — the
  * pure renderer — rather than by spawning a full CLI process so we can run under any
  * JVM without trapping System.exit.
@@ -118,7 +118,7 @@ class HelpAndConfigErrorTest {
             val msg = renderConfigMissingMessage(sandbox.resolve("config.toml"), verbose = false)
             val firstLine = msg.lineSequence().first()
             assertEquals(
-                "Error: no unidrive config found. Run 'unidrive profile add' or " +
+                "Error: no Universal Drive config found. Run 'unidrive profile add' or " +
                     "'unidrive profile add --type <type> --name <name> --mode mount|mirror' " +
                     "to create your first profile.",
                 firstLine,

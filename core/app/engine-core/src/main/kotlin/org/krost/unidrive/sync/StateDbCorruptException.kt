@@ -27,7 +27,7 @@ class StateDbCorruptException(
 
         /** The recovery, as one sentence: what to do, what the engine then does, what it costs. */
         fun recoveryAdvice(dbPath: Path): String =
-            "To recover, stop unidrive and move $dbPath (and its -wal and -shm files) aside; the engine then rebuilds the " +
+            "To recover, stop Universal Drive and move $dbPath (and its -wal and -shm files) aside; the engine then rebuilds the " +
                 "state from the cloud listing at its next start. Local changes that were recorded only in the state and " +
                 "not yet sent to the cloud are lost."
 
