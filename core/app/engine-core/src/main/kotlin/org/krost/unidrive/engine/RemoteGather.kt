@@ -2033,8 +2033,8 @@ class RemoteGather(
     }
 
     // archive#1199: for the mount's merge ([mount]), the delivery without the items its own delete has just removed: a
-    // provider whose listing lags a trash (Internxt's /files shows it for an hour or more) still returns them. A live item
-    // is held back when its cloud id belongs to a row tombstoned within [LAGGING_LISTING_WINDOW] and no alive row has it.
+    // provider whose listing lags a trash (Internxt's /files shows it for an hour or more) still returns them. An item not reported
+    // deleted is held back when its cloud id belongs to a row tombstoned within [LAGGING_LISTING_WINDOW] and no alive row has it.
     //
     // gkrost/unidrive-cli#1220: such a hold-back is also what a provider-trash restore looks like, and the per-item
     // DEBUG line above it was all an operator got. So the first pass whose delivery an id is held back by warns once

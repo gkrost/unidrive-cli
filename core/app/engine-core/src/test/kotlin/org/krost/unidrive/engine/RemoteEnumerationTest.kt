@@ -71,6 +71,8 @@ class RemoteEnumerationTest {
 
     private fun gather(
         localTopAliases: (Map<String, CloudItem>) -> Map<String, String> = { emptyMap() },
+        // Runs after every page the gather holds: its items are admitted, the merge has not run.
+        onScanProgress: () -> Unit = {},
     ) = RemoteGather(
         provider = provider,
         db = db,
@@ -86,6 +88,10 @@ class RemoteEnumerationTest {
         localTopAliases = localTopAliases,
         listener =
             object : RemoteGather.Listener {
+                override fun onScanProgress(count: Int) {
+                    onScanProgress()
+                }
+
                 override fun onViewInvalidated(
                     changedPaths: Set<String>,
                     full: Boolean,
@@ -2279,6 +2285,35 @@ class RemoteEnumerationTest {
 
                 assertEquals(1, restoreWarnings(capture).size, "the alive delivery still warns once: the latch is unspent")
                 assertNull(db.getEntry("/a.txt"), "held back inside the window")
+            } finally {
+                capture.restore()
+            }
+        }
+
+    // gkrost/unidrive-cli#1410, the shape OneDrive's delta sends: Graph leaves parentReference.path off a delta item, so its
+    // tombstone names the item by id alone (path "/", OneDriveProvider.placed) and RemoteGather.resolveItemPath finds the path
+    // on an ALIVE row. Polled after the mount's delete, it finds none and is dropped at the gather, with or without the fix.
+    // It reaches the merge when its page is admitted on the alive row and the mount's tombstone lands before the merge:
+    // there too it is the provider's own report of the delete.
+    @Test
+    fun `a pathless tombstone whose row the mount tombstones before the merge raises no restore warning`() =
+        runTest {
+            val capture = captureWarns()
+            try {
+                provider.fullListing = false // an unambiguously incremental delta from here on
+                provider.items = emptyList()
+                val enumeration = enumeration(gather(onScanProgress = { db.markDeleted("/a.txt", mountDelete = true) }))
+                enumeration.enumerate(reset = false) // a first listing that stores the cursor; no row is there to tombstone
+
+                seedRow("/a.txt", "id-a")
+                provider.items = listOf(file("id-a", "/").copy(deleted = true))
+                enumeration.enumerate(reset = false) // the page is admitted on the alive row, then the mount's delete lands
+
+                val debug = capture.appender.list.map { it.formattedMessage }
+                assertTrue(debug.any { "Resolved deleted item id=id-a to path=/a.txt" in it }, "the tombstone was placed by its id: $debug")
+                assertTrue(debug.none { "#1199: skipped" in it }, "the deleted delivery is not held back: $debug")
+                assertEquals(0, restoreWarnings(capture).size, "the provider deleted the item: nothing was restored")
+                assertEquals(EntryStatus.DELETED, db.statusOf("/a.txt"), "the tombstone still holds")
             } finally {
                 capture.restore()
             }
