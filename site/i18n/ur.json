@@ -112,7 +112,7 @@
     "An app that shares the engine's core, sync and provider modules. There is no public APK.": "ایک ایپ جو انجن کے بنیادی، سنک اور فراہم کنندہ ماڈیولز استعمال کرتی ہے۔ کوئی عوامی APK نہیں ہے۔",
     "Android development status": "Android ترقی کی حالت",
     "Open source, Apache 2.0": "اوپن سورس، Apache 2.0",
-    "The engine, the CLI and the Linux daemon (<a>unidrive-cli</a>)": "انجن، CLI اور Linux ڈیمن (<a>unidrive-cli</a>)",
+    "The engine, the CLI and the Linux daemon (<a>universal-drive-core</a>)": "انجن، CLI اور Linux ڈیمن (<a>universal-drive-core</a>)",
     "The Linux FUSE mount (<a>unidrive-mount-linux</a>)": "Linux FUSE ماؤنٹ (<a>unidrive-mount-linux</a>)",
     "Closed source": "بند سورس",
     "The Universal Drive for Windows app, a separate product that uses the engine": "Windows کے لیے Universal Drive ایپ، انجن استعمال کرنے والی ایک الگ مصنوعہ",

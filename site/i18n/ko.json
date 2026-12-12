@@ -111,7 +111,7 @@
     "An app that shares the engine's core, sync and provider modules. There is no public APK.": "엔진의 코어, 동기화, 프로바이더 모듈을 공유하는 앱입니다. 공개된 APK는 없습니다.",
     "Android development status": "Android 개발 현황",
     "Open source, Apache 2.0": "오픈 소스, Apache 2.0",
-    "The engine, the CLI and the Linux daemon (<a>unidrive-cli</a>)": "엔진, CLI, Linux 데몬(<a>unidrive-cli</a>)",
+    "The engine, the CLI and the Linux daemon (<a>universal-drive-core</a>)": "엔진, CLI, Linux 데몬(<a>universal-drive-core</a>)",
     "The Linux FUSE mount (<a>unidrive-mount-linux</a>)": "Linux FUSE 마운트(<a>unidrive-mount-linux</a>)",
     "Closed source": "비공개 소스",
     "The Universal Drive for Windows app, a separate product that uses the engine": "엔진을 사용하는 별도 제품인 Windows용 Universal Drive 앱",

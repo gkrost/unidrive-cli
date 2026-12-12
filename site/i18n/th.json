@@ -111,7 +111,7 @@
     "An app that shares the engine's core, sync and provider modules. There is no public APK.": "แอปที่ใช้โมดูลหลัก โมดูลซิงค์ และโมดูลผู้ให้บริการของเอนจินร่วมกัน ยังไม่มี APK แบบสาธารณะ",
     "Android development status": "สถานะการพัฒนาของ Android",
     "Open source, Apache 2.0": "โอเพนซอร์ส, Apache 2.0",
-    "The engine, the CLI and the Linux daemon (<a>unidrive-cli</a>)": "เอนจิน, CLI และดีมอน Linux (<a>unidrive-cli</a>)",
+    "The engine, the CLI and the Linux daemon (<a>universal-drive-core</a>)": "เอนจิน, CLI และดีมอน Linux (<a>universal-drive-core</a>)",
     "The Linux FUSE mount (<a>unidrive-mount-linux</a>)": "FUSE mount บน Linux (<a>unidrive-mount-linux</a>)",
     "Closed source": "โคลสด์ซอร์ส",
     "The Universal Drive for Windows app, a separate product that uses the engine": "แอป Universal Drive สำหรับ Windows ผลิตภัณฑ์แยกที่ใช้เอนจินนี้",
