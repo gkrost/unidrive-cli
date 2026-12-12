@@ -475,11 +475,13 @@ open class SyncEngine(
         // archive#115: wire real user-dirs.dirs content so the reconciler can map locale-
         // aliased local folder names to their cloud-canonical equivalents.
         xdgUserDirsOverrides = xdgUserDirsOverrides,
-        // A provider without a comparable hash cannot confirm content equality.
+        // archive#532: identical edits on both sides are convergence, not a conflict — compare the
+        // local file against the remote item with the provider's own content hash. Strict
+        // (compare, not verify): a provider without a hash answers "cannot tell" (null), never "same".
         sameContent = { localFile, item -> HashVerifier.compare(localFile, item.hash, provider.hashAlgorithm()) },
-        maxPendingAttempts = maxPendingAttempts,
     ).also { r ->
         r.foldCase = caseFolds
+        r.unappliedRemoteChanges.maxPendingAttempts = maxPendingAttempts
         // archive#660: the mirror's ignore rules, applied wherever the exclude patterns are.
         if (mirrorRules != null) r.isIgnored = ::ignoredByRules
         // archive#503: the local names the last scan refused as an NFC clash, asked by the reconciler's folder walk

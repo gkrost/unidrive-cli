@@ -20,10 +20,12 @@ internal class UnappliedRemoteChanges(
     // True only when a path is provably absent on disk (dangling symlinks count as present), the
     // reconciler's own absence test.
     private val isAbsentLocally: (String) -> Boolean,
-    // #1323 row 3: the retry count an unapplied local change gets before the reconciler stops retrying it.
-    private val maxPendingAttempts: Int = PendingLocal.MAX_ATTEMPTS,
 ) {
     private val log = LoggerFactory.getLogger(UnappliedRemoteChanges::class.java)
+
+    // #1323 row 3: the profile's max_pending_attempts, the total attempts a change gets with its first one counted.
+    // A property, as Reconciler.foldCase, so the reconciler's constructor stays as it is.
+    internal var maxPendingAttempts: Int = PendingLocal.MAX_ATTEMPTS
 
     fun replan(
         actions: MutableList<SyncAction>,

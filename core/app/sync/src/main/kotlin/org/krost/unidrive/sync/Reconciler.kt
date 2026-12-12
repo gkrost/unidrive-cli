@@ -106,9 +106,6 @@ class Reconciler(
     // gkrost/unidrive-cli#97: the answer is true (same bytes), false (proven different) or null (cannot tell: no
     // remote hash, no provider algorithm); the both-new branch adopts on null, the both-modified one keeps the conflict.
     private val sameContent: ((localFile: java.nio.file.Path, remoteItem: CloudItem) -> Boolean?)? = null,
-
-    // The limit includes the original attempt, before the pending queue can replay the change.
-    private val maxPendingAttempts: Int = org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS,
     // archive#439: SHA-256 of a local file, compared against a delete row's recorded localHash (archive#396)
     // before a DeleteRemote+Upload pair is converted into a file MoveRemote. Null when the file
     // cannot be read — an unverifiable candidate counts as a mismatch, the safe side.
@@ -176,14 +173,14 @@ class Reconciler(
     var lastUnhydratedFolderDeletes: List<String> = emptyList()
         private set
 
-    private val unappliedRemoteChanges =
+    // Internal so the engine can set the profile's retry count (max_pending_attempts) on it.
+    internal val unappliedRemoteChanges =
         UnappliedRemoteChanges(
             db,
             excludePatterns,
             { path, isDir -> isIgnored(path, isDir) },
             { policyForPath(it) },
             { isAbsentLocally(it) },
-            maxPendingAttempts,
         )
 
     fun reconcile(
