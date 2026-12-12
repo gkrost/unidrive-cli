@@ -67,7 +67,7 @@ class HydrationCacheBudgetTest {
         db.initialize()
         val syncRoot = TestScratch.directory("ud-450-root")
         val engine =
-            testHost(
+            testSyncEngine(
                 provider = provider,
                 db = db,
                 syncRoot = syncRoot,

@@ -6,9 +6,9 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.engine.FileEvents
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
@@ -33,7 +33,7 @@ class HydrationRenameTrailTest {
     private val provider = FakeCloudProvider()
     private val db = StateDatabase(TestScratch.directory("unidrive-630-db").resolve("state.db"), inMemory = true)
     private val uploads = TestUploadScope()
-    private lateinit var engine: SyncEngine
+    private lateinit var engine: MountHost
     private lateinit var hydration: HydrationImpl
 
     @BeforeTest

@@ -2,10 +2,8 @@ package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.SyncEngine
-import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -36,12 +34,10 @@ class MountEngineWatermarkStatTest {
         db = StateDatabase(TestScratch.directory("ud-337-db").resolve("state.db")).also { it.initialize() }
         provider = FakeCloudProvider()
         engine =
-            testHost(
+            testSyncEngine(
                 provider = provider,
                 db = db,
                 syncRoot = syncRoot,
-                conflictPolicy = ConflictPolicy.KEEP_BOTH,
-                reporter = ProgressReporter.Silent,
                 cacheRoot = TestScratch.directory("ud-337-cache"),
             )
     }

@@ -17,8 +17,8 @@ import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.ScanContext
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
@@ -112,7 +112,7 @@ class HydrationStaleSpellingTest {
     private class Env {
         val provider = KeyedProvider()
         val db = StateDatabase(dbPath = TestScratch.directory("unidrive-stale-db").resolve("state.db"), inMemory = true)
-        val engine: SyncEngine
+        val engine: MountHost
         val mount: MountEngine
         val hydration: HydrationImpl
         val store = StateDbNameSpellingStore(db)

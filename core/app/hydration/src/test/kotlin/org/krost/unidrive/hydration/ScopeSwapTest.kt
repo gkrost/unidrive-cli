@@ -14,9 +14,7 @@ import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.engine.ScopeSwap
 import org.krost.unidrive.engine.ScopeWriteGate
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
@@ -86,8 +84,6 @@ class ScopeSwapTest {
                 provider = Provider(fake),
                 db = db,
                 syncRoot = TestScratch.directory("scope-swap-root"),
-                conflictPolicy = ConflictPolicy.KEEP_BOTH,
-                reporter = ProgressReporter.Silent,
                 cacheRoot = TestScratch.directory("scope-swap-cache"),
             )
         mount = MountEngine.over(engine)

@@ -5,8 +5,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -28,7 +28,7 @@ class HydrationCacheDisabledTest {
     private class Env(
         val provider: MemProvider,
         val db: StateDatabase,
-        val engine: SyncEngine,
+        val engine: MountHost,
     )
 
     private fun freshEnv(): Env {

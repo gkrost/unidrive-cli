@@ -32,6 +32,10 @@ internal suspend fun MountHost.renameRemote(
 
 internal suspend fun MountHost.remoteItemOrNull(path: String) = mount.remoteItemOrNull(path)
 
+// #265 E3: the host's cache file of [path], through the mount's wiring (MountEngine.resolveCachePath), so a mount-only
+// test needs no SyncEngine for it. On a SyncEngine receiver its own member resolveCachePath wins.
+internal fun MountHost.resolveCachePath(path: String): Path = mount.resolveCachePath(path)
+
 // The one audit file an AuditLog of a test wrote into [dir] (`AuditLog.pathForToday` is internal to :app:sync).
 internal fun auditFileIn(dir: Path): Path =
     Files.list(dir).use { files -> files.filter { it.fileName.toString().let { n -> n.startsWith("audit-") && n.endsWith(".jsonl") } }.toList() }.single()

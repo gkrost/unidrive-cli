@@ -5,9 +5,7 @@ import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
@@ -52,8 +50,6 @@ class CreateDirectoriesGuardTest {
             provider = p,
             db = db,
             syncRoot = TestScratch.directory("unidrive-1087-sync"),
-            conflictPolicy = ConflictPolicy.KEEP_BOTH,
-            reporter = ProgressReporter.Silent,
             cacheRoot = TestScratch.directory("unidrive-1087-cache"),
         )
 

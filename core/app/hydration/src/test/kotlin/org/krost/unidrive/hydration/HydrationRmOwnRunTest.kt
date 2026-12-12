@@ -36,7 +36,7 @@ class HydrationRmOwnRunTest {
         val db = StateDatabase(TestScratch.directory("ud-952-db").resolve("state.db"))
         db.initialize()
         val engine =
-            testHost(
+            testSyncEngine(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-952-root"),

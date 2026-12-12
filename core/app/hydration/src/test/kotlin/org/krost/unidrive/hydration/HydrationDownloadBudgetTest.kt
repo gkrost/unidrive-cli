@@ -9,9 +9,7 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DownloadReceipt
 import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -67,8 +65,6 @@ class HydrationDownloadBudgetTest {
                 provider = Counting(fake),
                 db = db,
                 syncRoot = TestScratch.directory("ud-392-root"),
-                conflictPolicy = ConflictPolicy.KEEP_BOTH,
-                reporter = ProgressReporter.Silent,
                 cacheRoot = TestScratch.directory("ud-392-cache"),
             )
     }

@@ -5,9 +5,7 @@ import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.model.ConflictPolicy
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -48,8 +46,6 @@ class EnsureHydratedConcurrencyTest {
                 provider = provider,
                 db = db,
                 syncRoot = syncRoot,
-                conflictPolicy = ConflictPolicy.KEEP_BOTH,
-                reporter = ProgressReporter.Silent,
                 cacheRoot = cacheRoot,
             )
     }

@@ -4,9 +4,7 @@ import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.time.Instant
@@ -40,8 +38,6 @@ class MountEngineAuthRejectionTest {
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("unidrive-auth-root"),
-                conflictPolicy = ConflictPolicy.KEEP_BOTH,
-                reporter = ProgressReporter.Silent,
                 cacheRoot = TestScratch.directory("unidrive-auth-cache"),
             )
         mount = MountEngine.over(engine)

@@ -3,9 +3,7 @@ package org.krost.unidrive.hydration
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.*
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -49,8 +47,6 @@ class UploadFromCacheUnchangedContentTest {
             provider = provider,
             db = db,
             syncRoot = syncRoot,
-            conflictPolicy = ConflictPolicy.KEEP_BOTH,
-            reporter = ProgressReporter.Silent,
             cacheRoot = cacheRoot,
         )
 

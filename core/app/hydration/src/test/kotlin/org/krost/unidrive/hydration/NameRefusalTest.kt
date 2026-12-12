@@ -165,7 +165,7 @@ class NameRefusalTest {
         provider = NameRuleProvider()
         db = StateDatabase(dbPath = TestScratch.directory("ud-name-db").resolve("state.db"), inMemory = true)
         db.initialize()
-        engine = testHost(provider = provider, db = db, syncRoot = TestScratch.directory("ud-name-sync"), cacheRoot = TestScratch.directory("ud-name-cache"))
+        engine = testSyncEngine(provider = provider, db = db, syncRoot = TestScratch.directory("ud-name-sync"), cacheRoot = TestScratch.directory("ud-name-cache"))
         hydration =
             HydrationImpl(
                 syncEngine = engine,

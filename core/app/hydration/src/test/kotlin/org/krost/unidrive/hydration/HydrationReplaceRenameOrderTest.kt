@@ -7,8 +7,8 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -120,7 +120,7 @@ class HydrationReplaceRenameOrderTest {
         override suspend fun quota(): QuotaInfo = QuotaInfo(total = 0L, used = 0L, remaining = 0L)
     }
 
-    private class Env(val impl: HydrationImpl, val provider: NameHoldingProvider, val db: StateDatabase, val engine: SyncEngine) {
+    private class Env(val impl: HydrationImpl, val provider: NameHoldingProvider, val db: StateDatabase, val engine: MountHost) {
         fun cache(path: String): Path = engine.resolveCachePath(path)
 
         fun cached(path: String): String? = cache(path).takeIf { Files.isRegularFile(it) }?.let { Files.readString(it) }
