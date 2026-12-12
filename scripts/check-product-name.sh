@@ -182,20 +182,31 @@ compare() {
   ' <(printf '%s\n' "$recorded") <(printf '%s\n' "$current") | LC_ALL=C sort -k3
 }
 
-# Prints "<now> <recorded> <path>" for the counts that may not pass: a file above its record, or new paths whose counts
-# together exceed those of the recorded paths that are gone. A moved file (#1484 moves unit files) keeps its count under
-# its new path, so a move passes; a move that grows does not.
+# Renames since the baseline's reference ("<new path>\t<old path>"): against the base branch with --base, otherwise
+# since the commit that last wrote the baseline.
+renames() {
+  local ref=${base:-$(git log -1 --format=%H -- "$BASELINE" 2>/dev/null)}
+  [[ -n $ref ]] || return 0
+  git diff -M --name-status "$ref" -- 2>/dev/null | awk -F '\t' '$1 ~ /^R/ { print $3 "\t" $2 }'
+}
+
+# Prints "<now> <recorded> <path>" for the counts that may not pass: a file above its record, or a new path above the
+# count of the recorded path git sees it renamed from (#1484 moves unit files). Only a rename carries a count over: a
+# deleted file, or a renamed file whose names are gone, pays for nothing else.
 grown() {
-  awk '
-    FNR == NR { if (!/^#/ && NF == 2) rec[$2] = $1; next }
-    { now[$2] = $1 }
+  awk -F '\t' '
+    FILENAME == ARGV[1] { if ($0 !~ /^#/) { split($0, f, " "); if (f[2] != "") rec[f[2]] = f[1] }; next }
+    FILENAME == ARGV[2] { from[$1] = $2; next }
+    { split($0, f, " "); now[f[2]] = f[1] }
     END {
-      for (p in rec) if (!(p in now)) gone += rec[p]
-      for (p in now) if (p in rec) { if (now[p] > rec[p]) printf "  %5d %5d  %s\n", now[p], rec[p], p }
-                     else { added += now[p]; fresh[p] = now[p] }
-      if (added > gone) for (p in fresh) printf "  %5d %5d  %s\n", fresh[p], 0, p
+      for (p in now) {
+        if (p in rec) { if (now[p] > rec[p]) printf "  %5d %5d  %s\n", now[p], rec[p], p; continue }
+        src = from[p]
+        credit = (src != "" && (src in rec) && !(src in now)) ? rec[src] : 0
+        if (now[p] > credit) printf "  %5d %5d  %s\n", now[p], credit, p
+      }
     }
-  ' <(printf '%s\n' "$recorded") <(printf '%s\n' "$current") | LC_ALL=C sort -k3
+  ' <(printf '%s\n' "$recorded") <(renames) <(printf '%s\n' "$current") | LC_ALL=C sort -k3
 }
 
 above=$(grown)

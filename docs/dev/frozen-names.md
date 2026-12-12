@@ -29,8 +29,9 @@ files with a date in the name and the ADRs, audits and benchmarks; the living do
 `scripts/product-name-baseline.txt` records the count per file, and every file must match it: a new name fails even
 when a rename elsewhere lowered the total, and a lower count fails until `scripts/check-product-name.sh --lower`
 records it and the baseline is committed with the rename. A moved file keeps its count under its new path: `--lower`
-and the base-branch check accept new paths as long as their counts do not exceed those of the recorded paths that are
-gone, and no existing file grows. On a pull request CI also runs the base branch's copy of the
+and the base-branch check accept a new path up to the count of the recorded path git reports it renamed from (`git diff
+-M` against the base branch, or against the commit that last wrote the baseline). A deleted file, or a renamed file
+whose names are gone, pays for nothing else, and no existing file may grow. On a pull request CI also runs the base branch's copy of the
 script against the base branch's baseline, so a pull request can neither raise the baseline nor widen `ALLOWED` for
 itself. A name that stays by decision goes into `ALLOWED` in a pull request of its own. `--list` shows every counted
 line.

@@ -104,11 +104,15 @@ else
   bad "--lower" "$(cat "$tmp/out")"
 fi
 
+# Moves. The tree so far is committed, so git sees a later move as a rename of a recorded path.
+git add -A
+git commit -qm lowered
+
 # A moved file keeps its count under its new path: the base branch's check and --lower accept it, and once --lower
 # records the new path the tree passes. A move that also grows is refused.
 git mv -f m/src/main/Product.txt m/src/main/Moved.txt
 echo "Another UniDrive." >> m/src/main/Moved.txt
-if ! check --lower && grep -q 'never raised' "$tmp/out" && grep -qE '^ +2 +0  m/src/main/Moved.txt$' "$tmp/out"; then
+if ! check --lower && grep -q 'never raised' "$tmp/out" && grep -qE '^ +2 +1  m/src/main/Moved.txt$' "$tmp/out"; then
   ok "a moved file that grows is refused"
 else
   bad "move and grow" "$(cat "$tmp/out")"
@@ -121,8 +125,33 @@ if ! check && grep -q -- '--lower' "$tmp/out" && check --base main && check --lo
 else
   bad "move" "$(cat "$tmp/out")"
 fi
-git mv -f m/src/main/Moved.txt m/src/main/Product.txt
-check --lower
+git reset -q --hard
+git clean -qfd
+
+# Only a rename carries a count over: deleting a file does not pay for names in an unrelated new one.
+git rm -q m/src/main/Product.txt
+echo "UniDrive in a new file." > m/src/main/Readme2.md
+git add m/src/main/Readme2.md
+if ! check --lower && ! check --base main && grep -qE '^ +1 +0  m/src/main/Readme2.md$' "$tmp/out"; then
+  ok "a deleted file does not pay for names in an unrelated new file"
+else
+  bad "delete and add" "$(cat "$tmp/out")"
+fi
+git reset -q --hard
+git clean -qfd
+
+# A renamed file whose names are all gone does not pay for names in another file.
+git mv -f m/src/main/Product.txt m/src/main/Moved.txt
+printf 'Universal Drive is a sync engine.\n' > m/src/main/Moved.txt
+echo "UniDrive in another file." > m/src/main/Other.txt
+git add -A
+if ! check --lower && ! check --base main && grep -qE '^ +1 +0  m/src/main/Other.txt$' "$tmp/out"; then
+  ok "a renamed file whose names are gone does not pay for names elsewhere"
+else
+  bad "renamed to zero" "$(cat "$tmp/out")"
+fi
+git reset -q --hard
+git clean -qfd
 
 # Near misses of the allow-list: a bare quoted name, an operational name not in FrozenNames, prose that starts like a
 # command, and an undated file under docs/dev all count; dated history and the ADRs do not.
