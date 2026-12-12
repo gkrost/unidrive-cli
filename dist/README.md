@@ -131,9 +131,8 @@ JAR (`unidrive-<version>.jar`) and its CycloneDX SBOM (`unidrive-<version>.bom.j
 Release with SHA256 checksums of both (`unidrive-<version>.jar.sha256`) and detached GPG signatures of the JAR and of the
 checksum file.
 
-End users don't consume this artefact directly — it's the upstream input
-to the distribution repository, which packages it as `.deb`/`.rpm`/AUR/tarball and
-publishes via the channels at https://unidrive.krost.org/install/.
+The signed JAR is what the [install page](https://unidrive.krost.org/install/) offers today. The `.deb`, `.rpm`,
+AUR and tarball channels built from it are not published yet.
 
 For the local-development install path used today (build + drop under
 `~/.local/`), see `install.sh` and `core/app/cli/build.gradle.kts`'s

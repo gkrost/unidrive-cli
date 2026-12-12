@@ -42,7 +42,7 @@
         "streaming_reconciliation": { "type": "boolean" },
         "unlock_helper": { "type": "string" },
         "require_vault": { "type": "boolean" },
-        "require_presence": { "type": "string", "enum": ["off", "destructive", "admin"], "description": "Daemon presence proofs (docs/dev/specs/ipc-authentication.md section 4a). off (default): none. destructive: auth.logout. admin: opt-in strict tier, every admin-class verb; it also refuses the CLI's own daemon.shutdown (profile remove --stop and the like) until the CLI can sign." }
+        "require_presence": { "type": "string", "enum": ["off", "destructive", "admin"], "description": "Daemon presence proofs (docs/dev/specs/ipc-authentication.md section 4a). off (default): none. destructive: auth.logout, deletes.sweep_begin, trash.empty, trash.purge. admin: opt-in strict tier, every admin-class verb except the presence verbs. The CLI gets its own proofs from the unlock helper (unlock_helper)." }
       }
     },
     "providers": {
