@@ -16,6 +16,7 @@ import org.krost.unidrive.testing.TestScratch
 class LinuxSecretServiceCredentialProtectorTest {
     private val dir = TestScratch.directory("fake-secret-tool")
     private val state = Files.createDirectory(dir.resolve("items"))
+    private val labels = Files.createDirectory(dir.resolve("labels"))
     private val unavailable = dir.resolve("unavailable")
     private val hang = dir.resolve("hang")
     private val executable = dir.resolve("secret-tool")
@@ -32,22 +33,25 @@ class LinuxSecretServiceCredentialProtectorTest {
             [ ! -e '$hang' ] || exec sleep 20
             command="${'$'}1"
             shift
+            # Items are keyed by the full (application, credential, revision) tuple, as the Secret Service matches them;
+            # a store with the same attributes replaces the item. The label is kept beside each item.
             case "${'$'}command" in
               store)
-                revision="${'$'}7"
                 printf '%s' "${'$'}1" > '$dir'/last-label
-                cat > '$state'/"${'$'}revision"
+                item="${'$'}3.${'$'}5.${'$'}7"
+                cat > '$state'/"${'$'}item"
+                printf '%s' "${'$'}{1#--label=}" > '$labels'/"${'$'}item"
                 ;;
               lookup)
-                revision="${'$'}6"
-                [ -f '$state'/"${'$'}revision" ] || exit 1
-                cat '$state'/"${'$'}revision"
+                item="${'$'}2.${'$'}4.${'$'}6"
+                [ -f '$state'/"${'$'}item" ] || exit 1
+                cat '$state'/"${'$'}item"
                 ;;
               clear)
                 if [ "${'$'}#" -ge 6 ]; then
-                  rm -f '$state'/"${'$'}6"
+                  rm -f '$state'/"${'$'}2.${'$'}4.${'$'}6" '$labels'/"${'$'}2.${'$'}4.${'$'}6"
                 else
-                  rm -f '$state'/*
+                  rm -f '$state'/"${'$'}2.${'$'}4."* '$labels'/"${'$'}2.${'$'}4."*
                 fi
                 ;;
               *) exit 2 ;;
@@ -85,6 +89,35 @@ class LinuxSecretServiceCredentialProtectorTest {
         assertEquals("--label=${org.krost.unidrive.ProductNames.PRODUCT_NAME} provider credentials", Files.readString(dir.resolve("last-label")))
         assertEquals("--label=Universal Drive provider credentials", Files.readString(dir.resolve("last-label")))
         assertEquals("secret", protector.decode("/profile/credentials.json", stored).plaintext)
+    }
+
+    // #1481: an entry stored before the rename, under the old label, still decodes, because the lookup matches the frozen
+    // attributes and never the label; replacing the credential leaves one entry, under the new label.
+    @Test
+    fun `an entry stored under the old label still decodes, and replacing it leaves one entry under the new label`() {
+        val id = "/profile/credentials.json"
+        val key = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray()))
+        val revision = "00000000-0000-0000-0000-0000000014a1"
+        val item = "${org.krost.unidrive.FrozenNames.SECRET_SERVICE_APPLICATION}.$key.$revision"
+        Files.writeString(state.resolve(item), "stored-before-the-rename")
+        Files.writeString(labels.resolve(item), "Unidrive provider credentials")
+        // The same credential under another application is not this entry: the lookup matches the whole tuple.
+        Files.writeString(state.resolve("other-app.$key.00000000-0000-0000-0000-0000000014a2"), "not-ours")
+        val protector = LinuxSecretServiceCredentialProtector(executable.toString())
+        val oldReference = "${LinuxSecretServiceCredentialProtector.STORED_PREFIX}$revision"
+
+        assertEquals("stored-before-the-rename", protector.decode(id, oldReference).plaintext)
+        assertFailsWith<CredentialProtectionException> {
+            protector.decode(id, "${LinuxSecretServiceCredentialProtector.STORED_PREFIX}00000000-0000-0000-0000-0000000014a2")
+        }
+
+        val newReference = protector.protect(id, "stored-after-the-rename")
+        protector.discard(id, oldReference)
+
+        assertEquals("stored-after-the-rename", protector.decode(id, newReference).plaintext)
+        val ours = Files.list(state).use { s -> s.map { it.fileName.toString() }.filter { !it.startsWith("other-app.") }.toList() }
+        assertEquals(1, ours.size, "one entry for the credential: $ours")
+        assertEquals("Universal Drive provider credentials", Files.readString(labels.resolve(ours.single())))
     }
 
     @Test
