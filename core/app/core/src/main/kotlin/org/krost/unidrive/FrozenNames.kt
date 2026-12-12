@@ -4,7 +4,7 @@ package org.krost.unidrive
  * Names that are stored data or a wire label, never a product name (#1480). They are bytes in encrypted files, in key
  * files, in the credential stores, in state.db, on the cloud accounts, in the IPC handshake, or names of files already on
  * users' disks. Renaming one breaks decryption, sign-in or the client, or orphans data on every account, so they keep
- * "unidrive" through the product rename (#1461). FrozenNamesTest pins the bytes of each; a rename fails CI.
+ * "unidrive" through the product rename (#1461). FrozenNamesKeepTheirBytesTest pins the bytes of each; a rename fails CI.
  *
  * Other repositories carry the same bytes: the Windows client (IPC labels and client names, namespace ids, the socket
  * folder, the legacy logon files), the Linux mount (IPC labels, the socket, [FUSE_FSNAME]) and the MCP bridge.

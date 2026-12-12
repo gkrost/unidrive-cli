@@ -200,7 +200,7 @@ internal object LegacyConversion {
      */
     internal var afterMove: ((Path) -> Unit)? = null
 
-    /** The staging suffix of [copyAside]'s sibling, the house `*.unidrive-tmp` every sweeper matches. */
+    // The staging suffix of copyAside's sibling, the house `*.unidrive-tmp` every sweeper matches.
     private const val STAGING_SUFFIX = FrozenNames.STAGING_SUFFIX
 
     @Serializable
