@@ -501,7 +501,9 @@ private fun dropVaultEntry(
             is PassphraseResolution.Refused -> "the vault is locked: ${resolution.detail}"
             is PassphraseResolution.Secret ->
                 try {
-                    return VaultDrop(removed = forgetVaultEntry(vault, resolution.chars, name), kept = false, warning = null)
+                    var stale: String? = null
+                    val removed = forgetVaultEntry(vault, resolution.chars, name) { stale = "vault: $VAULT_STALE_MARKER_WARNING" }
+                    return VaultDrop(removed = removed, kept = false, warning = stale)
                 } catch (_: javax.crypto.AEADBadTagException) {
                     "wrong vault passphrase"
                 } catch (e: java.security.GeneralSecurityException) {

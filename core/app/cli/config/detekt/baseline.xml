@@ -116,12 +116,10 @@
     <ID>CommentOverPrivateFunction:TrashCommand.kt$TrashRestoreCommand$private fun restoreRemote(): TrashRestoreOutcome.Restored</ID>
     <ID>CommentOverPrivateFunction:TrashCommand.kt$private fun &lt;T&gt; withRemoteTrashProvider( main: Main, // A JSON caller gets the profile's refusals typed (config_not_found, profile_not_found, ...) instead of the // console's exit; the console path keeps its wording. resolveFirst: Boolean = false, // #664: a restore needs no listing of the trash where the provider restores by id (Capability.RemoteTrashRestore alone). restoring: Boolean = false, block: suspend (CloudProvider) -&gt; T, ): T</ID>
     <ID>CommentOverPrivateFunction:TrashCommand.kt$private fun requireRemoteTrash(provider: CloudProvider)</ID>
-    <ID>CommentOverPrivateFunction:VaultCommand.kt$VaultEncryptCommand$private fun moveCredentials( baseDir: java.nio.file.Path, vault: Vault, passphrase: CharArray, ): Int?</ID>
     <ID>CommentOverPrivateFunction:VaultCommand.kt$VaultEncryptCommand$private fun secretCreds(rp: org.krost.unidrive.sync.RawProvider): Map&lt;String, String&gt;</ID>
     <ID>CommentOverPrivateFunction:VaultCommand.kt$private fun linesSettingKey( configLines: List&lt;String&gt;, range: IntRange, key: String, ): List&lt;Int&gt;</ID>
     <ID>CommentOverPrivateFunction:VaultInternxtPasswordCommand.kt$private fun internxtVaultTarget( main: Main, profile: String?, ): Pair&lt;ProfileTarget, Vault&gt;</ID>
     <ID>CommentOverPrivateFunction:VaultInternxtPasswordCommand.kt$private fun requireStdinWhenJson( json: Boolean, given: Boolean, token: String, flag: String, )</ID>
-    <ID>CommentOverPrivateFunction:VaultInternxtPasswordCommand.kt$private fun rewriteVault( main: Main, vault: Vault, passphrase: CharArray, change: (Map&lt;String, Map&lt;String, String&gt;&gt;) -&gt; Map&lt;String, Map&lt;String, String&gt;&gt;, )</ID>
     <ID>CommentOverPrivateFunction:VaultJson.kt$private fun stdinLineOrNull(): CharArray?</ID>
     <ID>CommentOverPrivateFunction:VaultRpcHandler.kt$VaultRpcHandler$private suspend fun unlockWithGate( gate: VaultGate, passphrase: CharArray, ): String</ID>
     <ID>CommentOverPrivateFunction:VerifyCommand.kt$VerifyCommand$private fun auditMount( profileName: String, dbPath: Path, excludes: List&lt;String&gt;, scope: List&lt;String&gt;, ): Int</ID>

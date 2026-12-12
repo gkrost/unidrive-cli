@@ -222,8 +222,10 @@ internal fun Main.updateVaultXtraAfterChange(
                 if (!vault.exists()) return@withLock
                 val data = vault.read(passphrase)
                 if (XTRA_VAULT_ENTRY in data) {
-                    vault.write(passphrase, setVaultXtraPassphrase(data, String(newPassphrase)))
+                    val outcome = vault.writeReporting(passphrase, setVaultXtraPassphrase(data, String(newPassphrase)))
                     println("Updated the vault's X-tra passphrase.")
+                    // #1386: the entry is updated; a stale marker that stays is a warning, not the recovery message.
+                    warnIfMarkerStale(outcome.markerStale)
                 }
             }
         } finally {
