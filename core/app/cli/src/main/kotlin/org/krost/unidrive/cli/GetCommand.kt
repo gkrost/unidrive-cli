@@ -52,6 +52,7 @@ class GetCommand : Callable<Int> {
                 "--delay-ms must be >= 0 (got $delayMs)",
             )
         }
+        parent.requireMirrorProfile("get")
         val lock = parent.acquireProfileLock()
         val provider = parent.createProvider()
         val config = parent.loadSyncConfig()
@@ -59,13 +60,12 @@ class GetCommand : Callable<Int> {
         val dbPath = parent.providerConfigDir().resolve("state.db")
         val db = StateDatabase(dbPath)
         db.initialize()
-        // The daemon's own guard, so get leaves alone what the mount treats as keep-local.
+        // The daemon's own guard, so get leaves alone what the profile excludes.
         val guard =
             cliExclusionGuard(config, profile.name, profile.mode, db = db, lost = { path -> db.getEntry(path)?.let { !it.isFolder && it.isPendingUpload } == true }) { path ->
                 db.getEntry(path)?.let { !it.isFolder && it.remoteId != null } == true
             }
         var exitCode = 0
-
         val normalizedPath = if (path.startsWith("/")) path else "/$path"
         val entry = db.getEntry(normalizedPath)
         val placeholder = PlaceholderManager(config.syncRoot)

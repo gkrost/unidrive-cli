@@ -235,6 +235,7 @@ class LocalfsGoldenRoundTripTest {
             """
             |[providers.golden]
             |type = "localfs"
+            |mode = "mirror"
             |sync_root = "${toml(getRoot)}"
             |root_path = "${toml(remote)}"
             """.trimMargin() + "\n",
