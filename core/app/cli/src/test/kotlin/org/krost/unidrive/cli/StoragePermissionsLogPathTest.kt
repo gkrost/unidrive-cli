@@ -71,6 +71,8 @@ class StoragePermissionsLogPathTest {
 
         val debug = appender.list.first { it.level == Level.DEBUG }.formattedMessage
         assertTrue(debug.contains(blocked.toString()), debug)
-        assertTrue(debug.contains("Not a directory"), debug)
+        // The full outcome, not its kind alone: the wording of its reason is the platform's ("Not a directory" on
+        // Linux, only the path on Windows), so the test asserts the outcome's shape, not the platform's text.
+        assertTrue(debug.contains("Failed(reason="), debug)
     }
 }
