@@ -214,6 +214,7 @@
             "description": "OneDrive: open Graph's change-notification socket (socket.io, outbound, no server of ours) so that a change made elsewhere wakes the poll at once instead of at the next `daemon_poll_seconds`. The endpoint expires every 30 minutes and is renewed by itself; the poll stays the safety net. Default true; false polls only. `daemon.status` reports the channel as `notifications`. Other providers ignore it.",
             "type": "boolean"
           },
+          "upload_fragment_mb": { "type": "integer", "minimum": 5, "maximum": 50, "multipleOf": 5, "description": "OneDrive: the size in MiB of one fragment of an upload session (files above 4 MiB). Default 10. Graph wants multiples of 320 KiB; whole MiB values that are one are the multiples of 5, up to 50 (Graph's ceiling for one request is 60 MiB). A larger fragment means fewer requests and more bytes resent when one fails. Other providers ignore it." },
           "webhook": { "type": "boolean" },
           "webhook_port": { "type": "integer" },
           "webhook_url": { "type": "string" },
