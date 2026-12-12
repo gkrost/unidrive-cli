@@ -31,7 +31,7 @@ object IgnoreDefaults {
         listOf(
             ".git", ".svn", ".hg", ".bzr",
             ".directory.lock", ".DS_Store", "._*", "Thumbs.db", "ehthumbs.db", "desktop.ini",
-            "~\$*", "*.part", "*.crdownload", "*.swp", "*.swx", "*.tmp", "*.unidrive-tmp", "*.unidrive-download-*", "*~",
+            "~\$*", "*.part", "*.crdownload", "*.swp", "*.swx", "*.tmp", "*${FrozenNames.STAGING_SUFFIX}", "*.unidrive-download-*", "*~",
             // #757: Windows shell caches and volume folders, LibreOffice locks, macOS volume metadata. `Icon\r` (a folder's
             // custom icon) is written with its CR doubled: the parser strips one trailing CR as a line ending.
             "ehthumbs_vista.db", "IconCache.db", "Thumbs.db:encryptable", "\$RECYCLE.BIN", "System Volume Information",
