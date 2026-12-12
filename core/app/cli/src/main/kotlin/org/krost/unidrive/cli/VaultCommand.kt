@@ -98,8 +98,10 @@ class VaultInitCommand : java.util.concurrent.Callable<Int> {
             System.exit(1)
         }
 
-        vault.init(pass1)
+        // init's write, reported (#1386): a marker left by a deleted vault may not be removable.
+        val outcome = vault.writeReporting(pass1, emptyMap())
         println("Vault initialized at ${vaultCmd.parent.configBaseDir().resolve("vault.enc")}")
+        warnIfMarkerStale(outcome.markerStale)
         return 0
     }
 }
@@ -126,7 +128,7 @@ class VaultEncryptCommand : java.util.concurrent.Callable<Int> {
 
     override fun call(): Int {
         val baseDir = vaultCmd.parent.configBaseDir()
-        if (json) return vaultEncryptJson(baseDir, passphraseStdin) { vault, passphrase -> moveCredentials(baseDir, vault, passphrase) }
+        if (json) return vaultEncryptJson(baseDir, passphraseStdin) { vault, passphrase, onStale -> moveCredentials(baseDir, vault, passphrase, onStale) }
         val vault = Vault(baseDir.resolve("vault.enc"))
         if (!vault.exists()) {
             System.err.println("No vault found. Run 'unidrive vault init' first.")
@@ -136,19 +138,22 @@ class VaultEncryptCommand : java.util.concurrent.Callable<Int> {
         val passphrase =
             if (passphraseStdin) readPassphraseStdin("--passphrase-stdin") else readPassphrase("Vault passphrase: ")
 
-        when (val moved = moveCredentials(baseDir, vault, passphrase)) {
+        var stale = false
+        when (val moved = moveCredentials(baseDir, vault, passphrase) { stale = true }) {
             null -> println("No config.toml found — nothing to encrypt.")
             0 -> println("No sensitive credentials found in config.toml.")
             else -> println("Encrypted credentials for $moved profile(s).")
         }
+        warnIfMarkerStale(stale)
         return 0
     }
 
-    /** Moves the config secrets into [vault]: the number of profiles moved (0: none held a secret), null without a config.toml. */
+    // Moves the config secrets into [vault]: the number of profiles moved (0: none held a secret), null without a config.toml.
     private fun moveCredentials(
         baseDir: java.nio.file.Path,
         vault: Vault,
         passphrase: CharArray,
+        onStaleMarker: () -> Unit,
     ): Int? {
         val configPath = baseDir.resolve("config.toml")
         return ConfigFileTransaction.withLock(configPath) {
@@ -168,7 +173,8 @@ class VaultEncryptCommand : java.util.concurrent.Callable<Int> {
             }
             if (vaultedCreds.isEmpty()) return@withLock 0
             val filteredLines = filterVaultedLines(configLines, vaultedCreds)
-            vault.write(passphrase, mutableData)
+            // A committed write whose stale marker stays is still the vault's copy: config.toml is cut all the same (#1386).
+            if (vault.writeReporting(passphrase, mutableData).markerStale) onStaleMarker()
             ConfigFileTransaction.writeAtomically(configPath, filteredLines.joinToString("\n"))
             vaultedCreds.size
         }
@@ -302,7 +308,9 @@ class VaultDecryptCommand : java.util.concurrent.Callable<Int> {
 
         val passphrase =
             if (passphraseStdin) readPassphraseStdin("--passphrase-stdin") else readPassphrase("Vault passphrase: ")
-        println(decryptVault(baseDir, passphrase) { System.err.println("Warning: $it") })
+        val report = decryptVaultReport(baseDir, passphrase) { System.err.println("Warning: $it") }
+        println(report.message)
+        warnIfMarkerStale(report.staleMarker)
         return 0
     }
 }
@@ -319,11 +327,15 @@ internal fun decryptVault(
     warn: (String) -> Unit,
 ): String = decryptVaultReport(baseDir, passphrase, warn).message
 
-/** What `vault decrypt` did: the line to print, how many profiles went back into config.toml, and the profiles left in the vault with no config section. */
+/**
+ * What `vault decrypt` did: the line to print, how many profiles went back into config.toml, the profiles left in the
+ * vault with no config section, and whether the rewritten vault left a stale sealing marker (#1386).
+ */
 internal class DecryptReport(
     val message: String,
     val restoredProfiles: Int,
     val orphans: List<String>,
+    val staleMarker: Boolean = false,
 )
 
 internal fun decryptVaultReport(
@@ -335,6 +347,7 @@ internal fun decryptVaultReport(
     val configPath = baseDir.resolve("config.toml")
     var restoredProfiles = 0
     var orphanNames = emptyList<String>()
+    var stale = false
     val message = ConfigFileTransaction.withLock(configPath) {
         // #1038: read under the lock, so what is written back below is not an older generation of the vault.
         val all = vault.read(passphrase)
@@ -383,15 +396,15 @@ internal fun decryptVaultReport(
             vault.delete()
             "Credentials restored to config.toml. Vault deleted."
         } else if (orphans.isEmpty()) {
-            vault.write(passphrase, kept)
+            stale = vault.writeReporting(passphrase, kept).markerStale
             "Credentials restored to config.toml; the vault keeps only $keeps."
         } else {
-            vault.write(passphrase, kept)
+            stale = vault.writeReporting(passphrase, kept).markerStale
             "Credentials of ${restorable.size} profile(s) restored to config.toml; the vault keeps ${orphans.size} orphan entry(ies)" +
                 (if (reserved.isEmpty()) "." else " and $keeps.")
         }
     }
-    return DecryptReport(message, restoredProfiles, orphanNames)
+    return DecryptReport(message, restoredProfiles, orphanNames, stale)
 }
 
 internal fun restoreVaultCredentials(configContent: String, data: Map<String, Map<String, String>>): String {
@@ -603,6 +616,7 @@ class VaultForgetCommand : java.util.concurrent.Callable<Int> {
         val configPath = baseDir.resolve("config.toml")
         val passphrase =
             if (passphraseStdin) readPassphraseStdin("--passphrase-stdin") else readPassphrase("Vault passphrase: ")
+        var stale = false
         val dropped =
             ConfigFileTransaction.withLock(configPath) {
                 // The entry of a configured profile is the only copy of its credentials: never dropped here.
@@ -611,7 +625,7 @@ class VaultForgetCommand : java.util.concurrent.Callable<Int> {
                 ) {
                     null
                 } else {
-                    forgetVaultEntry(vault, passphrase, profile)
+                    forgetVaultEntry(vault, passphrase, profile) { stale = true }
                 }
             }
         when (dropped) {
@@ -622,15 +636,20 @@ class VaultForgetCommand : java.util.concurrent.Callable<Int> {
             true -> println("Dropped the vault entry of profile '$profile'.")
             false -> println("The vault holds no entry for profile '$profile'.")
         }
+        warnIfMarkerStale(stale)
         return 0
     }
 }
 
-/** Drops [name]'s entry from [vault]; true when there was one. The other entries are written back unchanged. */
+/**
+ * Drops [name]'s entry from [vault]; true when there was one. The other entries are written back unchanged. A write
+ * that committed but left the stale sealing marker calls [onStaleMarker] (#1386).
+ */
 internal fun forgetVaultEntry(
     vault: Vault,
     passphrase: CharArray,
     name: String,
+    onStaleMarker: () -> Unit = {},
 ): Boolean {
     val data = vault.read(passphrase)
     // The seal key is never dropped here; the X-tra entry is, by `vault xtra-clear` (the `vault forget` command refuses both).
@@ -638,7 +657,7 @@ internal fun forgetVaultEntry(
     // A profile's entry goes with its vaulted Internxt sign-in (#861), also when that is all the vault holds for it.
     val names = if (isReservedVaultSection(name)) setOf(name) else setOf(name, internxtPasswordSection(name))
     if (names.none { it in data }) return false
-    vault.write(passphrase, data - names)
+    if (vault.writeReporting(passphrase, data - names).markerStale) onStaleMarker()
     return true
 }
 
@@ -717,15 +736,17 @@ class VaultXtraSetCommand : java.util.concurrent.Callable<Int> {
             return 1
         }
         val configPath = configDir.resolve("config.toml")
-        ConfigFileTransaction.withLock(configPath) {
-            vault.write(vaultPass, setVaultXtraPassphrase(vault.read(vaultPass), String(xtraPass)))
-        }
+        val outcome =
+            ConfigFileTransaction.withLock(configPath) {
+                vault.writeReporting(vaultPass, setVaultXtraPassphrase(vault.read(vaultPass), String(xtraPass)))
+            }
         xtraPass.fill('\u0000')
         println("Stored the X-tra passphrase in the vault.")
         (present - opening.toSet()).forEach {
             println("Note: ${it.keyFileName} is not under this passphrase (all X-tra key files share one); change it: ${it.changePassphraseCommand}")
         }
         println("A running daemon keeps its in-memory vault data until its next vault.unlock or a restart.")
+        warnIfMarkerStale(outcome.markerStale)
         return 0
     }
 }
@@ -761,12 +782,14 @@ class VaultXtraClearCommand : java.util.concurrent.Callable<Int> {
         }
         val passphrase =
             if (passphraseStdin) readPassphraseStdin("--passphrase-stdin") else readPassphrase("Vault passphrase: ")
+        var stale = false
         val dropped =
             ConfigFileTransaction.withLock(baseDir.resolve("config.toml")) {
-                forgetVaultEntry(vault, passphrase, XTRA_VAULT_ENTRY)
+                forgetVaultEntry(vault, passphrase, XTRA_VAULT_ENTRY) { stale = true }
             }
         println(if (dropped) "Dropped the X-tra passphrase from the vault." else "The vault holds no X-tra passphrase.")
         println("A running daemon keeps its in-memory vault data until its next vault.unlock or a restart.")
+        warnIfMarkerStale(stale)
         return 0
     }
 }

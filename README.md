@@ -194,7 +194,8 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
   `xtra-set`, `xtra-clear`, `internxt-password-set`, `internxt-password-clear`). Every subcommand takes `--json`: it
   prints the result, or the refusal with its error token, as one JSON object and never prompts. Passphrases and
   passwords come from standard input (`--passphrase-stdin`, `--xtra-passphrase-stdin`, `--password-stdin`) or a masked
-  prompt, never from an argument.
+  prompt, never from an argument. A vault write that commits but cannot remove a stale `vault.enc.sealing` marker is
+  still a success: the command warns (on stderr, or as a `warnings` entry with `--json`) and exits 0.
   - `xtra-set` keeps the X-tra passphrase in the vault, so `vault.unlock` releases it to a daemon that has no other
     source (the Windows tray starts daemons without a console or environment). `xtra-clear` drops it.
   - `internxt-password-set` keeps an Internxt profile's password in the vault (opt-in), for the daemon's own re-sign-in

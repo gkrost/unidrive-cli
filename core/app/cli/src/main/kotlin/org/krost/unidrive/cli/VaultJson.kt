@@ -1,6 +1,7 @@
 package org.krost.unidrive.cli
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -40,6 +41,22 @@ internal const val SEAL_STALE_MARKER_WARNING =
     "the sealing setting is changed in the vault, but the stale sealing marker beside the vault could not be removed; " +
         "a locked start keeps treating sealing as on until the next vault read repairs it"
 
+/** Any other vault write committed (the new contents are in the vault), but the stale sealing marker could not be removed. */
+internal const val VAULT_STALE_MARKER_WARNING =
+    "the vault holds the change, but the stale sealing marker beside the vault could not be removed; " +
+        "a locked start keeps treating sealing as on until the next vault read repairs it"
+
+// #1386: a write that committed but left the stale marker is a success with a warning, never a failure.
+internal val VaultWriteOutcome.markerStale: Boolean get() = this is VaultWriteOutcome.CommittedMarkerStale
+
+internal fun JsonObjectBuilder.staleMarkerWarning(stale: Boolean) {
+    if (stale) putJsonArray("warnings") { add(JsonPrimitive(VAULT_STALE_MARKER_WARNING)) }
+}
+
+internal fun warnIfMarkerStale(stale: Boolean) {
+    if (stale) System.err.println("Warning: $VAULT_STALE_MARKER_WARNING.")
+}
+
 private fun requireStdinSecret(flag: String): CharArray =
     stdinLineOrNull() ?: throw LifecycleError("invalid_request", "$flag was given but standard input held no passphrase")
 
@@ -77,16 +94,18 @@ internal fun xtraSetJson(
                     "the passphrase opens none of ${present.joinToString { it.keyFileName }}; nothing was stored",
                 )
             }
-            badPassphraseAsRefusal {
-                ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
-                    vault.write(vaultPass, setVaultXtraPassphrase(vault.read(vaultPass), String(xtraPass)))
+            val outcome =
+                badPassphraseAsRefusal {
+                    ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
+                        vault.writeReporting(vaultPass, setVaultXtraPassphrase(vault.read(vaultPass), String(xtraPass)))
+                    }
                 }
-            }
             buildJsonObject {
                 put("ok", true)
                 putJsonArray("key_files_not_under_passphrase") {
                     (present - opening.toSet()).forEach { add(JsonPrimitive(it.keyFileName)) }
                 }
+                staleMarkerWarning(outcome.markerStale)
             }
         } finally {
             vaultPass.fill('\u0000')
@@ -103,15 +122,17 @@ internal fun xtraClearJson(
         if (!passphraseStdin) throw LifecycleError("invalid_request", "--json needs --passphrase-stdin; it never prompts")
         val passphrase = requireStdinSecret("--passphrase-stdin")
         try {
+            var stale = false
             val removed =
                 badPassphraseAsRefusal {
                     ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
-                        forgetVaultEntry(vault, passphrase, XTRA_VAULT_ENTRY)
+                        forgetVaultEntry(vault, passphrase, XTRA_VAULT_ENTRY) { stale = true }
                     }
                 }
             buildJsonObject {
                 put("ok", true)
                 put("removed", removed)
+                staleMarkerWarning(stale)
             }
         } finally {
             passphrase.fill('\u0000')
@@ -142,8 +163,12 @@ internal fun vaultInitJson(
         val passphrase = requireStdinSecret("--passphrase-stdin")
         try {
             requireLongEnough(passphrase)
-            vault.init(passphrase)
-            buildJsonObject { put("ok", true) }
+            // init's write, reported (#1386): a marker left by a deleted vault may not be removable.
+            val outcome = vault.writeReporting(passphrase, emptyMap())
+            buildJsonObject {
+                put("ok", true)
+                staleMarkerWarning(outcome.markerStale)
+            }
         } finally {
             passphrase.fill('\u0000')
         }
@@ -153,17 +178,19 @@ internal fun vaultInitJson(
 internal fun vaultEncryptJson(
     configDir: Path,
     passphraseStdin: Boolean,
-    moveCredentials: (Vault, CharArray) -> Int?,
+    moveCredentials: (Vault, CharArray, onStaleMarker: () -> Unit) -> Int?,
 ): Int =
     reply(true) {
         val vault = openVault(configDir)
         requireFlags(passphraseStdin, message = "--json needs --passphrase-stdin; it never prompts")
         val passphrase = requireStdinSecret("--passphrase-stdin")
         try {
-            val moved = badPassphraseAsRefusal { moveCredentials(vault, passphrase) }
+            var stale = false
+            val moved = badPassphraseAsRefusal { moveCredentials(vault, passphrase) { stale = true } }
             buildJsonObject {
                 put("ok", true)
                 put("profiles", moved ?: 0)
+                staleMarkerWarning(stale)
             }
         } finally {
             passphrase.fill('\u0000')
@@ -260,6 +287,7 @@ internal fun vaultDecryptJson(
                 put("restored_profiles", report.restoredProfiles)
                 putJsonArray("orphans") { report.orphans.forEach { add(JsonPrimitive(it)) } }
                 put("vault_deleted", !vault.exists())
+                staleMarkerWarning(report.staleMarker)
             }
         } finally {
             passphrase.fill('\u0000')
@@ -280,6 +308,7 @@ internal fun vaultForgetJson(
         val passphrase = requireStdinSecret("--passphrase-stdin")
         try {
             val configPath = configDir.resolve("config.toml")
+            var stale = false
             val removed =
                 badPassphraseAsRefusal {
                     ConfigFileTransaction.withLock(configPath) {
@@ -289,13 +318,14 @@ internal fun vaultForgetJson(
                         ) {
                             throw LifecycleError("profile_configured", "profile '$profile' is still configured; remove it with 'unidrive profile remove $profile'")
                         }
-                        forgetVaultEntry(vault, passphrase, profile)
+                        forgetVaultEntry(vault, passphrase, profile) { stale = true }
                     }
                 }
             buildJsonObject {
                 put("ok", true)
                 put("profile", profile)
                 put("removed", removed)
+                staleMarkerWarning(stale)
             }
         } finally {
             passphrase.fill('\u0000')

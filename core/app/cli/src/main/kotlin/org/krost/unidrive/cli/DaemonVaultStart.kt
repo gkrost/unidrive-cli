@@ -7,8 +7,11 @@ import org.krost.unidrive.sync.ProfileInfo
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.Vault
 import org.krost.unidrive.io.VAULT_PASSPHRASE_ENV
+import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
+
+private val vaultStartLog = LoggerFactory.getLogger("org.krost.unidrive.cli.DaemonVaultStart")
 
 /**
  * The daemon-start vault resolution and the vault seam behind the `vault.unlock` / `vault.lock`
@@ -193,7 +196,10 @@ internal fun Main.rewriteDaemonVault(
     return try {
         ConfigFileTransaction.withLock(baseConfigDir.resolve("config.toml")) {
             val data = change(vault.readTruncatedAsFailed(passphrase))
-            vault.write(passphrase, data)
+            // #1386: the new vault is installed even when its stale sealing marker stays; the rewrite answers ok.
+            if (vault.writeReporting(passphrase, data).markerStale) {
+                vaultStartLog.warn("Vault rewritten, but the stale sealing marker beside it could not be removed; the next vault read repairs it")
+            }
             vaultDataCache = data
             VaultUnlockOutcome.Ok(data)
         }

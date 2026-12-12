@@ -71,16 +71,17 @@ private fun internxtVaultTarget(
     return target to vault
 }
 
-/** One rewrite of [vault] by this process, under the config lock every vault writer takes; a wrong passphrase writes nothing. */
+// One rewrite of [vault] by this process, under the config lock every vault writer takes; a wrong passphrase writes nothing.
+// True when the write committed but left the stale sealing marker: a success with a warning (#1386).
 private fun rewriteVault(
     main: Main,
     vault: Vault,
     passphrase: CharArray,
     change: (Map<String, Map<String, String>>) -> Map<String, Map<String, String>>,
-) {
+): Boolean {
     try {
-        ConfigFileTransaction.withLock(main.configBaseDir().resolve("config.toml")) {
-            vault.write(passphrase, change(vault.read(passphrase)))
+        return ConfigFileTransaction.withLock(main.configBaseDir().resolve("config.toml")) {
+            vault.writeReporting(passphrase, change(vault.read(passphrase))).markerStale
         }
     } catch (e: javax.crypto.AEADBadTagException) {
         throw LifecycleError("vault_bad_passphrase", "wrong vault passphrase", e)
@@ -145,19 +146,24 @@ class VaultInternxtPasswordSetCommand : Callable<Int> {
                 if (password.isEmpty()) throw LifecycleError("empty_password", "no password on standard input")
                 val request = daemonRequest(VaultRpcHandler.INTERNXT_PASSWORD_SET, passphrase, mapOf("email" to account, "password" to password))
                 withProfileLockOrDaemon(target, viaDaemon = { endpoint -> askDaemonToSignIn(target, endpoint, request)?.let { stored(target) } }) {
-                    rewriteVault(main, vault, passphrase) { withVaultInternxtPassword(it, target.name, account, password) }
-                    stored(target)
+                    val stale = rewriteVault(main, vault, passphrase) { withVaultInternxtPassword(it, target.name, account, password) }
+                    if (!json) warnIfMarkerStale(stale)
+                    stored(target, stale)
                 }
             } finally {
                 passphrase.fill('\u0000')
             }
         }
 
-    private fun stored(target: ProfileTarget): JsonObject =
+    private fun stored(
+        target: ProfileTarget,
+        stale: Boolean = false,
+    ): JsonObject =
         buildJsonObject {
             put("ok", true)
             put("profile", target.name)
             put("stored", true)
+            staleMarkerWarning(stale)
         }
 }
 
@@ -194,11 +200,13 @@ class VaultInternxtPasswordClearCommand : Callable<Int> {
                     },
                 ) {
                     var removed = false
-                    rewriteVault(main, vault, passphrase) { data ->
-                        removed = internxtPasswordSection(target.name) in data
-                        withoutVaultInternxtPassword(data, target.name)
-                    }
-                    cleared(target, removed)
+                    val stale =
+                        rewriteVault(main, vault, passphrase) { data ->
+                            removed = internxtPasswordSection(target.name) in data
+                            withoutVaultInternxtPassword(data, target.name)
+                        }
+                    if (!json) warnIfMarkerStale(stale)
+                    cleared(target, removed, stale)
                 }
             } finally {
                 passphrase.fill('\u0000')
@@ -208,10 +216,12 @@ class VaultInternxtPasswordClearCommand : Callable<Int> {
     private fun cleared(
         target: ProfileTarget,
         removed: Boolean,
+        stale: Boolean = false,
     ): JsonObject =
         buildJsonObject {
             put("ok", true)
             put("profile", target.name)
             put("removed", removed)
+            staleMarkerWarning(stale)
         }
 }

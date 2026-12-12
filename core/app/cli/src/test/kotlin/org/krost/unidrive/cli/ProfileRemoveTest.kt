@@ -689,6 +689,25 @@ class ProfileRemoveTest {
         assertEquals(setOf("keep"), profiles())
     }
 
+    // #1386: the entry is gone from the vault even when the stale sealing marker beside it cannot be removed.
+    @Test
+    fun `a vault entry dropped beside a stale sealing marker is reported removed with a warning, not kept`() {
+        populate()
+        writeVault()
+        Files.createDirectory(dir.resolve("vault.enc.sealing"))
+        Files.writeString(dir.resolve("vault.enc.sealing").resolve("occupant"), "x")
+        vaultSources(vaultPass)
+
+        assertEquals(0, run("profile", "remove", "gone", "--yes", "--json"), stderr())
+
+        val r = json()
+        assertTrue(r.getValue("removed").jsonObject.getValue("vault_entry").jsonPrimitive.boolean)
+        assertFalse(r.getValue("kept").jsonObject.getValue("vault_entry").jsonPrimitive.boolean)
+        val warning = r.getValue("warnings").jsonArray.map { it.jsonPrimitive.content }.single { it.startsWith("vault: ") }
+        assertTrue("sealing marker" in warning && "vault forget" !in warning, warning)
+        assertEquals(setOf("keep"), vault.read(vaultPass.toCharArray()).keys)
+    }
+
     @Test
     fun `without a vault nothing about a vault is reported or created`() {
         populate()
