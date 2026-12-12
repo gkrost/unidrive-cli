@@ -15,6 +15,15 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.concurrent.TimeUnit
 
+/**
+ * `unidrive mount`: mounts a profile as a FUSE filesystem through the co-daemon and stays in the foreground until the
+ * mount is unmounted or stopped. Exit codes: 0 when the co-daemon ended cleanly; 143 on a stop; 64 ([EX_USAGE]) for a
+ * co-daemon too old for its arguments; 78 ([EX_CONFIG]) for a refusal that restarting cannot fix — a wrong-mode or
+ * modeless profile, a missing co-daemon binary, or a daemon that refused its start with 78 (credentials it cannot
+ * sign in with, an IPC setup that could not be made owner-only, a vault that refuses to run locked). In the last case
+ * the co-daemon is not started, and the output ends with the daemon's own sign-in hint when it printed one, else
+ * with the front-end's advice. The shipped mount unit counts 78 and 143 as a clean stop.
+ */
 @Command(
     name = "mount",
     description = ["Mount a unidrive profile as a FUSE filesystem (Linux co-daemon)"],
@@ -77,10 +86,21 @@ class MountCommand : Runnable {
         // archive#142: the first client connection starts the profile's daemon — a fresh machine's
         // `unidrive mount /path` works without the operator having seen the word "daemon". When the
         // spawn is not possible the co-daemon's own error below still speaks, unchanged.
-        DaemonAutospawn.ensureDaemonRunning(
-            profileName = profile.name,
-            configDir = parent.providerConfigDir(),
-        )
+        // gkrost/unidrive-cli#1449: a daemon start that says it waits for the user keyring is waited for as long as it
+        // may wait, not cut off at the usual 60 s.
+        val daemonExit =
+            daemonStepExit(
+                DaemonAutospawn.ensureDaemonRunning(
+                    profileName = profile.name,
+                    configDir = parent.providerConfigDir(),
+                    keyringWaitMs = KEYRING_WAIT_BUDGET_MS + KEYRING_WAIT_INTERVAL_MS,
+                ),
+            )
+        if (daemonExit != null) {
+            // The spawner's message ends the output: the daemon's own remedy, or the advice where it names none.
+            System.exit(daemonExit)
+            return
+        }
 
         Files.createDirectories(cacheRoot)
         // IPC protocol 2 (archive#632): the co-daemon authenticates every connection with the profile's
@@ -214,6 +234,14 @@ class MountCommand : Runnable {
 
         fun checkBinaryExists(binary: Path): Int =
             if (Files.isExecutable(binary) || Files.exists(binary)) 0 else EX_CONFIG
+
+        /**
+         * What the mount does with the answer of its daemon step ([DaemonAutospawn.ensureDaemonRunning]): null to go on
+         * to its co-daemon — a daemon serves, or none does and the co-daemon's own error speaks, as before. [EX_CONFIG]
+         * when the daemon this start ran refused with [DAEMON_REFUSAL_EXIT]: the mount ends with that code and never
+         * starts the co-daemon.
+         */
+        internal fun daemonStepExit(daemonExit: Int?): Int? = if (daemonExit == DAEMON_REFUSAL_EXIT) EX_CONFIG else null
 
         /** The co-daemon's environment from [parent]: no passphrase variable, the default log level applied. */
         internal fun coDaemonEnv(parent: Map<String, String>): MutableMap<String, String> =

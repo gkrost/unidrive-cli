@@ -7,6 +7,7 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.krost.unidrive.testing.TestScratch
 
@@ -54,7 +55,7 @@ class DaemonAutospawnTest {
                     null
                 },
             )
-        assertTrue(ok)
+        assertNull(ok)
         assertTrue(spawnedCommands.isEmpty(), "nothing is spawned over a live daemon")
     }
 
@@ -79,7 +80,7 @@ class DaemonAutospawnTest {
                     null
                 },
             )
-        assertTrue(ok, "the spawner reports a serving daemon once the probe turns true")
+        assertNull(ok, "the spawner reports a serving daemon once the probe turns true")
         assertEquals(1, spawnCalls)
         val command = seenCommand!!
         assertTrue(command[0].endsWith("java") || command[0].endsWith("java.exe"), "the child runs this JVM's java")
@@ -428,12 +429,12 @@ class DaemonAutospawnTest {
                 locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
                 spawn = { _, _ -> null /* a daemon that starts but never binds */ },
             )
-        assertFalse(ok, "the timeout is reported as false, to the caller's own error path")
+        assertEquals(1, ok, "the timeout is reported as a failure, to the caller's own error path")
     }
 
     @Test
-    fun `a failed spawn degrades to false`() {
-        val ok =
+    fun `a failed spawn degrades to the spawner's failure code`() {
+        val exit =
             DaemonAutospawn.ensureDaemonRunning(
                 profileName = "p",
                 configDir = TestScratch.directory("autospawn-fail"),
@@ -441,7 +442,7 @@ class DaemonAutospawnTest {
                 locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
                 spawn = { _, _ -> throw IOException("disk full") },
             )
-        assertFalse(ok)
+        assertEquals(1, exit, "a spawn that throws hands back 1, the code of no daemon")
     }
 
     @Test
@@ -454,7 +455,7 @@ class DaemonAutospawnTest {
                 locateJar = { null },
                 spawn = { _, _ -> error("nothing can be spawned without a jar") },
             )
-        assertFalse(ok)
+        assertEquals(1, ok)
     }
 
     // gkrost/unidrive-cli#455: a daemon that exits at once is reported with its exit code and the log's tail, not after the full wait.
@@ -472,9 +473,202 @@ class DaemonAutospawnTest {
                 locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
                 spawn = { _, _ -> { 78 } },
             )
-        assertFalse(ok)
+        assertEquals(78, ok, "the caller gets the daemon's own exit code")
         assertTrue(System.currentTimeMillis() - started < 10_000, "the wait does not run to its deadline")
         assertEquals("\n    line one\n    refused: no credentials", logTail(dir.resolve("daemon-spawn.log")))
+    }
+
+    // The caller acts on the code: 78 is the refusal for good that the mount unit counts as a clean stop, 75 the one
+    // it restarts, 65 a corrupt state database. Each comes back as itself.
+    @Test
+    fun `a daemon that ended is handed back with its own exit code`() {
+        for (code in listOf(78, 75, 65)) {
+            val exit =
+                DaemonAutospawn.ensureDaemonRunning(
+                    profileName = "p",
+                    configDir = TestScratch.directory("autospawn-exit-$code"),
+                    probe = { _, _ -> false },
+                    locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                    spawn = { _, _ -> { code } },
+                )
+            assertEquals(code, exit)
+        }
+    }
+
+    // The spawner's messages go to stderr; these tests read them back.
+    private fun capturingErr(body: () -> Unit): String {
+        val buffer = java.io.ByteArrayOutputStream()
+        val previous = System.err
+        System.setErr(java.io.PrintStream(buffer, true))
+        try {
+            body()
+        } finally {
+            System.setErr(previous)
+        }
+        return buffer.toString()
+    }
+
+    // A start that ends with a refusal for good (exit 78) cannot be fixed by a restart: the daemon's own line names
+    // the remedy, so it is the last line a unit's journal keeps — not the generic advice that sat below it.
+    @Test
+    fun `a daemon refused with exit 78 has its remedy line last, not the generic restart advice`() {
+        val dir = TestScratch.directory("autospawn-refusal-78")
+        Files.writeString(
+            dir.resolve("daemon-spawn.log"),
+            "Error: unidrive daemon: auth_required: profile 'p' needs a sign-in. Sign in again: unidrive -p p auth\n",
+        )
+        val message =
+            capturingErr {
+                DaemonAutospawn.ensureDaemonRunning(
+                    profileName = "p",
+                    configDir = dir,
+                    waitTimeoutMs = 30_000,
+                    probe = { _, _ -> false },
+                    locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                    spawn = { _, _ -> { 78 } },
+                )
+            }
+        val lastLine = message.trim().lines().last()
+        assertTrue("Sign in again" in lastLine, "the daemon's own remedy must end the message: $message")
+    }
+
+    // The same code, another shape: an IPC startup refusal prints its reason alone, with no remedy, so the front-end's
+    // advice must not be dropped below it.
+    @Test
+    fun `a daemon refused by its IPC startup keeps a remedy after its reason`() {
+        val dir = TestScratch.directory("autospawn-refusal-ipc")
+        Files.writeString(
+            dir.resolve("daemon-spawn.log"),
+            "IPC startup refused: the profile folder cannot be restricted to the current user (…): /cfg/p\n",
+        )
+        val message =
+            capturingErr {
+                DaemonAutospawn.ensureDaemonRunning(
+                    profileName = "p",
+                    configDir = dir,
+                    waitTimeoutMs = 30_000,
+                    probe = { _, _ -> false },
+                    locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                    spawn = { _, _ -> { 78 } },
+                )
+            }
+        val lines = message.trim().lines()
+        assertTrue(lines.any { it.trim().startsWith("IPC startup refused:") }, "the reason is shown: $message")
+        assertTrue(lines.last().contains("unidrive -p p daemon run"), "a reason with no remedy keeps the front-end's advice: $message")
+    }
+
+    // The other shapes of a 78 print their reason alone: a vault that will not run locked, an authentication that
+    // failed, a setting the start rejects. None names a remedy, so the front-end's advice stays under each of them.
+    @Test
+    fun `a refused daemon whose last line is no sign-in refusal keeps the advice`() {
+        val tails =
+            listOf(
+                "Error: vault.enc exists but no passphrase is available (no source answers).\n" +
+                    "[general] require_vault is set: refusing to run locked (exit 78).\n",
+                "unidrive daemon: authentication failed for profile 'p': the refresh token was revoked\n",
+                "Error: [general] require_presence takes off, on or strict (got 'maybe')\n",
+                // The reason token alone is no remedy: a provider's auth_required message that names no sign-in.
+                "unidrive daemon: authentication failed for profile 'p': auth_required: the session was revoked\n",
+            )
+        for (tail in tails) {
+            val dir = TestScratch.directory("autospawn-refusal-noremedy")
+            Files.writeString(dir.resolve("daemon-spawn.log"), tail)
+            val message =
+                capturingErr {
+                    DaemonAutospawn.ensureDaemonRunning(
+                        profileName = "p",
+                        configDir = dir,
+                        waitTimeoutMs = 30_000,
+                        probe = { _, _ -> false },
+                        locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                        spawn = { _, _ -> { 78 } },
+                    )
+                }
+            assertTrue("refused to start (exit code 78)" in message, message)
+            assertTrue(
+                message.trim().lines().last().contains("unidrive -p p daemon run"),
+                "a reason with no remedy keeps the front-end's advice: $message",
+            )
+        }
+    }
+
+    // The other case with no remedy of the daemon's own: its output cannot be read.
+    @Test
+    fun `a refused daemon whose output cannot be read keeps the advice`() {
+        val message =
+            capturingErr {
+                DaemonAutospawn.ensureDaemonRunning(
+                    profileName = "p",
+                    configDir = TestScratch.directory("autospawn-refusal-nolog"),
+                    waitTimeoutMs = 30_000,
+                    probe = { _, _ -> false },
+                    locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                    spawn = { _, _ -> { 78 } },
+                )
+            }
+        assertTrue("refused to start (exit code 78)" in message, message)
+        assertTrue(message.trim().lines().last().contains("unidrive -p p daemon run"), "nothing names a remedy: the advice stays: $message")
+    }
+
+    // A slow start's timeout is what the operator reads: without the spawn log's tail it names the file but not the
+    // reason sitting in it.
+    @Test
+    fun `a daemon that does not come up in time is reported with the tail of its output`() {
+        val dir = TestScratch.directory("autospawn-timeout-tail")
+        Files.writeString(dir.resolve("daemon-spawn.log"), "boot line\nError: unidrive daemon: auth_required: needs a sign-in\n")
+        val message =
+            capturingErr {
+                DaemonAutospawn.ensureDaemonRunning(
+                    profileName = "p",
+                    configDir = dir,
+                    waitTimeoutMs = 400,
+                    probe = { _, _ -> false },
+                    locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                    spawn = { _, _ -> null },
+                )
+            }
+        assertTrue("did not come up within" in message, message)
+        assertTrue("needs a sign-in" in message, "the timeout must carry the log's tail: $message")
+    }
+
+    // A daemon that holds the profile without serving is still starting or stopping: the timeout must not read as
+    // an absent daemon, which is what the co-daemon's exit message claims below it.
+    @Test
+    fun `a timeout while a live holder keeps the profile says so instead of claiming nothing runs`() {
+        val message =
+            withLock(DaemonLockCheck.Running(4242)) {
+                capturingErr {
+                    DaemonAutospawn.ensureDaemonRunning(
+                        profileName = "p",
+                        configDir = TestScratch.directory("autospawn-timeout-holder"),
+                        waitTimeoutMs = 400,
+                        probe = { _, _ -> false },
+                        locateJar = { error("nothing is spawned over a live holder") },
+                        spawn = { _, _ -> error("nothing is spawned over a live holder") },
+                    )
+                }
+            }
+        assertTrue("did not come up within" in message, message)
+        assertTrue("pid 4242" in message, "the timeout must name the holder: $message")
+        assertTrue("holds the profile" in message, message)
+    }
+
+    // The other side: with nobody holding the profile the timeout names nobody.
+    @Test
+    fun `a timeout with no live holder names none`() {
+        val message =
+            capturingErr {
+                DaemonAutospawn.ensureDaemonRunning(
+                    profileName = "p",
+                    configDir = TestScratch.directory("autospawn-timeout-noholder"),
+                    waitTimeoutMs = 400,
+                    probe = { _, _ -> false },
+                    locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                    spawn = { _, _ -> null },
+                )
+            }
+        assertTrue("did not come up within" in message, message)
+        assertFalse("holds the profile" in message, "no holder, no holder line: $message")
     }
 
     @Test
@@ -489,8 +683,147 @@ class DaemonAutospawnTest {
                 locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
                 spawn = { _, _ -> { null } },
             )
-        assertTrue(ok)
+        assertNull(ok)
     }
+
+    // gkrost/unidrive-cli#1449: a daemon start that cannot reach the user keyring waits for it, up to 10 min, and says
+    // so in its start log. A caller that asked for the keyring wait believes that line and waits with it, past its own
+    // timeout; before, the mount gave up after 60 s and its unit killed the waiting daemon. Here the usual timeout is
+    // 300 ms and the daemon serves after about 1.4 s.
+    @Test
+    fun `a spawned daemon that says it waits for the keyring is waited for past the usual timeout`() {
+        var probes = 0
+        val exit =
+            DaemonAutospawn.ensureDaemonRunning(
+                profileName = "p",
+                configDir = TestScratch.directory("autospawn-keyring-wait"),
+                waitTimeoutMs = 300,
+                keyringWaitMs = 10_000,
+                probe = { _, _ -> ++probes > 8 },
+                locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                spawn = keyringWaitingDaemon("p"),
+            )
+        assertNull(exit, "the daemon came up after its keyring wait and is mounted")
+    }
+
+    // The wait is silent for minutes: one line says what it is for, once, and how long it may last.
+    @Test
+    fun `the keyring wait is announced once with its length`() {
+        var probes = 0
+        val message =
+            capturingErr {
+                DaemonAutospawn.ensureDaemonRunning(
+                    profileName = "p",
+                    configDir = TestScratch.directory("autospawn-keyring-line"),
+                    waitTimeoutMs = 300,
+                    keyringWaitMs = 10 * 60_000L,
+                    probe = { _, _ -> ++probes > 8 },
+                    locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                    spawn = keyringWaitingDaemon("p"),
+                )
+            }
+        val line = "unidrive: the daemon for profile 'p' is waiting for the user keyring; waiting up to 10 min with it ..."
+        assertEquals(1, message.lines().count { it == line }, message)
+    }
+
+    // A keyring that stays locked runs the wait out. The timeout then names the time the caller waited, not the usual
+    // timeout it began with.
+    @Test
+    fun `a keyring wait that runs out is reported with the time it took`() {
+        val message =
+            capturingErr {
+                val exit =
+                    DaemonAutospawn.ensureDaemonRunning(
+                        profileName = "p",
+                        configDir = TestScratch.directory("autospawn-keyring-runs-out"),
+                        waitTimeoutMs = 300,
+                        keyringWaitMs = 2_000,
+                        probe = { _, _ -> false },
+                        locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                        spawn = keyringWaitingDaemon("p"),
+                    )
+                assertEquals(1, exit)
+            }
+        assertTrue("did not come up within 2 s" in message, message)
+    }
+
+    // The longer wait is the keyring's alone: a daemon that is slow for any other reason keeps the usual timeout, and
+    // no line claims a keyring wait that is not going on.
+    @Test
+    fun `a slow daemon that does not wait for the keyring keeps the usual timeout`() {
+        val message =
+            capturingErr {
+                val exit =
+                    DaemonAutospawn.ensureDaemonRunning(
+                        profileName = "p",
+                        configDir = TestScratch.directory("autospawn-slow-other"),
+                        waitTimeoutMs = 300,
+                        keyringWaitMs = 10_000,
+                        probe = { _, _ -> false },
+                        locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                        spawn = { _, log ->
+                            Files.writeString(log, "unidrive daemon: compacting state.db\n")
+                            ({ null })
+                        },
+                    )
+                assertEquals(1, exit)
+            }
+        assertTrue("did not come up within 0 s" in message, message)
+        assertFalse("keyring" in message, message)
+    }
+
+    // A caller that did not ask for the keyring wait (refresh) keeps its own timeout, whatever the daemon says.
+    @Test
+    fun `a caller that asks for no keyring wait keeps its timeout while the daemon waits for the keyring`() {
+        val message =
+            capturingErr {
+                val exit =
+                    DaemonAutospawn.ensureDaemonRunning(
+                        profileName = "p",
+                        configDir = TestScratch.directory("autospawn-no-wait"),
+                        waitTimeoutMs = 300,
+                        probe = { _, _ -> false },
+                        locateJar = { Path.of("/opt/unidrive/unidrive.jar") },
+                        spawn = keyringWaitingDaemon("p"),
+                    )
+                assertEquals(1, exit)
+            }
+        assertTrue("did not come up within 0 s" in message, message)
+        assertFalse("is waiting for the user keyring" in message, message)
+    }
+
+    // Only the log of the daemon this call started is read: it was begun fresh at the spawn. A live holder this call
+    // did not start may have its output elsewhere (a unit's journal), and the file can hold an earlier start's line.
+    @Test
+    fun `a keyring line this call's own daemon did not print is not believed`() {
+        val dir = TestScratch.directory("autospawn-stale-line")
+        Files.writeString(dir.resolve("daemon-spawn.log"), daemonKeyringWaitLine("p") + "\n")
+        val message =
+            withLock(DaemonLockCheck.Running(4242)) {
+                capturingErr {
+                    val exit =
+                        DaemonAutospawn.ensureDaemonRunning(
+                            profileName = "p",
+                            configDir = dir,
+                            waitTimeoutMs = 300,
+                            keyringWaitMs = 10_000,
+                            probe = { _, _ -> false },
+                            locateJar = { error("nothing is spawned over a live holder") },
+                            spawn = { _, _ -> error("nothing is spawned over a live holder") },
+                        )
+                    assertEquals(1, exit)
+                }
+            }
+        assertTrue("did not come up within 0 s" in message, message)
+        assertFalse("is waiting for the user keyring" in message, message)
+    }
+
+    // A started daemon that prints its keyring line into the start log, as the daemon's credential gate does, and runs on.
+    private fun keyringWaitingDaemon(profileName: String): (List<String>, Path) -> SpawnedChild? =
+        { _, log ->
+            Files.writeString(log, "boot\n" + daemonKeyringWaitLine(profileName) + "\n")
+            ({ null })
+        }
 
     // gkrost/unidrive-cli#455: the spawned daemon does not die with the client's terminal.
     @Test
@@ -703,7 +1036,7 @@ class DaemonAutospawnTest {
                 },
             )
             }
-        assertTrue(ok, "it answered once it was not busy")
+        assertNull(ok, "it answered once it was not busy")
         assertFalse(spawned, "a second daemon would only lose the lock")
     }
 
@@ -723,7 +1056,7 @@ class DaemonAutospawnTest {
                 },
                 )
             }
-        assertFalse(ok)
+        assertEquals(1, ok)
         assertFalse(spawned)
     }
 
