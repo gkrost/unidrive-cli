@@ -103,6 +103,30 @@ jobs:
       - name: Semgrep scan
         run: semgrep scan --config .semgrep.yml --config .semgrep/rules --metrics=off
 
+  # gkrost/unidrive-cli#1480: the product-name ratchet (scripts/check-product-name.sh). Its own job, without the `changes`
+  # gate: README, docs and the site are where product names live, and a docs-only pull request skips `check`. On a pull
+  # request the count is held to the base branch's baseline, so a pull request cannot raise it.
+  product-name:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tests of the ratchet
+        run: bash scripts/test-check-product-name.sh
+      - name: Product-name ratchet
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_REF"
+            scripts/check-product-name.sh --base FETCH_HEAD
+          else
+            scripts/check-product-name.sh
+          fi
+
   # Docs-only changes (Markdown and docs/) must not start a Gradle build. `check` is a REQUIRED status check (repository
   # ruleset), so the workflow itself cannot be path-filtered: a workflow that never starts leaves the required check
   # pending forever. Instead the heavy jobs are skipped; a skipped job satisfies a required check.

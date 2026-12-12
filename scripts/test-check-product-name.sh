@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# test-check-product-name.sh: tests of check-product-name.sh against a throwaway repository. Exit 0 when every case passes.
+#   bash scripts/test-check-product-name.sh
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+pass=0
+fail=0
+ok() { pass=$((pass + 1)); echo "ok   $1"; }
+bad() { fail=$((fail + 1)); echo "FAIL $1: $2"; }
+
+repo="$tmp/repo"
+mkdir -p "$repo/scripts" "$repo/docs/dev" "$repo/m/src/test" "$repo/m/src/main"
+cp "$here/check-product-name.sh" "$repo/scripts/"
+cd "$repo"
+git init -q -b main
+git config user.email t@example.com
+git config user.name t
+check() { scripts/check-product-name.sh "$@" > "$tmp/out" 2>&1; }
+
+# Names that stay by decision: none of them counts.
+cat > m/src/main/Allowed.kt <<'EOF'
+package org.krost.unidrive.cli
+// gkrost/unidrive-cli#1480, see https://unidrive.krost.org/install/ and UNIDRIVE_VAULT_PASS
+val a = listOf(".unidrive-trash", ".unidrive.ignore", "unidrive:trash", "unidrive-ipc-v2", "unidrive-work.sock")
+val b = "run `unidrive vault init`, or 'unidrive -p work auth'"
+val c = "~/.config/unidrive/config.toml, unidrive-0.0.6.jar, unidrive@.service, unidrive-vault-pass"
+val d = UnidriveJson
+EOF
+# History and tests are not counted.
+echo "UniDrive in a dated plan" > docs/dev/plan.md
+echo "UniDrive in a test" > m/src/test/T.kt
+# Product names: each spelling counts.
+printf 'UniDrive is a sync engine.\nUnidrive, UNIDRIVE and unidrive are product names here.\n' > m/src/main/Product.txt
+printf '# baseline\n4 m/src/main/Product.txt\n' > scripts/product-name-baseline.txt
+git add -A
+git commit -qm base
+
+if check --list && [[ $(grep -c '' "$tmp/out") == 2 ]] && grep -q '^m/src/main/Product.txt:' "$tmp/out"; then
+  ok "only the product names are counted; allowed names, history and tests are not"
+else
+  bad "allow-list" "$(cat "$tmp/out")"
+fi
+
+if check && grep -q 'at the baseline' "$tmp/out"; then ok "a tree at its baseline passes"; else bad "at baseline" "$(cat "$tmp/out")"; fi
+
+echo "A new UniDrive mention." >> m/src/main/Allowed.kt
+if ! check && grep -q '5 product-name strings' "$tmp/out" && grep -qE '^ +1 +0  m/src/main/Allowed.kt$' "$tmp/out"; then
+  ok "a new product name fails and the breakdown names the file"
+else
+  bad "new name" "$(cat "$tmp/out")"
+fi
+
+if ! check --lower && grep -q 'never raised' "$tmp/out" && grep -q '^4 m/src/main/Product.txt$' scripts/product-name-baseline.txt; then
+  ok "--lower refuses to raise the baseline"
+else
+  bad "--lower raise" "$(cat "$tmp/out")"
+fi
+
+# A branch that raises its own baseline still fails against the base branch's.
+printf '9 m/src/main/Product.txt\n' > scripts/product-name-baseline.txt
+if check && ! check --base main && grep -q 'baseline 4' "$tmp/out"; then
+  ok "--base holds the count to the base branch's baseline"
+else
+  bad "--base" "$(cat "$tmp/out")"
+fi
+git checkout -q -- scripts/product-name-baseline.txt m/src/main/Allowed.kt
+
+printf 'UniDrive is a sync engine.\n' > m/src/main/Product.txt
+if check && grep -q 'lock the gain in' "$tmp/out" && check --lower && check && grep -q '1 product-name strings, at the baseline' "$tmp/out" &&
+  grep -q '^1 m/src/main/Product.txt$' scripts/product-name-baseline.txt; then
+  ok "a lower count passes and --lower records it"
+else
+  bad "--lower" "$(cat "$tmp/out")"
+fi
+
+echo "$pass passed, $fail failed"
+((fail == 0))
