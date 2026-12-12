@@ -10,8 +10,8 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.ScanContext
 import org.krost.unidrive.engine.DuplicateNames
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -117,14 +117,14 @@ class HydrationNormalisationTwinsTest {
     private class Env {
         val provider = PathAddressedProvider()
         val db = StateDatabase(dbPath = TestScratch.directory("unidrive-nfctwin-db").resolve("state.db"), inMemory = true)
-        val engine: SyncEngine
+        val engine: MountHost
         val mount: MountEngine
         val handler: HydrationIpcHandler
 
         init {
             db.initialize()
             engine =
-                SyncEngine(
+                testHost(
                     provider = provider,
                     db = db,
                     syncRoot = TestScratch.directory("unidrive-nfctwin-sync"),

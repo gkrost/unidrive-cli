@@ -24,7 +24,7 @@ class MountEngineWiringTest {
     fun setUp() {
         db = StateDatabase(TestScratch.directory("ud-u3-wiring-db").resolve("state.db")).also { it.initialize() }
         engine =
-            SyncEngine(
+            testSyncEngine(
                 provider = MinimalFakeProvider(),
                 db = db,
                 syncRoot = TestScratch.directory("ud-u3-wiring-root"),
@@ -43,7 +43,7 @@ class MountEngineWiringTest {
         assertSame(first, MountEngine.over(engine))
         assertSame(engine.mountWiring, engine.mountWiring, "the wiring is built once per engine")
 
-        val other = SyncEngine(provider = MinimalFakeProvider(), db = db, syncRoot = TestScratch.directory("ud-u3-other"))
+        val other = testSyncEngine(provider = MinimalFakeProvider(), db = db, syncRoot = TestScratch.directory("ud-u3-other"))
         assertTrue(MountEngine.over(other) !== first, "another engine has its own")
     }
 

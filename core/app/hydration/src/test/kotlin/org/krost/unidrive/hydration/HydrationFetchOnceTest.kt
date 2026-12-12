@@ -3,8 +3,8 @@ package org.krost.unidrive.hydration
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,7 +20,7 @@ class HydrationFetchOnceTest {
     private class Env(
         val provider: MemProvider,
         val db: StateDatabase,
-        val engine: SyncEngine,
+        val engine: MountHost,
     )
 
     private fun freshEnv(vararg files: Pair<String, Int>): Env {
@@ -28,7 +28,7 @@ class HydrationFetchOnceTest {
         val db = StateDatabase(TestScratch.directory("ud-392-db").resolve("state.db"))
         db.initialize()
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-392-root"),

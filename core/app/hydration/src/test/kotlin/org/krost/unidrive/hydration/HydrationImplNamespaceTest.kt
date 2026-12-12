@@ -1,5 +1,6 @@
 package org.krost.unidrive.hydration
 
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.DEFAULT_TOMBSTONE_RETENTION_DAYS
 import org.krost.unidrive.sync.purgeExpiredTombstones
 import kotlinx.coroutines.async
@@ -94,7 +95,7 @@ class HydrationImplNamespaceTest {
         val impl: HydrationImpl,
         val provider: NamespaceFakeProvider,
         val db: StateDatabase,
-        val engine: SyncEngine,
+        val engine: MountHost,
     )
 
     private fun freshEnv(inMemory: Boolean = true): Env {
@@ -104,7 +105,7 @@ class HydrationImplNamespaceTest {
         val db = StateDatabase(dbPath = dbPath, inMemory = inMemory) // a file for the purge, which spares a disposable database
         db.initialize()
         val syncRoot = TestScratch.directory("unidrive-hydration-ns-sync")
-        val engine = SyncEngine(
+        val engine = testHost(
             provider = provider,
             db = db,
             syncRoot = syncRoot,

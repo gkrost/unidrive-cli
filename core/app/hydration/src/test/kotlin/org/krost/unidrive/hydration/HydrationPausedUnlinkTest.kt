@@ -2,8 +2,8 @@ package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import kotlin.test.Test
@@ -18,11 +18,11 @@ import kotlin.test.assertTrue
  * upload is cancelled and the unlink succeeds. And a file just created is listed at once.
  */
 class HydrationPausedUnlinkTest {
-    private fun env(scope: kotlinx.coroutines.CoroutineScope): Triple<HydrationImpl, StateDatabase, SyncEngine> {
+    private fun env(scope: kotlinx.coroutines.CoroutineScope): Triple<HydrationImpl, StateDatabase, MountHost> {
         val provider = MemProvider()
         val db = StateDatabase(TestScratch.directory("ud-pause-rm-db").resolve("state.db"), inMemory = true).also { it.initialize() }
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-pause-rm-root"),

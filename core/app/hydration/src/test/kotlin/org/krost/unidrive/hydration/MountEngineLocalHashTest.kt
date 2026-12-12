@@ -4,10 +4,8 @@ import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.*
 import org.krost.unidrive.engine.FileEventTally
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.SyncEngine
-import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -46,12 +44,10 @@ class MountEngineLocalHashTest {
     // The scanner captures provider.hashAlgorithm() at construction, so build the engine
     // only after a test has finished configuring the provider.
     private fun engine(cacheRoot: Path? = null) =
-        SyncEngine(
+        testSyncEngine(
             provider = provider,
             db = db,
             syncRoot = syncRoot,
-            conflictPolicy = ConflictPolicy.KEEP_BOTH,
-            reporter = ProgressReporter.Silent,
             cacheRoot = cacheRoot,
         )
 

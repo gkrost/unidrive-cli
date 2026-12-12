@@ -6,8 +6,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,14 +23,14 @@ import org.krost.unidrive.testing.TestScratch
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReviewRefusedDehydrateAccountingTest {
-    private class Env(val provider: MemProvider, val db: StateDatabase, val engine: SyncEngine)
+    private class Env(val provider: MemProvider, val db: StateDatabase, val engine: MountHost)
 
     private fun freshEnv(): Env {
         val provider = MemProvider()
         val db = StateDatabase(TestScratch.directory("ud-517-db").resolve("state.db"))
         db.initialize()
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-517-root"),

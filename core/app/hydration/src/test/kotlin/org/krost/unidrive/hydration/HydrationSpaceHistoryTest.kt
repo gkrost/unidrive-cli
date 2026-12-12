@@ -5,7 +5,6 @@ import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.InsufficientLocalSpaceException
 import org.krost.unidrive.InsufficientRemoteSpaceException
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.telemetry.HistoryQuery
 import org.krost.unidrive.telemetry.TransferHistory
 import org.krost.unidrive.telemetry.TransferResult
@@ -37,7 +36,7 @@ class HydrationSpaceHistoryTest {
         val provider = MemProvider().apply { uploadFailure = failure }
         val db = StateDatabase(dir.resolve("state.db"), inMemory = true).also { it.initialize() }
         val engine =
-            SyncEngine(provider = provider, db = db, syncRoot = TestScratch.directory("ud-space-root"), cacheRoot = TestScratch.directory("ud-space-cache"))
+            testHost(provider = provider, db = db, syncRoot = TestScratch.directory("ud-space-root"), cacheRoot = TestScratch.directory("ud-space-cache"))
         val hydration = HydrationImpl(engine, db, recoveryUploadScope = this, maxUploadAttempts = 3, uploadRetryDelaysMs = listOf(1_000L, 1_000L), history = history)
         val created = assertIs<CreateResult.Ok>(hydration.create("conn", "h1", "/big.bin"))
         Files.writeString(created.cachePath, "bytes")

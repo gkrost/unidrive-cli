@@ -5,10 +5,7 @@ import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.NameRefusedException
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
-import org.krost.unidrive.sync.model.ConflictPolicy
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -61,12 +58,10 @@ class MountScopeRootCreationTest {
 
     private fun mount(scope: List<String>): MountEngine =
         MountEngine.over(
-            SyncEngine(
+            testHost(
                 provider = Provider(fake),
                 db = db,
                 syncRoot = root,
-                conflictPolicy = ConflictPolicy.KEEP_BOTH,
-                reporter = ProgressReporter.Silent,
                 syncPaths = scope,
                 standingScope = scope,
                 cacheRoot = TestScratch.directory("unidrive-mount-scope-cache"),

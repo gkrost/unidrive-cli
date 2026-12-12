@@ -13,7 +13,6 @@ import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -114,7 +113,7 @@ class UploadSlotRekeyRaceTest {
         val provider = GatedProvider()
         val db = StateDatabase(dbPath = TestScratch.directory("unidrive-rekey-db").resolve("state.db"), inMemory = true)
             .also { it.initialize() }
-        val engine = SyncEngine(
+        val engine = testHost(
             provider = provider,
             db = db,
             syncRoot = TestScratch.directory("unidrive-rekey-sync"),

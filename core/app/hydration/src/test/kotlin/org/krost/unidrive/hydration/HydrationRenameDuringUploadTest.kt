@@ -12,7 +12,6 @@ import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
@@ -147,7 +146,7 @@ class HydrationRenameDuringUploadTest {
         provider.items["rid-src"] = IdProvider.Item("/src.txt", "old".toByteArray(), version = 0)
         val db = StateDatabase(dbPath = TestScratch.directory("ud-746-2-db").resolve("state.db"), inMemory = true).also { it.initialize() }
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-746-2-sync"),

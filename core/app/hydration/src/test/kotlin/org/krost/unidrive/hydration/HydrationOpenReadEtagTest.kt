@@ -14,7 +14,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -40,7 +39,7 @@ class HydrationOpenReadEtagTest {
     private val uploads = TestUploadScope()
     private val drive = MemProvider()
     private val engine =
-        SyncEngine(
+        testHost(
             provider = drive,
             db = db,
             syncRoot = Files.createDirectories(base.resolve("root")),

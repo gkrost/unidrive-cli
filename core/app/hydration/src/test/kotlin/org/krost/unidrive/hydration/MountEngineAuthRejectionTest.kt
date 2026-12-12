@@ -2,11 +2,9 @@ package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.AuthenticationException
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
-import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.time.Instant
@@ -27,7 +25,7 @@ import org.krost.unidrive.testing.TestScratch
 class MountEngineAuthRejectionTest {
     private lateinit var db: StateDatabase
     private lateinit var provider: FakeCloudProvider
-    private lateinit var engine: SyncEngine
+    private lateinit var engine: MountHost
     private lateinit var mount: MountEngine
 
     @BeforeTest
@@ -36,12 +34,10 @@ class MountEngineAuthRejectionTest {
         db.initialize()
         provider = FakeCloudProvider()
         engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("unidrive-auth-root"),
-                conflictPolicy = ConflictPolicy.KEEP_BOTH,
-                reporter = ProgressReporter.Silent,
                 cacheRoot = TestScratch.directory("unidrive-auth-cache"),
             )
         mount = MountEngine.over(engine)

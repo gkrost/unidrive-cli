@@ -7,8 +7,8 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -75,7 +75,7 @@ class HydrationIpcHandlerNfcTest {
     private class Env {
         val provider = RecordingProvider()
         val db: StateDatabase
-        val engine: SyncEngine
+        val engine: MountHost
         val handler: HydrationIpcHandler
 
         init {
@@ -83,7 +83,7 @@ class HydrationIpcHandlerNfcTest {
             val dbPath = TestScratch.directory("unidrive-nfc-db").resolve("state.db")
             db = StateDatabase(dbPath = dbPath, inMemory = true)
             db.initialize()
-            engine = SyncEngine(
+            engine = testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("unidrive-nfc-sync"),

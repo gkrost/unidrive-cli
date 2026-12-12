@@ -2,8 +2,8 @@ package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.DownloadReceipt
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -22,7 +22,7 @@ class HydrationDownloadHashOnceTest {
     private class Env(
         val provider: MemProvider,
         val db: StateDatabase,
-        val engine: SyncEngine,
+        val engine: MountHost,
     )
 
     private val content = ByteArray(4096) { (it % 251).toByte() }
@@ -32,7 +32,7 @@ class HydrationDownloadHashOnceTest {
         val db = StateDatabase(TestScratch.directory("ud-392-hash-db").resolve("state.db"))
         db.initialize()
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-392-hash-root"),

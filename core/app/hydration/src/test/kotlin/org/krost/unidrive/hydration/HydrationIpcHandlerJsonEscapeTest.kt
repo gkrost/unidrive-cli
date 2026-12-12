@@ -9,8 +9,8 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -484,7 +484,7 @@ class HydrationIpcHandlerJsonEscapeTest {
     private class Env {
         val provider = E2eProvider()
         val db: StateDatabase
-        val engine: SyncEngine
+        val engine: MountHost
         val handler: HydrationIpcHandler
 
         init {
@@ -492,7 +492,7 @@ class HydrationIpcHandlerJsonEscapeTest {
             val dbPath = TestScratch.directory("unidrive-jsonesc-db").resolve("state.db")
             db = StateDatabase(dbPath = dbPath, inMemory = true)
             db.initialize()
-            engine = SyncEngine(
+            engine = testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("unidrive-jsonesc-sync"),

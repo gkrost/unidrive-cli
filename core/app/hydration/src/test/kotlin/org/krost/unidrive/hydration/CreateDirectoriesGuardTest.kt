@@ -3,11 +3,9 @@ package org.krost.unidrive.hydration
 import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
-import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
@@ -28,7 +26,7 @@ class CreateDirectoriesGuardTest {
     private lateinit var db: StateDatabase
     private val uploads = TestUploadScope()
     private lateinit var provider: FakeCloudProvider
-    private lateinit var engine: SyncEngine
+    private lateinit var engine: MountHost
 
     @BeforeTest
     fun setUp() {
@@ -48,12 +46,10 @@ class CreateDirectoriesGuardTest {
     }
 
     private fun host(p: CloudProvider) =
-        SyncEngine(
+        testHost(
             provider = p,
             db = db,
             syncRoot = TestScratch.directory("unidrive-1087-sync"),
-            conflictPolicy = ConflictPolicy.KEEP_BOTH,
-            reporter = ProgressReporter.Silent,
             cacheRoot = TestScratch.directory("unidrive-1087-cache"),
         )
 

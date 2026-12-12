@@ -7,11 +7,9 @@ import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.audit.AuditLog
-import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.EntryStatus
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
@@ -66,12 +64,10 @@ class MountOperationsParityTest {
         scope: List<String> = emptyList(),
         auditLog: AuditLog? = null,
         root: Path = syncRoot,
-    ) = SyncEngine(
+    ) = testSyncEngine(
         provider = provider,
         db = db,
         syncRoot = root,
-        conflictPolicy = ConflictPolicy.KEEP_BOTH,
-        reporter = ProgressReporter.Silent,
         cacheRoot = cacheRoot,
         syncPaths = scope,
         standingScope = scope,

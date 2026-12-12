@@ -5,10 +5,10 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.engine.RemoteGather
 import org.krost.unidrive.engine.RemoteOperationGuard
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
@@ -32,7 +32,7 @@ class UploadRefusalSurvivesRedeliveryTest {
     private class Env(
         val provider: MinimalFakeProvider,
         val db: StateDatabase,
-        val engine: SyncEngine,
+        val engine: MountHost,
         val cache: Path,
         val baselineMtime: Long,
         val baselineSize: Long,
@@ -44,7 +44,7 @@ class UploadRefusalSurvivesRedeliveryTest {
         val db = StateDatabase(TestScratch.directory("refusal-redelivery-db").resolve("state.db"))
         db.initialize()
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("refusal-redelivery-root"),

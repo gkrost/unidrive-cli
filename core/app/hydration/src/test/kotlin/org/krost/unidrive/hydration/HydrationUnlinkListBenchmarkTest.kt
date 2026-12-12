@@ -10,7 +10,6 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.engine.CursorState
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -48,7 +47,7 @@ class HydrationUnlinkListBenchmarkTest {
     private val db = StateDatabase(base.resolve("state.db")).also { it.initialize() }
     private val uploads = TestUploadScope()
     private val engine =
-        SyncEngine(
+        testHost(
             provider = provider,
             db = db,
             syncRoot = Files.createDirectories(base.resolve("root")),
@@ -338,7 +337,7 @@ class HydrationUnlinkListBenchmarkTest {
         val b = TestScratch.directory("ud-585-small")
         val d = StateDatabase(b.resolve("state.db")).also { it.initialize() }
         val e =
-            SyncEngine(
+            testHost(
                 provider = p,
                 db = d,
                 syncRoot = Files.createDirectories(b.resolve("root")),

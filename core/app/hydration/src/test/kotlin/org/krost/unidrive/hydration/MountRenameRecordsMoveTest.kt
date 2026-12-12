@@ -6,9 +6,7 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.engine.RemoteGather
 import org.krost.unidrive.engine.RemoteOperationGuard
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
@@ -83,7 +81,7 @@ class MountRenameRecordsMoveTest {
     )
 
     private fun mountOver(provider: CloudProvider): MountEngine =
-        SyncEngine(provider = provider, db = db, syncRoot = tmp.resolve("root"), reporter = ProgressReporter.Silent, cacheRoot = tmp.resolve("cache"))
+        testHost(provider = provider, db = db, syncRoot = tmp.resolve("root"), cacheRoot = tmp.resolve("cache"))
             .mount
 
     private fun hydratedRow(listed: CloudItem) =

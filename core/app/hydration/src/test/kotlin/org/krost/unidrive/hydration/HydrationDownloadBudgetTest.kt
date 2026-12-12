@@ -7,11 +7,9 @@ import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DownloadReceipt
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
-import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -31,7 +29,7 @@ import org.krost.unidrive.testing.TestScratch
 class HydrationDownloadBudgetTest {
     private lateinit var db: StateDatabase
     private lateinit var fake: FakeCloudProvider
-    private lateinit var engine: SyncEngine
+    private lateinit var engine: MountHost
     private val running = AtomicInteger(0)
     private val peak = AtomicInteger(0)
 
@@ -63,12 +61,10 @@ class HydrationDownloadBudgetTest {
         db.initialize()
         fake = FakeCloudProvider()
         engine =
-            SyncEngine(
+            testHost(
                 provider = Counting(fake),
                 db = db,
                 syncRoot = TestScratch.directory("ud-392-root"),
-                conflictPolicy = ConflictPolicy.KEEP_BOTH,
-                reporter = ProgressReporter.Silent,
                 cacheRoot = TestScratch.directory("ud-392-cache"),
             )
     }

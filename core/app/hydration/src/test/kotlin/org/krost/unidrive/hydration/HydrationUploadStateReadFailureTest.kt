@@ -15,7 +15,6 @@ import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.sync.JdbcStateDatabaseConnector
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.StateDatabaseConnector
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.telemetry.HistoryQuery
 import org.krost.unidrive.telemetry.TransferHistory
@@ -190,7 +189,7 @@ class HydrationUploadStateReadFailureTest {
             inMemory = true,
             connector = failures,
         ).also { it.initialize() }
-        val engine = SyncEngine(
+        val engine = testHost(
             provider = drive,
             db = db,
             syncRoot = TestScratch.directory("unidrive-1346-sync"),

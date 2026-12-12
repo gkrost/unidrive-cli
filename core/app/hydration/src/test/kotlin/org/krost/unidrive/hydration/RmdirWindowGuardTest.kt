@@ -1,8 +1,8 @@
 package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
 import java.time.Instant
@@ -22,13 +22,13 @@ class RmdirWindowGuardTest {
     private class Env {
         val provider = MemProvider()
         val db = StateDatabase(dbPath = TestScratch.directory("ud-739-db").resolve("state.db"), inMemory = true)
-        val engine: SyncEngine
+        val engine: MountHost
         val mount: MountEngine
 
         init {
             db.initialize()
             engine =
-                SyncEngine(
+                testHost(
                     provider = provider,
                     db = db,
                     syncRoot = TestScratch.directory("ud-739-sync"),

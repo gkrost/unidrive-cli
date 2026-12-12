@@ -11,7 +11,6 @@ import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.RenameIntent
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
@@ -155,7 +154,7 @@ class HydrationRenameRollForwardTest {
         private val cacheRoot: Path = TestScratch.directory("unidrive-m4-cache"),
     ) {
         val db = StateDatabase(dbPath = dbFile).also { it.initialize() }
-        val engine = SyncEngine(provider = drive, db = db, syncRoot = TestScratch.directory("unidrive-m4-sync"), cacheRoot = cacheRoot)
+        val engine = testHost(provider = drive, db = db, syncRoot = TestScratch.directory("unidrive-m4-sync"), cacheRoot = cacheRoot)
         val impl = HydrationImpl(engine, db, recoveryUploadScope = scope, uploadStallTimeoutMs = 0L)
 
         fun cache(path: String): Path = engine.resolveCachePath(path)

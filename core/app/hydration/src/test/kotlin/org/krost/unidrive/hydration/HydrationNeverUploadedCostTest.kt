@@ -10,7 +10,6 @@ import org.krost.unidrive.HashAlgorithm
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -93,7 +92,7 @@ class HydrationNeverUploadedCostTest {
     private val db = StateDatabase(base.resolve("state.db")).also { it.initialize() }
     private val uploads = TestUploadScope()
     private val engine =
-        SyncEngine(
+        testHost(
             provider = provider,
             db = db,
             syncRoot = Files.createDirectories(base.resolve("root")),
@@ -172,7 +171,7 @@ class HydrationNeverUploadedCostTest {
         // after restart the current keep-local rules exclude it. No persisted row field distinguishes this case.
         seedRow(path)
         provider.ghostAt = path
-        val restarted = SyncEngine(
+        val restarted = testHost(
             provider = provider, db = db, syncRoot = base.resolve("root"),
             cacheRoot = base.resolve("cache"), cacheKey = "cost", excludePatterns = listOf("**/*.deb"),
         )

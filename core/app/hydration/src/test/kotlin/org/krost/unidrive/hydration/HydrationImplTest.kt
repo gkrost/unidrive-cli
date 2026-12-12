@@ -695,7 +695,7 @@ internal class HydrationTestEnv(
                 topLevelNames = { db.listDirectChildren("").map { it.path.removePrefix("/") } },
                 ignoreCase = false,
             )
-        engine = SyncEngine(
+        engine = testSyncEngine(
             provider = fakeProvider,
             db = db,
             syncRoot = TestScratch.directory("unidrive-hydration-sync"),

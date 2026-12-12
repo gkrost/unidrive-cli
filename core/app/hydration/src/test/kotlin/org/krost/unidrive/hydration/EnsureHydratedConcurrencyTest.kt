@@ -3,11 +3,9 @@ package org.krost.unidrive.hydration
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
-import org.krost.unidrive.sync.model.ConflictPolicy
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -32,7 +30,7 @@ class EnsureHydratedConcurrencyTest {
     private lateinit var cacheRoot: Path
     private lateinit var db: StateDatabase
     private lateinit var provider: FakeCloudProvider
-    private lateinit var engine: SyncEngine
+    private lateinit var engine: MountHost
 
     private val content = "hello hydration".toByteArray()
 
@@ -44,12 +42,10 @@ class EnsureHydratedConcurrencyTest {
         db.initialize()
         provider = FakeCloudProvider()
         engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = syncRoot,
-                conflictPolicy = ConflictPolicy.KEEP_BOTH,
-                reporter = ProgressReporter.Silent,
                 cacheRoot = cacheRoot,
             )
     }
