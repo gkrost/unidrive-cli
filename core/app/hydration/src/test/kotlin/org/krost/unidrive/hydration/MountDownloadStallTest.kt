@@ -10,7 +10,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.krost.unidrive.TransferMeter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.util.UUID
@@ -33,7 +32,7 @@ class MountDownloadStallTest {
         val db = StateDatabase(TestScratch.directory("ud-508-db").resolve("state.db"))
         db.initialize()
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-508-root"),

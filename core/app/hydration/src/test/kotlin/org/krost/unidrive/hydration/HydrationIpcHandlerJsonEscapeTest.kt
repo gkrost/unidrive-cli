@@ -492,7 +492,7 @@ class HydrationIpcHandlerJsonEscapeTest {
             val dbPath = TestScratch.directory("unidrive-jsonesc-db").resolve("state.db")
             db = StateDatabase(dbPath = dbPath, inMemory = true)
             db.initialize()
-            engine = SyncEngine(
+            engine = testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("unidrive-jsonesc-sync"),

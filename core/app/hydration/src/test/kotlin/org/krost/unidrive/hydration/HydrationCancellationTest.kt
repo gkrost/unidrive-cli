@@ -11,7 +11,6 @@ import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -125,7 +124,7 @@ class HydrationCancellationTest {
         val provider = CancellingFakeProvider()
         val db = StateDatabase(dbPath = TestScratch.directory("ud-cancel-db").resolve("state.db"), inMemory = true)
         db.initialize()
-        val engine = SyncEngine(
+        val engine = testHost(
             provider = provider,
             db = db,
             syncRoot = TestScratch.directory("ud-cancel-sync"),

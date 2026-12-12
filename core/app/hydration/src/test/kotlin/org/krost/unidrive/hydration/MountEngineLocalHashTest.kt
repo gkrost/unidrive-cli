@@ -46,7 +46,7 @@ class MountEngineLocalHashTest {
     // The scanner captures provider.hashAlgorithm() at construction, so build the engine
     // only after a test has finished configuring the provider.
     private fun engine(cacheRoot: Path? = null) =
-        SyncEngine(
+        testHost(
             provider = provider,
             db = db,
             syncRoot = syncRoot,

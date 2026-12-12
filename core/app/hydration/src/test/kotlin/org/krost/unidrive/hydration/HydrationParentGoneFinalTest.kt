@@ -6,8 +6,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -32,13 +32,13 @@ class HydrationParentGoneFinalTest {
         val cacheRoot: Path,
     ) {
         lateinit var db: StateDatabase
-        lateinit var engine: SyncEngine
+        lateinit var engine: MountHost
         lateinit var mount: MountEngine
 
         // A (re)start: the state.db is opened from its file again and a new engine is made over it.
         suspend fun start() {
             db = StateDatabase(dbPath).also { it.initialize() }
-            engine = SyncEngine(provider = provider, db = db, syncRoot = syncRoot, cacheRoot = cacheRoot)
+            engine = testHost(provider = provider, db = db, syncRoot = syncRoot, cacheRoot = cacheRoot)
             mount = MountEngine.over(engine)
             mount.enumerateRemoteIntoState(reset = false)
         }

@@ -30,7 +30,7 @@ class ReviewRefusedDehydrateAccountingTest {
         val db = StateDatabase(TestScratch.directory("ud-517-db").resolve("state.db"))
         db.initialize()
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-517-root"),

@@ -140,7 +140,7 @@ class HydrationImplGhostGuardTest {
         val db = StateDatabase(dbPath = dbPath, inMemory = true)
         db.initialize()
         val syncRoot = TestScratch.directory("ud-ghost-sync")
-        val engine = SyncEngine(provider = provider, db = db, syncRoot = syncRoot, cacheRoot = cacheRoot)
+        val engine = testHost(provider = provider, db = db, syncRoot = syncRoot, cacheRoot = cacheRoot)
         val hydration = HydrationImpl(syncEngine = engine, stateDb = db)
         return Env(hydration, provider, db, engine)
     }

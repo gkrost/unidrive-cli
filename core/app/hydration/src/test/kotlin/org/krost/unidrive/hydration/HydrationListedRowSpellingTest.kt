@@ -9,8 +9,8 @@ import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.ScanContext
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -136,13 +136,13 @@ class HydrationListedRowSpellingTest {
     private class Env(byId: Boolean) {
         val provider = Provider(byId)
         val db = StateDatabase(dbPath = TestScratch.directory("unidrive-spelling-db").resolve("state.db"), inMemory = true)
-        val engine: SyncEngine
+        val engine: MountHost
         val mount: MountEngine
         val hydration: HydrationImpl
 
         init {
             db.initialize()
-            engine = SyncEngine(provider = provider, db = db, syncRoot = TestScratch.directory("unidrive-spelling-sync"), cacheRoot = TestScratch.directory("unidrive-spelling-cache"))
+            engine = testHost(provider = provider, db = db, syncRoot = TestScratch.directory("unidrive-spelling-sync"), cacheRoot = TestScratch.directory("unidrive-spelling-cache"))
             mount = MountEngine.over(engine)
             hydration = HydrationImpl(syncEngine = engine, stateDb = db)
             provider.folders += listOf("/hazards", DIR)

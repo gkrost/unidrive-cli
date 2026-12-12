@@ -120,7 +120,7 @@ class HydrationStaleSpellingTest {
 
         init {
             db.initialize()
-            engine = SyncEngine(provider = provider, db = db, syncRoot = TestScratch.directory("unidrive-stale-sync"), cacheRoot = TestScratch.directory("unidrive-stale-cache"))
+            engine = testHost(provider = provider, db = db, syncRoot = TestScratch.directory("unidrive-stale-sync"), cacheRoot = TestScratch.directory("unidrive-stale-cache"))
             mount = MountEngine.over(engine)
             hydration = HydrationImpl(syncEngine = engine, stateDb = db)
             provider.folders += listOf("/hazards", "/hazards/nfc-nfd-twins")

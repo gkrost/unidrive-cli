@@ -45,7 +45,7 @@ class HydrationRenameTrailTest {
         eventLogger.addAppender(appender)
         db.initialize()
         engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("unidrive-630-sync"),

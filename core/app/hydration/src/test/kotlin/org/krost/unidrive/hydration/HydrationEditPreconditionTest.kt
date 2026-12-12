@@ -8,8 +8,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import kotlin.test.Test
@@ -33,7 +33,7 @@ class HydrationEditPreconditionTest {
     private class Env(
         val provider: MemProvider,
         val db: StateDatabase,
-        val engine: SyncEngine,
+        val engine: MountHost,
         val mount: MountEngine,
     )
 
@@ -42,7 +42,7 @@ class HydrationEditPreconditionTest {
         provider.seed("/f.txt", "base bytes".toByteArray())
         val db = StateDatabase(TestScratch.directory("ud-f1-db").resolve("state.db"), inMemory = true).also { it.initialize() }
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-f1-root"),

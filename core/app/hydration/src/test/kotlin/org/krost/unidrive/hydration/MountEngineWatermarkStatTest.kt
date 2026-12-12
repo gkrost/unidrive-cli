@@ -36,7 +36,7 @@ class MountEngineWatermarkStatTest {
         db = StateDatabase(TestScratch.directory("ud-337-db").resolve("state.db")).also { it.initialize() }
         provider = FakeCloudProvider()
         engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = syncRoot,

@@ -5,8 +5,8 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.DownloadReceipt
 import org.krost.unidrive.FolderState
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.time.Instant
@@ -65,7 +65,7 @@ class HydrationChangedByWritersTest {
         provider.seed("/f.txt", "cloud bytes".toByteArray(), Instant.parse("2026-03-28T12:00:00Z"))
         val db = StateDatabase(TestScratch.directory("ud-writers-db").resolve("state.db"), inMemory = true).also { it.initialize() }
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-writers-root"),
@@ -78,7 +78,7 @@ class HydrationChangedByWritersTest {
         return Mounted(provider, db, engine, hydration)
     }
 
-    private class Mounted(val provider: MemProvider, val db: StateDatabase, val engine: SyncEngine, val hydration: HydrationImpl) {
+    private class Mounted(val provider: MemProvider, val db: StateDatabase, val engine: MountHost, val hydration: HydrationImpl) {
         fun stamp(): Pair<String?, Long?> = db.getEntry("/f.txt")!!.let { it.changedBy to it.changedAtMs }
     }
 

@@ -7,7 +7,6 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -96,7 +95,7 @@ class ProviderNameRuleRefusalTest {
         val db = StateDatabase(dbPath = TestScratch.directory("ud-name-rule-db").resolve("state.db"), inMemory = true)
         db.initialize()
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-name-rule-sync"),

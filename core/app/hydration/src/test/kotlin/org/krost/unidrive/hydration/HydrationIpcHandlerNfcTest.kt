@@ -83,7 +83,7 @@ class HydrationIpcHandlerNfcTest {
             val dbPath = TestScratch.directory("unidrive-nfc-db").resolve("state.db")
             db = StateDatabase(dbPath = dbPath, inMemory = true)
             db.initialize()
-            engine = SyncEngine(
+            engine = testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("unidrive-nfc-sync"),

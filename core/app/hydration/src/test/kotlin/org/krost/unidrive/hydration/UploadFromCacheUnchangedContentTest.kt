@@ -5,7 +5,6 @@ import org.krost.unidrive.*
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
@@ -46,7 +45,7 @@ class UploadFromCacheUnchangedContentTest {
     }
 
     private fun engine() =
-        SyncEngine(
+        testHost(
             provider = provider,
             db = db,
             syncRoot = syncRoot,

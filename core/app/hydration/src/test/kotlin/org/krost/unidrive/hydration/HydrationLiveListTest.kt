@@ -7,7 +7,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.io.FileNotFoundException
 import java.nio.file.Files
@@ -36,7 +35,7 @@ class HydrationLiveListTest {
     private var hydration = HydrationImpl(engine, db, recoveryUploadScope = uploads.scope)
 
     private fun newEngine(syncPaths: List<String>) =
-        SyncEngine(
+        testHost(
             provider = provider,
             db = db,
             syncRoot = Files.createDirectories(base.resolve("root")),
@@ -221,7 +220,7 @@ class HydrationLiveListTest {
     @Test
     fun `an excluded name lists, flagged excluded, like the scan's rows`() = runBlocking {
         provider.seed("/scratch.tmp", "x".toByteArray())
-        engine = SyncEngine(
+        engine = testHost(
             provider = provider,
             db = db,
             syncRoot = Files.createDirectories(base.resolve("root")),

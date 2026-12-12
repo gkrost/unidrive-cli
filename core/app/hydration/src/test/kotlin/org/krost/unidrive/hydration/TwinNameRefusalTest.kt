@@ -3,8 +3,8 @@ package org.krost.unidrive.hydration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import java.nio.file.Files
 import java.time.Instant
 import kotlin.test.AfterTest
@@ -27,7 +27,7 @@ import org.krost.unidrive.testing.TestScratch
 class TwinNameRefusalTest {
     private lateinit var provider: MemProvider
     private lateinit var db: StateDatabase
-    private lateinit var engine: SyncEngine
+    private lateinit var engine: MountHost
     private lateinit var hydration: HydrationImpl
 
     private val composed = "/café.txt"
@@ -37,7 +37,7 @@ class TwinNameRefusalTest {
         provider = MemProvider()
         db = StateDatabase(dbPath = TestScratch.directory("ud-twin-db").resolve("state.db"), inMemory = true)
         db.initialize()
-        engine = SyncEngine(provider = provider, db = db, syncRoot = TestScratch.directory("ud-twin-sync"), cacheRoot = TestScratch.directory("ud-twin-cache"))
+        engine = testHost(provider = provider, db = db, syncRoot = TestScratch.directory("ud-twin-sync"), cacheRoot = TestScratch.directory("ud-twin-cache"))
         hydration =
             HydrationImpl(
                 syncEngine = engine,

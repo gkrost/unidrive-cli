@@ -10,7 +10,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -39,7 +38,7 @@ class AsyncOpenReadsRaceTest {
     private val uploads = TestUploadScope()
     private val drive = MemProvider()
     private val engine =
-        SyncEngine(
+        testHost(
             provider = drive,
             db = db,
             syncRoot = Files.createDirectories(base.resolve("root")),

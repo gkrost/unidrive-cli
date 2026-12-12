@@ -66,7 +66,7 @@ class MountOperationsParityTest {
         scope: List<String> = emptyList(),
         auditLog: AuditLog? = null,
         root: Path = syncRoot,
-    ) = SyncEngine(
+    ) = testHost(
         provider = provider,
         db = db,
         syncRoot = root,

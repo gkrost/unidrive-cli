@@ -140,7 +140,7 @@ class HydrationReplaceRenameOrderTest {
         val db = StateDatabase(dbPath = TestScratch.directory("unidrive-replace-order-db").resolve("state.db"), inMemory = true)
         db.initialize()
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("unidrive-replace-order-sync"),

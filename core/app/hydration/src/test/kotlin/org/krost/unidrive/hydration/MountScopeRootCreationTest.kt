@@ -7,7 +7,6 @@ import org.krost.unidrive.NameRefusedException
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.ConflictPolicy
 import java.nio.file.Files
 import java.nio.file.Path
@@ -61,7 +60,7 @@ class MountScopeRootCreationTest {
 
     private fun mount(scope: List<String>): MountEngine =
         MountEngine.over(
-            SyncEngine(
+            testHost(
                 provider = Provider(fake),
                 db = db,
                 syncRoot = root,

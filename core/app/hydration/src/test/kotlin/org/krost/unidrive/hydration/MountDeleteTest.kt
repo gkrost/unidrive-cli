@@ -13,7 +13,6 @@ import org.krost.unidrive.engine.ReadOnlyTrashProvider
 import org.krost.unidrive.engine.TrashNamespace
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
@@ -36,7 +35,7 @@ class MountDeleteTest {
 
     private fun mount(provider: CloudProvider): MountEngine {
         val trash = TrashNamespace(ignoreCase = false)
-        val engine = SyncEngine(
+        val engine = testHost(
             provider = ReadOnlyTrashProvider(provider, trash),
             db = db,
             syncRoot = Files.createDirectory(root.resolve("sync")),

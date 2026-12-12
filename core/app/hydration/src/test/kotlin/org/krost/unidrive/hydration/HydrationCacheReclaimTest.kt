@@ -39,7 +39,7 @@ class HydrationCacheReclaimTest {
         val db = StateDatabase(TestScratch.directory("ud-391-db").resolve("state.db"))
         db.initialize()
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-391-root"),

@@ -11,7 +11,6 @@ import kotlinx.coroutines.withTimeout
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -46,7 +45,7 @@ class HydrationStopDuringUploadTest {
     ) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val db = StateDatabase(dbPath).also { it.initialize() }
-        val engine = SyncEngine(provider = cloud, db = db, syncRoot = syncRoot, cacheRoot = cacheRoot)
+        val engine = testHost(provider = cloud, db = db, syncRoot = syncRoot, cacheRoot = cacheRoot)
         val hydration =
             HydrationImpl(
                 syncEngine = engine,

@@ -3,7 +3,6 @@ package org.krost.unidrive.hydration
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.NameRefusedException
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.testing.TestScratch
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,7 +28,7 @@ class HydrationStrictNameBlockReadTest {
         val db = StateDatabase(TestScratch.directory("ud-29-strict-db").resolve("state.db"), inMemory = true)
         db.initialize()
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-29-strict-root"),

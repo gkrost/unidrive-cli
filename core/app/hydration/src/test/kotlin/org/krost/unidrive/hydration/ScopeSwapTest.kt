@@ -10,12 +10,12 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.engine.ScopeSwap
 import org.krost.unidrive.engine.ScopeWriteGate
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
@@ -41,7 +41,7 @@ import kotlin.test.assertTrue
 class ScopeSwapTest {
     private lateinit var db: StateDatabase
     private lateinit var fake: FakeCloudProvider
-    private lateinit var engine: SyncEngine
+    private lateinit var engine: MountHost
     private lateinit var mount: MountEngine
     private lateinit var swap: ScopeSwap
     private val persisted = java.util.Collections.synchronizedList(mutableListOf<List<String>>())
@@ -82,7 +82,7 @@ class ScopeSwapTest {
         fake.deltaItems = listOf(folder("/A"), file("/A/a.txt"), folder("/B"), file("/B/b.txt"), file("/B/c.txt"), folder("/B/sub"), file("/B/sub/d.txt"))
         for (item in fake.deltaItems.filter { !it.isFolder }) fake.files[item.path] = "bytes".toByteArray()
         engine =
-            SyncEngine(
+            testHost(
                 provider = Provider(fake),
                 db = db,
                 syncRoot = TestScratch.directory("scope-swap-root"),

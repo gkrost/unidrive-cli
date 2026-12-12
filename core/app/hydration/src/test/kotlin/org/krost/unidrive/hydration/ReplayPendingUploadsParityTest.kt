@@ -4,7 +4,6 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.sync.LocalScanner
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.time.Instant
@@ -34,7 +33,7 @@ class ReplayPendingUploadsParityTest {
             var db = StateDatabase(dbPath)
             db.initialize()
             try {
-                fun newEngine() = SyncEngine(provider = provider, db = db, syncRoot = syncRoot, cacheRoot = cacheRoot)
+                fun newEngine() = testHost(provider = provider, db = db, syncRoot = syncRoot, cacheRoot = cacheRoot)
                 var engine = newEngine()
                 var hydration = HydrationImpl(syncEngine = engine, stateDb = db, recoveryUploadScope = this, failedReplayDelayMs = 0)
                 hydration.create("conn", "create", "/refused.txt")
@@ -79,7 +78,7 @@ class ReplayPendingUploadsParityTest {
             db.initialize()
             try {
                 val provider = MinimalFakeProvider()
-                val engine = SyncEngine(provider = provider, db = db, syncRoot = syncRoot, cacheRoot = cacheRoot)
+                val engine = testHost(provider = provider, db = db, syncRoot = syncRoot, cacheRoot = cacheRoot)
                 val hydration = HydrationImpl(syncEngine = engine, stateDb = db, recoveryUploadScope = this)
 
                 // A file dropped into the sync root, recorded by the scanner (no cache copy).

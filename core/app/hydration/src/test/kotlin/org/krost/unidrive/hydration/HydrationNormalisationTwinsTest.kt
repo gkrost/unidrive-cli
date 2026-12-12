@@ -124,7 +124,7 @@ class HydrationNormalisationTwinsTest {
         init {
             db.initialize()
             engine =
-                SyncEngine(
+                testHost(
                     provider = provider,
                     db = db,
                     syncRoot = TestScratch.directory("unidrive-nfctwin-sync"),

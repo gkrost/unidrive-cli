@@ -10,7 +10,6 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -55,7 +54,7 @@ class HydrationImplCreateTest {
         val db = StateDatabase(dbPath = dbPath, inMemory = true)
         db.initialize()
         val syncRoot = TestScratch.directory("unidrive-hydration-create-sync")
-        val engine = SyncEngine(
+        val engine = testHost(
             provider = provider,
             db = db,
             syncRoot = syncRoot,

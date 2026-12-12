@@ -5,7 +5,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -21,7 +20,7 @@ internal class ContainmentEnv {
     val base: Path = TestScratch.directory("ud-containment")
     val db = StateDatabase(base.resolve("state.db")).also { it.initialize() }
     val engine =
-        SyncEngine(
+        testHost(
             provider = provider,
             db = db,
             syncRoot = Files.createDirectories(base.resolve("root")),

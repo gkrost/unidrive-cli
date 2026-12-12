@@ -6,7 +6,6 @@ import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.InsufficientLocalSpaceException
 import org.krost.unidrive.InsufficientRemoteSpaceException
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import kotlin.test.Test
@@ -26,7 +25,7 @@ class HydrationSpaceDeferralTest {
         val provider = MemProvider().apply { uploadFailure = failure }
         val db = StateDatabase(TestScratch.directory("ud-space-db").resolve("state.db"), inMemory = true).also { it.initialize() }
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-space-root"),

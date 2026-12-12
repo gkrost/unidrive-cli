@@ -9,7 +9,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -38,7 +37,7 @@ class HydrationReplayHandleIdTest {
     ) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val db = StateDatabase(dirs.dbPath).also { it.initialize() }
-        val engine = SyncEngine(provider = provider, db = db, syncRoot = dirs.syncRoot, cacheRoot = dirs.cacheRoot)
+        val engine = testHost(provider = provider, db = db, syncRoot = dirs.syncRoot, cacheRoot = dirs.cacheRoot)
         val hydration = HydrationImpl(syncEngine = engine, stateDb = db, recoveryUploadScope = scope, failedReplayDelayMs = replayDelayMs)
         val handler = HydrationIpcHandler(hydration)
         val completed = CopyOnWriteArrayList<HydrationEvent.Completed>()

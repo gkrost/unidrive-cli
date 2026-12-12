@@ -2,7 +2,6 @@ package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.testing.TestScratch
 import java.time.Instant
 import kotlin.test.Test
@@ -22,7 +21,7 @@ class HydrationListRemoteMtimeTest {
         provider.seed("/f.txt", "cloud bytes".toByteArray(), modified)
         val db = StateDatabase(TestScratch.directory("ud-mtime-db").resolve("state.db"), inMemory = true).also { it.initialize() }
         val engine =
-            SyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-mtime-root"),
