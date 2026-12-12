@@ -18,11 +18,15 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 BASELINE=scripts/product-name-baseline.txt
 
-# Files not counted at all: history (dated records keep the name they were written with), tests (never shipped or
-# shown; their expectations follow the main sources, which are counted), the frozen names, and the ratchet's own files.
+# Files not counted at all: history (dated records keep the name they were written with: a file with a date in its
+# name, the ADRs, audits and benchmarks), tests (never shipped or shown; their expectations follow the main sources,
+# which are counted), the frozen names, and the ratchet's own files. The living docs under docs/dev are counted.
 EXCLUDED=(
   ':(exclude,glob)**/CHANGELOG*'
-  ':(exclude,glob)docs/dev/**'
+  ':(exclude,glob)docs/dev/**/*20[0-9][0-9]-[0-9][0-9]*'
+  ':(exclude,glob)docs/dev/adr/**'
+  ':(exclude,glob)docs/dev/audits/**'
+  ':(exclude,glob)docs/dev/benchmarks/**'
   ':(exclude,glob)docs/adr/**'
   ':(exclude,glob)docs/audits/**'
   ':(exclude,glob)docs/benchmarks/**'
@@ -35,8 +39,12 @@ EXCLUDED=(
   ":(exclude)$BASELINE"
 )
 
+# The command's subcommands, for the command examples below.
+SUBCOMMANDS='auth|autostart|backup|logout|sync|mount|daemon|refresh|apply|sweep|status|verify|doctor|get|ls|free|pin|unpin|quota|log|profile|vault|xtra|conflicts|pending|scope|relocate|share|trash|rm|dedupe|versions|migrate|ts'
+
 # Names that stay (decided 2026-12-12, #1461): taken out of each line before counting. POSIX extended regular
-# expressions, case-sensitive, applied in this order.
+# expressions, case-sensitive, applied in this order. The frozen names are listed exactly: a new stored or wire name
+# joins FrozenNames (and this list) by decision, never by a wildcard.
 ALLOWED=(
   # the Java package and the Gradle group (also as a path), and the root project's name
   'org[./]krost[./]unidrive[A-Za-z0-9_.-]*'
@@ -55,7 +63,7 @@ ALLOWED=(
   'unidrive-[^[:space:]"`/]*\.sock'
   'unidrive-sha256-v1'
   '\.unidrive\.ignore'
-  '\.unidrive-[a-z-]*'
+  '\.unidrive-(trash|versions|download|replaced|write-probe)'
   'unidrive-tmp'
   'unidrive-(vault|xtra)-pass'
   'unidrive[.-][^[:space:]"`/]*\.log'
@@ -69,11 +77,24 @@ ALLOWED=(
   'unidrive-(cli|win)'
   # the domain (and its mail addresses)
   'unidrive\.krost\.org'
-  # the command: quoted, with an option, or with a subcommand ("run `unidrive vault init`"), and the installed launcher
-  "[\"'\`]unidrive[\"'\`]"
+  # the command: an example in backticks, <code> or single quotes ("run `unidrive vault init`"), with an option, a
+  # subcommand at the start of a line or a string or after a colon or parenthesis (help text: "Add one with: unidrive
+  # profile add", the message prefix "unidrive refresh: ..."), its usage line, its name (Main, the jar build,
+  # install.sh), the scripts that look it up on the PATH, a process command line that names it (ProcessLock), and the
+  # installed launcher. Prose about the product ("an older unidrive") is counted.
+  "\`unidrive( [^\`]*)?\`"
+  '<code>unidrive( [^<]*)?</code>'
+  "'unidrive (-[^']*|($SUBCOMMANDS)( [^']*)?)'"
   'unidrive --?[A-Za-z]'
-  'unidrive (auth|autostart|backup|logout|sync|mount|daemon|refresh|apply|sweep|status|verify|doctor|get|ls|free|pin|unpin|quota|log|profile|vault|xtra|conflicts|pending|scope|relocate|share|trash|rm|dedupe|versions|migrate|ts)'
+  "(^|[\"(]|: ) *unidrive ($SUBCOMMANDS)( |$|[,.:)\"<])"
+  '[Uu]sage: unidrive '
   "[\"']unidrive: "
+  'name = "unidrive",'
+  'archiveBaseName\.set\("unidrive"\)'
+  'startsWith\("unidrive"\) && [A-Za-z.]*endsWith\("\.(jar|service)"\)'
+  'resolve_jar "[^"]*" "unidrive"'
+  "which\\(['\"]unidrive['\"]\\)"
+  'command\.contains\("unidrive"\)'
   '/bin/unidrive'
   'unidrive\*\.(jar|service)'
   # jar and asset names, the launchers, the Linux mount's binary
@@ -89,6 +110,7 @@ ALLOWED=(
   '[Aa][Pp][Pp][Dd][Aa][Tt][Aa]%?[\\/]+unidrive'
   '/usr/lib/unidrive'
   '(~|%h)/unidrive/'
+  "(config|cache|share|APPDATA)['\"]?\\)? *[/ ] *['\"]unidrive['\"]"
   # internal code identifiers (camelCase, snake_case, dotted keys), which may stay
   'unidrive\.[a-z][A-Za-z]*'
   '[A-Za-z0-9_]+[Uu]nidrive[A-Za-z0-9_]*'

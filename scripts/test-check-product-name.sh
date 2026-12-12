@@ -30,7 +30,7 @@ val c = "~/.config/unidrive/config.toml, unidrive-0.0.6.jar, unidrive@.service, 
 val d = UnidriveJson
 EOF
 # History and tests are not counted.
-echo "UniDrive in a dated plan" > docs/dev/plan.md
+echo "UniDrive in a dated plan" > docs/dev/plan-2026-12-01.md
 echo "UniDrive in a test" > m/src/test/T.kt
 # Product names: each spelling counts.
 printf 'UniDrive is a sync engine.\nUnidrive, UNIDRIVE and unidrive are product names here.\n' > m/src/main/Product.txt
@@ -102,6 +102,24 @@ if check --lower && check && grep -q '1 product-name strings, at the baseline' "
   ok "--lower records a lower count, which passes against the base branch"
 else
   bad "--lower" "$(cat "$tmp/out")"
+fi
+
+# Near misses of the allow-list: a bare quoted name, an operational name not in FrozenNames, prose that starts like a
+# command, and an undated file under docs/dev all count; dated history and the ADRs do not.
+mkdir -p docs/dev/adr
+cat > m/src/main/NearMiss.kt <<'EOF'
+val x = "unidrive"
+val y = ".unidrive-newthing"
+val z = "the unidrive sync runs"
+EOF
+echo "UniDrive in a living doc" > docs/dev/notes.md
+echo "UniDrive in an ADR" > docs/dev/adr/0001-x.md
+git add -A
+if check --list && [[ $(grep -c '^m/src/main/NearMiss.kt:' "$tmp/out") == 3 ]] && grep -q '^docs/dev/notes.md:' "$tmp/out" &&
+  ! grep -q '^docs/dev/adr/' "$tmp/out" && ! grep -q '^docs/dev/plan-' "$tmp/out"; then
+  ok "near misses of the allow-list and undated docs/dev files count"
+else
+  bad "near misses" "$(cat "$tmp/out")"
 fi
 
 echo "$pass passed, $fail failed"
