@@ -7,14 +7,25 @@ and HKDF info, the IPC proof labels and socket name, the namespace ids in state.
 account, so they never change. They live in one place, `org.krost.unidrive.FrozenNames` (`:app:core`), and the code
 references them from there. `FrozenNamesKeepTheirBytesTest` pins each name as a literal and as the hex of its UTF-8
 bytes, so a sed or IDE rename over the tree fails CI. `FrozenNamesOutsideKotlinTest` pins the copies in files that
-cannot reference the constants (systemd units, logback.xml, launchers). A new stored or wire name joins `FrozenNames`
-with its own pin. The Windows client, the Linux mount and the MCP bridge carry some of the same bytes.
+cannot reference the constants (systemd units, logback.xml, launchers, install.sh). A new stored or wire name joins
+`FrozenNames` with its own pin. The Windows client, the Linux mount and the MCP bridge carry some of the same bytes.
+
+The folders stay too: `DATA_DIR_NAME` is the folder under `~/.config`, `~/.local/share`, `%APPDATA%` and
+`%LOCALAPPDATA%` that holds the config, tokens, state.db and logs, and `MOUNT_BINARY_NAME` and `SYSTEM_LIB_DIR` name
+the Linux mount's binary and its system folder. So do the temp-folder prefixes a later run sweeps by name (X-tra
+staging, the dry-run snapshot, the relocation scratch) and the write probe. The Secret Service label is not frozen: the
+entries are found by their attributes, and #1481 renames it.
 
 The product name itself comes from `core/gradle.properties` (`productName`, `siteUrl`), generated into
 `org.krost.unidrive.ProductNames`. `scripts/check-product-name.sh` counts the remaining "unidrive" strings, in any
-case, in tracked files. It skips the names that stay by decision: the frozen names, the package, the command, the
-jar, the `UNIDRIVE_*` variables, the directories and the domain. It also skips history and tests. CI fails when the
-count exceeds `scripts/product-name-baseline.txt`; on a pull request it compares against the base branch's baseline.
-The count only goes down: after a rename, run `scripts/check-product-name.sh --lower` and commit the baseline.
-`--list` shows every counted line. A new name of an allowed kind belongs in the script's `ALLOWED` list, not in the
-baseline.
+case, in tracked files. It skips the names that stay by decision, each listed exactly: the frozen names, the package,
+the jar, the `UNIDRIVE_*` variables, the directories, the domain, and the command where it is a command (in backticks,
+`<code>` or single quotes, in help text and usage lines). Prose about the product counts. It skips tests and history:
+files with a date in the name and the ADRs, audits and benchmarks; the living docs under `docs/dev` count.
+
+`scripts/product-name-baseline.txt` records the count per file, and every file must match it: a new name fails even
+when a rename elsewhere lowered the total, and a lower count fails until `scripts/check-product-name.sh --lower`
+records it and the baseline is committed with the rename. On a pull request CI also runs the base branch's copy of the
+script against the base branch's baseline, so a pull request can neither raise the baseline nor widen `ALLOWED` for
+itself. A name that stays by decision goes into `ALLOWED` in a pull request of its own. `--list` shows every counted
+line.
