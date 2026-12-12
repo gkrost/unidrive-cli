@@ -178,6 +178,7 @@ class DaemonRuntime(
     private val uploadDrainMs: Long = HydrationImpl.UPLOAD_DRAIN_MS,
     // The base config folder shares the log-path key with one-shot commands. The default keeps test runtimes self-contained.
     private val configDir: Path = ipcTokenDir,
+    private val verifyIntegrity: Boolean = false,
     private val maxPendingAttempts: Int = org.krost.unidrive.sync.model.PendingLocal.MAX_ATTEMPTS,
 ) {
     private val log = LoggerFactory.getLogger(DaemonRuntime::class.java)
@@ -397,7 +398,10 @@ class DaemonRuntime(
                 // invalidation event originates outside the per-path hydration lifecycle.
                 val engine = SyncEngine(
                     provider, db!!, syncRoot = syncRoot, cacheKey = profileName, syncPaths = syncPaths, maxDeletePercentage = deleteGuards.maxDeletePercentage, maxDeleteAbsolute = deleteGuards.maxDeleteAbsolute, maxDeletePerSubtreePercent = deleteGuards.maxDeletePerSubtreePercent, maxDeleteMajority = deleteGuards.maxDeleteMajority, ignoreTopLevelGuard = deleteGuards.ignoreTopLevelGuard, bulkReapGuard = deleteGuards.bulkReapGuard,
-                    providerId = cloud.id, // The engine looks up audited transfer limits by provider type.
+                    // gkrost/unidrive-cli#392: the provider TYPE the engine looks its audited limits up by (transfer cap,
+                    // download budget). Left blank before, every daemon ran at the fallback of 4 whatever the provider.
+                    providerId = cloud.id,
+                    verifyIntegrity = verifyIntegrity,
                     maxBandwidthKbps = maxBandwidthKib,
                     maxConcurrentTransfersOverride = maxConcurrentTransfersOverride,
                     maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,

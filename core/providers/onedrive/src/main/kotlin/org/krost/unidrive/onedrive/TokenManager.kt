@@ -8,6 +8,7 @@ import org.krost.unidrive.TransientNetworkException
 import org.krost.unidrive.auth.RefreshableTokenLatch
 import org.krost.unidrive.auth.awaitOAuthCallback
 import org.krost.unidrive.http.HttpRetryBudget
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.onedrive.model.Token
 import kotlin.time.Duration.Companion.minutes
 
@@ -195,7 +196,13 @@ class TokenManager(
                                     } catch (e: kotlinx.coroutines.CancellationException) {
                                         throw e
                                     } catch (e: Exception) {
+                                        // The token file's path is a local path; it goes out hashed, in the clear at DEBUG.
                                         log.warn(
+                                            "The refreshed token could not be saved to {}: {}. It stays in memory; the next refresh or sign-in saves it.",
+                                            LogPath.of(config.tokenPath),
+                                            e.javaClass.simpleName,
+                                        )
+                                        log.debug(
                                             "The refreshed token could not be saved to {}: {}: {}. It stays in memory; the next refresh or sign-in saves it.",
                                             config.tokenPath,
                                             e.javaClass.simpleName,

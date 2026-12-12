@@ -3,6 +3,7 @@ package org.krost.unidrive.internxt
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.krost.unidrive.internxt.model.InternxtCredentials
@@ -16,21 +17,21 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * `INTERNXT_NOTIFICATIONS=off` (also `0` / `false`) keeps the socket.io wake-signal
- * client from starting. Default behaviour (unset, or any other value) is unchanged.
+ * The socket.io wake-signal client is off by default (the notifications host is never contacted);
+ * `INTERNXT_NOTIFICATIONS=on` (also `1` / `true`) opts in.
  */
 class InternxtNotificationsSwitchTest {
     @Test
-    fun `unset and unrelated values keep notifications on`() {
-        for (raw in listOf(null, "", "on", "1", "true", "yes", "offline", "enabled")) {
-            assertTrue(InternxtConfig.parseNotificationsEnabled(raw), "'$raw' must not disable notifications")
+    fun `unset and unrelated values keep notifications off`() {
+        for (raw in listOf(null, "", "off", "0", "false", "yes", "offline", "enabled")) {
+            assertFalse(InternxtConfig.parseNotificationsEnabled(raw), "'$raw' must not enable notifications")
         }
     }
 
     @Test
-    fun `off 0 and false in any case and padding disable notifications`() {
-        for (raw in listOf("off", "OFF", " Off ", "0", "false", "False", " FALSE\n")) {
-            assertFalse(InternxtConfig.parseNotificationsEnabled(raw), "'$raw' must disable notifications")
+    fun `on 1 and true in any case and padding enable notifications`() {
+        for (raw in listOf("on", "ON", " On ", "1", "true", "True", " TRUE\n")) {
+            assertTrue(InternxtConfig.parseNotificationsEnabled(raw), "'$raw' must enable notifications")
         }
     }
 
@@ -113,8 +114,49 @@ class InternxtNotificationsSwitchTest {
 
                     assertNull(provider.notificationsClient, "no NotificationsClient may be built while switched off")
                     val infos =
-                        appender.list.filter { it.level == Level.INFO && it.formattedMessage.contains("Internxt notifications disabled") }
+                        appender.list.filter { it.level == Level.INFO && it.formattedMessage.contains("Internxt notifications are off") }
                     assertEquals(1, infos.size, "one INFO line, not one per authenticate(): ${appender.list.map { it.formattedMessage }}")
+                } finally {
+                    provider.close()
+                }
+            } finally {
+                logger.detachAppender(appender)
+                Files.walk(tmp).sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+            }
+        }
+
+    // authenticate(), hint registration and resume reach the off branch from different coroutines: the INFO line
+    // is logged once (an atomic guard, not a check-then-set) and the client factory is never called.
+    @Test
+    fun `overlapping authenticate, hint registration and resume log one INFO line and build no client`() =
+        runBlocking {
+            val tmp = TestScratch.directory("internxt-notif-off-race-")
+            val logger = LoggerFactory.getLogger(InternxtProvider::class.java) as ch.qos.logback.classic.Logger
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            try {
+                writeValidCredentials(tmp)
+                val provider = InternxtProvider(InternxtConfig(credentialProtector = null, tokenPath = tmp, notificationsEnabled = false))
+                val factoryCalls = java.util.concurrent.atomic.AtomicInteger()
+                provider.notificationsClientFactory = { _, _ -> factoryCalls.incrementAndGet().let { error("the factory must not be called while switched off") } }
+                try {
+                    provider.authenticate()
+                    val start = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    val jobs =
+                        (1..32).map { i ->
+                            launch(kotlinx.coroutines.Dispatchers.Default) {
+                                start.await()
+                                if (i % 2 == 0) provider.onRemoteChangeHint { } else provider.onRemoteChangePaused(false)
+                            }
+                        }
+                    start.complete(Unit)
+                    jobs.forEach { it.join() }
+
+                    assertNull(provider.notificationsClient, "no NotificationsClient may be built while switched off")
+                    assertEquals(0, factoryCalls.get(), "the client factory is never called while switched off")
+                    val infos =
+                        appender.list.filter { it.level == Level.INFO && it.formattedMessage.contains("Internxt notifications are off") }
+                    assertEquals(1, infos.size, "one INFO line however many callers overlap: ${appender.list.map { it.formattedMessage }}")
                 } finally {
                     provider.close()
                 }

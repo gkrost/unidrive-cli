@@ -1,6 +1,7 @@
 package org.krost.unidrive.internxt
 
 import org.krost.unidrive.internxt.InternxtProvider.Companion.isLive
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.internxt.model.InternxtFile
 import org.krost.unidrive.internxt.model.InternxtFolder
 import java.time.Instant
@@ -170,10 +171,8 @@ internal fun pickCreateCollisionCandidate(
     if (children.any { folder -> folder.isLive() && InternxtProvider.sanitizeName(folder.plainName ?: folder.name ?: "") == wantedName }) {
         // Path maps to a folder. Undefined for a file create; nothing here can prove content
         // identity with a folder, so the original refusal stands.
-        log.warn(
-            "UD-366: 409 on POST /files for {}: the parent listing ({} files) holds a folder of that name; rethrowing",
-            remotePath, files.size,
-        )
+        log.warn("UD-366: 409 on POST /files for {}: the parent listing ({} files) holds a folder of that name; rethrowing", LogPath.of(remotePath), files.size)
+        log.debug("UD-366: 409 on POST /files for {}: the parent listing ({} files) holds a folder of that name; rethrowing", remotePath, files.size)
         return CreateCollisionPick.Refuse
     }
     val namedFiles = liveFilesForName(files, wantedName)
@@ -184,23 +183,17 @@ internal fun pickCreateCollisionCandidate(
             candidate.isLive() && recomposedFullName(candidate).equals(wantedName, ignoreCase = true)
         }
     if (nearMisses.size == 1) {
-        log.warn(
-            "UD-366: 409 on POST /files for {}: no live file of that exact full name, but one live file spells the same full name in another case form; running the content-identity check on it",
-            remotePath,
-        )
+        log.warn("UD-366: 409 on POST /files for {}: no live file of that exact full name, but one live file spells the same full name in another case form; running the content-identity check on it", LogPath.of(remotePath))
+        log.debug("UD-366: 409 on POST /files for {}: no live file of that exact full name, but one live file spells the same full name in another case form; running the content-identity check on it", remotePath)
         return CreateCollisionPick.Candidate(nearMisses.single())
     }
     val hiddenHolders = files.count { candidate -> !candidate.isLive() && fileMatchesFullName(candidate, wantedName) }
     if (hiddenHolders > 0) {
-        log.warn(
-            "UD-366: 409 on POST /files for {}: the name is held by {} non-live (trashed) item(s) the live filter drops; keeping both — the local file lands as a conflict copy",
-            remotePath, hiddenHolders,
-        )
+        log.warn("UD-366: 409 on POST /files for {}: the name is held by {} non-live (trashed) item(s) the live filter drops; keeping both — the local file lands as a conflict copy", LogPath.of(remotePath), hiddenHolders)
+        log.debug("UD-366: 409 on POST /files for {}: the name is held by {} non-live (trashed) item(s) the live filter drops; keeping both — the local file lands as a conflict copy", remotePath, hiddenHolders)
         return CreateCollisionPick.KeepBoth
     }
-    log.warn(
-        "UD-366: 409 on POST /files for {}: the parent listing ({} files) holds no live exact match, no single case-form near-miss and no non-live holder; rethrowing — the refusal does not come from a name this listing can see",
-        remotePath, files.size,
-    )
+    log.warn("UD-366: 409 on POST /files for {}: the parent listing ({} files) holds no live exact match, no single case-form near-miss and no non-live holder; rethrowing — the refusal does not come from a name this listing can see", LogPath.of(remotePath), files.size)
+    log.debug("UD-366: 409 on POST /files for {}: the parent listing ({} files) holds no live exact match, no single case-form near-miss and no non-live holder; rethrowing — the refusal does not come from a name this listing can see", remotePath, files.size)
     return CreateCollisionPick.Refuse
 }

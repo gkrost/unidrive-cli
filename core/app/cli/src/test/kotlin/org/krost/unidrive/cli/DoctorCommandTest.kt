@@ -642,9 +642,9 @@ class DoctorCommandTest {
         // The plan refusal informs with its reason instead of warning.
         val info = result(checks, "write-upload-plan-refusals")
         assertEquals(DoctorCommand.Severity.OK, info.severity)
-        assertTrue("1 file(s) the provider's plan refuses" in info.summary, info.summary)
+        assertTrue("1 file(s) the provider refuses for now" in info.summary, info.summary)
         val refusedLine = info.detail.first { it.contains("/empty.txt") }
-        assertTrue("refused by the plan: plan_limit: upgrade your plan" in refusedLine, refusedLine)
+        assertTrue("refused until its deadline: plan_limit: upgrade your plan" in refusedLine, refusedLine)
     }
 
     @Test

@@ -108,12 +108,15 @@ class DaemonRuntimeTest {
             val daemonJob = launch { runtime.start() }
             try {
                 awaitSocket()
-                assertTrue(DaemonAutospawn.ensureDaemonRunning(
-                    profileName = "test_profile",
-                    configDir = tempDir,
-                    socketPath = socketPath,
-                    locateJar = { error("a running authenticated daemon must not be spawned") },
-                ))
+                assertNull(
+                    DaemonAutospawn.ensureDaemonRunning(
+                        profileName = "test_profile",
+                        configDir = tempDir,
+                        socketPath = socketPath,
+                        locateJar = { error("a running authenticated daemon must not be spawned") },
+                    ),
+                    "a running authenticated daemon serves without a spawn",
+                )
             } finally {
                 runtime.close()
                 daemonJob.join()

@@ -49,6 +49,7 @@ internal fun Main.refuseIfXtraEncryptionDropped(
     rp: RawProvider?,
     profileDir: Path,
 ) {
+    refuseIfXtraNamesBlocked(profile, rp, profileDir)
     val line = XtraEncryptionMarker.droppedLine(profile, rp, profileDir) ?: return
     refuse("xtra_encryption_dropped", line, listOf("Error: $line"), exitCode = MODE_REFUSAL_EXIT)
 }

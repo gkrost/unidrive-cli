@@ -96,7 +96,7 @@ run reports the hard error `timeout`.
 
 ## Proposed: the `sign` op
 
-**Status: the CLI side is implemented** (`UnlockHelper.sign`, `CliPresence`); the helper's side of the wire is the
+**Status (2026-12-11): the CLI side is implemented** (#1013, closed 2026-12-07) (`UnlockHelper.sign`, `CliPresence`); the helper's side of the wire is the
 Windows client's, and no engine test runs a real helper. The Windows client proposal (the `unidrive-unlock` helper answering `sign`) defines this wire
 from its side; this section is the engine's side of it, to be agreed before either relies on it.
 

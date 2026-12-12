@@ -34,8 +34,8 @@ data class InternxtConfig(
     val uploadConcurrency: Int = DEFAULT_UPLOAD_CONCURRENCY,
     val uploadChunkMb: Int = DEFAULT_UPLOAD_CHUNK_MB,
     val uploadCutoffMb: Int = DEFAULT_UPLOAD_CUTOFF_MB,
-    // INTERNXT_NOTIFICATIONS=off (also 0 / false) skips the socket.io wake-signal client;
-    // sync then relies on the adaptive poll alone. Anything else, or unset, keeps it on.
+    // The socket.io wake-signal client is OFF unless INTERNXT_NOTIFICATIONS=on (also 1 / true) opts in:
+    // sync relies on the adaptive poll alone and the notifications host is never contacted.
     val notificationsEnabled: Boolean = parseNotificationsEnabled(System.getenv("INTERNXT_NOTIFICATIONS")),
     /**
      * The current host's native credential store is the secure default for every auth entrypoint, under the vault-key
@@ -46,7 +46,7 @@ data class InternxtConfig(
     companion object {
         internal fun clientVersionFrom(override: String?): String = override?.takeIf { it.isNotBlank() } ?: ClientVersion.current() ?: CLIENT_VERSION
 
-        internal fun parseNotificationsEnabled(raw: String?): Boolean = raw?.trim()?.lowercase() !in setOf("off", "0", "false")
+        internal fun parseNotificationsEnabled(raw: String?): Boolean = raw?.trim()?.lowercase() in setOf("on", "1", "true")
 
         /**
          * The API base URL of this process: [API_BASE_URL], or the `INTERNXT_API_URL` test seam's URL when that is

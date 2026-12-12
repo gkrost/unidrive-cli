@@ -13,8 +13,10 @@ Multi-platform cloud-sync core. Pure JVM, zero telemetry. Modular SPI for Intern
 │   │   ├── core/           # Provider SPI (`CloudProvider`, `ProviderFactory`), auth and HTTP helpers
 │   │   ├── engine-core/    # Shared engine primitives: state.db, path and scope rules, remote gather
 │   │   ├── hydration/      # De/hydration pipeline
+│   │   ├── ipc-model/      # IPC wire types: replies, events, error tokens
 │   │   ├── sync/           # Sync engine (ships the MVP), IPC server
-│   │   └── sync-tracking/  # Frozen tracking-set engine (`unidrive ts`)
+│   │   ├── sync-tracking/  # Frozen tracking-set engine (`unidrive ts`)
+│   │   └── xtra/           # X-tra client-side content encryption
 │   └── providers/
 │       ├── dropbox/        # Dropbox HTTP API v2 client
 │       ├── internxt/       # Zero-knowledge encrypted client
@@ -88,10 +90,17 @@ cd dist/
 
 The Linux distribution stores Internxt credentials in the Linux Secret Service. Install `libsecret-tools` (Debian/Ubuntu: `sudo apt install libsecret-tools`) and ensure the user keyring is unlocked and reachable from the systemd user session before authenticating or starting Internxt sync. UniDrive fails closed when the Secret Service is missing or locked; it does not fall back to plaintext. On Windows the supported backend is current-user DPAPI; on macOS it is the user's unlocked login Keychain. Both fail closed if their native protection service cannot be used. Other platforms are unsupported for Internxt credential storage.
 
+Without an argument it installs the jar built in `core/app/cli/build/libs/`; `./install.sh <path/to/unidrive-<version>.jar>`
+installs a released one and checks the `.sha256` and `.asc` files next to it (the signature only when
+`UNIDRIVE_RELEASE_KEY_FINGERPRINT` names the release key; see [`dist/README.md`](dist/README.md)).
+
 Installs to:
 - `~/.local/bin/unidrive`
-- `~/.local/lib/unidrive/unidrive-<version>.jar`
-- `~/.config/systemd/user/unidrive.service`
+- `~/.local/lib/unidrive/unidrive-<version>.jar` and `jvm-flags.txt`
+- `~/.config/systemd/user/unidrive.service`, `unidrive@.service` and `unidrive-mount@.service` (none is enabled)
+
+The Linux FUSE co-daemon (`unidrive-mount`) is not part of this repository or installer; it comes from
+[`unidrive-mount-linux`](https://github.com/gkrost/unidrive-mount-linux).
 
 Start daemon:
 ```bash
@@ -118,6 +127,13 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
 ## Commands
 
 `unidrive` uses a git-inspired subcommand design.
+
+Every profile has a fixed `mode`, chosen with `profile add --mode mirror|mount` and never switched (create a second
+profile for the other mode; a profile without a mode is refused, `migrate` converts one):
+
+- `mirror` — a local folder (`sync_root`) kept in step with the cloud by `sync`; the service runs `sync --watch`.
+- `mount` — the drive as a filesystem: `daemon run` serves it over IPC to a platform client (`mount` on Linux, the
+  Windows client), which fetches a file's content when it is opened.
 
 ### Session & Identity
 - `auth` — OAuth/token provisioning: the interactive sign-in, `begin` and `complete` (a sign-in in two steps, for front-ends), `login` (Internxt, without a console; the password, and with `--email-stdin` / `--totp-stdin` the e-mail and the two-factor code, on standard input; [spec](docs/dev/specs/ipc-authentication.md)) and `check` (`--json`: asks the provider with one call whether the profile's stored sign-in is still accepted, with no daemon, scan, sync or prompt; [spec](docs/dev/specs/cli-auth-check.md)). A sign-in as another user than the one the profile's sync state belongs to is refused (`account_changed`) before anything is stored ([spec](docs/dev/specs/cli-account-name.md))
@@ -155,19 +171,23 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
   Internxt session in again by itself; an account with a two-factor code reports `totp_required` instead.
   `[general] require_presence` (`off` by default, `destructive`, `admin`) makes the daemon ask for a presence proof, a
   signature by the user's platform credential (Windows Hello), before guarded verbs run
-  ([spec](docs/dev/specs/ipc-authentication.md), section 4a). The CLI cannot sign yet, so under `admin` its own guarded
-  requests (`profile remove --stop`, for example) are refused with `presence_required`.
+  ([spec](docs/dev/specs/ipc-authentication.md), section 4a). The CLI has the unlock helper (`[general] unlock_helper`)
+  sign a proof and attaches it to the guarded requests it sends; `profile remove`, `trash purge --remote`, the X-tra key
+  exports, `relocate --delete-source` and `vault change-passphrase` ask for one under either setting. Without a proof the command is
+  refused (`presence_unavailable`, `presence_declined` or `presence_invalid`) and nothing is sent.
 - `mount` — start the Linux FUSE co-daemon for a profile ([`unidrive-mount-linux`](https://github.com/gkrost/unidrive-mount-linux)); needs a running `daemon run`
 - `migrate` — one-time conversion of a legacy profile to a fixed mirror or mount mode ([independent-profiles](docs/adr/independent-profiles.md)): `inventory` (read-only dry run), `convert --mode mount|mirror`, and `upload-quarantined` for the files a mount conversion set aside
 
 ### Storage
 - `ls` — list a remote folder (no recursion; `--live` forces a provider query)
-- `get` — download file content (hydrate)
-- `pin / unpin` — add or remove an eager-download rule (glob pattern)
-- `free` — dehydrate to sparse markers
+- `get` — download file content (hydrate; mirror profiles, a mount profile exits 78)
+- `pin / unpin` — add or remove an eager-download rule (glob pattern; mirror profiles, a mount profile exits 78)
+- `free` — dehydrate to sparse markers (mirror profiles, a mount profile exits 78)
 - `quota` — show storage quota
 - `share` — generate a shareable link for a file or folder
-- `trash` — trash emulation (`list`, `restore`, `purge`)
+- `trash` — trash emulation (`list`, `restore`, `purge`); with `--remote` the provider's own trash: `list`, `restore`
+  by id or path, `purge --all` empties it and `purge --id`/`--path` deletes chosen items for good (`--json` for
+  front-ends). The CLI asks the provider directly; a front-end uses the daemon's `trash.list`, `trash.empty` and `trash.purge`
 - `versions` — versioned files (`list`, `restore`, `purge`)
 - `relocate` — migrate data between cloud providers (`--from`, `--to`, `--delete-source`; the delete pass removes only what the migration transferred, by id, and is refused after any failed or size-only-skipped file). A declined delete confirmation is not a failure: nothing is deleted and the command exits 0 (gkrost/unidrive-cli#1377)
 - `vault` — credential vault (`init`, `encrypt`, `decrypt`, `change-passphrase`, `forget`, `seal-credentials`,
@@ -209,7 +229,9 @@ Daemon log: `~/.local/share/unidrive/unidrive-<profile>.log` (a one-shot command
 - `xtra` — the key of profiles with `xtra_encryption = true`: `init`, `export-key`, `import-key`, `change-passphrase`
   (each with `--algorithm aes-gcm-sym|aes-gcm`), and the same for the other content algorithms (`init-age`,
   `export-age`, `import-age`, `change-passphrase-age`, `init-tink`, `change-passphrase-tink`). File content is
-  encrypted before it reaches the provider; names, sizes and the folder tree are not. `xtra_algorithm` picks:
+  encrypted before it reaches the provider; names, sizes and the folder tree are not. `xtra name-disclaimer` shows what
+  name encryption (`xtra_name_encryption`) would do; this build does not implement it, and turning it on is refused
+  (`feature_unavailable`). `xtra_algorithm` picks:
 
   | Algorithm | File key wrapped with | Quantum-resistant |
   |---|---|---|
@@ -301,7 +323,7 @@ engine retries. See [the event format and measurement limits](docs/logging.md#su
 
 ## Project state
 
-What is open is in the [issue tracker](https://github.com/gkrost/unidrive-cli/issues): priority labels `P1`–`P3`, kind labels `bug`, `enhancement`, `security`, `documentation` and `epic`, and `ready for development` / `post-MVP` for the state. Releases are on the [releases page](https://github.com/gkrost/unidrive-cli/releases) (the latest is v0.0.3, a preview).
+What is open is in the [issue tracker](https://github.com/gkrost/unidrive-cli/issues): priority labels `P1`–`P3`, kind labels `bug`, `enhancement`, `security`, `documentation` and `epic`, and `ready for development` / `post-MVP` for the state. Releases are on the [releases page](https://github.com/gkrost/unidrive-cli/releases) (the latest is v0.0.6, a preview).
 
 ## Issue references
 

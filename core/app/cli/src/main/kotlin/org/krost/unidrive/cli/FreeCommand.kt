@@ -18,6 +18,7 @@ class FreeCommand : Callable<Int> {
     lateinit var path: String
 
     override fun call(): Int {
+        parent.requireMirrorProfile("free")
         val lock = parent.acquireProfileLock()
         try {
             val config = parent.loadSyncConfig()

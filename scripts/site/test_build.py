@@ -1,4 +1,5 @@
 import contextlib
+import json
 import pathlib
 import runpy
 import subprocess
@@ -62,6 +63,17 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(key.read_bytes(), (target / 'install/unidrive-releases.gpg').read_bytes())
         self.assertEqual(b'contact\n', (target / '.well-known/security.txt').read_bytes())
         self.assertTrue((target / '.nojekyll').is_file())
+
+    def test_build_writes_the_language_folder_and_stamps_the_copy(self):
+        # The stamp is what the build writes, whatever a translation puts around it; the tables are not published.
+        (self.source / 'i18n').mkdir()
+        table = {'lang': 'xx', 'name': 'Tëst', 'name_en': 'Test', 'strings': {'development': 'Entwicklung'}}
+        (self.source / 'i18n' / 'xx.json').write_text(json.dumps(table), encoding='utf-8')
+        with patch('subprocess.check_output', return_value='abcdef123456\n'):
+            self.build('output')
+        copy = (self.root / 'output/xx/index.html').read_text(encoding='utf-8')
+        self.assertEqual('<span data-build>abcdef123456 · built ', copy[:len('<span data-build>abcdef123456 · built ')])
+        self.assertFalse((self.root / 'output/i18n').exists())
 
 
 if __name__ == '__main__':

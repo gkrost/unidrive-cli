@@ -43,6 +43,7 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.RemoteConflictException
 import org.krost.unidrive.RemoteItemNotFoundException
+import org.krost.unidrive.RemoteNotAFolderException
 import org.krost.unidrive.ScanContext
 import org.krost.unidrive.ShareInfo
 import org.krost.unidrive.TokenRevocation
@@ -51,6 +52,7 @@ import org.krost.unidrive.dropbox.DropboxItems.Companion.apiPath
 import org.krost.unidrive.http.UploadWatchdogLimits
 import org.krost.unidrive.http.progressTrackingSourceRangeBody
 import org.krost.unidrive.http.progressTrackingSourceBody
+import org.krost.unidrive.io.LogPath
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -231,7 +233,18 @@ class DropboxProvider(
                 "Dropbox was still listing '$path' after $MAX_PAGES pages; the listing stopped incomplete",
                 MAX_PAGES,
             )
-        var page = api.rpc("files/list_folder", listArgs(apiPath(path), recursive = false, includeDeleted = false))
+        var page =
+            try {
+                api.rpc("files/list_folder", listArgs(apiPath(path), recursive = false, includeDeleted = false))
+            } catch (e: DropboxApiException) {
+                // #1453: Dropbox answers a file with HTTP 409 `path/not_folder` and a missing path with `path/not_found`;
+                // both become the typed signals the engine's RemoteErrors reads, never the raw 409.
+                throw when {
+                    e.isA("path/not_folder") -> RemoteNotAFolderException("Not a folder on Dropbox: $path", e, e.requestId, e.status)
+                    e.isA("path/not_found") -> RemoteItemNotFoundException("Item not found: $path", e, e.requestId)
+                    else -> e
+                }
+            }
         while (true) {
             page["entries"]?.jsonArray?.forEach { out += items.toCloudItem(it.jsonObject) }
             if (page["has_more"]?.jsonPrimitive?.booleanOrNull != true) return out
@@ -598,7 +611,10 @@ class DropboxProvider(
                     try {
                         moveOnce(parked, fromPath)
                     } catch (rollback: Exception) {
-                        log.warn("Dropbox case rename failed and the item could not be put back; it is left at '{}'", parked, rollback)
+                        // The parking path embeds the parent folder's path and the rollback's message names it again;
+                        // the clear text and the Throwable stay on the DEBUG twin, the kind goes to the WARN.
+                        log.warn("Dropbox case rename failed and the item could not be put back; it is left at '{}' ({})", LogPath.of(parked), rollback.javaClass.simpleName)
+                        log.debug("Dropbox case rename failed and the item could not be put back; it is left at '{}'", parked, rollback)
                     }
                 }
                 throw e

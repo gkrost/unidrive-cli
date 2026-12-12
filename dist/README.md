@@ -5,10 +5,11 @@ shadow JAR produced by `./gradlew :app:cli:shadowJar`.
 
 ## What it does
 
-`install.sh` drops the built fat JAR into `~/.local/lib/unidrive/`, generates
-a wrapper script at `~/.local/bin/unidrive`, copies the systemd-user unit,
+`install.sh` drops the built fat JAR and `launcher/jvm-flags.txt` into `~/.local/lib/unidrive/`, generates
+a wrapper script at `~/.local/bin/unidrive`, copies the three systemd user units (see below),
 and runs `systemctl --user daemon-reload`. It does **not** enable or start
-the service — that step is yours.
+the service — that step is yours. After the copy it runs one throwaway `sync --dry-run` of a localfs profile in a
+temporary config folder to build the JVM's startup cache (never your config); a failure there only prints a warning.
 
 An upgrade is safe over a running install: active `unidrive*.service` units are stopped before the jar is
 replaced and started again afterwards, and the jar is unlinked and copied to a fresh file rather than
@@ -72,7 +73,8 @@ Before each start it clears only a dead FUSE endpoint (one whose directory no lo
 mount leaves behind), so a crashed mount does not block the next start while a live mount you started by
 hand at the same directory survives. After each stop it unmounts the mount point without that check — the
 endpoint is the unit's own then. Do not point two mounts at the same directory. The JVM exits 143 on a stop
-and 78 for a permanent refusal (a wrong-mode or modeless profile, or no `unidrive-mount` binary installed);
+and 78 for a permanent refusal (a wrong-mode or modeless profile, no `unidrive-mount` binary installed, or the
+daemon the mount started refusing with 78 — then the co-daemon is not started);
 the units count both as a clean stop instead of restarting. `fusermount3` is expected at
 `/usr/bin/fusermount3` (FUSE 3); FUSE 2 systems that ship only `fusermount` are not supported and need the
 unit edited.
@@ -101,8 +103,16 @@ carries no sandboxing at all, because mounting goes through the setuid `fusermou
 ## Usage — released artefact
 
 ```bash
-bash dist/install.sh ~/Downloads/unidrive-<ver>.jar
+UNIDRIVE_RELEASE_KEY_FINGERPRINT=<fingerprint from SECURITY.md, no spaces> \
+  bash dist/install.sh ~/Downloads/unidrive-<ver>.jar
 ```
+
+Before anything is replaced, the installer runs `sha256sum -c` on `<jar>.sha256` and `gpg --verify` on `<jar>.asc`
+when those files sit next to the JAR. A checksum mismatch fails the install. With `UNIDRIVE_RELEASE_KEY_FINGERPRINT`
+set, a bad signature, a signature by another key, or no `gpg` on the machine fails it too; without the variable the
+signature is not checked (a note says so). A missing `.sha256` (with a note) or `.asc` is skipped. The full
+verification steps are on the
+[install page](https://unidrive.krost.org/install/).
 
 ## Uninstall
 
@@ -117,12 +127,12 @@ manually if you want a full wipe.
 ## Releases
 
 On any `v*` tag push, `.github/workflows/release.yml` builds the CLI fat
-JAR (`unidrive-<version>.jar`) and publishes it as a GitHub Release with
-detached GPG signatures and SHA256 checksums.
+JAR (`unidrive-<version>.jar`) and its CycloneDX SBOM (`unidrive-<version>.bom.json`) and publishes them as a GitHub
+Release with SHA256 checksums of both (`unidrive-<version>.jar.sha256`) and detached GPG signatures of the JAR and of the
+checksum file.
 
-End users don't consume this artefact directly — it's the upstream input
-to the distribution repository, which packages it as `.deb`/`.rpm`/AUR/tarball and
-publishes via the channels at https://unidrive.krost.org/install/.
+The signed JAR is what the [install page](https://unidrive.krost.org/install/) offers today. The `.deb`, `.rpm`,
+AUR and tarball channels built from it are not published yet.
 
 For the local-development install path used today (build + drop under
 `~/.local/`), see `install.sh` and `core/app/cli/build.gradle.kts`'s

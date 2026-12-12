@@ -32,6 +32,7 @@ class GetCommandExclusionTest {
             """
             [providers.test]
             type = "localfs"
+            mode = "mirror"
             sync_root = "${tomlPath(localRoot)}"
             root_path = "${tomlPath(remoteRoot)}"
             exclude_patterns = ["*.tmp"]

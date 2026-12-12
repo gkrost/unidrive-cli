@@ -1,5 +1,6 @@
 package org.krost.unidrive.engine
 
+import org.krost.unidrive.io.LogPath
 import org.slf4j.Logger
 import java.io.IOException
 import java.nio.file.Files
@@ -279,7 +280,8 @@ object CachePaths {
         log: Logger,
     ) {
         if (warnedRows.add(path)) {
-            log.warn("skipping the hydration cache of a row whose path does not resolve inside it: '{}'", forLog(path))
+            log.warn("skipping the hydration cache of a row whose path does not resolve inside it: '{}'", LogPath.of(path))
+            log.debug("skipping the hydration cache of a row whose path does not resolve inside it: '{}'", forLog(path))
         }
     }
 

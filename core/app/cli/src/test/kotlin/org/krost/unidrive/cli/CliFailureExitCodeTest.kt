@@ -60,6 +60,7 @@ class CliFailureExitCodeTest {
                 """
                 [providers.test]
                 type = "localfs"
+                mode = "mirror"
                 sync_root = "${syncRoot.toString().replace('\\', '/')}"
                 root_path = "${remote.toString().replace('\\', '/')}"
                 """.trimIndent() + "\n",

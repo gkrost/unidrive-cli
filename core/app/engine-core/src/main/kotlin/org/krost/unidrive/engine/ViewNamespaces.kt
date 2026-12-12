@@ -1,6 +1,7 @@
 package org.krost.unidrive.engine
 
 import org.krost.unidrive.ViewKind
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.PathNormalizer
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -191,7 +192,8 @@ class ViewNamespaces(
         for (view in active) {
             val name = RootNames.firstFree(view.configuredName, taken, ignoreCase)
             if (name != view.configuredName && said.add("${view.spec.kind}/$name")) {
-                log.warn("A top-level item is already named '{}': the {} view is shown as '{}'", view.configuredName, wireName(view.spec.kind), name)
+                log.warn("A top-level item is already named '{}': the {} view is shown as '{}'", LogPath.of(view.configuredName), wireName(view.spec.kind), LogPath.of(name))
+                log.debug("A top-level item is already named '{}': the {} view is shown as '{}'", view.configuredName, wireName(view.spec.kind), name)
             }
             taken.add(NameKey.of(name, ignoreCase))
             resolved[view.spec.kind] = "/$name"
@@ -234,7 +236,8 @@ class ViewNamespaces(
             val asked = spec.folderName ?: return defaultName(spec.kind)
             return RootNames.usable(asked)
                 ?: defaultName(spec.kind).also {
-                    log.warn("{}_folder_name '{}' is not a usable folder name; using '{}'", wireName(spec.kind), asked, it)
+                    log.warn("{}_folder_name '{}' is not a usable folder name; using '{}'", wireName(spec.kind), LogPath.of(asked), it)
+                    log.debug("{}_folder_name '{}' is not a usable folder name; using '{}'", wireName(spec.kind), asked, it)
                 }
         }
 

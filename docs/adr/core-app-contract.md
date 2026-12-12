@@ -1,5 +1,7 @@
 # Core / client contract
 
+> **Status: accepted; a target, not a sweep.** The engine boundary exists as modules (`:app:core`, `:app:engine-core`, `:app:sync`, `:app:ipc-model`; the typed IPC model, #266, closed 2026-12-10). The mixing named under Consequences is still there (`AdaptiveInterval.kt` and `Vault.kt` sit in `core/app/sync/`). The split of the mount daemon's own host from `SyncEngine` is #265 (open; slices E1, PR #1223, and E2, PR #1397, merged).
+
 ## Context
 
 [`multi-platform.md`](multi-platform.md) declares four planned surfaces (Linux daemon, Windows desktop, Android, Linux UI). Each surface decomposes into a sync engine and one or more clients — but the boundary between them isn't yet written down. Without a contract, every BACKLOG item triages by ad-hoc judgment, and the daemon accumulates UI-tier responsibilities (the failure mode the multi-platform ADR was shaped to prevent). This file is the triage rule and the split for the hard cases.

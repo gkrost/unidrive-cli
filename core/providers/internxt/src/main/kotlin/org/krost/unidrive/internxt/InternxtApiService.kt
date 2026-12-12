@@ -1457,7 +1457,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         if (!isHttps(downloadUrl)) {
             throw RemoteContentRefusedDownloadException(
                 "Internxt shard URL for ${destination.fileName} is not https; refusing to download over an unprotected connection",
-                reason = "its shard is not served over https",
+                reason = RemoteContentRefusedDownloadException.INSECURE_SHARD_URL_REASON,
             )
         }
         bridgeBudget.awaitSlot()
@@ -1720,7 +1720,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         // hole. The presigned URL is a bearer capability: over plain http it travels in clear and the ciphertext can be
         // replaced on the way. The URL itself is never named: it can carry a signed token.
         if (!isHttps(url)) {
-            throw org.krost.unidrive.PermanentUploadFailureException("Internxt shard URL is not https; refusing to upload over an unprotected connection")
+            throw org.krost.unidrive.InsecureShardUrlUploadException("Internxt shard URL is not https; refusing to upload over an unprotected connection")
         }
         val progress = UploadProgress(sizeBytes)
         val responseWaitMs = UploadTimeoutPolicy.computeResponseWaitMs(sizeBytes, shardPutWatchdog.responseWaitFloorMs)

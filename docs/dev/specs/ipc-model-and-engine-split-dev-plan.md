@@ -1,6 +1,8 @@
 # Dev plan: typed IPC model (#266) and the engine split (#265)
 
-> **Status: plan of 2026-12-01, for review.** Measured at `origin/main` `c8a20563` (2026-12-01); `main` has since taken #1215 and #1217 (the mount's mkdir retry and the provider's rename retry, both in `HydrationImpl.kt`, +73 lines; its size baseline 4245 → 4316), so line numbers in that one file may be a few off. Nothing in the code has been changed for this plan.
+> **Status (2026-12-11): lane I is done, lane E is partly done.** Lane I (#266, closed 2026-12-10): I1 #1224, I2 #1267, I3 #1246, I4 #1316, I5 #1307, I6a #1266, I6b #1313, I7 #1318, all merged. Lane E (#265, open): E1 #1223 and E2 #1397 merged; E3 to E8 not started (no `:app:daemon` module on `main`, a mount daemon still builds a `SyncEngine`). The text below is the plan as written on 2026-12-01.
+>
+> Plan of 2026-12-01, for review. Measured at `origin/main` `c8a20563` (2026-12-01); `main` has since taken #1215 and #1217 (the mount's mkdir retry and the provider's rename retry, both in `HydrationImpl.kt`, +73 lines; its size baseline 4245 → 4316), so line numbers in that one file may be a few off. Nothing in the code has been changed for this plan.
 
 Two issues from the architecture review of 2026-10-31, both P2 and `ready for development`, both decided by the owner on 2026-11-21 (questionnaire index #870):
 
@@ -21,7 +23,7 @@ This plan is for coding agents working in parallel. It gives the slices, what ea
 ## 1. Constraints that do not move
 
 1. **Module names are stable** (`docs/adr/core-app-contract.md`, Consequences): `:app:sync` and `:app:engine-core` are not renamed. A new module is additive. Classes that move keep their package.
-2. **`SyncEngine`'s constructor is a published surface.** It has 50 parameters (`SyncEngine.kt:60–216`) and is built by `SyncCommand.kt:558`, by the Android app (`unidrive-android`, `app/src/main/java/org/krost/unidrive/android/work/SyncWorker.kt:76`), by 96 `:app:sync` test files, 72 `:app:hydration` test files (92 sites) and 11 `:app:cli` test files, and subclassed by `RecordingEngine` (cli test helper, 7 users).
+2. **`SyncEngine`'s constructor is a published surface.** It has 50 parameters (`SyncEngine.kt:60–216`) and is built by `SyncCommand.kt:558`, by the Android app, by 96 `:app:sync` test files, 72 `:app:hydration` test files (92 sites) and 11 `:app:cli` test files, and subclassed by `RecordingEngine` (cli test helper, 7 users).
 3. **The extraction changes no behaviour** (`docs/adr/independent-profiles.md`, Decision). A mount daemon keeps exactly what it has today: the same guard budgets, the same ignore rules, the same trash and backups namespace refresh, the same cache layout.
 4. **The wire is append-only.** `protocol_version` stays 2; `contract_level` goes up by one with every additive change and `IpcContractLevelTest` fails any surface change without a new `LEVEL_ADDS` entry (`IpcContractLevelTest.kt:19–49`). A pure retype is level-neutral.
 5. **Tokens are the cross-repo contract** (`docs/dev/specs/ipc-write-protocol.md` §7): a bare token stays bare, a parameterised token stays `<token>: <parameter>` in `error`. Section 2.4 says why.
@@ -94,7 +96,7 @@ Test counts on the last recorded run (PR #1138): `:app:ipc-model` 11, `:app:hydr
 
 | Client | Reads `error` as | Relies on | Reads `message` | Gates on |
 |---|---|---|---|---|
-| Windows (`src/Unidrive.Ipc`) | the whole string; token = text before the first `:` (`EngineTokens.TokenOf`, `EngineTokens.cs:191–199`); unknown → `RetryBounded` | a table of about 50 tokens; `EngineTokensTests` fails on any token in its vendored corpus (87 files) that the table does not name | only on the CLI-launch path, for four tokens | `MinimumContractLevel = 11`, `MinimumProtocolVersion = 2`, required capabilities |
+| Windows client | the whole string; token = text before the first `:`; unknown → `RetryBounded` | a table of about 50 tokens; a client test fails on any token in its vendored corpus that the table does not name | only on the CLI-launch path, for four tokens | `MinimumContractLevel = 11`, `MinimumProtocolVersion = 2`, required capabilities |
 | Linux mount (`mount/src/ipc.rs`, Rust) | the whole string; **exact `==`** for `busy` (→ `EBUSY`) and, in `fuse_fs.rs:716–785`, `not_found`, `unknown_path`, `read_only`, `outside_scope`, `invalid_path`, `paused`, the namespace tokens; `unresolvable_row` by prefix and `": "` | bare tokens that must stay bare | never | protocol 2 only |
 | Android | no wire: it embeds the engine | — | — | — |
 
@@ -166,7 +168,7 @@ Every slice is one agent in its own worktree, one branch, one draft PR. Each end
 - **Build**: `settings.gradle.kts` includes the module; `:app:daemon` depends on `:app:core` and `:app:engine-core`; `:app:cli` depends on it; `:app:sync` no longer provides these classes; `checkModuleEdges` gets the rule "`:app:daemon` → `:app:core` and `:app:engine-core` only"; the dependency lock and the verification metadata are updated the way `:app:ipc-model` did it.
 - **The required check**: `.github/workflows/build.yml:561` runs `:app:sync:test --tests 'org.krost.unidrive.sync.IpcAuthTest'`; the class now lives in `:app:daemon`, and a filter that matches no test fails the job. The list is updated in this PR.
 - **Ratchet**: `IpcServer.kt` (1,120) and `IpcServer::start` (135) are moved, not shrunk, so they are new entries at a new path: `sizeRatchetRecord`, the old entries dropped, the PR labelled `baseline-raise` (through the REST API; `gh pr edit --add-label` fails on this repo).
-- **Invariants, each a named test**: `the_moved_tests_pass_in_their_new_module` (`:app:daemon:test`: `IpcAuthTest`, `IpcAuthServerTest`, the `IpcServer*` set, `ProcessLockTest`); `no_cli_import_changes` (the build is the proof: `:app:cli` compiles with no edit to its 130 files that import these classes); `the_android_substitutions_still_resolve` (the substitutions name `:app:core`, `:app:sync`, `:app:engine-core` and the providers, none of them moved — recorded in the PR body, checked by reading `unidrive-android/settings.gradle.kts`).
+- **Invariants, each a named test**: `the_moved_tests_pass_in_their_new_module` (`:app:daemon:test`: `IpcAuthTest`, `IpcAuthServerTest`, the `IpcServer*` set, `ProcessLockTest`); `no_cli_import_changes` (the build is the proof: `:app:cli` compiles with no edit to its 130 files that import these classes); `the_android_substitutions_still_resolve` (the substitutions name `:app:core`, `:app:sync`, `:app:engine-core` and the providers, none of them moved — recorded in the PR body, checked by reading the Android app's Gradle settings).
 - **Stop and report if** a moved test needs a `:app:sync` fixture (then that fixture moves too, or the test stays in `:app:sync` and is named in the PR).
 
 #### E6 — the hydration tests run on the core host
@@ -290,7 +292,7 @@ Two coding lanes at a time, two Gradle test runs at a time (the build machine ha
 
 ### 5.1 Set-up
 
-- Worktree: `git -C /home/gernot/dev/git/unidrive-cli worktree add .wt/<slice-id> -b <branch> origin/main`. One agent per worktree; never two. A session shell never `cd`s into a worktree that will be removed.
+- Worktree: `git worktree add .wt/<slice-id> -b <branch> origin/main`. One agent per worktree; never two. A session shell never `cd`s into a worktree that will be removed.
 - `git fetch origin` and a look at `git log --oneline -5 origin/main` before the first edit: the line numbers in this plan are from `c8a20563`.
 - The first push happens with the first green module test, and the draft PR is opened then ("Part of #265" or "Part of #266", the slice id). An agent that dies on a usage limit leaves a branch that exists.
 
@@ -323,9 +325,9 @@ As PRs #1138, #1147 and #928: `Part of #<issue>` and the slice; `## What`; `## D
 
 | Client | After | Work |
 |---|---|---|
-| Windows client | I1 merged | refresh the vendored corpus (`tests/Unidrive.TestDaemon/Corpus/ipc-contract/`, `scripts/dev/compare-ipc-corpus.ps1`); a row in `EngineTokens` for any token the table lacks (`provider_error` is there); `EngineTokensTests` green. Optional: keep `message` on `IpcException` for the log. A small PR in that repository, by an agent of its own, after the sessions working there have been asked |
+| Windows client | I1 merged | refresh the vendored corpus; a row in the client's token table for any token it lacks (`provider_error` is there); the client's token test green. Optional: keep `message` on `IpcException` for the log. A small PR in that repository, by an agent of its own, after the sessions working there have been asked |
 | Linux mount (`gkrost/unidrive-mount-linux`) | nothing | its exact-match tokens are pinned by I1's test; a note in its README that a `message` member may appear on a refusal |
-| Android (`logic-arts-official/unidrive-android`) | nothing, if D1 and D2 are answered as recommended | its composite build still says `includeBuild("../unidrive/core")`; that path is the retired repository's (D5) |
+| Android app | nothing, if D1 and D2 are answered as recommended | its composite build still says `includeBuild("../unidrive/core")`; that path is the retired repository's (D5) |
 
 ## 7. Risk register
 
@@ -364,7 +366,7 @@ Each row names the test that enforces the invariant. If that test is removed or 
 - **D2. Where the daemon infrastructure goes.** Recommended: a new `:app:daemon` that depends on `:app:core` and `:app:engine-core`, packages kept. The alternative, engine-core, puts a 1,120-line socket server and the token authentication into what the ADR calls the small shared core.
 - **D3. The capability's name.** Recommended: `error.tokens:v1`. It appears in `daemon.status` and in `LEVEL_ADDS`.
 - **D4. Old clients see `provider_error` instead of the provider's text in `error`.** The text moves to `message`, which no IPC client reads today; the Windows client never showed it (unknown text was `RetryBounded`); the Linux mount logged it. Recommended: accept; the engine log keeps the text.
-- **D5. The Android composite build.** Its `includeBuild("../unidrive/core")` points at the retired repository, so it cannot compile on the build machine. Recommended: a one-line PR in `unidrive-android` to `../unidrive-cli/core`, so that E2's "the constructor is unchanged" can be proven by a compile instead of by reading. Without it, E2 and E8 record an API comparison by hand.
+- **D5. The Android composite build.** Its `includeBuild("../unidrive/core")` points at the retired repository, so it cannot compile on the build machine. Recommended: a one-line PR in the Android app's repository to `../unidrive-cli/core`, so that E2's "the constructor is unchanged" can be proven by a compile instead of by reading. Without it, E2 and E8 record an API comparison by hand.
 - **D6. Two lanes at a time on the build machine.** Eight cores, about 13 GB free while the mount runs. Recommended: yes, with the staging of section 4.
 
 ## Appendix A — commands

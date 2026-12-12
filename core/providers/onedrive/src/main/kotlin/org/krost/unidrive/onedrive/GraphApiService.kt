@@ -43,6 +43,7 @@ import org.krost.unidrive.onedrive.model.*
 import org.slf4j.LoggerFactory
 import java.net.URLEncoder
 import java.nio.file.Path
+import org.krost.unidrive.io.LogPath
 
 class GraphApiService(
     private val config: OneDriveConfig,
@@ -1570,13 +1571,15 @@ class GraphApiService(
                     timeout { requestTimeoutMillis = UPLOAD_SESSION_CANCEL_TIMEOUT_MS }
                 }
             } catch (e: java.io.IOException) {
-                log.warn("Cancelling the upload session of {} failed ({}); it expires on the server", remotePath, e.message)
+                log.warn("Cancelling the upload session of {} failed ({}); it expires on the server", LogPath.of(remotePath), e.javaClass.simpleName)
+                log.debug("Cancelling the upload session of {} failed ({}); it expires on the server", remotePath, e.message)
                 return
             }
         if (response.status.isSuccess() || response.status == HttpStatusCode.NotFound) {
             log.debug("Upload session of {} cancelled ({})", remotePath, response.status)
         } else {
-            log.warn("Cancelling the upload session of {} answered {}; it expires on the server", remotePath, response.status)
+            log.warn("Cancelling the upload session of {} answered {}; it expires on the server", LogPath.of(remotePath), response.status)
+            log.debug("Cancelling the upload session of {} answered {}; it expires on the server", remotePath, response.status)
         }
     }
 

@@ -14,10 +14,11 @@ import java.nio.file.Path
 
 /**
  * The exclusion guard the daemon applies, built for a one-shot command (`get`, `ls`): the profile's exclude patterns
- * and, for a mount profile, its ignore rules, read from the profile's hydration cache. [inCloud] says whether state.db
- * holds a path as a cloud item, so a rule file only the cloud has holds its folder back, as it does in the daemon. [lost]
- * says whether it holds a path as a never-uploaded file whose bytes are here (gkrost/unidrive-cli#775): such a rule file
- * missing from the cache is read from the copy the daemon kept of it, or holds its folder back, as in the daemon.
+ * and, for a mount profile, its ignore rules, read from the profile's hydration cache. `get` arrives as a mirror profile
+ * (its mode gate refuses the others), `ls` as either. [inCloud] says whether state.db holds a path as a cloud item, so a
+ * rule file only the cloud has holds its folder back, as it does in the daemon. [lost] says whether it holds a path as a
+ * never-uploaded file whose bytes are here (gkrost/unidrive-cli#775): such a rule file missing from the cache is read
+ * from the copy the daemon kept of it, or holds its folder back, as in the daemon.
  */
 internal fun cliExclusionGuard(
     config: SyncConfig,

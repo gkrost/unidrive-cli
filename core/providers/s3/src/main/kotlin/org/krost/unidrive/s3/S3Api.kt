@@ -47,6 +47,7 @@ import org.krost.unidrive.http.progressTrackingSourceBody
 import org.krost.unidrive.http.progressTrackingSourceRangeBody
 import org.krost.unidrive.http.throttleWaitMs
 import org.krost.unidrive.http.withUploadWatchdog
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.http.writeStagedDownload
 import org.krost.unidrive.s3.SigV4Signer.Companion.uriEncode
 import org.w3c.dom.Element
@@ -625,7 +626,8 @@ class S3Api(
                 RetryOutcome.RetryAuth
             } else if (isRetryable(response.status.value) && retries < MAX_ATTEMPTS) {
                 val waitMs = backoffMs(response, retries)
-                log.warn("S3 answered {} on {} {}; retrying in {} ms", response.status.value, method.value, key ?: "(bucket)", waitMs)
+                log.warn("S3 answered {} on {} {}; retrying in {} ms", response.status.value, method.value, key?.let { LogPath.of(it) } ?: "(bucket)", waitMs)
+                log.debug("S3 answered {} on {} {}; retrying in {} ms", response.status.value, method.value, key ?: "(bucket)", waitMs)
                 RetryOutcome.Retry(waitMs, throttle = isThrottle(response.status.value))
             } else {
                 if (response.status.isSuccess()) budget.recordSuccess()
@@ -708,7 +710,9 @@ class S3Api(
                 }
             }
         } catch (e: UploadWatchdogException) {
-            log.warn("{} ({})", e.message, e.reason)
+            // The message names the object key; the key goes out only as its hash (or at DEBUG).
+            log.warn("S3 upload watchdog cut the request ({}: {})", e.javaClass.simpleName, e.reason)
+            log.debug("S3 upload watchdog cut the request: {} ({})", e.message, e.reason)
             throw e
         }
     }

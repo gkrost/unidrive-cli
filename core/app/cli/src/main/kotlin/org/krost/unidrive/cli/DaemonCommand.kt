@@ -20,6 +20,7 @@ import org.krost.unidrive.sync.tombstoneRetentionDays
 import org.krost.unidrive.sync.maxConcurrentLargeDownloadsOverride
 import org.krost.unidrive.sync.maxConcurrentTransfersOverride
 import org.krost.unidrive.sync.maxPendingAttempts
+import org.krost.unidrive.sync.verifyIntegritySetting
 import org.krost.unidrive.sync.uploadQueueDepth
 import picocli.CommandLine.Command
 import picocli.CommandLine.Option
@@ -93,9 +94,7 @@ private fun credentialHealthGate(
     if (!startLocked) {
         // gkrost/unidrive-cli#1166: a keyring that is not unlocked yet (autostart at login) is a wait, not a refusal.
         if (keyringUnavailable(health)) {
-            System.err.println(
-                "unidrive daemon: waiting up to ${KEYRING_WAIT_BUDGET_MS / 60_000} min for the user keyring (profile '${profile.name}')",
-            )
+            System.err.println(daemonKeyringWaitLine(profile.name))
             health = awaitKeyring(health, { parent.checkCredentialHealth(profile, parent.providerConfigDir(), useVault = true) })
         }
         daemonStartCredentialRefusal(profile.name, health, parent.providerConfigDir())?.let { refusal ->
@@ -115,6 +114,13 @@ private fun credentialHealthGate(
 
 /** Exit code of a start refused for a reason that passes by itself (a locked keyring): EX_TEMPFAIL, restarted by the unit. */
 internal const val TRANSIENT_REFUSAL_EXIT: Int = 75
+
+/**
+ * The line a daemon start prints when it begins to wait for the user keyring. A spawner that started the daemon reads it
+ * in the start log as the daemon's own word that the start is waiting (gkrost/unidrive-cli#1449).
+ */
+internal fun daemonKeyringWaitLine(profileName: String): String =
+    "unidrive daemon: waiting up to ${KEYRING_WAIT_BUDGET_MS / 60_000} min for the user keyring (profile '$profileName')"
 
 /** How long a start waits for the user keyring to unlock before it refuses, and how often it looks again. */
 internal const val KEYRING_WAIT_BUDGET_MS: Long = 10 * 60_000L
@@ -239,6 +245,7 @@ class DaemonRunCommand : Runnable {
             lockFile = lockFile,
             dbPath = dbPath,
             configDir = parent.configBaseDir(), // #1161: the log-path key lives in the base config folder, the one-shot commands' folder
+            verifyIntegrity = config.verifyIntegritySetting(profile.name),
             syncRoot = config.syncRoot,
             socketPath = socketPath,
             providerFactory = { parent.createProvider() },

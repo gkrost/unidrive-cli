@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.InsecureShardUrlUploadException
 import org.krost.unidrive.PlanLimitException
 
 /**
@@ -9,7 +10,8 @@ import org.krost.unidrive.PlanLimitException
  * gkrost/unidrive-cli#145: a refusal by the provider's plan (`plan_limit`) is not for ever: the user may upgrade the plan.
  * The mirror's SyncEngine and the mount write it as `<mtime>|<size>|<retry at, epoch ms>|plan_limit[: <sentence>]`, and it
  * stops holding at that instant, so the unchanged file is offered once more (the mirror's Reconciler applies the same
- * rule). Every other refusal keeps holding until the content changes, as before.
+ * rule). The insecure-shard-URL refusal of gkrost/unidrive-cli#1352 carries its deadline the same way. Every other
+ * refusal keeps holding until the content changes, as before.
  */
 object UploadRefusals {
     /** Whether [refusal] still holds for the bytes `<mtime>|<size>` at [nowMs]. */
@@ -53,10 +55,15 @@ object UploadRefusals {
         return if (sep > 0 && rest.substring(0, sep).all { it.isDigit() }) rest.substring(sep + 1) else rest
     }
 
-    // The deadline of a plan's refusal (`<retry at>|plan_limit[: <sentence>]`); null for any other refusal, which has none here.
+    // The deadline of a refusal that lifts (`<retry at>|plan_limit[: <sentence>]` or `<retry at>|insecure_shard_url`);
+    // null for any other refusal, which has none here.
     private fun planLimitDeadline(rest: String): Long? =
-        rest.substringBefore('|').toLongOrNull()?.takeIf { isPlanLimitReason(rest.substringAfter('|')) }
+        rest.substringBefore('|').toLongOrNull()?.takeIf { isDeadlineToken(rest.substringAfter('|')) }
 
     private fun isPlanLimitReason(reason: String): Boolean =
         reason == PlanLimitException.REASON || reason.startsWith("${PlanLimitException.REASON}: ")
+
+    /** Whether [reason] is a refusal that carries a deadline and lifts at it (a plan refusal, or #1352's insecure shard URL). */
+    fun isDeadlineToken(reason: String): Boolean =
+        isPlanLimitReason(reason) || reason == InsecureShardUrlUploadException.REASON
 }

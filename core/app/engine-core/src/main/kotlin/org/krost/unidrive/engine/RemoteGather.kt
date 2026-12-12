@@ -8,6 +8,7 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaCursorExpiredException
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.http.Priority
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.StateDatabase
@@ -611,16 +612,19 @@ class RemoteGather(
                 losers.add(l.id)
                 if (record.quiet) continue
                 val placed = record.placedAs[l.id]
-                val msg =
-                    "Remote path collision at $path: keeping id=${w.id} (size=${w.size}, mtime=${w.modified}) at the path; " +
+                // The log line names the paths by their hash; the console surface keeps the clear text (issue #1161).
+                fun collisionMessage(shownPath: String, shownPlaced: String?): String =
+                    "Remote path collision at $shownPath: keeping id=${w.id} (size=${w.size}, mtime=${w.modified}) at the path; " +
                         if (placed != null) {
-                            "id=${l.id} (size=${l.size}, mtime=${l.modified}) is kept locally as $placed. " +
+                            "id=${l.id} (size=${l.size}, mtime=${l.modified}) is kept locally as $shownPlaced. " +
                                 "Rename or remove the duplicate in the cloud to resolve it."
                         } else {
                             "suppressing id=${l.id} (size=${l.size}, mtime=${l.modified}). The twin stays cloud-only — " +
                                 "resolve or remove the duplicate in the cloud to sync it."
                         }
-                log.warn(msg)
+                val msg = collisionMessage(path, placed)
+                log.warn(collisionMessage(LogPath.of(path), placed?.let { LogPath.of(it) }))
+                log.debug(msg)
                 listener.onWarning(msg)
                 listener.onSkippedOp("remote-collision", path, "duplicate remote item; winner=${w.id} loser=${l.id}", dryRun)
             }
@@ -904,10 +908,7 @@ class RemoteGather(
             // persisted cursor and re-enumerate the FULL inventory from a null cursor
             // (incremental = false), so genuine deletes during the stale window are
             // reaped and unchanged paths are not.
-            log.warn(
-                "#110: delta cursor expired ({}); clearing it and re-enumerating the full inventory.",
-                e.message,
-            )
+            log.warn("#110: delta cursor expired ({}); clearing it and re-enumerating the full inventory.", e.message)
             cursorState.setDeltaCursor("")
             // Abandon the stale scan context and start a fresh one for the full re-enum.
             db.completeScan(scanId)
@@ -1158,20 +1159,16 @@ class RemoteGather(
         // A provider path (an S3 key, a name the server sends) that names another file than its text once resolved
         // (`/a/../victim.txt` is `<root>/victim.txt`) or holds a control character never reaches the state, the scope
         // or the ignore rules. A live item with one is refused; a tombstone with one reaps only the row of its own id.
-        val pathIssue = remotePathIssue(item.path)
-        if (pathIssue != null && !item.deleted) {
+        val refusal = remotePathIssue(item.path)
+        if (refusal != null && !item.deleted) {
             refusedPathIds.add(item.id)
-            log.warn(
-                "Refusing remote item id={} path='{}': {}; it is skipped until the provider names it otherwise",
-                item.id,
-                item.path.map { if (it < ' ') '?' else it }.joinToString(""),
-                pathIssue,
-            )
+            log.warn("Refusing remote item id={} path='{}': {}; it is skipped until the provider names it otherwise", item.id, LogPath.of(item.path), refusal)
+            log.debug("Refusing remote item id={} path='{}': {}; it is skipped until the provider names it otherwise", item.id, item.path, refusal)
             return null
         }
         // archive#171: canonicalize the remote path to NFC so it matches the NFC local key
         // in the reconciler (copy only when the form actually changes).
-        if (item.path != "/" && item.path.isNotEmpty() && pathIssue == null) {
+        if (item.path != "/" && item.path.isNotEmpty() && refusal == null) {
             if (refusedPathIds.isNotEmpty()) refusedPathIds.remove(item.id)
             val n = PathNormalizer.nfc(item.path)
             if (n == item.path) {
@@ -1833,7 +1830,8 @@ class RemoteGather(
         }
         for (rename in pending) {
             val from = db.getEntryByRemoteId(rename.remoteId)?.path ?: rename.reportedAt
-            log.warn("A folder renamed in the cloud keeps its rows at {}: {} is still a folder this delta renames", from, rename.to)
+            log.warn("A folder renamed in the cloud keeps its rows at {}: {} is still a folder this delta renames", LogPath.of(from), LogPath.of(rename.to))
+            log.debug("A folder renamed in the cloud keeps its rows at {}: {} is still a folder this delta renames", from, rename.to)
         }
         return moved
     }
@@ -1859,7 +1857,8 @@ class RemoteGather(
         pending.remove(chosen)
         // An occupant that is not itself leaving stays. renamePrefix would delete it and the rows below it.
         if (db.getEntry(chosen.to) != null) {
-            log.warn("A folder renamed in the cloud keeps its rows at {}: another row is at {}", from, chosen.to)
+            log.warn("A folder renamed in the cloud keeps its rows at {}: another row is at {}", LogPath.of(from), LogPath.of(chosen.to))
+            log.debug("A folder renamed in the cloud keeps its rows at {}: another row is at {}", from, chosen.to)
             return
         }
         val cacheFrom = chosen.reportedAt
@@ -1868,7 +1867,8 @@ class RemoteGather(
             retargetReported(pending, cacheFrom, chosen.to)
             landed += chosen.to
         } else {
-            log.warn("A folder renamed in the cloud keeps its rows at {}: {} is still occupied", from, chosen.to)
+            log.warn("A folder renamed in the cloud keeps its rows at {}: {} is still occupied", LogPath.of(from), LogPath.of(chosen.to))
+            log.debug("A folder renamed in the cloud keeps its rows at {}: {} is still occupied", from, chosen.to)
             held += from
         }
     }
@@ -1982,11 +1982,8 @@ class RemoteGather(
         }
         val park = freeParkPath(from, forbidden)
         if (park == null || !relocateAside(move, from, park)) {
-            log.warn(
-                "A folder renamed in the cloud keeps its rows at {}: {} is still a folder this delta renames",
-                from,
-                move.to,
-            )
+            log.warn("A folder renamed in the cloud keeps its rows at {}: {} is still a folder this delta renames", LogPath.of(from), LogPath.of(move.to))
+            log.debug("A folder renamed in the cloud keeps its rows at {}: {} is still a folder this delta renames", from, move.to)
             held += from
             pending.remove(move)
             return
@@ -2036,8 +2033,8 @@ class RemoteGather(
     }
 
     // archive#1199: for the mount's merge ([mount]), the delivery without the items its own delete has just removed: a
-    // provider whose listing lags a trash (Internxt's /files shows it for an hour or more) still returns them. An item
-    // is held back when its cloud id belongs to a row tombstoned within [LAGGING_LISTING_WINDOW] and no alive row has it.
+    // provider whose listing lags a trash (Internxt's /files shows it for an hour or more) still returns them. An item not reported
+    // deleted is held back when its cloud id belongs to a row tombstoned within [LAGGING_LISTING_WINDOW] and no alive row has it.
     //
     // gkrost/unidrive-cli#1220: such a hold-back is also what a provider-trash restore looks like, and the per-item
     // DEBUG line above it was all an operator got. So the first pass whose delivery an id is held back by warns once
@@ -2055,7 +2052,7 @@ class RemoteGather(
         val heldBack = mutableListOf<Pair<String, CloudItem>>()
         val kept =
             delivery.filter { (path, item) ->
-                val lagging = item.id in recentlyDeleted && db.getEntryByRemoteId(item.id) == null
+                val lagging = !item.deleted && item.id in recentlyDeleted && db.getEntryByRemoteId(item.id) == null
                 if (lagging) {
                     log.debug("#1199: skipped {}: the mount deleted this item (id {}) a moment ago and the listing still shows it", path, item.id)
                     heldBack += path to item
@@ -2064,13 +2061,15 @@ class RemoteGather(
             }
         val newlySuspected = heldBack.filter { restoreSuspectedWarned.add(it.second.id) }
         if (newlySuspected.isNotEmpty()) {
+            val shown = newlySuspected.take(RESTORE_SUSPECTED_PATHS_SHOWN)
             log.warn(
                 "#1220: restore suspected for {} item(s) the mount recently deleted and the provider still lists; " +
                     "they reappear after the listing-lag window ({}) unless the provider deleted them again: {}",
                 newlySuspected.size,
                 "${LAGGING_LISTING_WINDOW.toHours()}h",
-                newlySuspected.take(RESTORE_SUSPECTED_PATHS_SHOWN).joinToString(", ") { it.first },
+                shown.joinToString(", ") { LogPath.of(it.first) },
             )
+            log.debug("#1220: restore suspected for {} item(s) the mount recently deleted and the provider still lists; they reappear after the listing-lag window ({}) unless the provider deleted them again: {}", newlySuspected.size, "${LAGGING_LISTING_WINDOW.toHours()}h", shown.joinToString(", ") { it.first })
         }
         return kept
     }

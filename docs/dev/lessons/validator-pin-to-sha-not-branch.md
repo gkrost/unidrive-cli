@@ -59,7 +59,7 @@ For the validator's task spec, the contrast is:
 
 ## Cross-refs
 
-- `docs/dev/lessons/one-truth-sync-discipline.md` — same family of "trail can lie when it gets out of sync with code" problems.
-- 2026-05-17 audit report: `.claude/worktrees/dazzling-ride-883ff6/inxt-audit-2026-05-17.md` §"Validator (second pass — confirmed)" for the live example.
+- `one-truth-sync-discipline` (a lesson that is not in this repository) — same family of "trail can lie when it gets out of sync with code" problems.
+- 2026-05-17 audit report (a working file, not in this repository): §"Validator (second pass — confirmed)" for the live example.
 - V1 report: `agent-a0070d9f00a4c1415/validation-report-2026-05-17.md`.
 - V2 report: `agent-a4e72b4fa42abc63b/validator2-report-2026-05-17.md`.

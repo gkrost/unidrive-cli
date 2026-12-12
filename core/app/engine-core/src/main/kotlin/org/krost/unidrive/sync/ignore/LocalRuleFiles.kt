@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync.ignore
 
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.StateDatabase
 import org.slf4j.LoggerFactory
 import java.io.DataInputStream
@@ -68,7 +69,8 @@ class LocalRuleFiles(
             kept[path] = stamp
             invalid -= path
         } catch (e: IOException) {
-            log.warn("ignore rule file {} could not be kept outside the hydration cache: {}", path, e.toString())
+            log.warn("ignore rule file {} could not be kept outside the hydration cache: {}", LogPath.of(path), e.javaClass.simpleName)
+            log.debug("ignore rule file {} could not be kept outside the hydration cache: {}", path, e.toString())
         }
     }
 
@@ -111,7 +113,8 @@ class LocalRuleFiles(
             invalid -= path
         } catch (e: IOException) {
             record(key, "")
-            log.warn("kept copy of ignore rule file {} could not be removed: {}", path, e.toString())
+            log.warn("kept copy of ignore rule file {} could not be removed: {}", LogPath.of(path), e.javaClass.simpleName)
+            log.debug("kept copy of ignore rule file {} could not be removed: {}", path, e.toString())
         }
     }
 

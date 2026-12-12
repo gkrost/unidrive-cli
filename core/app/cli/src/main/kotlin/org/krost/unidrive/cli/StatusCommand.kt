@@ -862,7 +862,7 @@ class StatusCommand : Callable<Int> {
         // sparse + hydrated + pending rows together already give the user a
         // truer picture of what state.db holds.
         val wName = 38
-        val wStatus = 10
+        val wStatus = 11
         val wSparse = 10
         val wCloud = 10
         val wHydrated = 10
@@ -904,12 +904,10 @@ class StatusCommand : Callable<Int> {
             width: Int,
             rightAlign: Boolean = false,
         ): String {
-            val truncated = if (text.length > width - 2) text.take(width - 2) else text
-            return if (rightAlign) {
-                " ${truncated.padStart(width - 2)} "
-            } else {
-                " ${truncated.padEnd(width - 2)} "
-            }
+            val inner = width - 2
+            val truncated = truncateToCells(text, inner)
+            val pad = " ".repeat((inner - cellWidth(truncated)).coerceAtLeast(0))
+            return if (rightAlign) " $pad$truncated " else " $truncated$pad "
         }
 
         fun row(

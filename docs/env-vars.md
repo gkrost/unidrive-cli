@@ -1,8 +1,8 @@
 # Environment Variables
 
-Operator-tunable knobs read by the daemon at startup. Test-only env vars
-(e.g. `UNIDRIVE_INTEGRATION_TESTS`) live in their respective test
-documentation, not here.
+Environment variables read by the engine, the CLI and the launchers. Test-only
+env vars (e.g. `UNIDRIVE_INTEGRATION_TESTS`) and those of the `scripts/` tools
+live in their respective documentation, not here.
 
 ## IPC
 
@@ -75,6 +75,32 @@ subscriptions); the CLI, the tray, the status UI and scripts share the rest.
 The daemon logs `IPC: max clients (N) reached, refusing connection` when the
 cap is hit, and the start line names the value in use (`max_clients=`).
 
+### `UNIDRIVE_IPC_DIR`
+
+The folder that holds the profiles' IPC sockets (`unidrive-<profile>.sock`),
+instead of the default one. Set it to the same value for the daemon and for
+every client (CLI, mount co-daemon, front-ends): a client looks for the socket
+only in the folder its own environment names.
+
+- **Default (unset or blank):** Linux and macOS: `/run/user/<uid>` when it is
+  a real directory owned by the user with mode `700`, else
+  `<java.io.tmpdir>/unidrive-ipc-<uid>` (created with mode `700`). Windows:
+  `<java.io.tmpdir>\unidrive-ipc` (owner-only).
+- **Value:** an absolute path; a relative one is refused. The folder is
+  created if missing and must pass the same checks as the default one (a real
+  directory, owned by the user, mode `700` on POSIX; on Windows a plain
+  directory with an accepted owner, made owner-only). The socket path must fit
+  107 bytes, else the start is refused and names this variable.
+- **`XDG_RUNTIME_DIR` is not read.** The default uses the fixed path
+  `/run/user/<uid>` whatever that variable says; this variable is the only way
+  to move the socket.
+- On Windows, do not point it into `%LOCALAPPDATA%`: an MSIX-packaged process
+  sees that folder through a private view, and a socket written there is
+  invisible to processes outside the package.
+- The hydration cache folder of a profile does not move with the socket.
+- **Code:** `core/app/engine-core/src/main/kotlin/org/krost/unidrive/sync/IpcSocketDir.kt`,
+  `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcSocketPaths.kt`.
+
 ## OneDrive
 
 ### `UNIDRIVE_ONEDRIVE_OAUTH_PORT`
@@ -98,29 +124,33 @@ registration. `unidrive auth --device-code` needs no port at all.
 
 ### `INTERNXT_NOTIFICATIONS`
 
-Switch for the socket.io wake-signal client (the connection to Internxt's
-change feed that lets a watching daemon sync early instead of waiting for the
-next poll).
+Opt-in switch for the socket.io wake-signal client (the connection to
+Internxt's change feed that lets a watching daemon sync early instead of
+waiting for the next poll).
 
-- **Default:** on (unset)
-- **Values:** `off`, `0` or `false` (any case) skip starting the client and log
-  one INFO line (`Internxt notifications disabled by INTERNXT_NOTIFICATIONS; sync
-  polls only`). Any other value leaves it on.
+- **Default:** off (unset): the notifications host is never contacted, the
+  engine logs one INFO line (`Internxt notifications are off (opt in with
+  INTERNXT_NOTIFICATIONS=on); sync polls only`) and sync polls only.
+- **Values:** `on`, `1` or `true` (any case) start the client. Any other value
+  leaves it off.
 - **Code:** `core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtConfig.kt`,
   `InternxtProvider.ensureNotificationsClient`.
 
 The feed is only a latency optimisation; polling alone is always correct.
-Only a process that consumes remote-change hints opens the socket (today
-`sync --watch`); one-shot commands and `daemon run` never contact the host.
-If the host (`INTERNXT_NOTIFICATIONS_URL`, default
+Only a process that registers a remote-change listener can open the socket,
+and only with the switch on: `sync --watch`, and a daemon with an active
+poller and a positive poll interval (`DaemonRuntime`). One-shot commands
+register no listener, so they never contact the host and emit no "off" INFO
+line when the variable is unset; a polling daemon logs that line once per
+provider. If the host (`INTERNXT_NOTIFICATIONS_URL`, default
 `https://notifications.internxt.com`) is merely unreachable (offline, timeout,
 refused, 5xx), the client logs one WARN per outage and keeps reconnecting in
 the background with socket.io's own backoff (1 s up to 60 s). If the endpoint
 cannot be the notifications server (its TLS certificate is not valid for the
 host name or not trusted, or the websocket upgrade is answered with a
 non-upgrade status: 2xx, 3xx, 404, 410), the client logs one WARN and stays off
-for the rest of the process; restart the process to try again. Set this
-variable to `off` to stop even the attempt.
+for the rest of the process; restart the process to try again. These
+paragraphs apply only when the switch is on.
 
 ### `INTERNXT_NOTIFICATIONS_URL`, `INTERNXT_CLIENT_VERSION`, `INTERNXT_CRYPTO_KEY`
 
@@ -256,20 +286,87 @@ release tarball) and `/usr/lib/unidrive/unidrive-mount` (deb/rpm/AUR packages),
 and the refusal message names every path tried.
 - **Code:** `core/app/cli/src/main/kotlin/org/krost/unidrive/cli/MountCommand.kt` (`chooseBinary`).
 
-## Other env vars in use (not yet documented in this file)
+## Configuration and secrets
 
-The following production env vars are read by the daemon but their
-operator-facing semantics aren't fully captured here yet. Fill in as
-operator-facing behavior is touched. Test-only flags are intentionally
-excluded.
+### `UNIDRIVE_CONFIG_DIR`
 
-- `S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (S3: used when the profile names no bucket or keys; see `core/providers/s3/README.md`)
-- `CREDENTIALS_DIRECTORY` (a systemd credential directory: the file `unidrive-vault-pass` in it is the vault passphrase when `UNIDRIVE_VAULT_PASS` is not set)
-- `XDG_CACHE_HOME` (moves the hydration cache base on Linux)
-- `RUST_LOG` (the Linux FUSE co-daemon's log filter; `mount` defaults it to `info` when it is unset or blank)
-- `NO_COLOR` (switches ANSI colour off in the CLI output)
-- `UNIDRIVE_CONFIG_DIR`
-- `UNIDRIVE_DROPBOX_CLIENT_ID`, `UNIDRIVE_DROPBOX_OAUTH_PORT` (Dropbox: the app key when the profile has no `client_id`, and the OAuth callback port; see `core/providers/dropbox/README.md`)
-- `UNIDRIVE_STRICT_CONFIG`
-- `UNIDRIVE_VAULT_PASS`
-- `UNIDRIVE_WATCHER_DEBOUNCE_MS`
+The config folder (`config.toml`, the profile folders, the vault). The
+`-c`/`--config-dir` option wins over it. Unset, the folder is
+`~/.config/unidrive` when a `config.toml` is there, else `%APPDATA%\unidrive`
+on Windows, else `~/.config/unidrive`. `XDG_CONFIG_HOME` is not read.
+- **Code:** `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncConfig.kt` (`resolveConfigDir`).
+
+### `UNIDRIVE_STRICT_CONFIG`
+
+`1`, `true` or `yes` (any case): an unknown section in `config.toml` stops the
+command with an error instead of a warning line.
+- **Code:** `SyncConfig.kt` (`isStrictConfigMode`).
+
+### `UNIDRIVE_VAULT_PASS`, `UNIDRIVE_XTRA_PASS`, `CREDENTIALS_DIRECTORY`
+
+The vault passphrase and the X-tra passphrase. Each is resolved in this order:
+the environment variable, the systemd credential file in
+`$CREDENTIALS_DIRECTORY` (`unidrive-vault-pass`, `unidrive-xtra-pass`), for
+the X-tra passphrase the copy in an unlocked vault (`vault xtra-set`), the
+unlock helper (`[general] unlock_helper`), the console prompt. The
+environment variables are the weakest source (any process of the same user can
+read them); see "Unattended vault unlock" in the root README. Neither is passed
+on to the processes the engine starts, except the daemon it autospawns.
+- **Code:** `core/app/cli/src/main/kotlin/org/krost/unidrive/cli/PassphraseChain.kt`,
+  `core/app/core/src/main/kotlin/org/krost/unidrive/io/ChildProcess.kt`.
+
+### `S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
+
+Read by `unidrive profile add --type s3` for a field that no `--option` gives:
+the profile is created and the value is not written to `config.toml`. When the
+config does hold the field, a command prints a warning that the environment
+variable is ignored. The provider itself does not read them when a profile
+starts: a profile whose `config.toml` (or vault) lacks the field is refused
+with `Required property '<field>' is missing`, whatever the environment holds.
+See `core/providers/s3/README.md`.
+- **Code:** `core/providers/s3/src/main/kotlin/org/krost/unidrive/s3/S3ProviderFactory.kt` (`envVarMappings`),
+  `core/app/cli/src/main/kotlin/org/krost/unidrive/cli/ProfileCreate.kt`.
+
+### `UNIDRIVE_DROPBOX_CLIENT_ID`, `UNIDRIVE_DROPBOX_OAUTH_PORT`
+
+Dropbox: the app key when the profile has no `client_id`, and the loopback
+port of the OAuth callback (default `8080`, `1..65535`; an unusable value is
+logged and the default used). See `core/providers/dropbox/README.md`.
+- **Code:** `core/providers/dropbox/src/main/kotlin/org/krost/unidrive/dropbox/DropboxConfig.kt`.
+
+## Engine
+
+### `UNIDRIVE_WATCHER_DEBOUNCE_MS`
+
+How long the local watcher of `sync --watch` holds a changed path before it
+hands it to the next pass; each new event for the path starts the wait again.
+- **Default:** `2000`. Negative or unparseable values fall back to the default.
+- **Code:** `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/LocalWatcher.kt`.
+
+### `SQLITE_TMPDIR`, `TMPDIR`
+
+SQLite's own choice of temp folder on Linux and macOS (`SQLITE_TMPDIR`, then
+`TMPDIR`, then `/var/tmp`, `/usr/tmp`, `/tmp`). The engine reads them the same
+way to check for free space before it rewrites (`VACUUM`) a state database.
+The Linux launcher also passes `TMPDIR` (default `/tmp`) to the JVM as
+`-Djdk.net.unixdomain.tmpdir`.
+- **Code:** `core/app/engine-core/src/main/kotlin/org/krost/unidrive/sync/RewriteRoom.kt`.
+
+## Platform and terminal
+
+- `HOME`, `LOCALAPPDATA`, `APPDATA`, `USERPROFILE`: the platform folders the
+  defaults above and in [`docs/user/local-data.md`](user/local-data.md) are built from.
+- `XDG_CACHE_HOME`: the base of the hydration and ignore-rule caches
+  (default `~/.cache`).
+- `XDG_DATA_HOME`: where a mirror profile's local deletes go when they go to
+  the desktop trash (`$XDG_DATA_HOME/Trash`, default `~/.local/share/Trash`).
+  The log and data folders do not follow it: they are always
+  `~/.local/share/unidrive` on Linux.
+- `RUST_LOG`: the Linux FUSE co-daemon's log filter; `mount` sets it to
+  `info` when it is unset or blank.
+- `NO_COLOR` (set) or `TERM=dumb` switch ANSI colour off in the CLI output.
+- `WT_SESSION` (set by Windows Terminal): on Windows the CLI uses emoji status
+  glyphs only when it is set (see also `UNIDRIVE_ASCII`).
+
+Not read: `XDG_RUNTIME_DIR` (see `UNIDRIVE_IPC_DIR`) and `XDG_CONFIG_HOME`
+(see `UNIDRIVE_CONFIG_DIR`).

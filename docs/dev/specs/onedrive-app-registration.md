@@ -1,5 +1,7 @@
 # OneDrive: the profile's app registration (`application_id`)
 
+**Status:** implemented (`OneDriveConfig.DEFAULT_APP_ID`, the `application_id` profile setting; the 127.0.0.1 redirect default, #1240, closed 2026-12-09).
+
 The engine signs in to Microsoft Graph with OAuth 2.0 as a **public client** (no client secret) against one
 Entra app registration. That registration is this build's own: a public client id compiled in as
 `OneDriveConfig.DEFAULT_APP_ID`. A fork or redistributor that ships binaries under its own name registers its

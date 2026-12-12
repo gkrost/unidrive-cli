@@ -15,6 +15,7 @@ import org.krost.unidrive.engine.ScopeState
 import org.krost.unidrive.onedrive.OneDriveProvider
 import org.krost.unidrive.sync.ConflictLog
 import org.krost.unidrive.sync.maxPendingAttempts
+import org.krost.unidrive.sync.verifyIntegritySetting
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcProgressReporter
 import org.krost.unidrive.sync.IpcServer
@@ -575,7 +576,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                 maxDeleteAbsolute = config.maxDeleteAbsolute,
                 maxDeletePerSubtreePercent = config.maxDeletePerSubtreePercent,
                 maxDeleteMajority = config.maxDeleteMajority,
-                verifyIntegrity = config.verifyIntegrity, maxPendingAttempts = config.maxPendingAttempts(profile.name),
+                verifyIntegrity = config.verifyIntegritySetting(profile.name), maxPendingAttempts = config.maxPendingAttempts(profile.name),
                 providerId = profile.type,
                 // Cache namespace keyed per-account (profile.name), not per-type:
                 // two accounts of the same provider type must not share one

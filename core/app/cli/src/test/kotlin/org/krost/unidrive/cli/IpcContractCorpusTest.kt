@@ -1866,7 +1866,9 @@ class IpcContractCorpusTest {
 
     private fun replayMirrorSession(session: String) = runBlocking {
         val pairs = loadSession(session)
-        val tempDir = TestScratch.directory("ipc-contract-mirror-$session")
+        // A short prefix, not the session's name: the socket sits in this directory and an AF_UNIX path may not pass
+        // 108 characters (#1159, the Windows runner's 38-character temp dir plus a 19-digit random suffix).
+        val tempDir = TestScratch.directory("ipc-mirror")
         val socketPath = tempDir.resolve("daemon.sock")
         val runtime = DaemonRuntime(
             profileMode = ProfileMode.MIRROR,

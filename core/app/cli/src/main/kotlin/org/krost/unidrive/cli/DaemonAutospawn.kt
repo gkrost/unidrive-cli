@@ -61,31 +61,43 @@ object DaemonAutospawn {
 
     /**
      * Makes sure the profile's daemon is running: probes the socket, spawns the daemon when nothing
-     * answers, and waits for the socket to appear. Returns true when a daemon is serving (pre-existing
-     * or freshly spawned), false when the spawn was not possible — the caller then falls through to
-     * its own operator-facing error. Never throws.
+     * answers, and waits for the socket to appear. Returns null when a daemon is serving (pre-existing
+     * or freshly spawned). Otherwise no daemon serves, and the value is what the caller can act on: the
+     * exit code of the daemon this call started and saw end — [DAEMON_REFUSAL_EXIT] for a start refused
+     * for good — or 1 when there is no such code (the profile lock is refused, there is no jar to run
+     * from, the spawn failed, or the wait ran out while the daemon was still starting). The caller then
+     * falls through to its own operator-facing error. Never throws.
+     *
+     * [keyringWaitMs] above 0 is a caller that waits out a locked user keyring (gkrost/unidrive-cli#1449): when the
+     * daemon this call started says in its start log that it waits for the keyring ([daemonKeyringWaitLine]), one line
+     * says so and the wait becomes [keyringWaitMs] from then plus [waitTimeoutMs] for the start after it. The daemon's
+     * own word decides, not a reading of the credentials here: only the daemon knows what its start reads.
      *
      * [probe] and [spawn] are the tests' seams; [locateJar] stands in for "the jar this CLI runs from",
      * which does not exist when running from loose classes (tests, IDE).
      */
+    @Suppress("LongParameterList") // the last three are the tests' seams
     fun ensureDaemonRunning(
         profileName: String,
         configDir: Path,
         socketPath: Path = IpcServer.defaultSocketPath(profileName),
         waitTimeoutMs: Long = DEFAULT_WAIT_TIMEOUT_MS,
+        keyringWaitMs: Long = 0,
         probe: (String, Path) -> Boolean = { name, socket -> daemonAnswers(name, socket, configDir) },
         locateJar: () -> Path? = ::thisJar,
         spawn: (List<String>, Path) -> SpawnedChild? = ::defaultSpawn,
-    ): Boolean {
-        if (probe(profileName, socketPath)) return true
+    ): Int? {
+        if (probe(profileName, socketPath)) return null
         // Nothing valid answered. A live holder of the profile lock is not "no daemon": a second JVM would only lose the
         // lock and exit (gkrost/unidrive-cli#442). A daemon that holds it is busy or still starting: wait for it. Any
         // other live holder (a `sync --watch`, say) is named, and nothing is spawned over it.
         when (val lock = lockCheck(profileName, configDir)) {
-            is DaemonLockCheck.Running -> return waitForDaemon(profileName, socketPath, waitTimeoutMs, probe, configDir.resolve("daemon-spawn.log"))
+            // No keyring wait here: only the log of a daemon this call started is read (the spawn began it fresh). This
+            // one's output may be elsewhere (a unit's journal), and the file can hold an earlier start's line.
+            is DaemonLockCheck.Running -> return waitForDaemon(profileName, socketPath, Wait(waitTimeoutMs), probe, configDir)
             is DaemonLockCheck.Refused -> {
                 System.err.println("unidrive: the daemon for profile '$profileName' cannot be started: ${lock.message}")
-                return false
+                return 1
             }
             is DaemonLockCheck.NotRunning -> Unit
         }
@@ -97,7 +109,7 @@ object DaemonAutospawn {
                             "(not running from a jar). Start it, then run this again: `unidrive -p $profileName daemon run`.",
                     )
                 }
-            } ?: return false
+            } ?: return 1
         val javaHome = Path.of(System.getProperty("java.home"))
         val javaBin = javaHome.resolve("bin").resolve(if (isWindows) "java.exe" else "java")
         val logFile = configDir.resolve("daemon-spawn.log")
@@ -121,9 +133,9 @@ object DaemonAutospawn {
                     "unidrive: the daemon could not be started (${e.javaClass.simpleName}). " +
                         "Start it manually: `unidrive -p $profileName daemon run`.",
                 )
-                return false
+                return 1
             }
-        return waitForDaemon(profileName, socketPath, waitTimeoutMs, probe, logFile, child)
+        return waitForDaemon(profileName, socketPath, Wait(waitTimeoutMs, keyringWaitMs), probe, configDir, child)
     }
 
     /**
@@ -314,9 +326,20 @@ object DaemonAutospawn {
 /** A started daemon process: answers its exit code once it has ended, null while it runs (gkrost/unidrive-cli#455). */
 internal typealias SpawnedChild = () -> Int?
 
-/** How far back from the end of the spawn log [logTail] looks. The log is appended to by every spawn and never
- *  rotated, so reading it whole would make the error path cost as much as the log has grown. */
+/**
+ * The exit code of a daemon start refused for good: credentials it cannot sign in with, an IPC setup it could not
+ * make owner-only, a vault that refuses to run locked. Restarting cannot change it, and the shipped units list the
+ * code under SuccessExitStatus: a clean stop, not a restart.
+ */
+internal const val DAEMON_REFUSAL_EXIT: Int = 78
+
+// How far back from the end of the spawn log logTail looks. Each spawn begins a fresh log and keeps the last one
+// as `.previous` (DetachedSpawn.kt); only a failed rename has the child append to the older file. One start's
+// output can still be long, so the error path reads the end of the file, not all of it.
 private const val LOG_TAIL_WINDOW_BYTES = 64 * 1024
+
+// How many of the start log's last lines are searched for the daemon's keyring line: it is among a start's first.
+private const val KEYRING_LINE_LOOKBACK = 50
 
 /** The longest line [logTail] shows; a longer one (a minified stack, a binary dump) keeps its end. */
 private const val LOG_TAIL_LINE_MAX_CHARS = 500
@@ -387,34 +410,83 @@ internal fun startupCacheFlags(
     return emptyList()
 }
 
+// How long waitForDaemon waits: timeoutMs, or keyringMs and then timeoutMs once the started daemon waits for the keyring.
+private class Wait(
+    val timeoutMs: Long,
+    val keyringMs: Long = 0,
+)
+
+// Null once a daemon serves; else the ended daemon's own exit code, or 1 when the wait ran out or none was started.
 private fun waitForDaemon(
     profileName: String,
     socketPath: Path,
-    waitTimeoutMs: Long,
+    wait: Wait,
     probe: (String, Path) -> Boolean,
-    logFile: Path,
+    configDir: Path,
     child: SpawnedChild? = null,
-): Boolean {
-    val deadline = System.currentTimeMillis() + waitTimeoutMs
+): Int? {
+    val logFile = configDir.resolve("daemon-spawn.log")
+    val started = System.currentTimeMillis()
+    var deadline = started + wait.timeoutMs
+    var keyringSeen = wait.keyringMs <= 0
     while (System.currentTimeMillis() < deadline) {
-        if (probe(profileName, socketPath)) return true
+        if (probe(profileName, socketPath)) return null
+        if (!keyringSeen && daemonKeyringWaitLine(profileName) in logTail(logFile, KEYRING_LINE_LOOKBACK)) {
+            keyringSeen = true
+            deadline = System.currentTimeMillis() + wait.keyringMs + wait.timeoutMs
+            System.err.println(
+                "unidrive: the daemon for profile '$profileName' is waiting for the user keyring; " +
+                    "waiting up to ${wait.keyringMs / 60_000} min with it ...",
+            )
+        }
         // gkrost/unidrive-cli#455: a daemon that exits at once (credentials refused, profile lock held, IPC token files not writable)
         // will never bind: say so now, with its exit code and the log's tail, instead of waiting out the deadline.
         val exitCode = child?.invoke()
         if (exitCode != null) {
             // The daemon may have bound in its last moments before it ended: one more look settles that.
-            if (probe(profileName, socketPath)) return true
-            System.err.println(
-                "unidrive: the daemon for profile '$profileName' exited at once (exit code $exitCode). Its output: $logFile" +
-                    logTail(logFile) + "\nStart it in a terminal to see the error: `unidrive -p $profileName daemon run`.",
-            )
-            return false
+            if (probe(profileName, socketPath)) return null
+            System.err.println(daemonEndedMessage(profileName, exitCode, logFile))
+            return exitCode
         }
         Thread.sleep(200)
     }
+    val tail = logTail(logFile)
+    val end = if (tail.isEmpty()) ". " else "\n"
     System.err.println(
-        "unidrive: the daemon for profile '$profileName' did not come up within ${waitTimeoutMs / 1000} s. " +
-            "Its output: $logFile. Start it in a terminal to see the error: `unidrive -p $profileName daemon run`.",
+        "unidrive: the daemon for profile '$profileName' did not come up within ${(System.currentTimeMillis() - started) / 1000} s. " +
+            liveHolderNote(profileName, configDir) + "Its output: $logFile" + tail + end +
+            "Start it in a terminal to see the error: `unidrive -p $profileName daemon run`.",
     )
-    return false
+    return 1
 }
+
+// The message of a daemon that ended before it served. A refusal for good ends with the daemon's own lines. They name
+// a remedy only where a sign-in is missing: the last line then carries the sign-in hint, nothing follows it, and that
+// remedy is the last line a unit's journal keeps. Every other refusal prints its reason alone, and there the
+// front-end's advice follows the tail, as it does under any other exit code.
+private fun daemonEndedMessage(
+    profileName: String,
+    exitCode: Int,
+    logFile: Path,
+): String {
+    val tail = logTail(logFile)
+    val advice = "\nStart it in a terminal to see the error: `unidrive -p $profileName daemon run`."
+    val name = "unidrive: the daemon for profile '$profileName'"
+    if (exitCode != DAEMON_REFUSAL_EXIT) return "$name exited at once (exit code $exitCode). Its output: $logFile" + tail + advice
+    val remedyLast = "Sign in again: unidrive -p $profileName auth" in tail.lines().last()
+    return "$name refused to start (exit code $exitCode); restarting cannot fix it. Its output: $logFile" + tail + if (remedyLast) "" else advice
+}
+
+// The sidecar and the process table, read once more now that the wait is over. A daemon alive on the profile without
+// serving is still starting or stopping; the timeout says so instead of reading as an absent daemon.
+private fun liveHolderNote(
+    profileName: String,
+    configDir: Path,
+): String =
+    runCatching {
+        when (val lock = DaemonAutospawn.lockCheck(profileName, configDir)) {
+            is DaemonLockCheck.Running ->
+                "A daemon (pid ${lock.pid}) holds the profile and has not bound its socket; it may still be starting or stopping. "
+            else -> ""
+        }
+    }.getOrDefault("")

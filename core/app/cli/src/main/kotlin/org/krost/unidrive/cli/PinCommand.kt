@@ -26,6 +26,7 @@ class PinCommand : Runnable {
                 "glob pattern must not be empty",
             )
         }
+        parent.requireMirrorProfile("pin")
         val lock = parent.acquireProfileLock()
         try {
             val dbPath = parent.providerConfigDir().resolve("state.db")
@@ -58,6 +59,7 @@ class UnpinCommand : Runnable {
                 "glob pattern must not be empty",
             )
         }
+        parent.requireMirrorProfile("unpin")
         val lock = parent.acquireProfileLock()
         try {
             val dbPath = parent.providerConfigDir().resolve("state.db")

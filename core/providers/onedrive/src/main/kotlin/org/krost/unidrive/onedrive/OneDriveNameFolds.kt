@@ -5,6 +5,7 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.onedrive.model.DriveItem
 import java.text.Normalizer
 import java.util.Locale
+import org.krost.unidrive.io.LogPath
 
 /**
  * Names OneDrive judges as one although a local file system keeps them apart (gkrost/unidrive-cli#950). A create of
@@ -86,7 +87,13 @@ internal suspend fun GraphApiService.refuseFoldedName(
     if (OneDriveNameFolds.hasExact(name, names)) return null
     val sibling = OneDriveNameFolds.foldedSibling(name, names)
     if (sibling == null) {
+        // The path and the siblings' names go out hashed; the clear text stays at DEBUG.
         foldLog.warn(
+            "OneDrive answered 409 for '{}' but the folder lists no sibling of that name and none the fold key matches; refusing it as " +
+                "similar_name.",
+            LogPath.of(path),
+        )
+        foldLog.debug(
             "OneDrive answered 409 for '{}' but the folder lists no sibling of that name and none the fold key matches; refusing it as " +
                 "similar_name (other names there: {}).",
             path,

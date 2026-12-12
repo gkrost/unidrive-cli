@@ -8,6 +8,7 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.engine.RemoteGather.Companion.applyReverseTop
 import org.krost.unidrive.engine.RemoteGather.RemoteMerge
 import org.krost.unidrive.io.LinkedEntries
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.EnumerationStatus
 import org.krost.unidrive.sync.EnumerationTracker
@@ -485,7 +486,8 @@ class RemoteEnumeration(
                 if (reapGuards.holdsUnsyncedEdit(row.path, row)) {
                     // The daemon enumerates every poll interval: warn once per path, not once per poll.
                     val msg = "enumerate: deferring reap of {} — its hydration cache may hold the only copy of an un-uploaded edit"
-                    if (deferredReapWarned.add(path)) log.warn(msg, path) else log.debug(msg, path)
+                    log.debug(msg, path)
+                    if (deferredReapWarned.add(path)) log.warn(msg, LogPath.of(path))
                     continue
                 }
                 deferredReapWarned.remove(path)
@@ -507,8 +509,7 @@ class RemoteEnumeration(
                 if (deferred.isNotEmpty()) {
                     reapsDeferred = true
                     log.warn(
-                        "enumerate: bulk disappearance ({} paths > threshold {}); " +
-                            "deferring {} uncorroborated path(s) to the next complete enumeration",
+                        "enumerate: bulk disappearance ({} paths > threshold {}); deferring {} uncorroborated path(s) to the next complete enumeration",
                         missingNow.size,
                         bulkThreshold,
                         deferred.size,
@@ -615,7 +616,8 @@ class RemoteEnumeration(
             Files.createDirectories(target.parent)
             Files.move(source, target)
         } catch (e: java.io.IOException) {
-            log.warn("enumerate: the cache copy of {} could not follow the row to {}: {}", from, to, e.message)
+            log.warn("enumerate: the cache copy of {} could not follow the row to {}: {}", LogPath.of(from), LogPath.of(to), e.javaClass.simpleName)
+            log.debug("enumerate: the cache copy of {} could not follow the row to {}: {}", from, to, e.message)
         }
     }
 
@@ -692,7 +694,8 @@ private fun dropReplacedCacheCopy(
 ) {
     val cache = CachePaths.forRow(old.path, log, reapGuards.cachePathOf) ?: return
     if (!old.isFolder && reapGuards.holdsUnsyncedEdit(old.path, old)) {
-        log.warn("enumerate: the cache copy of {} may hold the only copy of an edit and stands where the cloud now has a folder", old.path)
+        log.warn("enumerate: the cache copy of {} may hold the only copy of an edit and stands where the cloud now has a folder", LogPath.of(old.path))
+        log.debug("enumerate: the cache copy of {} may hold the only copy of an edit and stands where the cloud now has a folder", old.path)
         return
     }
     runCatching { Files.deleteIfExists(cache) }
