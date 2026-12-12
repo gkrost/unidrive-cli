@@ -84,7 +84,13 @@ class S3ProviderFactory : ProviderFactory {
     private fun required(
         properties: Map<String, String?>,
         key: String,
-    ): String = properties[key]?.trim()?.takeIf { it.isNotEmpty() } ?: throw ConfigurationException(id, "Required property '$key' is missing")
+    ): String =
+        properties[key]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw ConfigurationException(
+                id,
+                "Required property '$key' is missing: put it in the profile's section of config.toml; " +
+                    "the environment (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, S3_BUCKET) is not read",
+            )
 
     override fun isAuthenticated(
         properties: Map<String, String?>,

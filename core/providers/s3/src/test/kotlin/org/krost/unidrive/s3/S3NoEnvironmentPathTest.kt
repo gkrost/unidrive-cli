@@ -29,4 +29,18 @@ class S3NoEnvironmentPathTest {
 
         assertTrue("access_key_id" in refusal.message.orEmpty(), refusal.message)
     }
+
+    @Test
+    fun `the start refusal of a missing key says where it goes and that the environment is not read`() {
+        val dir = TestScratch.directory("s3-no-env-hint")
+
+        for ((props, key) in listOf(
+            emptyMap<String, String?>() to "bucket",
+            mapOf("bucket" to "mybucket") to "access_key_id",
+            mapOf("bucket" to "mybucket", "access_key_id" to "AKID") to "secret_access_key",
+        )) {
+            val message = assertFailsWith<ConfigurationException> { S3ProviderFactory().create(props, dir) }.message.orEmpty()
+            assertTrue("'$key'" in message && "config.toml" in message && "environment" in message && "not read" in message, message)
+        }
+    }
 }
