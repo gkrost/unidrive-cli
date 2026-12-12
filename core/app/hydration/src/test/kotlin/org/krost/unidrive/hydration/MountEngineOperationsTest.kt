@@ -8,7 +8,6 @@ import org.krost.unidrive.engine.RemoteGather
 import org.krost.unidrive.engine.RemoteOperationGuard
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.FakeCloudProvider
-import org.krost.unidrive.sync.ProgressReporter
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.audit.AuditLog
@@ -116,7 +115,7 @@ class MountEngineOperationsTest {
                     return items.map { if (it.remotePath == "/f3.txt") ProviderException("server refused /f3.txt") else null }
                 }
             }
-        val mount = MountEngine.over(testSyncEngine(provider = batching, db = db, syncRoot = syncRoot, reporter = ProgressReporter.Silent))
+        val mount = MountEngine.over(testSyncEngine(provider = batching, db = db, syncRoot = syncRoot))
         val paths = (1..12).map { "/f$it.txt" }
         paths.forEach { db.upsertEntry(trackedRow(it, isFolder = false)) }
 
@@ -1151,7 +1150,7 @@ class MountEngineOperationsTest {
                         return cloudItem(toPath).copy(id = remoteId)
                     }
                 }
-            val mountEngine = testSyncEngine(provider = idAware, db = db, syncRoot = syncRoot, reporter = ProgressReporter.Silent)
+            val mountEngine = testSyncEngine(provider = idAware, db = db, syncRoot = syncRoot)
             db.upsertEntry(trackedRow("/dup.txt", isFolder = false))
             db.upsertEntry(trackedRow("/dup (dup-bbbbbbbb).txt", isFolder = false).copy(remoteId = "bbbbbbbb-2", remotePath = "/dup.txt"))
             db.upsertEntry(trackedRow("/other (dup-cccccccc).txt", isFolder = false).copy(remoteId = "cccccccc-3", remotePath = "/other.txt"))
@@ -1175,7 +1174,7 @@ class MountEngineOperationsTest {
                         calls += Triple(remoteId, remotePath, isFolder)
                     }
                 }
-            val mountEngine = testSyncEngine(provider = typed, db = db, syncRoot = syncRoot, reporter = ProgressReporter.Silent)
+            val mountEngine = testSyncEngine(provider = typed, db = db, syncRoot = syncRoot)
             val row = trackedRow("/folder", isFolder = true)
             db.upsertEntry(row)
             mountEngine.deleteRemote("/folder")
