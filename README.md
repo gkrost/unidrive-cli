@@ -1,6 +1,6 @@
-# `unidrive`
+# universal-drive-core
 
-Multi-platform cloud-sync core. Pure JVM, zero telemetry. Modular SPI for Internxt Drive (zero-knowledge E2EE), Microsoft OneDrive (Graph API), Dropbox and S3-compatible storage, plus a local-directory provider for tests. Optional client-side content encryption (X-tra) works over any of them. Runs as a user-space Linux daemon via systemd; platform tiers consume the engine over IPC — [`unidrive-mount-linux`](https://github.com/gkrost/unidrive-mount-linux) (FUSE) and the Windows client (CfAPI; new, changed, renamed and deleted files sync from the mount).
+The Universal Drive engine: a multi-platform cloud-sync core. Pure JVM, zero telemetry. Modular SPI for Internxt Drive (zero-knowledge E2EE), Microsoft OneDrive (Graph API), Dropbox and S3-compatible storage, plus a local-directory provider for tests. Optional client-side content encryption (X-tra) works over any of them. Runs as a user-space Linux daemon via systemd; platform tiers consume the engine over IPC — [`unidrive-mount-linux`](https://github.com/gkrost/unidrive-mount-linux) (FUSE) and the Windows client (CfAPI; new, changed, renamed and deleted files sync from the mount).
 
 ## Technical Layout
 
@@ -28,7 +28,7 @@ Multi-platform cloud-sync core. Pure JVM, zero telemetry. Modular SPI for Intern
 
 ## Releases
 
-[Install and verify the signed CLI](https://unidrive.krost.org/install/) or read the [release history, candidate upgrade notes and benchmark results](https://unidrive.krost.org/releases/). The release key and its fingerprint are also in [`SECURITY.md`](SECURITY.md#verifying-a-release); only builds that verify against that key are UniDrive releases, so do not sign in to cloud accounts with a build you cannot verify.
+[Install and verify the signed CLI](https://unidrive.krost.org/install/) or read the [release history, candidate upgrade notes and benchmark results](https://unidrive.krost.org/releases/). The release key and its fingerprint are also in [`SECURITY.md`](SECURITY.md#verifying-a-release); only builds that verify against that key are Universal Drive releases, so do not sign in to cloud accounts with a build you cannot verify.
 
 ## Build
 
@@ -88,7 +88,7 @@ cd dist/
 ./install.sh
 ```
 
-The Linux distribution stores Internxt credentials in the Linux Secret Service. Install `libsecret-tools` (Debian/Ubuntu: `sudo apt install libsecret-tools`) and ensure the user keyring is unlocked and reachable from the systemd user session before authenticating or starting Internxt sync. UniDrive fails closed when the Secret Service is missing or locked; it does not fall back to plaintext. On Windows the supported backend is current-user DPAPI; on macOS it is the user's unlocked login Keychain. Both fail closed if their native protection service cannot be used. Other platforms are unsupported for Internxt credential storage.
+The Linux distribution stores Internxt credentials in the Linux Secret Service. Install `libsecret-tools` (Debian/Ubuntu: `sudo apt install libsecret-tools`) and ensure the user keyring is unlocked and reachable from the systemd user session before authenticating or starting Internxt sync. Universal Drive fails closed when the Secret Service is missing or locked; it does not fall back to plaintext. On Windows the supported backend is current-user DPAPI; on macOS it is the user's unlocked login Keychain. Both fail closed if their native protection service cannot be used. Other platforms are unsupported for Internxt credential storage.
 
 Without an argument it installs the jar built in `core/app/cli/build/libs/`; `./install.sh <path/to/unidrive-<version>.jar>`
 installs a released one and checks the `.sha256` and `.asc` files next to it (the signature only when

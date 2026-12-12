@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# UniDrive end-user installer.
+# Universal Drive end-user installer.
 #
 # Installs:
 #   ~/.local/lib/unidrive/unidrive-<ver>.jar       (fat shadowJar, CLI)
@@ -154,7 +154,7 @@ for cmdline in /proc/[0-9]*/cmdline; do
     fi
 done
 
-echo "Installing UniDrive..."
+echo "Installing Universal Drive..."
 
 # JAR
 mkdir -p "${INSTALL_LIB}"

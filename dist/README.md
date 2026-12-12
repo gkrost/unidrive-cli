@@ -1,6 +1,6 @@
 # `dist/` — end-user installer
 
-One-shot installer for UniDrive on Linux. A thin bash wrapper around the fat
+One-shot installer for Universal Drive on Linux. A thin bash wrapper around the fat
 shadow JAR produced by `./gradlew :app:cli:shadowJar`.
 
 ## What it does
@@ -91,7 +91,7 @@ systemd-ask-password 'Vault passphrase:' | \
 `systemd-ask-password` prompts without echoing the passphrase. The unit exposes it only through its credential directory.
 Interactive CLI use still prompts for the passphrase. `UNIDRIVE_VAULT_PASS` remains available for
 other non-interactive launchers, as the weakest option: any process of the same user can read it from the
-environment (ranked list in the root README, "Unattended vault unlock"). If no passphrase is available in headless mode, UniDrive exits with
+environment (ranked list in the root README, "Unattended vault unlock"). If no passphrase is available in headless mode, Universal Drive exits with
 status 78 so the shipped units stop cleanly instead of retrying provider authentication.
 
 The sync units run with `NoNewPrivileges`, a seccomp-based restriction set, and the address families the

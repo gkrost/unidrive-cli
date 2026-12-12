@@ -968,7 +968,7 @@ tasks.register("generateNotice") {
 
         file("NOTICE").writeText(
             """
-            |UniDrive
+            |Universal Drive
             |
             |This product includes software developed by third parties:
             |

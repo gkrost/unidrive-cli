@@ -188,7 +188,7 @@ for pid in $(pgrep -u "$(id -u)" -f 'unidrive[^ ]*\.jar .*daemon run' 2>/dev/nul
         if [[ -n "$profile" && "$profile" != "run" ]]; then
             echo "unidrive: the Java runtime was updated after the daemon for profile '$profile' (pid $pid) started; restart it: unidrive -p $profile daemon stop" >&2
         else
-            echo "unidrive: the Java runtime was updated after the unidrive daemon (pid $pid) started; restart it (unidrive daemon stop)." >&2
+            echo "unidrive: the Java runtime was updated after the Universal Drive daemon (pid $pid) started; restart it (unidrive daemon stop)." >&2
         fi
     fi
 done
