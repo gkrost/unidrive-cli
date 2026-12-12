@@ -85,6 +85,10 @@ sync_root = "~/Internxt"
 # never purged, and no cloud item and no local file is touched. 0 = keep every one. Default 30.
 # tombstone_retention_days = 30
 
+# How many times the engine tries a remote delete, folder creation or move it could not apply on disk
+# before it gives up, the first attempt included: 1 allows no retry. Range 1 to 100. Default 8.
+# max_pending_attempts = 8
+
 # `unidrive daemon run` polls the cloud for changes made elsewhere (web UI, another device, another
 # profile on the same account) every this many seconds, starting at daemon start. Each poll is an
 # incremental delta; after a provider failure the interval backs off (up to 10 min). 0 = off.
