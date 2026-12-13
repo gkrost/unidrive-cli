@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.auth.CredentialSeal
+import org.krost.unidrive.auth.OwnerOnlyFileProtector
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Path
 import kotlin.test.AfterTest
@@ -22,6 +23,16 @@ import kotlin.test.assertNull
  */
 class DeleteSweepBarModelTest {
     private val dirs = mutableListOf<Path>()
+
+    /**
+     * The store's at-rest seal. The model checks the bar, not the seal, and every sequence writes the record several
+     * times. Through the platform's keyed protector the test took 48-60 s of its 60 s budget on Windows (thread dumps sit
+     * mostly in the guard that reads the previous record before each write, some in DPAPI); with this one it takes
+     * 11-19 s (gkrost/universal-drive-core#1502). The owner-only file protector is what a host without a platform store
+     * uses, so the record is still written and reloaded (`RESTART`); the platform seal is covered by
+     * `DeleteSweepAuthorizationsTest`.
+     */
+    private val atRest = OwnerOnlyFileProtector
 
     @AfterTest
     fun tearDown() {
@@ -56,7 +67,7 @@ class DeleteSweepBarModelTest {
             var now = 1_000_000L
             var progress = DeleteSweepProgress(nowMs = { now })
             val record = TestScratch.directory("delete-sweep-bar-model").also(dirs::add).resolve("deletes.sweep")
-            var store = DeleteSweepAuthorizations(record, deleteSweep = progress, nowMs = { now })
+            var store = DeleteSweepAuthorizations(record, deleteSweep = progress, nowMs = { now }, sealer = atRest)
             var h = HydrationIpcHandler(env.hydration, deleteSweep = progress, sweeps = store, markedDeleteNeedsSweep = true)
             val a = "/m$run-a.txt"
             val b = "/m$run-b.txt"
@@ -91,7 +102,7 @@ class DeleteSweepBarModelTest {
                         // (bar, store and handler — one of each per process, as `daemon run` wires them) resumes it,
                         // and the bar comes back only through the resumed sweep itself.
                         progress = DeleteSweepProgress(nowMs = { now })
-                        store = DeleteSweepAuthorizations(record, deleteSweep = progress, nowMs = { now })
+                        store = DeleteSweepAuthorizations(record, deleteSweep = progress, nowMs = { now }, sealer = atRest)
                         h = HydrationIpcHandler(env.hydration, deleteSweep = progress, sweeps = store, markedDeleteNeedsSweep = true)
                     }
                     Event.WAIT -> now += DeleteSweepProgress.SWEEP_QUIET_MS * 2 / 3

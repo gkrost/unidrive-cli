@@ -12,6 +12,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.io.VAULT_PASSPHRASE_ENV
+import org.krost.unidrive.sync.ConfigSecrets
+import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.Vault
 import org.slf4j.LoggerFactory
 import picocli.CommandLine
@@ -69,6 +71,13 @@ class VaultStaleMarkerWriteTest {
     }
 
     private fun data(): Map<String, Map<String, String>> = vault.read(pass.toCharArray())
+
+    /** The `client_secret` of [profile] in config.toml as the engine reads it: decoded by the host's at-rest protector. */
+    private fun restoredClientSecret(profile: String): String? {
+        val configPath = dir.resolve("config.toml")
+        val raw = SyncConfig.parseRaw(Files.readString(configPath)).providers[profile]
+        return ConfigSecrets.decode(raw, profile, configPath)?.client_secret
+    }
 
     /** The marker beside a sealing-off vault is a non-empty directory: no write can remove it. */
     private fun stickMarker() {
@@ -203,7 +212,9 @@ class VaultStaleMarkerWriteTest {
         val reply = okWithWarning(runCapturing("vault", "decrypt", "--passphrase-stdin", "--json"))
         assertEquals(1, reply.getValue("restored_profiles").jsonPrimitive.content.toInt())
         assertEquals(setOf("gone"), data().keys, "the rewritten vault keeps only the orphan")
-        assertTrue(clientSecret in Files.readString(dir.resolve("config.toml")))
+        // The restored secret sits in config.toml in the form the host stores secrets in (a DPAPI reference on Windows),
+        // so it is read back through the same decode the engine uses, not as plaintext text of the file.
+        assertEquals(clientSecret, restoredClientSecret("one"), "config.toml holds the restored secret")
     }
 
     @Test
