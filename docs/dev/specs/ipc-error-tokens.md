@@ -24,6 +24,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `read_only` | bare |
 | `busy` | bare |
 | `invalid_async` | bare |
+| `invalid_stream` | bare |
 | `invalid_handle_id` | bare |
 | `name_clash` | bare |
 | `excluded` | bare |
@@ -41,6 +42,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `plan_limit` | `plan_limit: <payload>` (parameterised) |
 | `not_found` | bare |
 | `paused` | bare |
+| `version_changed` | bare |
 | `unknown_view` | bare |
 | `unknown_source` | bare |
 | `report_not_recorded` | bare |

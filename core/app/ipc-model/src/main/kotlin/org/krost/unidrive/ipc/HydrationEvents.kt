@@ -87,6 +87,19 @@ data class DownloadingEvent(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
+/** #1407: the staging file of a streamed `open_read` can be read up to its length; [size] is the row's (0: unknown). */
+@Serializable
+data class StreamReadyEvent(
+    @EncodeDefault val event: String = "stream_ready",
+    override val seq: Long? = null,
+    val path: String,
+    @SerialName("handle_id") val handleId: String,
+    @SerialName("staging_path") val stagingPath: String,
+    val size: Long,
+) : HydrationEventLine {
+    override fun encode(): String = IpcWire.encode(serializer(), this)
+}
+
 /** [message] carries the provider's redacted text beside `provider_error`; [retryScheduled] is an upload's. */
 @Serializable
 data class FailedEvent(

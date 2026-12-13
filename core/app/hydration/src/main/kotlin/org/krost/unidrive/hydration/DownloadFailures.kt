@@ -74,6 +74,7 @@ internal class UnresolvableRowException(
 internal fun downloadFailureOf(e: Exception, fallback: String): HydrationError = when {
     // archive#778: the daemon is paused (or paused while this download ran): not a failure of the download.
     e is TransferPausedException -> HydrationError.Paused
+    e is StreamRestartedException -> HydrationError.VersionChanged // #1407: the staged bytes a streamed read saw may not be the new attempt's
     e is RemoteIncompleteDownloadException -> HydrationError.RemoteIncomplete(e.storedBytes, e.declaredBytes)
     e is RemoteObjectMissingDownloadException -> HydrationError.RemoteObjectMissing
     e is RemoteContentRefusedDownloadException -> HydrationError.ContentRefused(e.reason)

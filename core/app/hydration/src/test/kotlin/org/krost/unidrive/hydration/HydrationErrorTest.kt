@@ -114,6 +114,7 @@ class HydrationErrorTest {
             is HydrationError.PlanLimit -> "plan_limit"
             is HydrationError.SpaceDeferred -> "space_deferred"
             HydrationError.Paused -> "paused"
+            HydrationError.VersionChanged -> "version_changed"
             HydrationError.ReadOnly -> "read_only"
             HydrationError.PermanentUnsupported -> "permanent_unsupported"
             HydrationError.Busy -> "busy"

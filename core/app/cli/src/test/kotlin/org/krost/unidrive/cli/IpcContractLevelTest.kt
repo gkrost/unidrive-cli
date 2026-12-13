@@ -253,6 +253,11 @@ class IpcContractLevelTest {
                 // capability or daemon.status member the surface below computes, so like the other refusal tokens it rides the
                 // unreleased level without a raise of its own.
                 setOf("capability:vault-locked:v1"),
+                // 36 (gkrost/unidrive-cli#1407, stage 3): an async `hydration.open_read` takes `"stream":true` and sends the `stream_ready`
+                // event ({path, handle_id, staging_path, size}) while the download runs, so a client reads the prefix of the file the
+                // download writes before `completed`; a read whose download starts over after bytes were visible ends `version_changed`,
+                // and `stream` that is not a flag, or is true without `async`, is refused `invalid_stream`.
+                setOf("capability:hydration.open_read_stream"),
             )
     }
 }

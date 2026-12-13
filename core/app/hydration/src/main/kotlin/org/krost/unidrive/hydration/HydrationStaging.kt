@@ -54,6 +54,19 @@ internal class StagedDownload(
     private var attemptMax = 0L
     private var carried = 0L
     private val listings = java.util.concurrent.atomic.AtomicInteger()
+    private val abandoned = java.util.concurrent.atomic.AtomicInteger()
+
+    /** How many attempts were abandoned so far: a streamed read (#1407) that sees it change knows the bytes restarted. */
+    val attemptsAbandoned: Int get() = abandoned.get()
+
+    /**
+     * The file the current attempt is writing, for a streamed read (#1407): the mount's own once it holds bytes, else the
+     * provider's. Null while no file is known (the attempt has not opened one, or it is gone).
+     */
+    fun stagingFile(): Path? {
+        bytes()
+        return if ((sizeOrNull(path) ?: 0L) > 0L) path else providerFile?.takeIf { sizeOrNull(it) != null }
+    }
 
     /** How many times the folder was listed (tests). */
     internal val folderListings: Int get() = listings.get()
@@ -73,6 +86,7 @@ internal class StagedDownload(
 
     /** The current attempt was abandoned (its staging file goes); the next one starts from no bytes. */
     fun attemptAbandoned() {
+        abandoned.incrementAndGet()
         synchronized(this) {
             carried += attemptMax
             attemptMax = 0L

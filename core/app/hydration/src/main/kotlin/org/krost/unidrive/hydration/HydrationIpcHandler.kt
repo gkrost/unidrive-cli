@@ -503,9 +503,9 @@ class HydrationIpcHandler(
                 val handleId = request.string("handle_id") ?: return reply(ok = false, error = "missing_handle_id")
                 if (reservedHandleId(handleId)) return reply(ok = false, error = INVALID_HANDLE_ID)
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
-                // gkrost/unidrive-cli#445 item 7: a member that is not a boolean is refused, never read as a synchronous request.
-                if (request.has("async") && request.bool("async") == null) return reply(ok = false, error = "invalid_async")
-                if (request.bool("async") == true) return asyncReads.start(connectionId, handleId, path)
+                // gkrost/unidrive-cli#445 item 7, #1407: `async` and `stream` that are not booleans are refused, never read as a synchronous request.
+                request.openReadFlagError()?.let { return reply(ok = false, error = it) }
+                if (request.bool("async") == true) return asyncReads.start(connectionId, handleId, path, stream = request.bool("stream") == true)
                 when (val r = hydration.openForRead(connectionId, handleId, path)) {
                     is OpenResult.Ok -> openOkReply(r)
                     is OpenResult.Failed -> reply(ok = false, error = r.error)

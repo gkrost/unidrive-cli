@@ -1595,6 +1595,17 @@ class IpcContractCorpusTest {
         )
     }
 
+    /** #1407: `events/stream_ready.ndjson`, the line of an async `open_read` with `"stream":true` that names the file its download writes. */
+    @Test
+    fun stream_ready_event_line_matches_the_serialiser() {
+        val staging = "/cache/unidrive/hydration/docs/big.iso.hydrating-0f9c2e0e-8a55-4b1a-9d1c-1d2b3c4d5e6f.part.unidrive-tmp"
+        assertJsonMatches(
+            expected = Json.parseToJsonElement(loadEventLine("stream_ready")),
+            actual = Json.parseToJsonElement(serialiseHydrationEvent(HydrationEvent.StreamReady("/docs/big.iso", "h-1", staging, 65536))),
+            at = "events/stream_ready",
+        )
+    }
+
     private fun recentsRefs() =
         mapOf(
             ViewKind.RECENTS to

@@ -286,6 +286,16 @@ sealed interface HydrationError {
     }
 
     /**
+     * A streamed read (`open_read` with `"stream":true`, #1407) was ended because its download started again after bytes of
+     * it were visible to the client: a provider retry from zero, or a stalled attempt that was abandoned. The bytes the client
+     * read from the staging file may belong to a version the new attempt does not carry, so the read is not continued silently.
+     * The client dehydrates what it served and opens the file again. Its [message] is the STABLE wire token `version_changed`.
+     */
+    data object VersionChanged : HydrationError {
+        override val message: String = VERSION_CHANGED_TOKEN
+    }
+
+    /**
      * The path is in the trash namespace, which the engine never writes to: the root folder and everything below it
      * show what the provider keeps in its trash, and an item there can be read, hydrated and copied out but not
      * changed, created, moved, renamed or deleted. Raised by every verb that would write (create, mkdir, rename
@@ -431,6 +441,9 @@ sealed interface HydrationError {
 
         /** Wire token for [Paused]. */
         const val PAUSED_TOKEN = "paused"
+
+        /** Wire token for [VersionChanged]. */
+        const val VERSION_CHANGED_TOKEN = "version_changed"
 
         /** Wire token for [Busy]; matched exactly (==) by the mount crate for EBUSY. */
         const val BUSY_TOKEN = "busy"
