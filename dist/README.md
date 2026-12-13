@@ -11,12 +11,13 @@ and runs `systemctl --user daemon-reload`. It does **not** enable or start
 the service — that step is yours. After the copy it runs one throwaway `sync --dry-run` of a localfs profile in a
 temporary config folder to build the JVM's startup cache (never your config); a failure there only prints a warning.
 
-An upgrade is safe over a running install: active `unidrive*.service` units are stopped before the jar is
-replaced and started again afterwards, and the jar is unlinked and copied to a fresh file rather than
+An upgrade is safe over a running install: active `universal-drive*.service` and `unidrive*.service` units are
+stopped before the jar is replaced and started again afterwards (a shipped unit found under its old name comes back
+under its new one, see [Old unit names](#old-unit-names)), and the jar is unlinked and copied to a fresh file rather than
 overwritten in place. A daemon or mount started by hand keeps running the previous jar; the installer lists
 it so you can restart it. It also warns when no Java 25+ runtime is found.
 
-The co-daemon (`unidrive-mount`) that `unidrive mount` and `unidrive-mount@.service` start is looked up at
+The co-daemon (`unidrive-mount`) that `unidrive mount` and `universal-drive-mount@.service` start is looked up at
 the first executable of `~/.local/lib/unidrive/unidrive-mount` (the co-daemon's own release tarball, a
 manual `cargo build` copy; this installer does not fetch it, it belongs to gkrost/unidrive-mount-linux) and `/usr/lib/unidrive/unidrive-mount` (deb/rpm/AUR packages), or taken verbatim
 from `UNIDRIVE_MOUNT_BIN` (no fallback; a missing file is refused with exit 78 naming the path).
@@ -38,8 +39,8 @@ from `UNIDRIVE_MOUNT_BIN` (no fallback; a missing file is refused with exit 78 n
 ```bash
 cd core && ./gradlew :app:cli:shadowJar -q && cd ..
 bash dist/install.sh
-systemctl --user enable --now unidrive.service
-journalctl --user -u unidrive.service -f
+systemctl --user enable --now universal-drive.service
+journalctl --user -u universal-drive.service -f
 ```
 
 The unit runs `unidrive autostart`, which starts `sync --watch` for a mirror profile or
@@ -53,16 +54,16 @@ Three user units are installed (none is enabled for you):
 
 | Unit | Runs |
 |---|---|
-| `unidrive.service` | `unidrive autostart` for the default profile |
-| `unidrive@<profile>.service` | `unidrive -p <profile> autostart` |
-| `unidrive-mount@<profile>.service` | `unidrive -p <profile> mount $UNIDRIVE_MOUNTPOINT` |
+| `universal-drive.service` | `unidrive autostart` for the default profile |
+| `universal-drive@<profile>.service` | `unidrive -p <profile> autostart` |
+| `universal-drive-mount@<profile>.service` | `unidrive -p <profile> mount $UNIDRIVE_MOUNTPOINT` |
 
 ```bash
-systemctl --user enable --now unidrive@work.service
-systemctl --user enable --now unidrive-mount@work.service
+systemctl --user enable --now universal-drive@work.service
+systemctl --user enable --now universal-drive-mount@work.service
 ```
 
-The mount unit starts after `unidrive@<profile>.service` and mounts at `~/unidrive/<profile>`. To mount
+The mount unit starts after `universal-drive@<profile>.service` and mounts at `~/unidrive/<profile>`. To mount
 elsewhere, put the path in `~/.config/unidrive/mount-<profile>.env`:
 
 ```
@@ -100,6 +101,30 @@ sync root, hydration cache and mount point can be anywhere under your home or el
 carries no sandboxing at all, because mounting goes through the setuid `fusermount3`, which
 `NoNewPrivileges` blocks.
 
+## Old unit names
+
+The units were called `unidrive.service`, `unidrive@.service` and `unidrive-mount@.service` before the product
+rename. Those names stay aliases of the new ones until the **second engine release after the rename**, which removes
+them; switch scripts and habits to the new names before then. `install.sh` sets them up as symlinks in
+`~/.local/share/systemd/user/` that point at the units in `~/.config/systemd/user/`, so for systemd an old name is
+the same unit as the new one, never a second unit:
+
+- `systemctl --user start|stop|restart|status unidrive@work.service` act on `universal-drive@work.service`.
+- `systemctl --user enable unidrive@work.service` enables `universal-drive@work.service` (the link gets the new
+  name), and `disable` works by either name.
+- Unit files that refer to an old name (`After=unidrive.service` in a unit of your own) keep working.
+- A drop-in under an old name (`~/.config/systemd/user/unidrive@.service.d/`) still applies; move it to the new
+  name (`universal-drive@.service.d/`) before the aliases go.
+- The journal records the new name: `journalctl --user -u universal-drive@work.service`. Entries written before
+  the upgrade are under the old name.
+
+An upgrade from an install with the old names needs nothing from you. `install.sh` installs the units under the
+new names, deletes the old unit files from `~/.config/systemd/user/` (an old file left there would run as a second
+unit beside the new one), links the old names to the new units, and moves every enablement link of a shipped unit
+(`default.target.wants/unidrive@work.service`) to its new name, so what started at login before still does, once.
+Units of your own are left alone, even when their names start with `unidrive`. Units that were running are stopped
+before the copy and started again under their new names.
+
 ## Usage — released artefact
 
 ```bash
@@ -120,7 +145,8 @@ verification steps are on the
 bash dist/uninstall.sh
 ```
 
-Removes the binary, wrapper, JAR, and systemd units (stopping and disabling any running instances). Keeps `~/.config/unidrive/`
+Removes the binary, wrapper, JAR, and systemd units under their new and old names, with the alias symlinks and the
+enablement links (stopping and disabling any running instances). Keeps `~/.config/unidrive/`
 (profiles + OAuth tokens) and `~/.local/share/unidrive/` (logs) — delete them
 manually if you want a full wipe.
 

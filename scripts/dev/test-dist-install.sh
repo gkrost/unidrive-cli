@@ -48,8 +48,11 @@ ln -sf "$tmp/systemctl" "$tmp/path-stubs/systemctl"
 
 units_installed() { # <home>
     local unit
-    for unit in unidrive.service unidrive@.service unidrive-mount@.service; do
+    for unit in universal-drive.service universal-drive@.service universal-drive-mount@.service; do
         [[ -f "$1/.config/systemd/user/$unit" ]] || return 1
+    done
+    for unit in unidrive.service unidrive@.service unidrive-mount@.service; do
+        [[ -L "$1/.local/share/systemd/user/$unit" ]] || return 1
     done
 }
 

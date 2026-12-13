@@ -75,7 +75,6 @@
 4 dist/launcher/jvm-flags.txt
 1 dist/launcher/unidrive.ps1.tmpl
 2 dist/launcher/unidrive.sh.tmpl
-1 dist/uninstall.sh
 2 docs/dev/findings/jdk27-notes.md
 2 docs/dev/frozen-names.md
 1 docs/dev/ops/security-posture.md
