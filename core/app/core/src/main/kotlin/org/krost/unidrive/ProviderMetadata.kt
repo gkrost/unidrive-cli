@@ -38,11 +38,6 @@ data class ProviderMetadata(
      * so the field is absent rather than mislabelled.
      */
     val hasQuota: Boolean = true,
-    /**
-     * Minimum spacing (ms) between two back-to-back request starts: 0 without a documented pacing requirement,
-     * > 0 for endpoints throttled by rate rather than concurrency (Graph 200 ms). Not carried across engine runs.
-     */
-    val minRequestSpacingMs: Long = 0L,
     /** Home-directory name of the default sync root; null means the title-cased provider id ("sftp" gives ~/Sftp). Set only where that differs, as OneDrive's ~/OneDrive. */
     val syncRootDirName: String? = null,
 )

@@ -88,6 +88,10 @@ private fun rewriteVault(
     }
 }
 
+// #1494: the daemon's reply says `stale_marker: true` when its vault write committed but the stale sealing marker stayed;
+// an older daemon, or a clean write, has no such member.
+private fun JsonObject.staleMarkerReported(): Boolean = (this["stale_marker"] as? JsonPrimitive)?.content == "true"
+
 private fun daemonRequest(
     verb: String,
     passphrase: CharArray,
@@ -145,7 +149,16 @@ class VaultInternxtPasswordSetCommand : Callable<Int> {
                 val password = if (passwordStdin) readStdinLine() else readPassphrase("Internxt password: ").let { String(it).also { _ -> it.fill('\u0000') } }
                 if (password.isEmpty()) throw LifecycleError("empty_password", "no password on standard input")
                 val request = daemonRequest(VaultRpcHandler.INTERNXT_PASSWORD_SET, passphrase, mapOf("email" to account, "password" to password))
-                withProfileLockOrDaemon(target, viaDaemon = { endpoint -> askDaemonToSignIn(target, endpoint, request)?.let { stored(target) } }) {
+                withProfileLockOrDaemon(
+                    target,
+                    viaDaemon = { endpoint ->
+                        askDaemonToSignIn(target, endpoint, request)?.let { reply ->
+                            val stale = reply.staleMarkerReported()
+                            if (!json) warnIfMarkerStale(stale)
+                            stored(target, stale)
+                        }
+                    },
+                ) {
                     val stale = rewriteVault(main, vault, passphrase) { withVaultInternxtPassword(it, target.name, account, password) }
                     if (!json) warnIfMarkerStale(stale)
                     stored(target, stale)
@@ -196,7 +209,11 @@ class VaultInternxtPasswordClearCommand : Callable<Int> {
                 withProfileLockOrDaemon(
                     target,
                     viaDaemon = { endpoint ->
-                        askDaemonToSignIn(target, endpoint, request)?.let { cleared(target, (it["removed"] as? JsonPrimitive)?.content == "true") }
+                        askDaemonToSignIn(target, endpoint, request)?.let { reply ->
+                            val stale = reply.staleMarkerReported()
+                            if (!json) warnIfMarkerStale(stale)
+                            cleared(target, (reply["removed"] as? JsonPrimitive)?.content == "true", stale)
+                        }
                     },
                 ) {
                     var removed = false

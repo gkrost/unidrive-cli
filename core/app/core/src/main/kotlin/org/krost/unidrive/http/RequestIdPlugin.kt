@@ -39,6 +39,9 @@ private val CreatedNanosKey: AttributeKey<Long> = AttributeKey("unidrive.request
 // Milliseconds the request waited locally from creation to send; reaches the `←` line as `queued=<ms>`.
 private val QueuedMsKey: AttributeKey<Long> = AttributeKey("unidrive.requestQueuedMs")
 
+// The endpoint class of the attempt (see [EndpointClassifier]); the WARN `←` line of an error reply names it (#1387).
+private val EndpointClassKey: AttributeKey<String> = AttributeKey("unidrive.requestEndpointClass")
+
 // The reply of this attempt whose size was unknown on arrival; its `←` line is logged once the count is final,
 // or at the attempt's end.
 private val CountedKey: AttributeKey<CountedReply> = AttributeKey("unidrive.countedReply")
@@ -49,6 +52,10 @@ private val CountedUpKey: AttributeKey<CountedUp> = AttributeKey("unidrive.count
 
 /** The correlation id of this request; `null` before the plugin has run or when it is not installed. */
 fun HttpRequestBuilder.requestId(): String? = attributes.getOrNull(RequestIdKey)
+
+// The class ends the line, after the size segment, so a parser that reads up to `(Nms) queued=Nms up=.. dn=..` still
+// matches. Only the WARN lines of error replies carry it; the DEBUG lines of every request stay as they were.
+private fun endpointSegment(endpointClass: String?): String = endpointClass?.let { " endpoint=$it" } ?: ""
 
 // Process-wide id sequence with a random start: a recreated client cannot reuse ids, and two processes
 // writing one log almost surely do not overlap.
@@ -82,6 +89,7 @@ val RequestId =
             request.attributes.put(QueuedMsKey, queuedMs)
             val method = request.method.value
             val endpointClass = endpoints.classify(method, request.url.host, "/" + request.url.encodedPathSegments.joinToString("/"))
+            request.attributes.put(EndpointClassKey, endpointClass)
             val retryKey = RetryTracker.keyOf(method + ' ' + request.url.buildString())
             val retryNo = retries.retryNo(retryKey, startNanos)
             val openRequest = inFlight?.started(endpointClass)
@@ -226,7 +234,7 @@ val RequestId =
             val srvSegment = serverId?.let { " srv=$it" } ?: ""
             if (warn) {
                 log.warn(
-                    "← req={}{}{} {} {} ({}ms) queued={}ms{}",
+                    "← req={}{}{} {} {} ({}ms) queued={}ms{}{}",
                     id ?: "--------",
                     profileSegment,
                     srvSegment,
@@ -235,6 +243,7 @@ val RequestId =
                     elapsed,
                     queuedMs,
                     sizeSegment,
+                    endpointSegment(request.attributes.getOrNull(EndpointClassKey)),
                 )
             } else {
                 log.debug(
@@ -271,7 +280,7 @@ val RequestId =
                         val srvSegment = serverId?.let { " srv=$it" } ?: ""
                         if (warn) {
                             log.warn(
-                                "← req={}{}{} {} {} ({}ms) queued={}ms{}",
+                                "← req={}{}{} {} {} ({}ms) queued={}ms{}{}",
                                 id,
                                 profileSegment,
                                 srvSegment,
@@ -280,6 +289,7 @@ val RequestId =
                                 elapsedMs + queuedMs,
                                 queuedMs,
                                 sizeSegment,
+                                endpointSegment(request.attributes.getOrNull(EndpointClassKey)),
                             )
                         } else {
                             log.debug(

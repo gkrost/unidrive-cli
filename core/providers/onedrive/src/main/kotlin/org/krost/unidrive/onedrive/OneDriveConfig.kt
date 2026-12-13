@@ -22,8 +22,46 @@ data class OneDriveConfig(
     val credentialProtector: CredentialProtector? = null,
     // The drive every request addresses, relative to the Graph base.
     val drivePath: String = DRIVE_PATH,
+    // Size of one upload-session fragment, in MiB (profile key upload_fragment_mb); see [resolveUploadFragmentMib].
+    val uploadFragmentMib: Int = DEFAULT_UPLOAD_FRAGMENT_MIB,
 ) {
+    init {
+        requireUploadFragmentMib(uploadFragmentMib) // a direct construction or copy is held to what the profile key is
+    }
+
     companion object {
+        /** The fragment size of an upload session when the profile does not name one. */
+        const val DEFAULT_UPLOAD_FRAGMENT_MIB = 10
+
+        /** Profile key that sets [uploadFragmentMib]. */
+        const val UPLOAD_FRAGMENT_KEY = "upload_fragment_mb"
+
+        // Graph takes every fragment but the last as a multiple of 320 KiB; whole MiB values that are one are the multiples of 5 MiB
+        // (5 MiB = 16 x 320 KiB). The documented ceiling of one request is 60 MiB; 50 keeps clear of it.
+        private const val FRAGMENT_STEP_MIB = 5
+        private const val FRAGMENT_MAX_MIB = 50
+
+        /**
+         * The fragment size of the profile key [UPLOAD_FRAGMENT_KEY] in MiB: absent or blank is [DEFAULT_UPLOAD_FRAGMENT_MIB]; a value
+         * that is not a whole multiple of 5 MiB between 5 and 50 is refused (a misaligned fragment would be refused by Graph).
+         */
+        fun resolveUploadFragmentMib(raw: String?): Int {
+            val text = raw?.trim().orEmpty()
+            if (text.isEmpty()) return DEFAULT_UPLOAD_FRAGMENT_MIB
+            val mib =
+                text.toIntOrNull()
+                    ?: throw IllegalArgumentException("$UPLOAD_FRAGMENT_KEY must be a whole number of MiB (a multiple of $FRAGMENT_STEP_MIB, up to $FRAGMENT_MAX_MIB), got '$text'")
+            return requireUploadFragmentMib(mib)
+        }
+
+        /** [mib] when it is a fragment size Graph takes (a multiple of 5 MiB between 5 and 50); otherwise IllegalArgumentException. */
+        fun requireUploadFragmentMib(mib: Int): Int {
+            require(mib in FRAGMENT_STEP_MIB..FRAGMENT_MAX_MIB && mib % FRAGMENT_STEP_MIB == 0) {
+                "$UPLOAD_FRAGMENT_KEY must be a multiple of $FRAGMENT_STEP_MIB MiB between $FRAGMENT_STEP_MIB and $FRAGMENT_MAX_MIB (Graph wants multiples of 320 KiB), got $mib"
+            }
+            return mib
+        }
+
         const val DEFAULT_APP_ID = "aa961a73-f4ac-41d9-8150-0a18f330ff6c"
         const val DEFAULT_USER_AGENT = "ISV|unidrive|Kotlin/1.0"
         const val DEFAULT_OAUTH_CALLBACK_PORT = 8080

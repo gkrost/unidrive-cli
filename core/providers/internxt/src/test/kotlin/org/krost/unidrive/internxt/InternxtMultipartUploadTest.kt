@@ -384,6 +384,161 @@ class InternxtMultipartUploadTest {
             }
         }
 
+    /** A derived source over [path] (no real file behind it) that counts its opens: each open is one read of the bytes. */
+    private class CountingSource(private val path: Path, override val resumeKey: String) : org.krost.unidrive.UploadSource {
+        val opens = AtomicInteger()
+        override val length: Long = Files.size(path)
+        override val modifiedMillis: Long = Files.getLastModifiedTime(path).toMillis()
+        override val createdMillis: Long? = null
+        override val localPath: Path? = null
+
+        override fun open(offset: Long): java.io.InputStream {
+            opens.incrementAndGet()
+            return Files.newInputStream(path).also { it.skipNBytes(offset) }
+        }
+
+        override fun ensureUnchanged() = Unit
+    }
+
+    @Test
+    fun `a cold start reads the source once and pins the hash of what it encrypted`() =
+        runTest {
+            val plaintext = localFile("cold.bin", 2_000_000) // 2 parts: not the small path
+            val source = CountingSource(plaintext, resumeKey = "test-key:cold")
+            failPart[1] = AtomicInteger(99) // the upload stops after the encrypt pass, so the record is left behind
+            val provider = newProvider(concurrency = 2)
+            try {
+                assertFailsWith<InternxtApiException> { provider.upload(source, "/cold.bin", existingRemoteId = null, ifMatchETag = null, onProgress = null) }
+                assertEquals(1, source.opens.get(), "a cold start is one read of the source (the encrypt pass), not a fingerprint pass and an encrypt pass")
+                val store = UploadTombstoneStore(tmp.resolve("upload-tombstones"))
+                val record = store.read(UploadTombstoneStore.pathHash(source.resumeKey)) ?: error("no tombstone")
+                assertTrue(record.stage != UploadTombstone.Stage.ENCRYPTING, "the encrypt pass ended, so the record moved past ENCRYPTING: ${record.stage}")
+                assertEquals(
+                    UploadTombstoneStore.contentFingerprint(plaintext),
+                    record.contentFingerprintHex,
+                    "the record pins the whole-file SHA-256 of the bytes the encrypt pass read: the value the separate pass used to give",
+                )
+            } finally {
+                provider.close()
+            }
+        }
+
+    @Test
+    fun `a resume still reads the file once more to prove the bytes are the same`() =
+        runTest {
+            val plaintext = localFile("resume-read.bin", 2_000_000)
+            val key = "test-key:resume-read"
+            failPart[1] = AtomicInteger(99)
+            val first = newProvider(concurrency = 2)
+            try {
+                assertFailsWith<InternxtApiException> {
+                    first.upload(CountingSource(plaintext, key), "/resume-read.bin", existingRemoteId = null, ifMatchETag = null, onProgress = null)
+                }
+            } finally {
+                first.close()
+            }
+
+            resetWire()
+            val again = CountingSource(plaintext, key)
+            val second = newProvider(concurrency = 2)
+            try {
+                second.upload(again, "/resume-read.bin", existingRemoteId = null, ifMatchETag = null, onProgress = null)
+                assertEquals(1, again.opens.get(), "an existing record is compared with the file's fingerprint before any reuse; the staged ciphertext is not re-encrypted")
+                assertEquals(listOf(1), partBodies.keys.toList(), "only the missing part is re-put")
+            } finally {
+                second.close()
+            }
+        }
+
+    /** Seeds an `ENCRYPTING` record for [key] that matches [plaintext]'s mtime, size and the bucket, under a known index. */
+    private fun seedEncryptingRecord(plaintext: Path, key: String, fingerprint: String?, startedAtMillis: Long): UploadTombstone =
+        UploadTombstone(
+            localPath = key,
+            localMtimeMillis = Files.getLastModifiedTime(plaintext).toMillis(),
+            localSize = Files.size(plaintext),
+            bucket = bucket,
+            folderUuid = "root-folder-uuid",
+            plainName = "seeded",
+            ext = "bin",
+            indexBytesHex = "11".repeat(32),
+            contentFingerprintHex = fingerprint,
+            stage = UploadTombstone.Stage.ENCRYPTING,
+            startedAtMillis = startedAtMillis,
+            tombstoneWrittenAtMillis = startedAtMillis,
+        ).also { UploadTombstoneStore(tmp.resolve("upload-tombstones")).write(UploadTombstoneStore.pathHash(key), it) }
+
+    /** Runs one upload of [source] that stops after its encrypt pass and returns the record it left. */
+    private suspend fun uploadStoppingAfterEncrypt(source: CountingSource, remotePath: String): UploadTombstone {
+        failPart[1] = AtomicInteger(99)
+        val provider = newProvider(concurrency = 2)
+        try {
+            assertFailsWith<InternxtApiException> { provider.upload(source, remotePath, existingRemoteId = null, ifMatchETag = null, onProgress = null) }
+        } finally {
+            provider.close()
+        }
+        return UploadTombstoneStore(tmp.resolve("upload-tombstones")).read(UploadTombstoneStore.pathHash(source.resumeKey)) ?: error("no tombstone")
+    }
+
+    @Test
+    fun `a record left without a fingerprint is discarded without reading the source and the upload starts fresh`() =
+        runTest {
+            val plaintext = localFile("no-fingerprint.bin", 2_000_000)
+            val key = "test-key:no-fingerprint"
+            seedEncryptingRecord(plaintext, key, fingerprint = null, startedAtMillis = System.currentTimeMillis())
+            val source = CountingSource(plaintext, key)
+
+            val record = uploadStoppingAfterEncrypt(source, "/no-fingerprint.bin")
+
+            assertEquals(1, source.opens.get(), "a record that cannot resume costs no fingerprint read: the encrypt pass is the only read")
+            assertTrue(record.indexBytesHex != "11".repeat(32), "the record is fresh: new index bytes, not the seeded ones")
+            assertEquals(UploadTombstoneStore.contentFingerprint(plaintext), record.contentFingerprintHex, "the fresh record pins what it encrypted")
+        }
+
+    @Test
+    fun `an expired record is discarded without reading the source and the upload starts fresh`() =
+        runTest {
+            val plaintext = localFile("expired.bin", 2_000_000)
+            val key = "test-key:expired"
+            val fingerprint = UploadTombstoneStore.contentFingerprint(plaintext)
+            seedEncryptingRecord(plaintext, key, fingerprint, startedAtMillis = System.currentTimeMillis() - InternxtConfig.RESUME_TTL_MS - 60_000)
+            val source = CountingSource(plaintext, key)
+
+            val record = uploadStoppingAfterEncrypt(source, "/expired.bin")
+
+            assertEquals(1, source.opens.get(), "an expired record costs no fingerprint read: the encrypt pass is the only read")
+            assertTrue(record.indexBytesHex != "11".repeat(32), "the record is fresh: new index bytes, not the seeded ones")
+        }
+
+    @Test
+    fun `a record of another size is discarded without reading the source and the upload starts fresh`() =
+        runTest {
+            val plaintext = localFile("resized.bin", 2_000_000)
+            val key = "test-key:resized"
+            val seeded = seedEncryptingRecord(plaintext, key, "00".repeat(32), startedAtMillis = System.currentTimeMillis())
+            UploadTombstoneStore(tmp.resolve("upload-tombstones")).write(UploadTombstoneStore.pathHash(key), seeded.copy(localSize = 1_000_000))
+            val source = CountingSource(plaintext, key)
+
+            val record = uploadStoppingAfterEncrypt(source, "/resized.bin")
+
+            assertEquals(1, source.opens.get(), "a record of another size costs no fingerprint read: the encrypt pass is the only read")
+            assertTrue(record.indexBytesHex != "11".repeat(32), "the record is fresh: new index bytes, not the seeded ones")
+        }
+
+    @Test
+    fun `an eligible record whose fingerprint differs is still compared by a whole-file read and the upload starts fresh`() =
+        runTest {
+            val plaintext = localFile("drifted.bin", 2_000_000)
+            val key = "test-key:drifted"
+            seedEncryptingRecord(plaintext, key, "00".repeat(32), startedAtMillis = System.currentTimeMillis())
+            val source = CountingSource(plaintext, key)
+
+            val record = uploadStoppingAfterEncrypt(source, "/drifted.bin")
+
+            assertEquals(2, source.opens.get(), "an eligible record is compared with the file's fingerprint (one read), then the file is encrypted afresh")
+            assertTrue(record.indexBytesHex != "11".repeat(32), "the drifted record is not resumed: new index bytes")
+            assertEquals(UploadTombstoneStore.contentFingerprint(plaintext), record.contentFingerprintHex)
+        }
+
     @Test
     fun `concurrency 1 assembles to ciphertext that decrypts to the original bytes`() =
         runTest {
