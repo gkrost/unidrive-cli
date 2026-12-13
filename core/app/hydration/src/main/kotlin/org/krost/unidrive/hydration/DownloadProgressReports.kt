@@ -22,8 +22,8 @@ internal suspend fun <T> reportingDownloadProgress(
     handleId: String?,
     wait: suspend () -> T,
 ): T {
-    val streamHandle = handleId?.takeIf { coroutineContext[StreamedRead] != null }
-    if (intervalMs <= 0 && streamHandle == null) return wait()
+    val streamed = handleId?.let { h -> coroutineContext[StreamedRead]?.let { h to it } }
+    if (intervalMs <= 0 && streamed == null) return wait()
     return coroutineScope {
         val ticker =
             launch {
@@ -36,7 +36,7 @@ internal suspend fun <T> reportingDownloadProgress(
                     }
                 }
             }
-        val streamer = streamHandle?.let { launch { watchStreamedRead(path, it, mount::stagingOf, { p -> mount.downloadProgress(p)?.bytesTotal ?: 0L }, events::tryEmit) } }
+        val streamer = streamed?.let { (h, read) -> launch { watchStreamedRead(path, h, mount::stagingOf, { p -> mount.downloadProgress(p)?.bytesTotal ?: 0L }, events::tryEmit, read = read) } }
         try {
             wait()
         } finally {

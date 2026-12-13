@@ -132,6 +132,49 @@ class HydrationStreamedReadTest {
     }
 
     @Test
+    fun `a prefix emptied for several polls and rewritten to its old length ends the read version_changed`() = runTest {
+        val (env, stall) = env(this)
+        val events = collect(env)
+        val read = streamed(env)
+        stall.reached.await()
+        advanceTimeBy(100)
+        assertEquals(1, events.count { it is HydrationEvent.StreamReady })
+        val staging = stall.stagingFile!!
+
+        // ResumableStaging.answerFor: a 200 to the ranged request empties the partial in place, under the same name.
+        Files.write(staging, ByteArray(0))
+        advanceTimeBy(10 * STREAM_POLL_MS)
+        // The next gathered write brings back exactly the old length, of other bytes: the client may still hold "0123".
+        Files.write(staging, "abcd".toByteArray())
+        advanceTimeBy(100)
+        stall.gate.complete(Unit)
+
+        assertEquals(OpenResult.Failed(HydrationError.VersionChanged), read.await())
+        assertTrue(events.any { it == HydrationEvent.Failed(path, HydrationError.VersionChanged) }, "$events")
+        assertEquals(HydrationError.VersionChanged, events.filterIsInstance<HydrationEvent.Completed>().single().error, "$events")
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `a drop the writer signals between two polls ends the read version_changed`() = runTest {
+        val (env, stall) = env(this)
+        val events = collect(env)
+        val read = streamed(env)
+        stall.reached.await()
+        advanceTimeBy(100)
+        assertEquals(1, events.count { it is HydrationEvent.StreamReady })
+
+        // A retry from zero that no poll sees: emptied and refilled to the old length at once. The writer's signal is the only trace.
+        Files.write(stall.stagingFile!!, "abcd".toByteArray())
+        org.krost.unidrive.http.StagingDrops.dropped(stall.destination!!)
+        stall.gate.complete(Unit)
+
+        assertEquals(OpenResult.Failed(HydrationError.VersionChanged), read.await())
+        assertEquals(HydrationError.VersionChanged, events.filterIsInstance<HydrationEvent.Completed>().single().error, "$events")
+        advanceUntilIdle()
+    }
+
+    @Test
     fun `a start over before any byte was visible is not a restart, and a moved file is announced again`() = runTest {
         val (env, stall) = env(this, partialBytes = 0)
         val events = collect(env)

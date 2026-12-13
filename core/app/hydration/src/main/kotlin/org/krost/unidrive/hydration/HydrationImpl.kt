@@ -675,7 +675,7 @@ class HydrationImpl(
             stampingEvents.emit(HydrationEvent.Hydrating(path))
             val hydrated =
                 when (val outcome = awaitDownload(path, SharedDownloads.Waiter(connectionId, handleId), tx)) {
-                    is SharedDownloads.Outcome.Done -> outcome.value.also { served = it.tx }.cache
+                    is SharedDownloads.Outcome.Done -> outcome.value.also { served = it.tx }.cache.also { coroutineContext[StreamedRead]?.checkUnchanged(path) } // #1407: a drop no poll saw fails a streamed read
                     SharedDownloads.Outcome.Cancelled -> return cancelledRead(path, handleId)
                 }
             val p = hydrated.path

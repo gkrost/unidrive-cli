@@ -135,12 +135,14 @@ class ResumableStaging private constructor(
     }
 
     fun reset() {
+        val held = flushedTo > 0L
         pending?.clear()
         channel.truncate(0)
         offset = 0
         flushedTo = 0
         checkpointed = 0
         Files.deleteIfExists(sidecarPath)
+        if (held) StagingDrops.dropped(destinationOf(partialPath)) // #1407: a streamed read may hold the prefix just emptied
     }
 
     fun write(
@@ -244,8 +246,9 @@ class ResumableStaging private constructor(
 
     fun discard() {
         if (!closed) closeChannel()
-        runCatching { Files.deleteIfExists(partialPath) }
+        val gone = runCatching { Files.deleteIfExists(partialPath) }.getOrDefault(false)
         runCatching { Files.deleteIfExists(sidecarPath) }
+        if (gone && flushedTo > 0L) StagingDrops.dropped(destinationOf(partialPath)) // #1407
     }
 
     /** The partial is complete: forces it to disk, drops the record and lock, and returns the file for the caller to move into place; a caller that then fails deletes it. */
@@ -301,6 +304,8 @@ class ResumableStaging private constructor(
                 """(?:\.hydrating-|""" + Regex.escape(FrozenNames.DOWNLOAD_STAGING_INFIX) +
                     """)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$""",
             )
+
+        private fun destinationOf(partial: Path): Path = partial.resolveSibling(partial.fileName.toString().removeSuffix(PARTIAL_SUFFIX))
 
         private fun namesFor(destination: Path): Pair<Path, Path>? {
             val name = destination.fileName?.toString() ?: return null
@@ -360,15 +365,18 @@ class ResumableStaging private constructor(
             }
             try {
                 val prefix = usablePrefix(partial, sidecar, identity)
+                val held = channel.size()
                 if (expectedOffset != null && prefix != expectedOffset) {
                     channel.truncate(0)
                     Files.deleteIfExists(sidecar)
                     lock.release()
                     channel.close()
+                    if (held > 0L) StagingDrops.dropped(destination) // #1407: the bytes a streamed read may hold are gone
                     return null
                 }
                 channel.truncate(prefix)
                 if (prefix == 0L) Files.deleteIfExists(sidecar)
+                if (held > prefix) StagingDrops.dropped(destination) // #1407: cut back to the record
                 return ResumableStaging(identity, partial, sidecar, channel, lock, isPersistent(destination), prefix)
             } catch (e: Throwable) {
                 runCatching { lock.release() }
@@ -393,9 +401,11 @@ class ResumableStaging private constructor(
                     } catch (_: OverlappingFileLockException) {
                         null
                     } ?: return
-                runCatching { Files.deleteIfExists(partial) }
+                val held = runCatching { it.size() }.getOrDefault(0L)
+                val gone = runCatching { Files.deleteIfExists(partial) }.getOrDefault(false)
                 runCatching { Files.deleteIfExists(sidecar) }
                 runCatching { lock.release() }
+                if (gone && held > 0L) StagingDrops.dropped(destination) // #1407
             }
         }
 

@@ -20,7 +20,7 @@ internal class RunningDownloads {
         transfers[path] = transfer
         stagings[path] = staging
         try {
-            return block()
+            return staging.countingDrops(block) // #1407: a streamed read counts the writers' drops of this staging
         } finally {
             transfers.remove(path, transfer)
             stagings.remove(path, staging)

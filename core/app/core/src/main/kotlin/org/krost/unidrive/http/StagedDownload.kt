@@ -157,8 +157,11 @@ private suspend fun stageDownload(
             withLocalIoRetry(delayMs = steps.delayMs, windows = steps.windows) { steps.move(staging, destination) }
             StagedDownloadResult(written, digest?.let { HexFormat.of().formatHex(it.digest()) }, stagedSize, stagedMtime)
         } catch (e: Throwable) {
+            val held = runCatching { Files.size(staging) > 0L }.getOrDefault(false)
             // A cleanup that fails (the same scanner holds the staging file) must not replace the failure that matters.
             runCatching { Files.deleteIfExists(staging) }.exceptionOrNull()?.let(e::addSuppressed)
+            // #1407: a streamed read may hold bytes of this attempt; the retry writes another file.
+            if (held) StagingDrops.dropped(destination)
             throw e
         }
     }

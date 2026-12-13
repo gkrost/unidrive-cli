@@ -309,6 +309,9 @@ internal class MinimalFakeProvider(
 
         // The file the partial bytes were written to, once [reached]: a test may shrink it, as a provider's retry does.
         @Volatile var stagingFile: Path? = null
+
+        // The mount's staging path the download was given (a writer's StagingDrops name it, #1407).
+        @Volatile var destination: Path? = null
     }
 
     @Volatile var downloadStall: DownloadStall? = null
@@ -325,6 +328,7 @@ internal class MinimalFakeProvider(
                 }
             Files.write(staging, content.copyOf(stall.partialBytes))
             stall.stagingFile = staging
+            stall.destination = destination
             stall.reached.complete(Unit)
             try {
                 stall.gate.await()

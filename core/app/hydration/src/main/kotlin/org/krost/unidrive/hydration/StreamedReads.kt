@@ -10,10 +10,34 @@ import kotlin.coroutines.CoroutineContext
  * #1407 stage 3: an async `open_read` with `"stream":true` tells its client where the download writes, while it writes.
  *
  * The coroutine-context mark of such a read ([AsyncOpenReads] sets it); [reportingDownloadProgress] then runs [watchStreamedRead]
- * beside the wait for the download.
+ * beside the wait for the download. It also holds what the read named: the download and its drop count at that moment, which
+ * [checkUnchanged] compares before the read completes, whether or not a poll saw the drop.
  */
 internal class StreamedRead : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<StreamedRead>
+
+    @Volatile private var named: StagedDownload? = null
+
+    @Volatile private var generation = 0L
+
+    // The first stream_ready: what the client may read from here on was written at [generation] or later.
+    internal fun named(
+        staging: StagedDownload,
+        generation: Long,
+    ) {
+        if (named != null) return
+        this.generation = generation
+        named = staging
+    }
+
+    /**
+     * Throws [StreamRestartedException] when the download this read named a file of dropped bytes since (a writer emptied or
+     * replaced the file, the watchdog abandoned an attempt that held bytes): the client may hold bytes the new attempt does not.
+     */
+    fun checkUnchanged(path: String) {
+        val staging = named ?: return
+        if (staging.generation != generation) throw StreamRestartedException("the download of $path dropped bytes after its staging file was named")
+    }
 }
 
 /**
@@ -31,12 +55,13 @@ internal const val STREAM_POLL_MS = 25L
 /**
  * Sends `stream_ready` for [handleId] once the download of [path] has a staging file, and ends the read with
  * [StreamRestartedException] if that download starts over after bytes were visible. Runs until the caller cancels it (the wait
- * for the download ended).
+ * for the download ended); [read] keeps what was named for the check before the read completes ([StreamedRead.checkUnchanged]).
  *
- * The staging file only grows while an attempt runs (the providers append in order), so "started over" is: the abandoned-attempt
- * count moved, the file is shorter than it was seen, or the bytes now live in another provider file. The move of the provider's
- * file to the mount's own name at the end of an attempt is not a restart. Before any byte was visible a restart is not one
- * either: `stream_ready` is sent again when the file changed, and the latest one is the one to read.
+ * Each poll is one [StagedDownload.Snapshot]: the file, its length and the drop count describe the same look, and the readers of
+ * one download share their looks. "Started over" is: the drop count moved since the file was named, the file is shorter than
+ * it was seen (emptied included: the writer reset it in place), or the bytes now live in another provider file. The move of the
+ * provider's file to the mount's own name at the end of an attempt is not a restart. A file that changed before any byte was
+ * seen is not one either: `stream_ready` is sent again, and the latest one is the one to read.
  */
 internal suspend fun watchStreamedRead(
     path: String,
@@ -45,29 +70,29 @@ internal suspend fun watchStreamedRead(
     totalOf: (String) -> Long,
     emit: (HydrationEvent) -> Boolean,
     pollMs: Long = STREAM_POLL_MS,
+    read: StreamedRead = StreamedRead(),
 ) {
     var announced: Path? = null
     var maxSeen = 0L
-    var abandoned = 0
+    var last: StagedDownload.Snapshot? = null
     while (true) {
         delay(pollMs)
         val staging = stagingOf(path) ?: continue
-        val size = staging.bytes()
-        val file = staging.stagingFile() ?: continue
+        val look = staging.snapshot(last).also { last = it }
+        val file = look.file ?: continue
         if (announced == null) {
             if (emit(HydrationEvent.StreamReady(path, handleId, file.toString(), totalOf(path)))) {
                 announced = file
-                maxSeen = size
-                abandoned = staging.attemptsAbandoned
+                maxSeen = look.bytes
+                read.named(staging, look.generation)
             }
             continue
         }
-        val restarted = staging.attemptsAbandoned != abandoned || (size in 1 until maxSeen)
+        read.checkUnchanged(path)
         val moved = file != announced && file != staging.path // the provider's own move to the mount's name is not a move
-        if (maxSeen > 0 && (restarted || moved)) throw StreamRestartedException("the download of $path started over after ${maxSeen} bytes were visible")
+        if (look.bytes < maxSeen || (maxSeen > 0 && moved)) throw StreamRestartedException("the download of $path started over after ${maxSeen} bytes were visible")
         if (moved && Files.exists(file) && emit(HydrationEvent.StreamReady(path, handleId, file.toString(), totalOf(path)))) announced = file
         if (file == staging.path) announced = file
-        abandoned = staging.attemptsAbandoned
-        if (size > maxSeen) maxSeen = size
+        if (look.bytes > maxSeen) maxSeen = look.bytes
     }
 }
