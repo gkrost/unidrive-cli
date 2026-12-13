@@ -1,7 +1,7 @@
 # JDK 27 notes (from the 2026-11-07 audits)
 
 What the runtime audits found about JDK 27, what the build does on 27 today, and what is still
-open. This closes the "JDK 27 notes" item of [gkrost/unidrive-cli#1028](https://github.com/gkrost/unidrive-cli/issues/1028)
+open. This closes the "JDK 27 notes" item of [gkrost/unidrive-cli#1028](https://github.com/gkrost/universal-drive-core/issues/1028)
 (item 17, carried over from #444 finding 17).
 
 The audits' full evidence lives in the issues, not in this repository: **#444** (runtime image and

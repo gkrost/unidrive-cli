@@ -42,7 +42,7 @@ answers or qualifies a verb rather than naming one.
    delete none (it trashes); localfs none.
 
    *OneDrive chunked uploads.* The guarded upload opens its Graph session with `If-Match`. In the
-   [concurrent-write experiment](https://github.com/gkrost/unidrive-cli/issues/1069), another client changed the file
+   [concurrent-write experiment](https://github.com/gkrost/universal-drive-core/issues/1069), another client changed the file
    between chunks. The final chunk received 404 `itemNotFound` because that session had been invalidated, and the other
    client's content survived. A separate attempt to create a session with the original eTag returned 412 `notAllowed`.
    The final chunk never reached a live session, so Graph's commit-time handling of the eTag remains unknown.
