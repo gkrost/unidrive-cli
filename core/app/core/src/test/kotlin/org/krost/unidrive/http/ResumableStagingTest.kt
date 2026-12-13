@@ -339,4 +339,145 @@ class ResumableStagingTest {
         assertEquals(0L, fresh.offset)
         fresh.release()
     }
+
+    // #1407: chunks of a few KiB are gathered; the file takes one write per buffer, never a byte out of order.
+    private val big = ByteArray(2 * 1024 * 1024 + 123) { (it * 31 % 251).toByte() }
+
+    @Test
+    fun `small writes are gathered and reach the file whole and in order`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, ResumeIdentity("item-1", "etag-A", big.size.toLong())))
+        var at = 0
+        while (at < big.size) {
+            val n = minOf(8 * 1024, big.size - at)
+            staging.write(big, at, n)
+            at += n
+        }
+        assertEquals(big.size.toLong(), staging.offset, "the offset counts the gathered bytes")
+        assertTrue(Files.size(staging.partialPath) < big.size, "the tail is still gathered, not written chunk by chunk")
+        assertTrue(Files.size(staging.partialPath) > 0, "full buffers were written")
+
+        val finished = staging.finish()
+
+        assertContentEquals(big, Files.readAllBytes(finished))
+    }
+
+    @Test
+    fun `a released partial keeps every gathered byte for the retry`() {
+        val total = 1_200_000
+        val id = ResumeIdentity("item-1", "etag-A", 5_000_000L)
+        val staging = assertNotNull(ResumableStaging.open(destination, id))
+        var at = 0
+        while (at < total) {
+            val n = minOf(8 * 1024, total - at)
+            staging.write(big, at, n)
+            at += n
+        }
+        staging.release()
+
+        assertEquals(total.toLong(), ResumableStaging.keptOffset(destination, id))
+        val again = assertNotNull(ResumableStaging.open(destination, id, expectedOffset = total.toLong()))
+        again.release() // the lock is mandatory on Windows: read the file after it is let go
+        assertContentEquals(big.copyOf(total), Files.readAllBytes(again.partialPath))
+    }
+
+    @Test
+    fun `a write as large as the buffer is written through after the gathered bytes`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, ResumeIdentity("item-1", "etag-A", big.size.toLong())))
+        staging.write(big, 0, 10)
+        staging.write(big, 10, big.size - 10)
+
+        assertContentEquals(big, Files.readAllBytes(staging.finish()))
+    }
+
+    @Test
+    fun `a full resumed download hashes and replays the same bytes with gathered writes`() = runBlocking {
+        val id = ResumeIdentity("item-1", "etag-A", big.size.toLong())
+        val first = assertNotNull(ResumableStaging.open(destination, id))
+        first.write(big, 0, 700_000)
+        first.release()
+        val staging = assertNotNull(ResumableStaging.open(destination, id, expectedOffset = 700_000))
+        val replayed = java.io.ByteArrayOutputStream()
+        staging.replayPrefix { b, n -> replayed.write(b, 0, n) }
+        assertContentEquals(big.copyOf(700_000), replayed.toByteArray())
+        staging.append(ByteReadChannel(big.copyOfRange(700_000, big.size)))
+        assertEquals(big.size.toLong(), staging.offset)
+        staging.commit(destination)
+
+        assertContentEquals(big, Files.readAllBytes(destination))
+    }
+
+    // #1509: the stall watchdog sees a download's progress only in the file; at 8 KiB/s a 512 KiB buffer would hold it still for 64 s.
+    @Test
+    fun `a slow live write stream reaches the partial within two seconds`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, ResumeIdentity("item-1", "etag-A", 10L * 1024 * 1024)))
+        var nowMs = 0L
+        staging.clockNanos = { nowMs * 1_000_000 }
+        val chunk = ByteArray(8 * 1024)
+        var lastSize = 0L
+        var lastGrowthMs = 0L
+        var longestStillMs = 0L
+        for (second in 0 until 130) {
+            nowMs = second * 1_000L
+            staging.write(chunk, 0, chunk.size)
+            val size = Files.size(staging.partialPath)
+            if (size != lastSize) {
+                longestStillMs = maxOf(longestStillMs, nowMs - lastGrowthMs)
+                lastSize = size
+                lastGrowthMs = nowMs
+            }
+        }
+        staging.discard()
+
+        assertTrue(longestStillMs <= 2_000, "the partial stood still for $longestStillMs ms while 8 KiB arrived every second")
+    }
+
+    @Test
+    fun `a failed record waits a whole interval before the partial is forced again`() {
+        val destination = dir.resolve("g.bin")
+        val id = ResumeIdentity("item-1", "etag-A", 512L * 1024 * 1024)
+        val staging = assertNotNull(ResumableStaging.open(destination, id))
+        var forces = 0
+        staging.forceData = { forces++ }
+        // A non-empty folder where the record goes: moving the record over it fails, as a scanner's lock does on Windows.
+        val sidecar = dir.resolve("g.bin" + ResumableStaging.SIDECAR_SUFFIX)
+        Files.createDirectories(sidecar)
+        Files.write(sidecar.resolve("keep"), ByteArray(1))
+        val mib = ByteArray(1024 * 1024) { (it % 251).toByte() }
+        val small = ByteArray(8 * 1024)
+
+        repeat(64) { staging.write(mib, 0, mib.size) } // 64 MiB: the first record is due, and fails
+        assertEquals(1, forces)
+        repeat(128) { staging.write(small, 0, small.size) } // one MiB more, in the chunks a network hands over
+        assertEquals(1, forces, "a failed record must not force the partial on every small write")
+
+        sidecar.toFile().deleteRecursively()
+        repeat(63) { staging.write(mib, 0, mib.size) } // 128 MiB: the next record is due 64 MiB after the failed one
+        assertEquals(2, forces)
+        assertEquals(128L * 1024 * 1024, staging.offset)
+        assertEquals(staging.offset, Files.size(staging.partialPath), "the record follows a flush")
+        assertEquals(staging.offset, ResumableStaging.keptOffset(destination, id), "the record names the flushed prefix")
+
+        staging.write(small, 0, small.size)
+        staging.release() // the last record is not held back by the interval
+        assertEquals(3, forces)
+        assertEquals(128L * 1024 * 1024 + small.size, ResumableStaging.keptOffset(destination, id))
+    }
+
+    @Test
+    fun `a data write that fails at a checkpoint fails the transfer`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, ResumeIdentity("item-1", "etag-A", 512L * 1024 * 1024)))
+        staging.forceData = {}
+        val mib = ByteArray(1024 * 1024)
+        repeat(63) { staging.write(mib, 0, mib.size) }
+        staging.write(mib, 0, 512 * 1024) // written through: 63.5 MiB in the file
+        staging.write(mib, 0, 512 * 1024 - 4096) // gathered
+        var writes = 0
+        staging.writeAt = { c, b, at -> if (++writes == 2) throw IOException("no space left on device") else c.write(b, at) }
+
+        // 4 KiB fill the buffer (its write takes the file to 64 MiB, a record is due); the other 4 KiB are written before the record, and fail.
+        assertFailsWith<IOException> { staging.write(mib, 0, 8 * 1024) }
+
+        assertEquals(64L * 1024 * 1024, staging.offset, "the offset is what the file holds")
+        staging.discard()
+    }
 }

@@ -62,6 +62,7 @@ enum class RangeAnswer {
  * [release] keeps the partial for a retry; [discard] deletes it. A one-attempt staging name (`.hydrating-<uuid>`,
  * `.unidrive-download-<uuid>`) can never be found again, so [persistent] is false and [cleanupOnFailure] deletes it.
  */
+@Suppress("TooManyFunctions") // one partial's whole life in one class: the buffer, the record, the lock, the resume rules
 class ResumableStaging private constructor(
     private val identity: ResumeIdentity,
     val partialPath: Path,
@@ -71,14 +72,35 @@ class ResumableStaging private constructor(
     val persistent: Boolean,
     offset: Long,
 ) : AutoCloseable {
+    /** The bytes accepted so far, those still held in the write buffer included; [flush], [checkpoint], [finish] and [release] put them in the file. */
     var offset: Long = offset
         private set
 
+    // The end of what the file holds. The rest of [offset] sits in [pending]: downloads arrive in chunks of a few KiB, and one
+    // pwrite each (about 77,000 for 600 MB) was two thirds of the JVM's CPU in a cold read (#1407).
+    private var flushedTo = offset
+    private var pending: ByteBuffer? = null
+
+    // When the oldest byte in [pending] arrived: the stall watchdog measures the file, so gathered bytes may not wait for long (#1509).
+    private var pendingSince = 0L
     private var checkpointed = offset
+
+    // Where [write] next records the prefix. Apart from [checkpointed]: a failed record moves it on, so the next attempt waits another [CHECKPOINT_BYTES].
+    private var nextCheckpointAt = offset + CHECKPOINT_BYTES
     private var closed = false
+
+    /** The clock of the gathered bytes' age (tests). */
+    internal var clockNanos: () -> Long = System::nanoTime
+
+    /** Forces the file's data to disk (tests count it). */
+    internal var forceData: (FileChannel) -> Unit = { it.force(false) }
+
+    /** Writes into the file at a position (tests fail it). */
+    internal var writeAt: (FileChannel, ByteBuffer, Long) -> Int = { c, b, at -> c.write(b, at) }
 
     /** Replays the kept prefix from byte 0 to [sink], so the whole-file hash covers prefix and rest alike. */
     fun replayPrefix(sink: (ByteArray, Int) -> Unit) {
+        flush()
         val buf = ByteArray(REPLAY_BUFFER_BYTES)
         val bytes = ByteBuffer.wrap(buf)
         var position = 0L
@@ -126,9 +148,12 @@ class ResumableStaging private constructor(
     }
 
     fun reset() {
+        pending?.clear()
         channel.truncate(0)
         offset = 0
+        flushedTo = 0
         checkpointed = 0
+        nextCheckpointAt = CHECKPOINT_BYTES
         Files.deleteIfExists(sidecarPath)
     }
 
@@ -137,10 +162,55 @@ class ResumableStaging private constructor(
         from: Int,
         length: Int,
     ) {
-        val bytes = ByteBuffer.wrap(buf, from, length)
-        while (bytes.hasRemaining()) offset += channel.write(bytes, offset)
-        // A failed checkpoint (a scanner holding the record on Windows) must not abort the transfer; the next one or the close records it.
-        if (offset - checkpointed >= CHECKPOINT_BYTES) runCatching { checkpoint() }
+        val staged = pending ?: ByteBuffer.allocate(WRITE_BUFFER_BYTES).also { pending = it }
+        val now = clockNanos()
+        offset += length
+        var at = from
+        var left = length
+        while (left > 0) {
+            // A chunk as large as the buffer, with nothing ahead of it, goes straight to the file.
+            if (staged.position() == 0 && left >= staged.capacity()) {
+                writeOut(ByteBuffer.wrap(buf, at, left))
+                break
+            }
+            if (staged.position() == 0) pendingSince = now
+            val n = minOf(left, staged.remaining())
+            staged.put(buf, at, n)
+            at += n
+            left -= n
+            if (!staged.hasRemaining()) flush()
+        }
+        // A slow line must not leave its bytes gathered past the stall watchdog's limit: the file grows at least every second or so.
+        if (staged.position() > 0 && now - pendingSince >= PENDING_MAX_AGE_NANOS) flush()
+        if (flushedTo >= nextCheckpointAt) {
+            flush() // a failed data write fails the transfer
+            nextCheckpointAt = flushedTo + CHECKPOINT_BYTES
+            // A failed record (a scanner holding it on Windows) must not abort the transfer; the next one or the close records it.
+            runCatching { record() }
+        }
+    }
+
+    // Writes [bytes] at the end of what the file holds. A failure leaves [offset] at what the file holds (the rest is dropped) and is rethrown.
+    @Suppress("TooGenericExceptionCaught") // whatever fails (an Error too) is rethrown unchanged after [offset] is put back
+    private fun writeOut(bytes: ByteBuffer) {
+        try {
+            while (bytes.hasRemaining()) flushedTo += writeAt(channel, bytes, flushedTo)
+        } catch (e: Throwable) {
+            offset = flushedTo
+            throw e
+        }
+    }
+
+    /** Puts the buffered bytes into the file (not to the disk: that is [checkpoint]). A failure drops what was not written and leaves [offset] at what the file holds. */
+    fun flush() {
+        val staged = pending ?: return
+        if (staged.position() == 0) return
+        staged.flip()
+        try {
+            writeOut(staged)
+        } finally {
+            staged.clear()
+        }
     }
 
     /** The partial as a stream, for a caller that decrypts as it writes. Closing it does nothing. */
@@ -170,6 +240,8 @@ class ResumableStaging private constructor(
                 write(buf, 0, n)
                 onChunk?.invoke(buf, n)
             }
+            // Outside the runCatching below: a body that arrived whole and could not be written is a disk failure, not a short body.
+            flush()
         } finally {
             runCatching { checkpoint() }
         }
@@ -177,8 +249,14 @@ class ResumableStaging private constructor(
     }
 
     fun checkpoint() {
+        flush()
+        record()
+    }
+
+    // Forces what the file holds and records it in the sidecar.
+    private fun record() {
         if (offset == checkpointed && Files.exists(sidecarPath)) return
-        channel.force(false)
+        forceData(channel)
         writeSidecar(sidecarPath, identity, offset)
         checkpointed = offset
     }
@@ -199,7 +277,8 @@ class ResumableStaging private constructor(
 
     /** The partial is complete: forces it to disk, drops the record and lock, and returns the file for the caller to move into place; a caller that then fails deletes it. */
     fun finish(): Path {
-        channel.force(false)
+        flush()
+        forceData(channel)
         Files.deleteIfExists(sidecarPath)
         closeChannel()
         return partialPath
@@ -231,7 +310,10 @@ class ResumableStaging private constructor(
         private const val SIDECAR_NEW_SUFFIX = ".resume-new${FrozenNames.STAGING_SUFFIX}"
 
         const val MAX_AGE_MS = 24L * 60 * 60 * 1000
-        private const val CHECKPOINT_BYTES = 4L * 1024 * 1024
+        // A kept prefix costs one force (data only) to record. Every 4 MiB meant about 50 forces for a 200 MB file; a process that dies
+        // between two records loses at most this much of the prefix, and a failed transfer records everything it holds when it is released.
+        private const val CHECKPOINT_BYTES = 64L * 1024 * 1024
+        private const val WRITE_BUFFER_BYTES = 512 * 1024
         private const val APPEND_BUFFER_BYTES = 64 * 1024
         private const val REPLAY_BUFFER_BYTES = 64 * 1024
         private const val NAME_MAX_BYTES = 255
