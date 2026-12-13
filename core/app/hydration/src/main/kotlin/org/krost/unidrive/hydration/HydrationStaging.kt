@@ -99,7 +99,8 @@ internal class StagedDownload(
     fun snapshot(after: Snapshot?): Snapshot =
         synchronized(sharing) {
             val latest = shared
-            if (latest != null && after != null && after.owner === this && latest.seq > after.seq) return latest
+            val seen = after?.takeIf { it.owner === this }?.seq
+            if (latest != null && seen != null && latest.seq > seen) return latest
             val generation = drops.get()
             val (file, bytes) = sample()
             synchronized(this) { if (bytes > attemptMax) attemptMax = bytes }
