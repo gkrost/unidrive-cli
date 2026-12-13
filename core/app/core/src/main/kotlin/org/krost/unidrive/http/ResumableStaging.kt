@@ -62,6 +62,7 @@ enum class RangeAnswer {
  * [release] keeps the partial for a retry; [discard] deletes it. A one-attempt staging name (`.hydrating-<uuid>`,
  * `.unidrive-download-<uuid>`) can never be found again, so [persistent] is false and [cleanupOnFailure] deletes it.
  */
+@Suppress("TooManyFunctions") // one partial's whole life in one class: the buffer, the record, the lock, the resume rules
 class ResumableStaging private constructor(
     private val identity: ResumeIdentity,
     val partialPath: Path,
@@ -152,7 +153,7 @@ class ResumableStaging private constructor(
         while (left > 0) {
             // A chunk as large as the buffer, with nothing ahead of it, goes straight to the file.
             if (staged.position() == 0 && left >= staged.capacity()) {
-                writeThrough(ByteBuffer.wrap(buf, at, left))
+                writeOut(ByteBuffer.wrap(buf, at, left))
                 break
             }
             val n = minOf(left, staged.remaining())
@@ -165,7 +166,9 @@ class ResumableStaging private constructor(
         if (flushedTo - checkpointed >= CHECKPOINT_BYTES) runCatching { checkpoint() }
     }
 
-    private fun writeThrough(bytes: ByteBuffer) {
+    // Writes [bytes] at the end of what the file holds. A failure leaves [offset] at what the file holds (the rest is dropped) and is rethrown.
+    @Suppress("TooGenericExceptionCaught") // whatever fails (an Error too) is rethrown unchanged after [offset] is put back
+    private fun writeOut(bytes: ByteBuffer) {
         try {
             while (bytes.hasRemaining()) flushedTo += channel.write(bytes, flushedTo)
         } catch (e: Throwable) {
@@ -180,10 +183,7 @@ class ResumableStaging private constructor(
         if (staged.position() == 0) return
         staged.flip()
         try {
-            while (staged.hasRemaining()) flushedTo += channel.write(staged, flushedTo)
-        } catch (e: Throwable) {
-            offset = flushedTo
-            throw e
+            writeOut(staged)
         } finally {
             staged.clear()
         }
