@@ -1,10 +1,12 @@
 package org.krost.unidrive.engine
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DownloadReceipt
 import org.krost.unidrive.HashAlgorithm
+import org.krost.unidrive.PlaintextDigestUnused
 import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.sync.HashVerifier
 import org.krost.unidrive.sync.model.SyncEntry
@@ -12,6 +14,7 @@ import org.krost.unidrive.sync.model.UploadDigest
 import org.slf4j.Logger
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * archive#560 U3: the transfer bookkeeping the mirror pass (`SyncEngine`) and the mount operations
@@ -62,12 +65,16 @@ object Transfers {
         val eventPath = item.path
         val started = System.nanoTime()
         FileEvents.event(FileEvents.Phase.DOWNLOAD_START, eventPath, bytes = item.size, tally = tally)
+        // A row named by the provider's own hash records no local SHA-256 ([withLocalHash]): the provider need not take one.
+        val digest = if (provider.hashAlgorithm() != null && !item.hash.isNullOrEmpty()) PlaintextDigestUnused else EmptyCoroutineContext
         try {
-            val receipt = if (item.id.isNotEmpty()) {
-                seedStoredObject(provider, item)
-                provider.downloadByIdWithHash(item.id, remotePath, destination, targetMtimeMillis)
-            } else {
-                provider.downloadWithHash(remotePath, destination, targetMtimeMillis)
+            val receipt = withContext(digest) {
+                if (item.id.isNotEmpty()) {
+                    seedStoredObject(provider, item)
+                    provider.downloadByIdWithHash(item.id, remotePath, destination, targetMtimeMillis)
+                } else {
+                    provider.downloadWithHash(remotePath, destination, targetMtimeMillis)
+                }
             }
             FileEvents.event(FileEvents.Phase.DOWNLOAD_DONE, eventPath, bytes = receipt.bytesWritten,
                 ms = (System.nanoTime() - started) / 1_000_000, retries = retryHistory?.attemptsFailed(eventPath), tally = tally)

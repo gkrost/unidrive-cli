@@ -82,6 +82,27 @@ class S3DownloadTimeoutTest {
             provider.close()
         }
 
+    // #1512: a caller that discards the digest (an MD5-named row, X-tra's ciphertext) gets the plain download, which takes none.
+    @Test
+    fun `a download with hash whose caller discards the digest is not hashed`() =
+        runTest {
+            val dir = TestScratch.directory("s3-dl-no-hash")
+            val fake = FakeS3()
+            val body = "y".repeat(700_000)
+            fake.put("md5.bin", body)
+            val provider = S3Provider(config(dir), fake.engine)
+            val destination = dir.resolve("md5.bin")
+
+            val receipt = kotlinx.coroutines.withContext(org.krost.unidrive.PlaintextDigestUnused) { provider.downloadWithHash("/md5.bin", destination) }
+            val byId = kotlinx.coroutines.withContext(org.krost.unidrive.PlaintextDigestUnused) { provider.downloadByIdWithHash("md5.bin", "/md5.bin", destination) }
+
+            assertEquals(org.krost.unidrive.DownloadReceipt(body.length.toLong()), receipt, "no digest, and no stats that would name one")
+            assertEquals(receipt, byId)
+            assertEquals(body, Files.readString(destination))
+            assertEquals(listOf(HttpMethod.Get, HttpMethod.Get), fake.engine.requestHistory.map { it.method }, "one GET each")
+            provider.close()
+        }
+
     @Test
     fun `a download with hash of a key that is gone is a permanent failure, as a plain download is`() =
         runTest {

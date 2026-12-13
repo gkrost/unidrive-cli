@@ -7,6 +7,7 @@ import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.DownloadReceipt
+import org.krost.unidrive.HashAlgorithm
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.ScanContext
@@ -66,6 +67,31 @@ class TransfersTest {
             assertTrue(summary?.contains("download_failed_count=1") == true, "the failure is in the summary: $summary")
         }
 
+    // #1512: a row the provider names by its own hash records no local SHA-256 (withLocalHash), so the download is told so.
+    @Test
+    fun `a row named by the provider's own hash does not ask the provider for a digest`() =
+        runTest {
+            val provider = DigestAsked(HashAlgorithm.Md5Hex)
+
+            Transfers.downloadByIdOrPathWithHash(provider, item().copy(hash = "0123456789abcdef0123456789abcdef"), "/d/file.bin", destination())
+
+            assertEquals(listOf(false), provider.asked)
+        }
+
+    @Test
+    fun `a row without a provider hash still asks for the digest`() =
+        runTest {
+            val md5Provider = DigestAsked(HashAlgorithm.Md5Hex)
+            val hashless = DigestAsked(null)
+
+            Transfers.downloadByIdOrPathWithHash(md5Provider, item(), "/d/file.bin", destination())
+            Transfers.downloadByIdOrPathWithHash(md5Provider, item().copy(id = ""), "/d/file.bin", destination())
+            Transfers.downloadByIdOrPathWithHash(hashless, item().copy(hash = "opaque"), "/d/file.bin", destination())
+
+            assertEquals(listOf(true, true), md5Provider.asked, "an object of several parts has no MD5: its row owes a SHA-256")
+            assertEquals(listOf(true), hashless.asked, "a provider without a hash of its own: every row owes one")
+        }
+
     private fun item() =
         CloudItem(
             id = "id-1",
@@ -115,6 +141,75 @@ private class DownloadThrowing(
         destination: Path,
         targetMtimeMillis: Long?,
     ): DownloadReceipt = thrown()
+
+    override suspend fun upload(
+        localPath: Path,
+        remotePath: String,
+        existingRemoteId: String?,
+        ifMatchETag: String?,
+        onProgress: ((Long, Long) -> Unit)?,
+    ): CloudItem = error("not used")
+
+    override suspend fun delete(
+        remotePath: String,
+        ifMatchETag: String?,
+    ) = error("not used")
+
+    override suspend fun createFolder(path: String): CloudItem = error("not used")
+
+    override suspend fun move(
+        fromPath: String,
+        toPath: String,
+    ): CloudItem = error("not used")
+
+    override suspend fun quota(): QuotaInfo = error("not used")
+}
+
+/** A provider whose hash downloads note whether their caller wants the receipt's SHA-256. */
+private class DigestAsked(
+    private val algorithm: HashAlgorithm?,
+) : CloudProvider {
+    val asked = mutableListOf<Boolean>()
+    override val id = "digest-asked"
+    override val displayName = "digest-asked"
+    override var isAuthenticated = true
+
+    override fun capabilities(): Set<Capability> = emptySet()
+
+    override fun hashAlgorithm(): HashAlgorithm? = algorithm
+
+    override suspend fun authenticate() {}
+
+    override suspend fun delta(
+        cursor: String?,
+        onPageProgress: ((itemsSoFar: Int) -> Unit)?,
+        scanContext: ScanContext?,
+    ): DeltaPage = error("not used")
+
+    override suspend fun listChildren(path: String): List<CloudItem> = error("not used")
+
+    override suspend fun getMetadata(path: String): CloudItem = error("not used")
+
+    override suspend fun download(
+        remotePath: String,
+        destination: Path,
+    ): Long = error("not used")
+
+    override suspend fun downloadWithHash(
+        remotePath: String,
+        destination: Path,
+        targetMtimeMillis: Long?,
+    ): DownloadReceipt {
+        asked += org.krost.unidrive.plaintextDigestWanted()
+        return DownloadReceipt(10)
+    }
+
+    override suspend fun downloadByIdWithHash(
+        remoteId: String,
+        remotePath: String,
+        destination: Path,
+        targetMtimeMillis: Long?,
+    ): DownloadReceipt = downloadWithHash(remotePath, destination, targetMtimeMillis)
 
     override suspend fun upload(
         localPath: Path,

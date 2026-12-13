@@ -113,6 +113,27 @@ class XtraEncryptedProviderTest {
         assertContentEquals(original, Files.readAllBytes(dest))
     }
 
+    // #1512: the inner provider's digest would name the ciphertext; the wrapper answers the plaintext's, so the inner one is not asked for.
+    @Test
+    fun `the inner download of an encrypted file is not asked for a digest it would discard`() {
+        val tmpDir = TestScratch.directory("xtra-provider-test")
+        val storage = mutableMapOf<String, ByteArray>()
+        val inner = DigestAskedInner(InMemoryProvider(storage))
+        val xtra = provider(inner, keys(tmpDir))
+        val localFile = tmpDir.resolve("asked.txt")
+        val original = "hash me once".toByteArray()
+        Files.write(localFile, original)
+        kotlinx.coroutines.runBlocking { xtra.upload(localFile, "/asked.txt") }
+
+        val byPath = kotlinx.coroutines.runBlocking { xtra.downloadWithHash("/asked.txt", tmpDir.resolve("asked-1.txt")) }
+        val byId = kotlinx.coroutines.runBlocking { xtra.downloadByIdWithHash("id-1", "/asked.txt", tmpDir.resolve("asked-2.txt")) }
+
+        assertEquals(listOf(false, false), inner.asked)
+        val plain = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(original))
+        assertEquals(plain, byPath.plaintextSha256, "the wrapper still answers the plaintext's digest")
+        assertEquals(plain, byId.plaintextSha256)
+    }
+
     @Test
     fun `downloadById and downloadByIdWithHash also decrypt`() {
         val tmpDir = TestScratch.directory("xtra-provider-test")
@@ -1274,4 +1295,19 @@ private class InMemoryProvider(private val storage: MutableMap<String, ByteArray
         path: String,
         size: Long,
     ) = CloudItem("id-$path", path, path, size, false, null, null, null, null)
+}
+
+/** [inner], noting for each hash download whether its caller wants the receipt's SHA-256. */
+private class DigestAskedInner(private val inner: CloudProvider) : CloudProvider by inner {
+    val asked = mutableListOf<Boolean>()
+
+    override suspend fun downloadWithHash(remotePath: String, destination: Path, targetMtimeMillis: Long?): org.krost.unidrive.DownloadReceipt {
+        asked += org.krost.unidrive.plaintextDigestWanted()
+        return inner.downloadWithHash(remotePath, destination, targetMtimeMillis)
+    }
+
+    override suspend fun downloadByIdWithHash(remoteId: String, remotePath: String, destination: Path, targetMtimeMillis: Long?): org.krost.unidrive.DownloadReceipt {
+        asked += org.krost.unidrive.plaintextDigestWanted()
+        return inner.downloadByIdWithHash(remoteId, remotePath, destination, targetMtimeMillis)
+    }
 }

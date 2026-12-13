@@ -6,12 +6,16 @@ import io.ktor.utils.io.cancel
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.RemoteIncompleteDownloadException
 import java.io.IOException
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -350,4 +354,154 @@ class StagedDownloadTest {
 
             assertEquals(0, drops { writeStagedDownload(ByteReadChannel(ByteArray(10)), destination, 10L, "test download") })
         }
+
+    // #1512: the stats of the staged file name a digest; a plain download has none to name and reads none.
+    private fun countingStats(
+        calls: java.util.concurrent.atomic.AtomicInteger,
+        fail: Boolean = false,
+    ) = StagedDownloadSteps(
+        attributes = {
+            calls.incrementAndGet()
+            if (fail) throw IOException("the scanner holds the file")
+            Files.readAttributes(it, java.nio.file.attribute.BasicFileAttributes::class.java)
+        },
+    )
+
+    @Test
+    fun `plain downloads of many small files read no stats of the staged file`() =
+        runTest {
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+            val steps = countingStats(calls)
+
+            repeat(200) { i -> writeStagedDownload(ByteReadChannel(ByteArray(4096) { it.toByte() }), dir.resolve("s$i.bin"), 4096L, "test download", steps) }
+
+            assertEquals(0, calls.get())
+        }
+
+    @Test
+    fun `hashing downloads of many small files read the staged file's stats once each`() =
+        runTest {
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+            val steps = countingStats(calls)
+
+            repeat(200) { i ->
+                val got = stageDownload(ByteReadChannel(ByteArray(4096)), dir.resolve("h$i.bin"), 4096L, "test download", steps, java.security.MessageDigest.getInstance("SHA-256"))
+                assertEquals(Files.size(dir.resolve("h$i.bin")), got.stagedSize)
+                assertEquals(Files.getLastModifiedTime(dir.resolve("h$i.bin")).toMillis(), got.stagedMtimeMillis)
+            }
+
+            assertEquals(200, calls.get())
+        }
+
+    @Test
+    fun `a plain download is not failed by stats it does not need`() =
+        runTest {
+            Files.writeString(destination, "old")
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+
+            assertEquals(4L, writeStagedDownload(ByteReadChannel("data".toByteArray()), destination, 4L, "test download", countingStats(calls, fail = true)))
+
+            assertEquals("data", Files.readString(destination))
+        }
+
+    @Test
+    fun `a hashing download whose stats cannot be read fails and leaves the old file and no staging file`() =
+        runTest {
+            Files.writeString(destination, "old")
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+
+            assertFailsWith<IOException> {
+                stageDownload(ByteReadChannel("data".toByteArray()), destination, 4L, "test download", countingStats(calls, fail = true), java.security.MessageDigest.getInstance("SHA-256"))
+            }
+
+            assertEquals("old", Files.readString(destination))
+            assertEquals(listOf("f.bin"), folder())
+        }
+
+    // #1509: the mount's stall watchdog (DownloadStallWatchdog) sees a download's progress only in the staging file's size,
+    // sampled every tenth of its limit; the limit is 60 s at the least. This is that rule, on virtual time.
+    private class StallSeen(val atMs: Long) : Exception("no growth of the staging file for $STALL_LIMIT_MS ms (at $atMs ms)")
+
+    private fun stagedBytes(): Long {
+        if (Files.exists(destination)) return Files.size(destination)
+        return Files.list(dir).use { s ->
+            s.filter { it.fileName.toString().let { n -> n.startsWith("f.bin.") && n.endsWith(FrozenNames.STAGING_SUFFIX) } }
+                .map { Files.size(it) }
+                .toList()
+                .maxOrNull() ?: 0L
+        }
+    }
+
+    private suspend fun kotlinx.coroutines.test.TestScope.underStallWatch(attempt: suspend () -> Long): Long =
+        coroutineScope {
+            val poll = STALL_LIMIT_MS / 10
+            val watcher =
+                launch {
+                    var last = stagedBytes()
+                    var idle = 0L
+                    while (true) {
+                        delay(poll)
+                        val now = stagedBytes()
+                        if (now != last) {
+                            last = now
+                            idle = 0L
+                        } else {
+                            idle += poll
+                            if (idle >= STALL_LIMIT_MS) throw StallSeen(testScheduler.currentTime)
+                        }
+                    }
+                }
+            try {
+                attempt()
+            } finally {
+                watcher.cancel()
+            }
+        }
+
+    // The download runs on the test's own dispatcher and clock, so the body's seconds and the watchdog's are the same seconds.
+    private fun kotlinx.coroutines.test.TestScope.virtualSteps() =
+        StagedDownloadSteps(nanoTime = { testScheduler.currentTime * 1_000_000 }, io = EmptyCoroutineContext)
+
+    @Test
+    fun `a slow live body grows the staging file before the stall watchdog's limit`() =
+        runTest {
+            val chunk = ByteArray(8 * 1024) { (it % 251).toByte() }
+            val seconds = 130 // more than twice the limit
+            val body = ByteChannel()
+            launch {
+                repeat(seconds) {
+                    body.writeFully(chunk)
+                    body.flush()
+                    delay(1_000)
+                }
+                body.close()
+            }
+
+            val written = underStallWatch { writeStagedDownload(body, destination, seconds * 8L * 1024, "test download", virtualSteps()) }
+
+            assertEquals(seconds * 8L * 1024, written)
+        }
+
+    @Test
+    fun `a body whose input stops is still seen as stalled`() =
+        runTest {
+            val body = ByteChannel()
+            launch {
+                repeat(3) {
+                    body.writeFully(ByteArray(8 * 1024))
+                    body.flush()
+                    delay(1_000)
+                }
+                // The line goes quiet: no more bytes, no end.
+            }
+
+            val stall = assertFailsWith<StallSeen> { underStallWatch { writeStagedDownload(body, destination, 1L shl 20, "test download", virtualSteps()) } }
+
+            assertTrue(stall.atMs <= 3_000 + STALL_LIMIT_MS + STALL_LIMIT_MS / 10, "seen at ${stall.atMs} ms, the last byte came at 2,000 ms")
+            body.cancel(IOException("abandoned"))
+        }
+
+    private companion object {
+        const val STALL_LIMIT_MS = 60_000L
+    }
 }

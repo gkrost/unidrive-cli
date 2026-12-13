@@ -16,11 +16,16 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
 
 // The body arrives in chunks of a few KiB; they are gathered here so the file takes one write per 512 KiB, not one per chunk (#1407).
 private const val STAGED_DOWNLOAD_BUFFER_BYTES = 512 * 1024
+
+// The oldest gathered byte is written once a chunk arrives this much later. The stall watchdog sees a download's progress in its
+// file (60 s at the least), and a line of 8 KiB/s fills 512 KiB in 64 s: a slow but live body would look stalled (#1509).
+internal const val PENDING_MAX_AGE_NANOS = 1_000_000_000L
 private const val STAGING_SUFFIX = FrozenNames.STAGING_SUFFIX
 
 /**
@@ -86,6 +91,9 @@ internal class StagedDownloadSteps(
     },
     val windows: Boolean = Os.isWindows(),
     val delayMs: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    val nanoTime: () -> Long = System::nanoTime,
+    val io: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
+    val attributes: (Path) -> BasicFileAttributes = { Files.readAttributes(it, BasicFileAttributes::class.java) },
 )
 
 internal suspend fun writeStagedDownload(
@@ -97,7 +105,7 @@ internal suspend fun writeStagedDownload(
 ): Long = stageDownload(channel, destination, declaredBytes, what, steps, null).bytes
 
 @Suppress("TooGenericExceptionCaught") // whatever fails (an Error too), the staging file goes and the failure is rethrown unchanged
-private suspend fun stageDownload(
+internal suspend fun stageDownload(
     channel: ByteReadChannel,
     destination: Path,
     declaredBytes: Long?,
@@ -105,7 +113,7 @@ private suspend fun stageDownload(
     steps: StagedDownloadSteps,
     digest: MessageDigest?,
 ): StagedDownloadResult =
-    withContext(Dispatchers.IO) {
+    withContext(steps.io) {
         // gkrost/unidrive-cli#1207: only when missing (createDirectories on an existing folder throws and catches an
         // exception inside the JDK, and every download after the first into a folder paid for it).
         ensureDirectory(destination.parent)
@@ -122,6 +130,7 @@ private suspend fun stageDownload(
                     val buf = ByteArray(STAGED_DOWNLOAD_BUFFER_BYTES)
                     var n = 0L
                     var filled = 0
+                    var pendingSince = 0L
                     fun drain() {
                         digest?.update(buf, 0, filled)
                         val bytes = ByteBuffer.wrap(buf, 0, filled)
@@ -132,8 +141,10 @@ private suspend fun stageDownload(
                     while (true) {
                         val r = channel.readAvailable(buf, filled, buf.size - filled)
                         if (r <= 0) break
+                        val now = steps.nanoTime()
+                        if (filled == 0) pendingSince = now
                         filled += r
-                        if (filled == buf.size) drain()
+                        if (filled == buf.size || now - pendingSince >= PENDING_MAX_AGE_NANOS) drain()
                     }
                     if (filled > 0) drain()
                     // Only a body that is complete is worth the flush; a failed one is deleted below.
@@ -151,11 +162,11 @@ private suspend fun stageDownload(
                     declaredBytes = declaredBytes,
                 )
             }
-            // The stats of the finished file, read before it moves: the move keeps them, and nothing else holds this name.
-            val stagedSize = Files.size(staging)
-            val stagedMtime = Files.getLastModifiedTime(staging).toMillis()
+            // The stats of the finished file name the digest, so only a hashing download reads them, in one call, before the move
+            // (the move keeps them, and nothing else holds this name). The plain download's result is only its byte count.
+            val stats = digest?.let { steps.attributes(staging) }
             withLocalIoRetry(delayMs = steps.delayMs, windows = steps.windows) { steps.move(staging, destination) }
-            StagedDownloadResult(written, digest?.let { HexFormat.of().formatHex(it.digest()) }, stagedSize, stagedMtime)
+            StagedDownloadResult(written, digest?.let { HexFormat.of().formatHex(it.digest()) }, stats?.size() ?: 0L, stats?.lastModifiedTime()?.toMillis() ?: 0L)
         } catch (e: Throwable) {
             val held = runCatching { Files.size(staging) > 0L }.getOrDefault(false)
             // A cleanup that fails (the same scanner holds the staging file) must not replace the failure that matters.
