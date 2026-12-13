@@ -26,10 +26,11 @@ class DeleteSweepBarModelTest {
 
     /**
      * The store's at-rest seal. The model checks the bar, not the seal, and every sequence writes the record several
-     * times. Through the platform's own protector (DPAPI on Windows) the test took 48 s of its 60 s budget on one
-     * machine, 11 s with this one (gkrost/universal-drive-core#1502). The owner-only file protector is what a host
-     * without a platform store uses, so the record is still written and reloaded (`RESTART`); the platform seal is
-     * covered by `DeleteSweepAuthorizationsTest`.
+     * times. Through the platform's keyed protector the test took 48-60 s of its 60 s budget on Windows (thread dumps sit
+     * mostly in the guard that reads the previous record before each write, some in DPAPI); with this one it takes
+     * 11-19 s (gkrost/universal-drive-core#1502). The owner-only file protector is what a host without a platform store
+     * uses, so the record is still written and reloaded (`RESTART`); the platform seal is covered by
+     * `DeleteSweepAuthorizationsTest`.
      */
     private val atRest = OwnerOnlyFileProtector
 
