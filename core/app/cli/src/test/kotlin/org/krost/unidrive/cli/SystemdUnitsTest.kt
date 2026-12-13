@@ -2,6 +2,7 @@ package org.krost.unidrive.cli
 
 import org.junit.Assume.assumeTrue
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
@@ -47,7 +48,7 @@ class SystemdUnitsTest {
 
     @Test
     fun profile_template_runs_autostart_for_the_instance_and_treats_sigterm_as_a_clean_stop() {
-        val d = directives(unit("unidrive@.service"))
+        val d = directives(unit("universal-drive@.service"))
         assertTrue("ExecStart=%h/.local/bin/unidrive -p %i autostart" in d)
         assertTrue(d.any { it.startsWith("SuccessExitStatus=") && "143" in it })
         assertTrue("NoNewPrivileges=yes" in d)
@@ -55,14 +56,14 @@ class SystemdUnitsTest {
 
     @Test
     fun single_unit_keeps_running_autostart_for_the_default_profile() {
-        val d = directives(unit("unidrive.service"))
+        val d = directives(unit("universal-drive.service"))
         assertTrue("ExecStart=%h/.local/bin/unidrive autostart" in d)
         assertTrue(d.any { it.startsWith("SuccessExitStatus=") && "143" in it })
     }
 
     @Test
     fun mount_template_clears_a_dead_mount_around_the_run_and_keeps_privileges_for_fusermount() {
-        val d = directives(unit("unidrive-mount@.service"))
+        val d = directives(unit("universal-drive-mount@.service"))
         // Only a DEAD endpoint is cleared before the start: test -e fails for ENOTCONN, and a live mount
         // started by hand at the same directory is left alone. After a stop the endpoint is ours, so the
         // ExecStopPost unmount stays broad. systemd expands ${UNIDRIVE_MOUNTPOINT} before sh parses the
@@ -81,7 +82,7 @@ class SystemdUnitsTest {
 
     @Test
     fun every_unit_bounds_its_restart_loop_and_keeps_a_refusal_a_clean_stop() {
-        for (name in listOf("unidrive.service", "unidrive@.service", "unidrive-mount@.service")) {
+        for (name in listOf("universal-drive.service", "universal-drive@.service", "universal-drive-mount@.service")) {
             val d = directives(unit(name))
             // Without a start limit the default is 5 starts in 10 s, which a 30 s RestartSec can never
             // reach: a failing start restarted at a fixed interval for ever. Five per hour, the delay
@@ -99,7 +100,7 @@ class SystemdUnitsTest {
     @Test
     fun mount_startpre_guard_is_valid_shell() {
         assumeTrue("embedded sh script: sh -n only exists on Linux", System.getProperty("os.name").lowercase().contains("linux"))
-        val line = directives(unit("unidrive-mount@.service")).first { it.startsWith("ExecStartPre=") }
+        val line = directives(unit("universal-drive-mount@.service")).first { it.startsWith("ExecStartPre=") }
         val script = line.substringAfter("sh -c '").substringBeforeLast("'")
         val guard = dir.resolve("startpre-guard.sh")
         Files.writeString(guard, script)
@@ -110,23 +111,106 @@ class SystemdUnitsTest {
     }
 
     @Test
-    fun install_places_all_units_and_uninstall_removes_them() {
-        assumeTrue("install.sh: Linux only", System.getProperty("os.name").lowercase().contains("linux"))
-        val bin = Files.createDirectories(dir.resolve("bin"))
-        val fake = bin.resolve("systemctl")
-        Files.writeString(fake, "#!/bin/sh\nexit 0\n")
-        fake.toFile().setExecutable(true)
-        val jar = dir.resolve("unidrive-1.jar")
-        Files.writeString(jar, "jar")
+    fun the_mount_template_pulls_in_and_follows_the_profile_unit_by_its_current_name() {
+        val d = directives(unit("universal-drive-mount@.service"))
+        assertTrue("After=universal-drive@%i.service network-online.target" in d, "$d")
+        assertTrue("Wants=universal-drive@%i.service network-online.target" in d, "$d")
+    }
 
-        run("install.sh", jar.toString())
-        val unitDir = home.resolve(".config/systemd/user")
-        val names = listOf("unidrive.service", "unidrive@.service", "unidrive-mount@.service")
-        names.forEach { assertTrue(Files.exists(unitDir.resolve(it)), "$it installed") }
+    @Test
+    fun the_units_name_no_old_unit_and_declare_no_alias() {
+        // The old names are alias symlinks install.sh places outside the config directory: an Alias= line would make
+        // `systemctl enable` link them beside the unit, where `disable` deletes them again and `enable` by the old
+        // name is refused.
+        for (name in currentNames) {
+            val d = directives(unit(name))
+            assertFalse(d.any { it.startsWith("Alias=") }, "$name: $d")
+            assertFalse(d.any { Regex("""unidrive(-mount)?@?[^ ]*\.service""").containsMatchIn(it) }, "$name names an old unit: $d")
+        }
+    }
+
+    @Test
+    fun install_places_the_units_and_the_old_names_as_aliases_and_uninstall_removes_both() {
+        assumeTrue("install.sh: Linux only", isLinux())
+        installFakeSystemctl()
+        run("install.sh", fakeJar().toString())
+        currentNames.forEach {
+            assertTrue(Files.isRegularFile(unitDir().resolve(it), LinkOption.NOFOLLOW_LINKS), "$it installed")
+        }
+        oldToCurrent.forEach { (old, current) ->
+            val alias = aliasDir().resolve(old)
+            assertTrue(Files.isSymbolicLink(alias), "$old is an alias symlink")
+            assertEquals(unitDir().resolve(current), Files.readSymbolicLink(alias), "$old points at $current")
+            assertFalse(Files.exists(unitDir().resolve(old), LinkOption.NOFOLLOW_LINKS), "no $old in the config dir")
+        }
 
         run("uninstall.sh")
-        names.forEach { assertFalse(Files.exists(unitDir.resolve(it)), "$it removed") }
+        (currentNames + oldToCurrent.keys).forEach {
+            assertFalse(Files.exists(unitDir().resolve(it), LinkOption.NOFOLLOW_LINKS), "$it removed from the config dir")
+            assertFalse(Files.exists(aliasDir().resolve(it), LinkOption.NOFOLLOW_LINKS), "$it removed from the alias dir")
+        }
     }
+
+    @Test
+    fun an_upgrade_moves_the_enablement_links_to_the_current_names_and_leaves_other_units_alone() {
+        assumeTrue("install.sh: Linux only", isLinux())
+        installFakeSystemctl()
+        // The layout of an install before the rename, enabled with `systemctl --user enable`, plus a unit of the
+        // user's own whose name starts the same way.
+        val wants = Files.createDirectories(unitDir().resolve("default.target.wants"))
+        for (old in oldToCurrent.keys + "unidrive-mount.service") Files.writeString(unitDir().resolve(old), "[Service]\n")
+        val oldLinks =
+            mapOf(
+                "unidrive.service" to "unidrive.service",
+                "unidrive@work.service" to "unidrive@.service",
+                "unidrive-mount@work.service" to "unidrive-mount@.service",
+                "unidrive-mount.service" to "unidrive-mount.service",
+            )
+        oldLinks.forEach { (link, target) -> Files.createSymbolicLink(wants.resolve(link), unitDir().resolve(target)) }
+
+        run("install.sh", fakeJar().toString())
+        val moved =
+            mapOf(
+                "universal-drive.service" to "universal-drive.service",
+                "universal-drive@work.service" to "universal-drive@.service",
+                "universal-drive-mount@work.service" to "universal-drive-mount@.service",
+            )
+        moved.forEach { (link, target) ->
+            assertEquals(unitDir().resolve(target), Files.readSymbolicLink(wants.resolve(link)), "$link moved")
+        }
+        for (link in oldLinks.keys - "unidrive-mount.service") {
+            assertFalse(Files.exists(wants.resolve(link), LinkOption.NOFOLLOW_LINKS), "$link gone")
+        }
+        assertEquals(unitDir().resolve("unidrive-mount.service"), Files.readSymbolicLink(wants.resolve("unidrive-mount.service")))
+        assertTrue(Files.isRegularFile(unitDir().resolve("unidrive-mount.service")), "the user's own unit stays")
+
+        run("uninstall.sh")
+        (moved.keys + oldLinks.keys - "unidrive-mount.service").forEach {
+            assertFalse(Files.exists(wants.resolve(it), LinkOption.NOFOLLOW_LINKS), "$it removed")
+        }
+    }
+
+    private val currentNames = listOf("universal-drive.service", "universal-drive@.service", "universal-drive-mount@.service")
+    private val oldToCurrent =
+        mapOf(
+            "unidrive.service" to "universal-drive.service",
+            "unidrive@.service" to "universal-drive@.service",
+            "unidrive-mount@.service" to "universal-drive-mount@.service",
+        )
+
+    private fun isLinux() = System.getProperty("os.name").lowercase().contains("linux")
+
+    private fun unitDir(): Path = home.resolve(".config/systemd/user")
+
+    private fun aliasDir(): Path = home.resolve(".local/share/systemd/user")
+
+    private fun installFakeSystemctl() {
+        val fake = Files.createDirectories(dir.resolve("bin")).resolve("systemctl")
+        Files.writeString(fake, "#!/bin/sh\nexit 0\n")
+        fake.toFile().setExecutable(true)
+    }
+
+    private fun fakeJar(): Path = dir.resolve("unidrive-1.jar").also { Files.writeString(it, "jar") }
 
     private fun run(script: String, vararg args: String) {
         val pb = ProcessBuilder(listOf("bash", distDir().resolve(script).toString()) + args).redirectErrorStream(true)

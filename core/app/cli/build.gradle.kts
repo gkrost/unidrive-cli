@@ -1,4 +1,5 @@
 import java.net.URLClassLoader
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -705,10 +706,15 @@ fun deployLinux(
     // archive#1076: stop every active unidrive unit (the daemon, the per-profile and the mount instances) before the jar they
     // run is replaced, and start exactly those again afterwards, as dist/install.sh does; one stop and one start call.
     val activeUnits =
-        run("systemctl", "--user", "list-units", "--state=active", "--no-legend", "--plain", "unidrive*.service", ignoreExit = true)
-            .lines()
+        run(
+            "systemctl", "--user", "list-units", "--state=active", "--no-legend", "--plain",
+            "unidrive*.service", "universal-drive*.service", ignoreExit = true,
+        ).lines()
             .map { it.trim().substringBefore(' ') }
-            .filter { it.startsWith("unidrive") && it.endsWith(".service") }
+            .filter {
+                (it.startsWith("unidrive") && it.endsWith(".service")) ||
+                    (it.startsWith("universal-drive") && it.endsWith(".service"))
+            }
     if (activeUnits.isNotEmpty()) run("systemctl", "--user", "stop", *activeUnits.toTypedArray(), ignoreExit = true)
 
     // Sweep legacy / stale jars before the copy (mirrors deployWindows).
@@ -745,22 +751,70 @@ fun deployLinux(
 
     // archive#1076: the units are dist/'s, the files dist/install.sh copies, so a deploy never swaps a hardened unit with its
     // vault credential for a different one (the old inline unit read the passphrase from an env file and had no hardening).
+    // The old unit names become alias symlinks and their enablement links move to the current names, the layout
+    // dist/install.sh writes (see the notes there).
     val distDir = launcherDir.parentFile
-    val unitFiles = listOf("unidrive.service", "unidrive@.service", "unidrive-mount@.service")
-    for (unit in unitFiles) distDir.resolve(unit).copyTo(File(systemdDir, unit), overwrite = true)
+    val aliasDir = file("$home/.local/share/systemd/user")
+    aliasDir.mkdirs()
+    for ((old, unit) in unitAliases) {
+        distDir.resolve(unit).copyTo(File(systemdDir, unit), overwrite = true)
+        File(systemdDir, old).delete()
+        val alias = aliasDir.toPath().resolve(old)
+        Files.deleteIfExists(alias)
+        Files.createSymbolicLink(alias, File(systemdDir, unit).toPath())
+    }
+    systemdDir
+        .listFiles { f -> f.isDirectory && (f.name.endsWith(".wants") || f.name.endsWith(".requires")) }
+        ?.forEach { dir ->
+            dir.listFiles()?.forEach { link ->
+                val linkPath = link.toPath()
+                val renamed = currentUnitName(link.name)
+                val target = if (Files.isSymbolicLink(linkPath)) unitAliases[Files.readSymbolicLink(linkPath).fileName.toString()] else null
+                // Only a link to a shipped unit file moves: a unit of the user's own with a similar name stays.
+                if (renamed != null && target != null) {
+                    val moved = dir.toPath().resolve(renamed)
+                    Files.deleteIfExists(moved)
+                    Files.createSymbolicLink(moved, File(systemdDir, target).toPath())
+                    Files.delete(linkPath)
+                    println("[deploy] moved ${dir.name}/${link.name} to $renamed")
+                }
+            }
+        }
 
     run("systemctl", "--user", "daemon-reload")
 
-    if (activeUnits.isNotEmpty()) {
-        run("systemctl", "--user", "start", *activeUnits.toTypedArray())
-        println("Restarted: ${activeUnits.joinToString(" ")}")
+    val restartUnits = activeUnits.map { currentUnitName(it) ?: it }.distinct()
+    if (restartUnits.isNotEmpty()) {
+        run("systemctl", "--user", "start", *restartUnits.toTypedArray())
+        println("Restarted: ${restartUnits.joinToString(" ")}")
     }
 
     println("Deployed unidrive $projectVersion:")
     println("  JAR:      $targetJar")
     println("  Launcher: $launcher")
-    println("  Units:    ${unitFiles.joinToString(", ") { File(systemdDir, it).path }} (from dist/)")
+    println("  Units:    ${unitAliases.values.joinToString(", ") { File(systemdDir, it).path }} (from dist/)")
+    println("  Aliases:  ${unitAliases.keys.joinToString(", ") { File(aliasDir, it).path }}")
 }
+
+// The shipped units by their old names, which stay aliases until the second engine release after the rename.
+val unitAliases =
+    linkedMapOf(
+        "unidrive.service" to "universal-drive.service",
+        "unidrive@.service" to "universal-drive@.service",
+        "unidrive-mount@.service" to "universal-drive-mount@.service",
+    )
+
+// The current name of a shipped unit given by an old name, an instance included; null for any other unit.
+fun currentUnitName(unit: String): String? =
+    unitAliases.entries.firstNotNullOfOrNull { (old, current) ->
+        val oldStem = old.removeSuffix(".service")
+        when {
+            unit == old -> current
+            oldStem.endsWith("@") && unit.startsWith(oldStem) && unit.endsWith(".service") ->
+                current.removeSuffix(".service") + unit.removePrefix(oldStem)
+            else -> null
+        }
+    }
 
 dependencies {
     implementation(project(":app:core"))

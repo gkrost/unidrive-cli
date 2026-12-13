@@ -1,6 +1,6 @@
 # Latency-driven slowdown of an HTTP budget: measurements and proposal
 
-**Status:** measured, not implemented. `LatencyController` exists only in the test sources of `:app:core`; `HttpRetryBudget` is unchanged. The live checks at the end are not done, and no issue tracks them.
+**Status:** measured, not implemented. `LatencyController` exists only in the test sources of `:app:core`; `HttpRetryBudget` is unchanged. The live checks at the end are not done; #1520 tracks them and the storm-threshold lever.
 
 `HttpRetryBudget` reacts to refusals: four 429/503 within 20 s open its circuit and halve its permits, and five
 quiet minutes give one permit back. The idea measured here reacts earlier: when the provider's response times rise

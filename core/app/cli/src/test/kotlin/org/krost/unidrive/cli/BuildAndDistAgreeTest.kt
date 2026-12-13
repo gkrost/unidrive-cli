@@ -38,9 +38,29 @@ class BuildAndDistAgreeTest {
         val gradle = text("core/app/cli/build.gradle.kts")
         assertFalse("[Service]" in gradle, "an inline unit in the build would drift from dist/ again")
         assertFalse("ExecStart=" in gradle)
-        for (unit in listOf("unidrive.service", "unidrive@.service", "unidrive-mount@.service")) {
+        for (unit in listOf("universal-drive.service", "universal-drive@.service", "universal-drive-mount@.service")) {
             assertTrue("\"$unit\"" in gradle, "deployLinux copies $unit")
             assertTrue(Files.exists(repoRoot().resolve("dist/$unit")), "dist/$unit exists")
         }
+    }
+
+    @Test
+    fun the_gradle_deploy_and_install_sh_keep_the_same_old_unit_names_as_aliases() {
+        val gradle = text("core/app/cli/build.gradle.kts")
+        val install = text("dist/install.sh")
+        val aliases =
+            listOf(
+                "unidrive.service" to "universal-drive.service",
+                "unidrive@.service" to "universal-drive@.service",
+                "unidrive-mount@.service" to "universal-drive-mount@.service",
+            )
+        for ((old, current) in aliases) {
+            assertTrue("\"$old\" to \"$current\"" in gradle, "deployLinux aliases $old to $current")
+            assertFalse(Files.exists(repoRoot().resolve("dist/$old")), "dist/ ships no unit under the old name $old")
+        }
+        assertTrue(
+            "for old in ${aliases.joinToString(" ") { it.first }}; do" in install,
+            "install.sh links the same old names",
+        )
     }
 }

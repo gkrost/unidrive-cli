@@ -97,7 +97,7 @@ installs a released one and checks the `.sha256` and `.asc` files next to it (th
 Installs to:
 - `~/.local/bin/unidrive`
 - `~/.local/lib/unidrive/unidrive-<version>.jar` and `jvm-flags.txt`
-- `~/.config/systemd/user/unidrive.service`, `unidrive@.service` and `unidrive-mount@.service` (none is enabled)
+- `~/.config/systemd/user/universal-drive.service`, `universal-drive@.service` and `universal-drive-mount@.service` (none is enabled), with the old names `unidrive.service`, `unidrive@.service` and `unidrive-mount@.service` as aliases in `~/.local/share/systemd/user/` until the second engine release after the rename ([`dist/README.md`](dist/README.md#old-unit-names))
 
 The Linux FUSE co-daemon (`unidrive-mount`) is not part of this repository or installer; it comes from
 [`unidrive-mount-linux`](https://github.com/gkrost/unidrive-mount-linux).
@@ -105,7 +105,7 @@ The Linux FUSE co-daemon (`unidrive-mount`) is not part of this repository or in
 Start daemon:
 ```bash
 systemctl --user daemon-reload
-systemctl --user enable --now unidrive.service
+systemctl --user enable --now universal-drive.service
 ```
 
 The installed unit runs `unidrive autostart`: mirror profiles use `sync --watch`, while mount profiles use `daemon run`. This keeps the background process aligned with the selected profile's fixed mode.
