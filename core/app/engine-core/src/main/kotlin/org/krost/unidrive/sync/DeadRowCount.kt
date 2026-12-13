@@ -44,9 +44,10 @@ internal class DeadRowCount {
         scan: () -> Long,
     ): Long {
         if (count == UNKNOWN || dataVersion != version || nowNanos - countedAtNanos > MAX_AGE.toNanos()) {
+            val scanned = scan() // a failed scan changes nothing: the next ask still sees the foreign commit
             version = dataVersion // read before the scan: a commit in between shows as another version at the next ask
             scans++
-            count = scan()
+            count = scanned
             countedAtNanos = nowNanos
         }
         return count

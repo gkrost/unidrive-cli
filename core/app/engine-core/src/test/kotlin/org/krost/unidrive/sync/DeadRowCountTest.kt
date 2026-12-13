@@ -10,6 +10,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -188,6 +189,33 @@ class DeadRowCountTest {
         assertEquals(4, count.get(1, 12 * minute) { table }, "forgotten: counted")
         assertEquals(7, count.get(2, 12 * minute) { 7 }, "another data version: counted")
         assertEquals(3, count.scans - 1, "three counts after the first")
+    }
+
+    @Test
+    fun `a failed scan consumes no foreign commit, the next ask counts again`() {
+        val count = DeadRowCount()
+        assertEquals(5, count.get(1, 0) { 5 })
+        assertFailsWith<java.sql.SQLException> { count.get(2, 0) { throw java.sql.SQLException("busy") } }
+        assertEquals(9, count.get(2, 0) { 9 }, "the foreign commit is still unseen: counted, not the number from before it")
+        assertEquals(2, count.scans, "only the scans that returned count")
+    }
+
+    @Test
+    fun `a scan that fails on a never counted gauge leaves it unknown`() {
+        val count = DeadRowCount()
+        assertFailsWith<java.sql.SQLException> { count.get(1, 0) { throw java.sql.SQLException("busy") } }
+        count.add(3) // a write while unknown moves nothing
+        assertEquals(7, count.get(1, 0) { 7 }, "still unknown: counted")
+        assertEquals(1, count.scans)
+    }
+
+    @Test
+    fun `a commit during a successful scan makes the next ask count again`() {
+        val count = DeadRowCount()
+        var dataVersion = 1L
+        assertEquals(5, count.get(dataVersion, 0) { dataVersion = 2; 5 }, "the version passed in was read before the scan")
+        assertEquals(6, count.get(dataVersion, 0) { 6 }, "the commit in between shows as another version: counted")
+        assertEquals(2, count.scans)
     }
 
     @Test
