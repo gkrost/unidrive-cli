@@ -203,9 +203,14 @@ class S3Provider(
     }
 
     // #1406: the SHA-256 of the body is taken as it is written, so a row that owes one (an object of several parts has no MD5 to
-    // name it) is not hashed by a second read of the whole file; the stats are the file's when it was hashed.
+    // name it) is not hashed by a second read of the whole file; the stats are the file's when it was hashed. A caller that discards
+    // the digest (an MD5-named row, X-tra's ciphertext) gets the plain download: this receipt names nothing else.
     override suspend fun downloadWithHash(remotePath: String, destination: Path, targetMtimeMillis: Long?): DownloadReceipt =
-        api.getHashing(keyOf(remotePath), destination, remotePath).let { DownloadReceipt(it.bytes, it.sha256, it.stagedSize, it.stagedMtimeMillis) }
+        if (!org.krost.unidrive.plaintextDigestWanted()) {
+            DownloadReceipt(download(remotePath, destination))
+        } else {
+            api.getHashing(keyOf(remotePath), destination, remotePath).let { DownloadReceipt(it.bytes, it.sha256, it.stagedSize, it.stagedMtimeMillis) }
+        }
 
     override suspend fun downloadByIdWithHash(remoteId: String, remotePath: String, destination: Path, targetMtimeMillis: Long?): DownloadReceipt =
         downloadWithHash(remotePath, destination, targetMtimeMillis)
