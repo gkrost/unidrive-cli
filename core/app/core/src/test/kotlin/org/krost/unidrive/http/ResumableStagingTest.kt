@@ -405,4 +405,79 @@ class ResumableStagingTest {
 
         assertContentEquals(big, Files.readAllBytes(destination))
     }
+
+    // #1509: the stall watchdog sees a download's progress only in the file; at 8 KiB/s a 512 KiB buffer would hold it still for 64 s.
+    @Test
+    fun `a slow live write stream reaches the partial within two seconds`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, ResumeIdentity("item-1", "etag-A", 10L * 1024 * 1024)))
+        var nowMs = 0L
+        staging.clockNanos = { nowMs * 1_000_000 }
+        val chunk = ByteArray(8 * 1024)
+        var lastSize = 0L
+        var lastGrowthMs = 0L
+        var longestStillMs = 0L
+        for (second in 0 until 130) {
+            nowMs = second * 1_000L
+            staging.write(chunk, 0, chunk.size)
+            val size = Files.size(staging.partialPath)
+            if (size != lastSize) {
+                longestStillMs = maxOf(longestStillMs, nowMs - lastGrowthMs)
+                lastSize = size
+                lastGrowthMs = nowMs
+            }
+        }
+        staging.discard()
+
+        assertTrue(longestStillMs <= 2_000, "the partial stood still for $longestStillMs ms while 8 KiB arrived every second")
+    }
+
+    @Test
+    fun `a failed record waits a whole interval before the partial is forced again`() {
+        val destination = dir.resolve("g.bin")
+        val id = ResumeIdentity("item-1", "etag-A", 512L * 1024 * 1024)
+        val staging = assertNotNull(ResumableStaging.open(destination, id))
+        var forces = 0
+        staging.forceData = { forces++ }
+        // A non-empty folder where the record goes: moving the record over it fails, as a scanner's lock does on Windows.
+        val sidecar = dir.resolve("g.bin" + ResumableStaging.SIDECAR_SUFFIX)
+        Files.createDirectories(sidecar)
+        Files.write(sidecar.resolve("keep"), ByteArray(1))
+        val mib = ByteArray(1024 * 1024) { (it % 251).toByte() }
+        val small = ByteArray(8 * 1024)
+
+        repeat(64) { staging.write(mib, 0, mib.size) } // 64 MiB: the first record is due, and fails
+        assertEquals(1, forces)
+        repeat(128) { staging.write(small, 0, small.size) } // one MiB more, in the chunks a network hands over
+        assertEquals(1, forces, "a failed record must not force the partial on every small write")
+
+        sidecar.toFile().deleteRecursively()
+        repeat(63) { staging.write(mib, 0, mib.size) } // 128 MiB: the next record is due 64 MiB after the failed one
+        assertEquals(2, forces)
+        assertEquals(128L * 1024 * 1024, staging.offset)
+        assertEquals(staging.offset, Files.size(staging.partialPath), "the record follows a flush")
+        assertEquals(staging.offset, ResumableStaging.keptOffset(destination, id), "the record names the flushed prefix")
+
+        staging.write(small, 0, small.size)
+        staging.release() // the last record is not held back by the interval
+        assertEquals(3, forces)
+        assertEquals(128L * 1024 * 1024 + small.size, ResumableStaging.keptOffset(destination, id))
+    }
+
+    @Test
+    fun `a data write that fails at a checkpoint fails the transfer`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, ResumeIdentity("item-1", "etag-A", 512L * 1024 * 1024)))
+        staging.forceData = {}
+        val mib = ByteArray(1024 * 1024)
+        repeat(63) { staging.write(mib, 0, mib.size) }
+        staging.write(mib, 0, 512 * 1024) // written through: 63.5 MiB in the file
+        staging.write(mib, 0, 512 * 1024 - 4096) // gathered
+        var writes = 0
+        staging.writeAt = { c, b, at -> if (++writes == 2) throw IOException("no space left on device") else c.write(b, at) }
+
+        // 4 KiB fill the buffer (its write takes the file to 64 MiB, a record is due); the other 4 KiB are written before the record, and fail.
+        assertFailsWith<IOException> { staging.write(mib, 0, 8 * 1024) }
+
+        assertEquals(64L * 1024 * 1024, staging.offset, "the offset is what the file holds")
+        staging.discard()
+    }
 }
