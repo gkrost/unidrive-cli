@@ -423,10 +423,7 @@ open class Main : Runnable {
 
         val provider =
             try {
-                factory.create(properties, tokenPath)
-            } catch (e: IllegalArgumentException) {
-                // create only builds the provider from the profile's values (no I/O): a value it refuses is a config error, exit 78.
-                throw e as? ConfigValueException ?: ConfigValueException("[providers.$profileName] ${e.message ?: "invalid profile value"}")
+                factory.createRefusingBadValues(profileName, properties, tokenPath)
             } catch (e: org.krost.unidrive.ConfigurationException) {
                 val line = configurationErrorLine(profileName, type, e.message)
                 if (isNonInteractive) throw LifecycleError("configuration_error", line, e)
