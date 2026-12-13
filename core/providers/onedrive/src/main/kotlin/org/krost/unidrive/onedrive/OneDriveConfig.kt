@@ -25,6 +25,10 @@ data class OneDriveConfig(
     // Size of one upload-session fragment, in MiB (profile key upload_fragment_mb); see [resolveUploadFragmentMib].
     val uploadFragmentMib: Int = DEFAULT_UPLOAD_FRAGMENT_MIB,
 ) {
+    init {
+        requireUploadFragmentMib(uploadFragmentMib) // a direct construction or copy is held to what the profile key is
+    }
+
     companion object {
         /** The fragment size of an upload session when the profile does not name one. */
         const val DEFAULT_UPLOAD_FRAGMENT_MIB = 10
@@ -47,6 +51,11 @@ data class OneDriveConfig(
             val mib =
                 text.toIntOrNull()
                     ?: throw IllegalArgumentException("$UPLOAD_FRAGMENT_KEY must be a whole number of MiB (a multiple of $FRAGMENT_STEP_MIB, up to $FRAGMENT_MAX_MIB), got '$text'")
+            return requireUploadFragmentMib(mib)
+        }
+
+        /** [mib] when it is a fragment size Graph takes (a multiple of 5 MiB between 5 and 50); otherwise IllegalArgumentException. */
+        fun requireUploadFragmentMib(mib: Int): Int {
             require(mib in FRAGMENT_STEP_MIB..FRAGMENT_MAX_MIB && mib % FRAGMENT_STEP_MIB == 0) {
                 "$UPLOAD_FRAGMENT_KEY must be a multiple of $FRAGMENT_STEP_MIB MiB between $FRAGMENT_STEP_MIB and $FRAGMENT_MAX_MIB (Graph wants multiples of 320 KiB), got $mib"
             }

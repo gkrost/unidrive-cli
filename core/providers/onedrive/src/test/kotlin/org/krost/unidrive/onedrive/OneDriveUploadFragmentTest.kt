@@ -3,11 +3,13 @@ package org.krost.unidrive.onedrive
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.AfterTest
@@ -66,6 +68,90 @@ class OneDriveUploadFragmentTest {
         factory.create(mapOf("upload_fragment_mb" to "20"), tokenDir).close()
         factory.create(emptyMap(), tokenDir).close()
         assertFailsWith<IllegalArgumentException> { factory.create(mapOf("upload_fragment_mb" to "7"), tokenDir) }
+    }
+
+    @Test
+    fun `a config constructed directly refuses a fragment size Graph would refuse`() {
+        for (bad in listOf(0, 7, 55)) {
+            assertFailsWith<IllegalArgumentException>("$bad MiB must be refused") { OneDriveConfig(tokenPath = tokenDir, uploadFragmentMib = bad) }
+        }
+        assertEquals(25, OneDriveConfig(tokenPath = tokenDir, uploadFragmentMib = 25).uploadFragmentMib)
+    }
+
+    @Test
+    fun `a config copied with a fragment size Graph would refuse is refused`() {
+        val valid = OneDriveConfig(tokenPath = tokenDir)
+        for (bad in listOf(0, 7, 55)) {
+            assertFailsWith<IllegalArgumentException>("$bad MiB must be refused") { valid.copy(uploadFragmentMib = bad) }
+        }
+        assertEquals(30, valid.copy(uploadFragmentMib = 30).uploadFragmentMib)
+    }
+
+    @Test
+    fun `a session resumed at 10 MiB with 30 MiB fragments sends 10 to 40 then only the last 5 MiB after a lost answer`() =
+        runTest {
+            val mib = 1024L * 1024L
+            val fileSize = 45 * mib
+            val local = TestScratch.file(tokenDir, "resume-fragments", ".bin")
+            Files.write(local, ByteArray(fileSize.toInt()) { 3 })
+            val uploadUrl = "https://upload.example/resume-fragments"
+            // A session an earlier attempt opened (with 10 MiB fragments): the server holds its first 10 MiB.
+            UploadSessionStore(tokenDir).put("/big.bin", uploadUrl, java.time.Instant.now().plusSeconds(3600), fileSize, Files.getLastModifiedTime(local).toMillis(), conflictBehavior = "replace")
+            val ranges = mutableListOf<String?>()
+            val probeAnswers = ArrayDeque(listOf(10 * mib, 40 * mib))
+            var sessionsCreated = 0
+            var lost = false
+            val engine =
+                MockEngine { request ->
+                    when {
+                        request.method == HttpMethod.Post && request.url.encodedPath.endsWith("/createUploadSession") -> {
+                            sessionsCreated++
+                            respond("{}", HttpStatusCode.InternalServerError, jsonHeaders())
+                        }
+                        request.method == HttpMethod.Get && request.url.toString() == uploadUrl ->
+                            respond("""{"nextExpectedRanges":["${probeAnswers.removeFirst()}-"],"expirationDateTime":"2030-01-01T00:00:00Z"}""", HttpStatusCode.OK, jsonHeaders())
+                        request.method == HttpMethod.Put && request.url.toString() == uploadUrl -> {
+                            ranges += request.headers["Content-Range"]
+                            request.body.toByteArray() // the server takes the whole fragment
+                            when {
+                                !lost -> {
+                                    lost = true
+                                    throw IOException("the server prematurely closed the connection") // committed, the answer lost
+                                }
+                                else -> respond("""{"id":"big-id","name":"big.bin","size":$fileSize,"file":{"mimeType":"application/octet-stream"}}""", HttpStatusCode.Created, jsonHeaders())
+                            }
+                        }
+                        else -> respond("{}", HttpStatusCode.OK, jsonHeaders())
+                    }
+                }
+            val source = CountingUploadSource(org.krost.unidrive.PathUploadSource(local))
+            val service = GraphApiService(config = OneDriveConfig(tokenPath = tokenDir, uploadFragmentMib = 30), httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" })
+            try {
+                assertEquals("big-id", service.uploadLargeFileFrom(source, "/big.bin", conflictBehavior = "replace").id)
+            } finally {
+                service.close()
+            }
+
+            assertEquals(0, sessionsCreated, "the stored session is resumed, not replaced")
+            assertEquals(
+                listOf<String?>("bytes ${10 * mib}-${40 * mib - 1}/$fileSize", "bytes ${40 * mib}-${45 * mib - 1}/$fileSize"),
+                ranges,
+                "one 30 MiB fragment from the resumed offset, then after the lost answer and the probe at 40 MiB only the final 5 MiB",
+            )
+            assertEquals(35 * mib, source.bytesRead.get(), "no byte the server holds is read again: 30 MiB, then 5 MiB")
+            assertEquals(0, probeAnswers.size, "the session was probed on resume and once after the lost answer")
+        }
+
+    /** [delegate] with a count of the bytes read through every stream it opens. */
+    private class CountingUploadSource(private val delegate: org.krost.unidrive.UploadSource) : org.krost.unidrive.UploadSource by delegate {
+        val bytesRead = java.util.concurrent.atomic.AtomicLong()
+
+        override fun open(offset: Long): java.io.InputStream =
+            object : java.io.FilterInputStream(delegate.open(offset)) {
+                override fun read(): Int = super.read().also { if (it >= 0) bytesRead.incrementAndGet() }
+
+                override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) bytesRead.addAndGet(it.toLong()) }
+            }
     }
 
     @Test
