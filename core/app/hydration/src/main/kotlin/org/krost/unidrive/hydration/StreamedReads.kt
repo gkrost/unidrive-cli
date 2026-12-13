@@ -58,10 +58,11 @@ internal const val STREAM_POLL_MS = 25L
  * for the download ended); [read] keeps what was named for the check before the read completes ([StreamedRead.checkUnchanged]).
  *
  * Each poll is one [StagedDownload.Snapshot]: the file, its length and the drop count describe the same look, and the readers of
- * one download share their looks. "Started over" is: the drop count moved since the file was named, the file is shorter than
- * it was seen (emptied included: the writer reset it in place), or the bytes now live in another provider file. The move of the
- * provider's file to the mount's own name at the end of an attempt is not a restart. A file that changed before any byte was
- * seen is not one either: `stream_ready` is sent again, and the latest one is the one to read.
+ * one download share their looks. "Started over", as a poll sees it: the file is shorter than it was seen (emptied included: the
+ * writer reset it in place), or the bytes now live in another provider file. The move of the provider's file to the mount's own
+ * name at the end of an attempt is not a restart. A file that changed before any byte was seen is not one either: `stream_ready`
+ * is sent again, and the latest one is the one to read. What no poll sees (a file emptied and refilled between two polls, an
+ * abandoned attempt) the drop count catches when the read completes.
  */
 internal suspend fun watchStreamedRead(
     path: String,
@@ -88,7 +89,6 @@ internal suspend fun watchStreamedRead(
             }
             continue
         }
-        read.checkUnchanged(path)
         val moved = file != announced && file != staging.path // the provider's own move to the mount's name is not a move
         if (look.bytes < maxSeen || (maxSeen > 0 && moved)) throw StreamRestartedException("the download of $path started over after ${maxSeen} bytes were visible")
         if (moved && Files.exists(file) && emit(HydrationEvent.StreamReady(path, handleId, file.toString(), totalOf(path)))) announced = file
