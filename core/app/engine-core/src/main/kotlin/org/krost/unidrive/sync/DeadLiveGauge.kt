@@ -23,8 +23,13 @@ data class DeadLiveGauge(
 /**
  * The gauge of this state.db from the two numbers the database object keeps in step with its writes
  * ([StateDatabase.getEntryCount], [StateDatabase.deadEntryCount]): no table read unless one of them must be counted again.
+ * Another thread reads them as last committed ([CommittedRows]), without the monitor: never the rows of a transaction still
+ * open, and without waiting for a [StateDatabase.batch] block to end. The thread inside the transaction, and a database
+ * without readers, ask the counters themselves.
  */
-fun StateDatabase.deadLiveGauge(): DeadLiveGauge = DeadLiveGauge(getEntryCount().toLong(), deadEntryCount())
+fun StateDatabase.deadLiveGauge(): DeadLiveGauge =
+    committedRows.takeUnless { Thread.holdsLock(this) || ownsOpenBatch() }?.read { deadLiveGaugeScan() }
+        ?: DeadLiveGauge(getEntryCount().toLong(), deadEntryCount())
 
 /** The exact gauge: one `COUNT(*) GROUP BY status` read over the table, no write. `doctor` uses it, which also checks the counters. */
 fun StateDatabase.deadLiveGaugeScan(): DeadLiveGauge =
@@ -52,8 +57,9 @@ fun DeadLiveGauge.summary(): String {
 
 /**
  * The gauge of this state.db for a status reply; null when the read fails (a status reply does not fail over a
- * gauge — the reply leaves `state_rows` out). The rows as they are now, at no cost per call: both numbers move with the
- * writes of this process and are counted again after a commit of another connection (see [DeadRowCount]).
+ * gauge — the reply leaves `state_rows` out). The rows as last committed, at no cost per call: both numbers move with the
+ * writes of this process, are published at each commit, and are counted again after a commit of another connection
+ * (see [DeadRowCount], [CommittedRows]).
  * The wire member itself is the typed model's (`StateRows`, gkrost/unidrive-cli#266).
  */
 fun StateDatabase.deadLiveGaugeOrNull(): DeadLiveGauge? = runCatching { deadLiveGauge() }.getOrNull()

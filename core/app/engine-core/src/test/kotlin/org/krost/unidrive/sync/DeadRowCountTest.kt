@@ -61,27 +61,30 @@ class DeadRowCountTest {
         lastSynced: Instant = Instant.parse("2026-11-01T00:00:00Z"),
     ) = db.upsertEntry(entry(path, status, id, lastSynced))
 
+    /** The times the tombstones were counted, by the counter or by a status read on a reader ([CommittedRows]). */
+    private fun tableReads(of: StateDatabase) = of.deadRows.scans + of.committedRows.scans.get()
+
     /** What the gauge says is what the table holds, and asking cost no table read. */
     private fun assertExact(
         what: String,
         of: StateDatabase = db,
     ) {
         val exact = of.deadLiveGaugeScan()
-        val before = of.deadRows.scans
+        val before = tableReads(of)
         repeat(5) { assertEquals(exact, of.deadLiveGauge(), what) }
-        assertTrue(of.deadRows.scans - before <= 1, "$what: five status reads may count the table once, not five times")
+        assertTrue(tableReads(of) - before <= 1, "$what: five status reads may count the table once, not five times")
     }
 
     @Test
     fun `the gauge stays exact across every kind of write and reads no table after them`() {
         assertExact("empty")
-        val scansAfterFirst = db.deadRows.scans
+        val scansAfterFirst = tableReads(db)
         repeat(6) { put("/a$it") }
         put("/t", EntryStatus.TRASHED)
         put("/d1", EntryStatus.DELETED)
         put("/d2", EntryStatus.DELETED)
         assertExact("inserts")
-        assertEquals(scansAfterFirst, db.deadRows.scans, "inserts and tombstones counted themselves")
+        assertEquals(scansAfterFirst, tableReads(db), "inserts and tombstones counted themselves")
 
         put("/d1", EntryStatus.DELETED) // the same tombstone again: REPLACE, still one
         put("/a0", EntryStatus.DELETED) // an alive row replaced by its tombstone
@@ -103,7 +106,7 @@ class DeadRowCountTest {
         assertExact("trashed")
         db.deleteEntry("/a1")
         assertExact("deleteEntry")
-        assertEquals(scansAfterFirst, db.deadRows.scans, "none of the writes above made the table be counted again")
+        assertEquals(scansAfterFirst, tableReads(db), "none of the writes above made the table be counted again")
         assertTrue(db.deadLiveGauge().dead >= 5, "the tombstones are there: ${db.deadLiveGauge()}")
     }
 
@@ -114,11 +117,11 @@ class DeadRowCountTest {
         put("/old2", EntryStatus.DELETED, lastSynced = Instant.parse("2020-01-01T00:00:00Z"))
         put("/young", EntryStatus.DELETED, lastSynced = Instant.now())
         assertExact("before")
-        val scans = db.deadRows.scans
+        val scans = tableReads(db)
         assertEquals(2, db.purgeTombstones(Instant.parse("2021-01-01T00:00:00Z"), keepMountDeletesSince = Instant.parse("2000-01-01T00:00:00Z")))
         assertExact("after the purge")
         assertEquals(1L, db.deadLiveGauge().dead)
-        assertEquals(scans, db.deadRows.scans)
+        assertEquals(scans, tableReads(db))
     }
 
     @Test
@@ -156,13 +159,13 @@ class DeadRowCountTest {
         put("/a")
         put("/d", EntryStatus.DELETED)
         assertExact("before")
-        val scans = db.deadRows.scans
+        val scans = tableReads(db)
         val other = StateDatabase(dbFile).also { it.initialize() }
         try {
             other.upsertEntry(entry("/x", EntryStatus.DELETED))
             other.upsertEntry(entry("/y", EntryStatus.DELETED))
             assertEquals(DeadLiveGauge(1, 3), db.deadLiveGauge())
-            assertEquals(scans + 1, db.deadRows.scans, "one count for the foreign commits")
+            assertEquals(scans + 1, tableReads(db), "one count for the foreign commits")
             assertExact("after")
         } finally {
             other.close()

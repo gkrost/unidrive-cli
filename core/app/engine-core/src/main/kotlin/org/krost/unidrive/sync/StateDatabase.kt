@@ -94,6 +94,7 @@ class StateDatabase(
     // how much ([countAlive]); a write that cannot say sets the number back to unknown ([forgetAliveCount]).
     private var aliveCount: Int = ALIVE_COUNT_UNKNOWN
     internal val deadRows = DeadRowCount() // the DELETED rows, kept the same way (gkrost/universal-drive-core#1503)
+    internal val committedRows = CommittedRows({ readers != null }) { openReader() } // both counts as last committed, for status
 
     // The file's `data_version` when [aliveCount] was counted: SQLite changes it whenever ANOTHER connection (the CLI,
     // a second process, another StateDatabase on the file) commits to the file, never for this connection's own commits.
@@ -191,7 +192,7 @@ class StateDatabase(
                 try {
                     return body()
                 } finally {
-                    if (outermost) released = System.nanoTime()
+                    if (outermost) { publishCommittedRows(); released = System.nanoTime() } // after a write, out of a transaction
                 }
             }
         } finally {
@@ -286,7 +287,7 @@ class StateDatabase(
                     bootstrapSchema()
                     if (!isDisposable) restrictSidecars()
                     // The one scan: from here on the writes keep the number (a read-only handle counts at its first ask).
-                    recountAlive(dataVersion())
+                    recountAlive(dataVersion()); deadEntryCount() // and the tombstones, so a publish after a write counts nothing
                     readers = readerPoolFor()
                 } catch (e: Throwable) {
                     // A refused open (archive#323) must not leak the connection it opened.
@@ -372,7 +373,7 @@ class StateDatabase(
     private fun closeReaders() {
         val pool = readers ?: return
         readers = null
-        pool.close()
+        pool.close(); committedRows.close()
     }
 
     // Test seams: whether reads can run beside the writer, how many readers are open and the most that ever were, and a
@@ -1071,7 +1072,7 @@ class StateDatabase(
      * owns a batch whose transaction was closed that way, reopens it. A no-op when no batch is open.
      */
     internal fun beginWrite() {
-        val owner = batchOwner ?: return
+        committedRows.written = true; val owner = batchOwner ?: return
         if (owner === Thread.currentThread()) {
             if (batchSuspended) {
                 conn.openTransaction()
@@ -1444,7 +1445,6 @@ class StateDatabase(
 
     /** The number of `DELETED` rows: kept in memory like [getEntryCount], counted again on a foreign commit or after [DeadRowCount.MAX_AGE]. */
     fun deadEntryCount(): Long = locked("deadEntryCount") { deadRows.get(dataVersion(), System.nanoTime()) { DeadRowCount.scan(conn) } }
-
     // SQLite's counter of commits by other connections; this connection's own commits leave it as it is.
     private fun dataVersion(): Long =
         conn.createStatement().use { stmt ->
