@@ -37,6 +37,7 @@ enum class IpcErrorTokens(
     ReadOnly("read_only", false),
     Busy("busy", false),
     InvalidAsync("invalid_async", false),
+    InvalidStream("invalid_stream", false),
     InvalidHandleId("invalid_handle_id", false),
     NameClash("name_clash", false),
     Excluded("excluded", false),
@@ -58,6 +59,7 @@ enum class IpcErrorTokens(
     // section 7: the reads' state tokens and the paused gate.
     NotFound("not_found", false),
     Paused("paused", false),
+    VersionChanged("version_changed", false),
 
     // section 7: request-level and view/history refusals.
     UnknownView("unknown_view", false),

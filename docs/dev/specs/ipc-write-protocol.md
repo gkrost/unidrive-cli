@@ -654,6 +654,28 @@ entry may carry two more fields, at the end of the entry object:
 {"path":"/a.txt","size":5,...,"pending_upload":false,"error":false,"changed_by":"remote","changed_at_ms":1700000000000}
 ```
 
+- **Streamed `open_read` (`hydration.open_read_stream`, gkrost/unidrive-cli#1407; `contract_level` 36).** On an engine that
+  lists `hydration.open_read_stream`, an async `open_read` takes `"stream":true` (a flag as `async` is; `stream` that is not one, or
+  that is true without `"async":true`, is refused `invalid_stream`; an engine without the capability ignores it). The reply is
+  `queued` as above. While the download runs, the engine sends one `stream_ready` event for the handle:
+  `{"event":"stream_ready","path":"/a.iso","handle_id":"h1","staging_path":"...","size":N}` (`size` is the size the row holds, 0 if
+  unknown). `staging_path` is the file the download writes, a prefix of the file that only grows: the client reads
+  `[offset, offset+length)` of it once it is that long and never past its length. The length it has is the `bytes_done` of the
+  handle's `downloading` events (about twice a second) or its file length; a read beyond it waits, as a read of the whole file waits
+  today. No `stream_ready` comes for a read the cache serves. If the download starts over before one byte was readable and the
+  file changed, `stream_ready` comes again: the latest one is the file to read.
+  The end is as for any async read: the engine checks size and hash, moves the file over `cache_path` and writes the row, then the
+  handle's one `completed` carries `cache_path`, and the client reads that file from then on. Three rules the client keeps:
+  1. The bytes read from `staging_path` have not passed the checks. If `completed` is `ok:false` the client dehydrates what it
+     served (the next read starts clean).
+  2. If the download starts over after bytes were readable (a provider retry from zero, an abandoned stalled attempt, another
+     provider file), the read ends `ok:false` with `version_changed` (after `failed`): no silent retry. The client dehydrates and
+     opens the file again.
+  3. The engine moves `staging_path` over `cache_path` at the end: a client opens it with delete sharing (.NET `FileShare.ReadWrite |
+     FileShare.Delete`, Java does) or the move waits for it, and it opens no new handle on `staging_path` after `completed`.
+  A cancel, `close_read` and a closed connection end the read as for any async read. On Windows the engine's own lock on a
+  resumable partial sits on a byte far past the data, so the partial reads while it is written. Pinned by `events/stream_ready.ndjson`
+  and, for the flag refusals, `sessions/open-read-async.ndjson`.
 - **`changed_by`.** `"local"`: a change the engine made itself: the upload that landed (also the kept-both copy of a
   conflict and the item an upload left in the cloud before a crash, adopted afterwards), a folder the mount created, the
   engine's own rename or move of the row. `"remote"`: a change the cloud told it: a delta item or an enumeration that
@@ -866,6 +888,7 @@ This section lists the hydration events. The sync progress stream of `sync.subsc
 | `hydrating` | `{"event":"hydrating","path":…}` | transfer started (upload or download) |
 | `uploading` | `{"event":"uploading","path":…,"handle_id":…,"bytes_done":N,"bytes_total":M}` | upload byte progress, coalesced to a few per second, correlated by handle |
 | `downloading` | `{"event":"downloading","path":…[,"handle_id":…],"bytes_done":N,"bytes_total":M}` | download byte progress, about twice a second for each request waiting for the download (also when no byte arrived since the last one), correlated by the `open_read` handle; no `handle_id` for a `hydrate`; `bytes_total` 0 when the size is unknown. None for a read served from the cache. The request ends with `completed` (open_read) or `hydrated` / `failed`. Pinned by `events/downloading.ndjson` and `events/downloading-hydrate.ndjson` |
+| `stream_ready` | `{"event":"stream_ready","path":…,"handle_id":…,"staging_path":…,"size":N}` | an async `open_read` with `"stream":true` (`hydration.open_read_stream`, #1407): the file the download writes is there to be read up to its length; once per handle, again only if the file changed before a byte was readable. The bytes have not passed the checks: see the streamed read paragraph of section 3. Pinned by `events/stream_ready.ndjson` |
 | `hydrated` | `{"event":"hydrated","path":…,"bytes":N}` | the cache copy is complete |
 | `skipped` | `{"event":"skipped","path":…}` | excluded name: accepted, deliberately never uploaded |
 | `dehydrated` | `{"event":"dehydrated","path":…}` | cache copy freed |
@@ -1245,6 +1268,7 @@ The token list, with each token's wire form, is generated from the engine's regi
 | `read_only` | create, mkdir, unlink, rmdir, rename (either end), open_write_begin, open_write | the path is the trash or the backups root or lies below it (section 4.1), or is the root of a view or lies below it (section 4.2); nothing was touched or queued |
 | `busy` | dehydrate, replace-rename, unlink, rmdir; async open_read | an upload is in flight on that path (unlink, dehydrate), below it (rmdir), or on the source or destination of a replace-rename; nothing was touched, retry once the upload's `completed` event has arrived. An `open_read` with `"async":true` answers it when an async read under the same handle id is still pending on that connection: retry after its `completed` |
 | `invalid_async` | open_read | the `async` member is there but is not a flag (`true`, `false`, or those words quoted; `hydration.open_read_async`); nothing was read |
+| `invalid_stream` | open_read | the `stream` member is there but is not a flag, or is true without `"async":true` (`hydration.open_read_stream`); nothing was read |
 | `name_clash` | create, mkdir, open_write, open_write_begin, rename, unlink, rmdir | the path names a name, or a folder above it, by another Unicode spelling (composed / decomposed) than the one a client used for it first (kept in state.db across restarts, section 3.9); both are one row and one cloud path, so the second would overwrite or delete the first. Nothing was touched or queued. The reply names the other spelling (`sibling`) and, when the NFC spelling is refused because the decomposed twin holds unsynced bytes, `"reason":"unsynced_bytes"`. `sibling` and `reason` are contract level 18 (`field:hydration.name_clash.sibling`, `field:hydration.name_clash.reason`); pinned by `hydration.create.ndjson`. Section 3.9 |
 | `excluded` | completed event, rename | keep-local name, never uploaded; a rename of a row that has a cloud copy onto such a name is refused with it (the row and the remote are untouched, `HydrationImpl.rename`) |
 | `cancelled` | completed event; open_read, hydrate (and their `failed` / `completed` events) | upload aborted by hydration.cancel; a wait for a download ended by hydration.cancel or by the connection closing (section 5): not a failure, the entry shows no `error`. Pinned by `events/failed-cancelled.ndjson` and `events/completed-download-cancelled.ndjson` |
@@ -1260,6 +1284,7 @@ The token list, with each token's wire form, is generated from the engine's regi
 | `remote_object_missing: <reason>` | open_read, hydrate (and their `failed` / `completed` events) | the drive lists the file, but its stored cloud object is absent, so no download can succeed. The local bytes are kept; the file is not a deleted one. A client matches the token up to `": "` |
 | `remote_incomplete: got <stored> of <declared> bytes` | open_read, hydrate (and their `failed` / `completed` events) | the stored cloud copy is of a different size than the drive reports (shorter, a truncated upload, or longer; `<stored>` may then exceed `<declared>`), so no download can produce the file the drive describes; the file is not gone. The daemon remembers the refusal per cloud object for the run (about an hour, see unidrive-daemon-design.md §4.3, `remote_incomplete`): a repeat of the request is answered with the same token and the same numbers without asking the cloud again. A client should not retry in a loop; the answer changes only when the cloud copy changes |
 | `paused` | open_read, hydrate (and their `failed` / `completed` events) | the daemon is paused (`daemon.pause`, unidrive-daemon-design.md §4.7) and the file is not in the cache: nothing was started and nothing waits. A file already in the cache is still served. The client asks the user whether to lift the pause, calls `daemon.resume` and sends the request again |
+| `version_changed` | open_read (streamed; its `failed` / `completed` events) | the download of a read that asked to stream (`"stream":true`) started over after bytes of its staging file were readable: what the client read may belong to another attempt. The client dehydrates what it served and opens the file again; nothing is retried silently (#1407) |
 | `invalid_path` | every verb with a path | a `.` or `..` segment, a control character, an empty segment other than that of a leading or trailing slash, or a segment over 255 UTF-16 units; a new name the host's file system cannot hold (create, mkdir, rename); a path whose cache file would lie outside the profile's hydration cache folder. Refused before anything is changed |
 | `invalid_handle_id` | open_read, open_write, open_write_begin, create | the client named a handle id with the prefix `dh-` of the ids the daemon issues (section 2); nothing was opened |
 | `unknown_view` | view.page | the profile shows no view of that kind (section 4.2) |

@@ -140,6 +140,24 @@ sealed class HydrationEvent {
     ) : HydrationEvent()
 
     /**
+     * #1407: the staging file of a streamed `open_read` (`"stream":true`) is there to be read. Sent once per handle while the
+     * download runs, never for a read served from the cache. [stagingPath] is the file the download is writing, a prefix of the
+     * file: the client reads `[offset, offset+length)` once the file is that long (the `downloading` event's `bytes_done` says how
+     * far it is, about twice a second) and never past its length. The bytes have not passed the size and hash checks: if the
+     * handle's `completed` is `ok:false` the client dehydrates what it served. On `completed` it reads `cache_path` instead.
+     * [size] is the size the row holds (0: unknown).
+     *
+     * Wire shape (NDJSON line on `hydration.subscribe` stream):
+     *   `{"event":"stream_ready","path":"/a/big.iso","handle_id":"h1","staging_path":"C:\\cache\\big.iso.hydrating-….part.unidrive-tmp","size":65536}`
+     */
+    data class StreamReady(
+        override val path: String,
+        val handleId: String,
+        val stagingPath: String,
+        val size: Long,
+    ) : HydrationEvent()
+
+    /**
      * Emitted after [org.krost.unidrive.sync.SyncEngine.enumerateRemoteIntoState] mutates
      * `state.db` (upserts and/or reaps rows). Signals subscribed FUSE co-daemons to drop
      * stale `readdir`/`getattr` cache entries.

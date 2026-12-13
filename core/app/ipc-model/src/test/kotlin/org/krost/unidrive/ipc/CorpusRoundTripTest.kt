@@ -200,6 +200,7 @@ class CorpusRoundTripTest {
             "queued" -> QueuedEvent.serializer()
             "uploading" -> UploadingEvent.serializer()
             "downloading" -> DownloadingEvent.serializer()
+            "stream_ready" -> StreamReadyEvent.serializer()
             "failed" -> FailedEvent.serializer()
             "completed" -> CompletedEvent.serializer()
             "paused" -> PausedEvent.serializer()

@@ -618,9 +618,8 @@ class MountEngine private constructor(
     /** gkrost/unidrive-cli#438: how many paths the hydrate and the swap locks hold now (a test seam). */
     internal val heldPathLocks: Int get() = hydrateLocks.size + cacheSwapLocks.size
 
-    // gkrost/unidrive-cli#23: the transfer of the download running for each path (at most one: the hydrate lock), read by
-    // [downloadProgress].
-    private val runningDownloads = java.util.concurrent.ConcurrentHashMap<String, PauseGate.Transfer>()
+    // gkrost/unidrive-cli#23: the downloads running for each path (at most one: the hydrate lock), read by [downloadProgress] and [stagingOf].
+    private val running = RunningDownloads()
 
     /** Bytes done and expected of a running download. */
     data class DownloadProgress(
@@ -633,8 +632,10 @@ class MountEngine private constructor(
      * (a warm read, a download that has not begun or has ended). [DownloadProgress.bytesTotal] is the size the row holds
      * (0: unknown).
      */
-    fun downloadProgress(path: String): DownloadProgress? =
-        runningDownloads[path]?.let { DownloadProgress(it.bytesDone(), it.bytesTotal) }
+    fun downloadProgress(path: String): DownloadProgress? = running.progress(path)
+
+    /** #1407: the staging of the download of [path] that runs now, for a streamed read; null when none runs. */
+    internal fun stagingOf(path: String): StagedDownload? = running.staging(path)
 
     /**
      * gkrost/unidrive-cli#508: the no-progress limit of the cold downloads; the daemon sets its timeout from the profile key
@@ -857,12 +858,9 @@ class MountEngine private constructor(
                             // archive#652: a cold download is a transfer from here on (a warm serve and a refusal for a pause never get here).
                             history?.started()
                             transfer.measuredBy(entry.remoteSize, download::bytes)
-                            runningDownloads[path] = transfer
-                            try {
-                                // gkrost/unidrive-cli#508: an attempt with no byte progress for the stall limit is abandoned and started again.
+                            // gkrost/unidrive-cli#508: an attempt with no byte progress for the stall limit is abandoned and started again.
+                            running.track(path, transfer, download) {
                                 downloadStall.run(path, download::bytes, download::attemptAbandoned) { watchingCredentials { downloadByIdOrLiveItem(path, entry, remoteItem, staged, tally) } }
-                            } finally {
-                                runningDownloads.remove(path, transfer)
                             }
                         }
                     }

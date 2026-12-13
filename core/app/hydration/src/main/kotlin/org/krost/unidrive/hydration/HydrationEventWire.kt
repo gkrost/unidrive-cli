@@ -14,6 +14,7 @@ import org.krost.unidrive.ipc.QueuedEvent
 import org.krost.unidrive.ipc.ResumedEvent
 import org.krost.unidrive.ipc.ScopeChangedEvent
 import org.krost.unidrive.ipc.SkippedEvent
+import org.krost.unidrive.ipc.StreamReadyEvent
 import org.krost.unidrive.ipc.UploadingEvent
 import org.krost.unidrive.ipc.ViewInvalidatedEvent
 
@@ -32,6 +33,7 @@ private fun HydrationEvent.toLine(seq: Long?): HydrationEventLine =
         is HydrationEvent.Queued -> QueuedEvent(seq = seq, path = path, handleId = handleId)
         is HydrationEvent.Uploading -> UploadingEvent(seq = seq, path = path, handleId = handleId, bytesDone = bytesDone, bytesTotal = bytesTotal)
         is HydrationEvent.Downloading -> DownloadingEvent(seq = seq, path = path, handleId = handleId, bytesDone = bytesDone, bytesTotal = bytesTotal)
+        is HydrationEvent.StreamReady -> StreamReadyEvent(seq = seq, path = path, handleId = handleId, stagingPath = stagingPath, size = size)
         is HydrationEvent.Failed -> failedLine(seq)
         is HydrationEvent.Completed -> completedLine(seq)
         is HydrationEvent.Paused -> PausedEvent(seq = seq, reason = reason, sinceMs = sinceMs, auto = auto, untilMs = untilMs)

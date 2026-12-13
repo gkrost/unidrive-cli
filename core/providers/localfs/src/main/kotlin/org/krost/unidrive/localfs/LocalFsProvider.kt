@@ -13,6 +13,7 @@ import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
+import org.krost.unidrive.http.StagingDrops
 import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.RemoteConflictException
 import org.krost.unidrive.ScanContext
@@ -384,7 +385,12 @@ class LocalFsProvider(
             FileChannel.open(staging, StandardOpenOption.WRITE).use { it.force(true) }
             if (create) placeWithoutReplacing(staging, to) else Files.move(staging, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } catch (e: Exception) {
-            Files.deleteIfExists(staging)
+            val held = runCatching { Files.size(staging) > 0L }.getOrDefault(false)
+            try {
+                Files.deleteIfExists(staging)
+            } finally {
+                if (held) StagingDrops.dropped(to) // #1407: a streamed read may hold bytes of this attempt
+            }
             throw e
         }
     }

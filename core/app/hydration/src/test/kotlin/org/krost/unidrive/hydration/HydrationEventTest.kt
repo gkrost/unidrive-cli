@@ -43,6 +43,7 @@ class HydrationEventTest {
             is HydrationEvent.Skipped        -> "sk"
             is HydrationEvent.Uploading      -> "up"
             is HydrationEvent.Downloading    -> "dn"
+            is HydrationEvent.StreamReady    -> "sr"
             is HydrationEvent.Completed      -> "co"
             is HydrationEvent.ViewInvalidated -> "vi"
             is HydrationEvent.Paused         -> "pa"

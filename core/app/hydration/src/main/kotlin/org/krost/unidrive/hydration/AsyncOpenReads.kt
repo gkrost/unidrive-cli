@@ -18,6 +18,7 @@ import org.krost.unidrive.ipc.QueuedReply
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -46,7 +47,7 @@ internal class AsyncOpenReads(
     // The fan-out to the subscribers (the stream), past the interception.
     private val fanOut: (HydrationEvent) -> Unit,
 ) {
-    private class Pending(val connectionId: String, val handleId: String, val path: String) {
+    private class Pending(val connectionId: String, val handleId: String, val path: String, val stream: Boolean) {
         val key = keyOf(connectionId, handleId)
 
         // The read's coroutine, published by the coroutine itself before it reads the cancel flag (see [run]).
@@ -72,9 +73,9 @@ internal class AsyncOpenReads(
 
     /** Starts the read and answers the request: `queued`, `busy` for a read of that handle id pending on the connection, `unsupported` unstarted. */
     @OptIn(DelicateCoroutinesApi::class) // CoroutineStart.ATOMIC, as HydrationImpl does
-    fun start(connectionId: String, handleId: String, path: String): String {
+    fun start(connectionId: String, handleId: String, path: String, stream: Boolean = false): String {
         val scope = scope ?: return ErrorReply(error = "unsupported").encode()
-        val p = Pending(connectionId, handleId, path)
+        val p = Pending(connectionId, handleId, path, stream)
         if (pending.putIfAbsent(p.key, p) != null) return ErrorReply(error = "busy").encode()
         // ATOMIC: the body runs even when a cancel comes first, so every pending read ends with its completed (run reads the flag).
         scope.launch(start = CoroutineStart.ATOMIC) { run(p) }
@@ -92,7 +93,7 @@ internal class AsyncOpenReads(
                     OpenResult.Failed(HydrationError.Cancelled)
                 } else {
                     // The tag marks every completed this read sends from the engine as this read's own (see [intercept]).
-                    withContext(AsyncReadTag(p)) { hydration.openForRead(p.connectionId, p.handleId, p.path) }
+                    withContext(AsyncReadTag(p) + (if (p.stream) StreamedRead() else EmptyCoroutineContext)) { hydration.openForRead(p.connectionId, p.handleId, p.path) }
                 }
             } catch (e: CancellationException) {
                 // A daemon stop: no outcome, as for a synchronous read. Otherwise the read was cancelled through this class.
@@ -219,3 +220,15 @@ internal class StampingEvents {
         return event.copy(readTag = tag.owner)
     }
 }
+
+/**
+ * The refusal of the flags of an `open_read` request, or null: `async` that is not a boolean (`invalid_async`, #445 item 7), and
+ * `stream` (#1407, `hydration.open_read_stream`) that is not a boolean or is true without `"async":true` (`invalid_stream`: a
+ * synchronous reply has no early event to carry the staging file with).
+ */
+internal fun HydrationRequest.openReadFlagError(): String? =
+    when {
+        has("async") && bool("async") == null -> "invalid_async"
+        has("stream") && (bool("stream") == null || (bool("stream") == true && bool("async") != true)) -> "invalid_stream"
+        else -> null
+    }

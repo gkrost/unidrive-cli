@@ -46,6 +46,9 @@ internal object HydrationStaging {
  *
  * An attempt the watchdog abandons ([attemptAbandoned]) takes its staging file with it, but its bytes crossed the line: the
  * most it was seen to hold is carried into [bytesMoved], so the meter is charged for every attempt, not only the last.
+ *
+ * A streamed read (#1407) takes one [snapshot] per poll, shared with the other readers of the download, and counts the drops
+ * ([generation]): the writers' (`StagingDrops`, while [countingDrops] runs) and the abandoned attempts that held bytes.
  */
 internal class StagedDownload(
     val path: Path,
@@ -54,6 +57,55 @@ internal class StagedDownload(
     private var attemptMax = 0L
     private var carried = 0L
     private val listings = java.util.concurrent.atomic.AtomicInteger()
+    private val drops = java.util.concurrent.atomic.AtomicLong()
+    private val onDropped: () -> Unit = { drops.incrementAndGet() }
+    private val sharing = Any()
+    @Volatile private var shared: Snapshot? = null
+
+    /**
+     * How many times bytes a streamed read (#1407) may have read were dropped: a writer emptied or replaced the staging file,
+     * or the watchdog abandoned an attempt that held bytes. A read that saw the file at one count and ends at another may hold
+     * bytes of another attempt.
+     */
+    val generation: Long get() = drops.get()
+
+    /** Runs [block], the download, with the writers' drops of this staging counted ([org.krost.unidrive.http.StagingDrops]). */
+    suspend fun <T> countingDrops(block: suspend () -> T): T {
+        org.krost.unidrive.http.StagingDrops.watch(path, onDropped)
+        try {
+            return block()
+        } finally {
+            org.krost.unidrive.http.StagingDrops.unwatch(path, onDropped)
+        }
+    }
+
+    /**
+     * One look at the staging for a streamed read (#1407): the [file] the current attempt writes (the mount's own once it holds
+     * bytes, else the provider's; null while none is known), its [bytes], and the [generation] read before them, so a drop
+     * between the look and the read's use of it is counted against the read, never missed.
+     */
+    class Snapshot internal constructor(
+        val file: Path?,
+        val bytes: Long,
+        val generation: Long,
+        internal val owner: StagedDownload,
+        internal val seq: Long,
+    )
+
+    /**
+     * A [Snapshot] for a reader whose previous one was [after]: a look another reader took since then is shared, so the readers
+     * of one download list its folder about once per poll between them, not once each. A reader's first look is its own.
+     */
+    fun snapshot(after: Snapshot?): Snapshot =
+        synchronized(sharing) {
+            val latest = shared
+            val seen = after?.takeIf { it.owner === this }?.seq
+            if (latest != null && seen != null && latest.seq > seen) return latest
+            val generation = drops.get()
+            val (file, bytes) = sample()
+            synchronized(this) { if (bytes > attemptMax) attemptMax = bytes }
+            Snapshot(file, bytes, generation, this, (latest?.seq ?: 0L) + 1).also { shared = it }
+        }
 
     /** How many times the folder was listed (tests). */
     internal val folderListings: Int get() = listings.get()
@@ -73,20 +125,25 @@ internal class StagedDownload(
 
     /** The current attempt was abandoned (its staging file goes); the next one starts from no bytes. */
     fun attemptAbandoned() {
-        synchronized(this) {
-            carried += attemptMax
-            attemptMax = 0L
-        }
+        val held =
+            synchronized(this) {
+                carried += attemptMax
+                attemptMax.also { attemptMax = 0L }
+            }
         providerFile = null
+        if (held > 0L) drops.incrementAndGet()
     }
 
-    private fun measure(): Long {
+    private fun measure(): Long = sample().second
+
+    // The file the current attempt writes and its length, from one look (null and 0: none known).
+    private fun sample(): Pair<Path?, Long> {
         val own = sizeOrNull(path) ?: 0L
-        if (own > 0L) return own
-        providerFile?.let { known -> sizeOrNull(known)?.let { return it } }
-        val found = findProviderFile() ?: return 0L
+        if (own > 0L) return path to own
+        providerFile?.let { known -> sizeOrNull(known)?.let { return known to it } }
+        val found = findProviderFile() ?: return null to 0L
         providerFile = found
-        return sizeOrNull(found) ?: 0L
+        return sizeOrNull(found)?.let { found to it } ?: (null to 0L)
     }
 
     // The largest file named after the mount's staging name with the providers' suffix (see [HydrationStaging]).

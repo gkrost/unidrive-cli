@@ -91,6 +91,7 @@ class HydrationErrorTest {
         assertEquals(tokens.size, tokens.toSet().size, "tokens: $tokens")
     }
 
+    @Suppress("CyclomaticComplexMethod") // one branch per variant of the sealed interface: that is what the test checks
     @Test
     fun `sealed interface allows future variants without breaking exhaustiveness`() {
         val e: HydrationError = HydrationError.Generic("x")
@@ -114,6 +115,7 @@ class HydrationErrorTest {
             is HydrationError.PlanLimit -> "plan_limit"
             is HydrationError.SpaceDeferred -> "space_deferred"
             HydrationError.Paused -> "paused"
+            HydrationError.VersionChanged -> "version_changed"
             HydrationError.ReadOnly -> "read_only"
             HydrationError.PermanentUnsupported -> "permanent_unsupported"
             HydrationError.Busy -> "busy"

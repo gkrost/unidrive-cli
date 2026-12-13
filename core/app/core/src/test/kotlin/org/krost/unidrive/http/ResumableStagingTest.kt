@@ -122,6 +122,40 @@ class ResumableStagingTest {
         assertNotNull(ResumableStaging.open(destination, identity)).release()
     }
 
+    // #1407 stage 3: the owner's lock is on a byte far past the data, so another handle reads the growing partial (on Windows the
+    // lock is mandatory: a lock over the data refused every read of it, and a client could not serve a read from the prefix).
+    @Test
+    fun `a partial held by a download is readable by another handle while it grows`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, identity))
+        staging.write(payload, 0, 4_000)
+        staging.flush()
+
+        assertContentEquals(payload.copyOf(4_000), Files.readAllBytes(staging.partialPath), "the flushed prefix is readable under the lock")
+        staging.write(payload, 4_000, 3_000)
+        staging.flush()
+        assertEquals(7_000L, Files.size(staging.partialPath))
+        java.nio.channels.FileChannel.open(staging.partialPath, java.nio.file.StandardOpenOption.READ).use { reader ->
+            val seen = java.nio.ByteBuffer.allocate(3_000)
+            reader.read(seen, 4_000)
+            assertContentEquals(payload.copyOfRange(4_000, 7_000), seen.array())
+        }
+        assertNull(ResumableStaging.open(destination, identity), "the lock still keeps a second download out")
+        staging.release()
+    }
+
+    @Test
+    fun `discarding the partial of a download that holds it leaves it, and one nobody holds goes`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, identity))
+        staging.write(payload, 0, 1_000)
+        staging.flush()
+
+        ResumableStaging.discardFor(destination)
+        assertTrue(Files.exists(staging.partialPath), "a held partial is not deleted from under its download")
+        staging.release()
+        ResumableStaging.discardFor(destination)
+        assertFalse(Files.exists(staging.partialPath))
+    }
+
     @Test
     fun `a ranged answer is used only for a 206 whose Content-Range starts at the offset and ends at the last byte`() {
         fun answer(
@@ -404,6 +438,73 @@ class ResumableStagingTest {
         staging.commit(destination)
 
         assertContentEquals(big, Files.readAllBytes(destination))
+    }
+
+    // #1407: what a streamed read that watches the destination counts (StagingDrops); the hook runs after the bytes are gone.
+    private fun <T> drops(block: () -> T): Int {
+        var n = 0
+        val count = { n++; Unit }
+        StagingDrops.watch(destination, count)
+        try {
+            block()
+        } finally {
+            StagingDrops.unwatch(destination, count)
+        }
+        return n
+    }
+
+    @Test
+    fun `a 200 to a ranged request tells a streamed reader that the prefix it may have read is gone`() {
+        keepPrefix(3_000)
+        val staging = assertNotNull(ResumableStaging.open(destination, identity, expectedOffset = 3_000))
+
+        val n = drops { assertEquals(RangeAnswer.BODY_FROM_ZERO, staging.answerFor(200, null)) }
+
+        assertEquals(1, n, "the prefix was emptied in place: same name, length zero")
+        assertEquals(0L, Files.size(staging.partialPath))
+        staging.discard()
+    }
+
+    @Test
+    fun `a refused range over an empty partial drops nothing`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, identity))
+
+        val n = drops { assertEquals(RangeAnswer.REFETCH, staging.answerFor(206, "bytes 5-9/10000")) }
+
+        assertEquals(0, n, "no byte was there to read")
+        staging.discard()
+    }
+
+    @Test
+    fun `a partial cut back to its record when it is opened again is a drop`() {
+        keepPrefix(3_000)
+        // A process that died between two records: the file holds more than the record names.
+        Files.write(destination.resolveSibling("f.bin" + ResumableStaging.PARTIAL_SUFFIX), payload.copyOfRange(3_000, 5_000), java.nio.file.StandardOpenOption.APPEND)
+
+        val n = drops { assertNotNull(ResumableStaging.open(destination, identity)).release() }
+
+        assertEquals(1, n, "the 2000 bytes past the record were cut")
+    }
+
+    @Test
+    fun `a partial opened at its whole length is no drop`() {
+        keepPrefix(3_000)
+
+        val n = drops { assertNotNull(ResumableStaging.open(destination, identity, expectedOffset = 3_000)).release() }
+
+        assertEquals(0, n)
+    }
+
+    @Test
+    fun `a discarded partial that held bytes is a drop, by the handle and by the name`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, identity))
+        staging.write(payload, 0, 100)
+        staging.flush()
+        assertEquals(1, drops { staging.discard() })
+
+        keepPrefix(200)
+        assertEquals(1, drops { ResumableStaging.discardFor(destination) })
+        assertEquals(0, drops { ResumableStaging.discardFor(destination) }, "nothing left to drop")
     }
 
     // #1509: the stall watchdog sees a download's progress only in the file; at 8 KiB/s a 512 KiB buffer would hold it still for 64 s.

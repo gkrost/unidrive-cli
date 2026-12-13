@@ -675,7 +675,7 @@ class HydrationImpl(
             stampingEvents.emit(HydrationEvent.Hydrating(path))
             val hydrated =
                 when (val outcome = awaitDownload(path, SharedDownloads.Waiter(connectionId, handleId), tx)) {
-                    is SharedDownloads.Outcome.Done -> outcome.value.also { served = it.tx }.cache
+                    is SharedDownloads.Outcome.Done -> outcome.value.also { served = it.tx }.cache.also { coroutineContext[StreamedRead]?.checkUnchanged(path) } // #1407: a drop no poll saw fails a streamed read
                     SharedDownloads.Outcome.Cancelled -> return cancelledRead(path, handleId)
                 }
             val p = hydrated.path
@@ -2561,7 +2561,7 @@ class HydrationImpl(
         waiter: SharedDownloads.Waiter,
         tx: TransferHandle?,
     ): SharedDownloads.Outcome<SharedRead> =
-        reportingDownloadProgress(path, waiter.handleId) {
+        reportingDownloadProgress(mount, stampingEvents, downloadProgressIntervalMs, path, waiter.handleId) {
             downloads.await(path, waiter) {
                 try {
                     // gkrost/unidrive-cli#746 finding 1: the fresh copy is in use before the reader registers its handle.
@@ -2572,37 +2572,6 @@ class HydrationImpl(
                 }
             }
         }
-
-    // gkrost/unidrive-cli#23: while [wait] runs, a `downloading` event every [downloadProgressIntervalMs] in which a download of
-    // [path] runs, for this request ([handleId] of an open_read, null for a hydrate). tryEmit: progress never holds up a read.
-    // The bytes reported are the most this request has seen: a provider that retries opens its staging file anew
-    // (TRUNCATE_EXISTING), and the progress of one request never goes back.
-    private suspend fun <T> reportingDownloadProgress(
-        path: String,
-        handleId: String?,
-        wait: suspend () -> T,
-    ): T {
-        val intervalMs = downloadProgressIntervalMs
-        if (intervalMs <= 0) return wait()
-        return coroutineScope {
-            val ticker =
-                launch {
-                    var bytesDone = 0L
-                    while (true) {
-                        delay(intervalMs)
-                        mount.downloadProgress(path)?.let {
-                            bytesDone = maxOf(bytesDone, it.bytesDone)
-                            stampingEvents.tryEmit(HydrationEvent.Downloading(path, handleId, bytesDone, it.bytesTotal))
-                        }
-                    }
-                }
-            try {
-                wait()
-            } finally {
-                ticker.cancel()
-            }
-        }
-    }
 
     // gkrost/unidrive-cli#23: this read stopped waiting for its download (hydration.cancel, or its connection closed). Not a
     // failed download: the row keeps no error, and the handle's correlation ends with the cancelled token.

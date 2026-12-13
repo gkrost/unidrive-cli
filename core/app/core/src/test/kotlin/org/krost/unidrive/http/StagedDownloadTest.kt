@@ -322,6 +322,39 @@ class StagedDownloadTest {
         )
     }
 
+    // #1407: a streamed read that watches the destination counts the drops of its staging file (StagingDrops).
+    private suspend fun drops(block: suspend () -> Unit): Int {
+        var n = 0
+        val count = { n++; Unit }
+        StagingDrops.watch(destination, count)
+        try {
+            block()
+        } finally {
+            StagingDrops.unwatch(destination, count)
+        }
+        return n
+    }
+
+    @Test
+    fun `a failed attempt that wrote bytes tells a streamed reader that its staging file is gone`() =
+        runTest {
+            // The body is written whole, then refused for its length: the file held 100 bytes when it was deleted.
+            val n = drops { assertFailsWith<RemoteIncompleteDownloadException> { writeStagedDownload(ByteReadChannel(ByteArray(100)), destination, 200L, "test download") } }
+
+            assertEquals(1, n)
+            assertEquals(emptyList(), folder())
+        }
+
+    @Test
+    fun `a failed attempt that wrote nothing and a complete one drop nothing`() =
+        runTest {
+            val empty = ByteChannel(autoFlush = true)
+            empty.cancel(IOException("connection reset"))
+            assertEquals(0, drops { assertFailsWith<IOException> { writeStagedDownload(empty, destination, null, "test download") } })
+
+            assertEquals(0, drops { writeStagedDownload(ByteReadChannel(ByteArray(10)), destination, 10L, "test download") })
+        }
+
     // #1512: the stats of the staged file name a digest; a plain download has none to name and reads none.
     private fun countingStats(
         calls: java.util.concurrent.atomic.AtomicInteger,

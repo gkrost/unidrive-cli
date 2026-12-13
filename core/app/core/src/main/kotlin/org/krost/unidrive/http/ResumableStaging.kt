@@ -57,7 +57,9 @@ enum class RangeAnswer {
  *  - The caller's size and content checks run over the whole result before [commit] / [finish].
  *
  * One download owns a partial: [open] takes a file lock and answers null while another download of the same
- * destination (in this process or another) holds it, so the caller falls back to a plain staged download.
+ * destination (in this process or another) holds it, so the caller falls back to a plain staged download. The lock
+ * is on one byte far past any real file ([LOCK_POSITION]), not on the data: on Windows a file lock is mandatory, and a lock
+ * over the data would refuse every read of the partial from another handle, a reader of the growing file included (#1407).
  *
  * [release] keeps the partial for a retry; [discard] deletes it. A one-attempt staging name (`.hydrating-<uuid>`,
  * `.unidrive-download-<uuid>`) can never be found again, so [persistent] is false and [cleanupOnFailure] deletes it.
@@ -148,6 +150,7 @@ class ResumableStaging private constructor(
     }
 
     fun reset() {
+        val held = flushedTo > 0L
         pending?.clear()
         channel.truncate(0)
         offset = 0
@@ -155,6 +158,7 @@ class ResumableStaging private constructor(
         checkpointed = 0
         nextCheckpointAt = CHECKPOINT_BYTES
         Files.deleteIfExists(sidecarPath)
+        if (held) StagingDrops.dropped(destinationOf(partialPath)) // #1407: a streamed read may hold the prefix just emptied
     }
 
     fun write(
@@ -271,8 +275,9 @@ class ResumableStaging private constructor(
 
     fun discard() {
         if (!closed) closeChannel()
-        runCatching { Files.deleteIfExists(partialPath) }
+        val gone = runCatching { Files.deleteIfExists(partialPath) }.getOrDefault(false)
         runCatching { Files.deleteIfExists(sidecarPath) }
+        if (gone && flushedTo > 0L) StagingDrops.dropped(destinationOf(partialPath)) // #1407
     }
 
     /** The partial is complete: forces it to disk, drops the record and lock, and returns the file for the caller to move into place; a caller that then fails deletes it. */
@@ -305,6 +310,9 @@ class ResumableStaging private constructor(
     }
 
     companion object {
+        // A byte no file reaches (2^62): the owner's lock lives there, so the data stays readable. A lock may lie past the end of the file.
+        private const val LOCK_POSITION = 1L shl 62
+
         const val PARTIAL_SUFFIX = ".part${FrozenNames.STAGING_SUFFIX}"
         const val SIDECAR_SUFFIX = ".resume${FrozenNames.STAGING_SUFFIX}"
         private const val SIDECAR_NEW_SUFFIX = ".resume-new${FrozenNames.STAGING_SUFFIX}"
@@ -325,6 +333,8 @@ class ResumableStaging private constructor(
                 """(?:\.hydrating-|""" + Regex.escape(FrozenNames.DOWNLOAD_STAGING_INFIX) +
                     """)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$""",
             )
+
+        private fun destinationOf(partial: Path): Path = partial.resolveSibling(partial.fileName.toString().removeSuffix(PARTIAL_SUFFIX))
 
         private fun namesFor(destination: Path): Pair<Path, Path>? {
             val name = destination.fileName?.toString() ?: return null
@@ -374,7 +384,7 @@ class ResumableStaging private constructor(
             val channel = FileChannel.open(partial, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
             val lock =
                 try {
-                    channel.tryLock()
+                    channel.tryLock(LOCK_POSITION, 1L, false)
                 } catch (_: OverlappingFileLockException) {
                     null
                 }
@@ -384,15 +394,18 @@ class ResumableStaging private constructor(
             }
             try {
                 val prefix = usablePrefix(partial, sidecar, identity)
+                val held = channel.size()
                 if (expectedOffset != null && prefix != expectedOffset) {
                     channel.truncate(0)
                     Files.deleteIfExists(sidecar)
                     lock.release()
                     channel.close()
+                    if (held > 0L) StagingDrops.dropped(destination) // #1407: the bytes a streamed read may hold are gone
                     return null
                 }
                 channel.truncate(prefix)
                 if (prefix == 0L) Files.deleteIfExists(sidecar)
+                if (held > prefix) StagingDrops.dropped(destination) // #1407: cut back to the record
                 return ResumableStaging(identity, partial, sidecar, channel, lock, isPersistent(destination), prefix)
             } catch (e: Throwable) {
                 runCatching { lock.release() }
@@ -413,13 +426,15 @@ class ResumableStaging private constructor(
             channel.use {
                 val lock =
                     try {
-                        it.tryLock()
+                        it.tryLock(LOCK_POSITION, 1L, false)
                     } catch (_: OverlappingFileLockException) {
                         null
                     } ?: return
-                runCatching { Files.deleteIfExists(partial) }
+                val held = runCatching { it.size() }.getOrDefault(0L)
+                val gone = runCatching { Files.deleteIfExists(partial) }.getOrDefault(false)
                 runCatching { Files.deleteIfExists(sidecar) }
                 runCatching { lock.release() }
+                if (gone && held > 0L) StagingDrops.dropped(destination) // #1407
             }
         }
 
