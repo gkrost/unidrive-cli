@@ -1452,27 +1452,29 @@ class InternxtProvider(
             withContext(Dispatchers.IO) { tombstoneStore.read(pathHashStr) }
         // The small-file path (InternxtSmallUpload.kt) takes a cold start (no record left to resume) of a file the single PUT takes.
         val smallSize = fileSize <= minOf(smallUploadMaxBytes, config.uploadCutoffMb.toLong() * 1_024L * 1_024L)
-        // A cold start has no record to compare with, so it reads nothing here: the encrypt pass below already hashes every plaintext byte
-        // it encrypts, and the record takes that value when the pass ends (one read of the file, not two). Only an existing record needs the
-        // fingerprint before the pass: it is what tells a resume that the bytes under the pinned keystream are the same.
-        val contentFingerprint = if (existingTomb == null) null else tombstoneStore.contentFingerprintOrDiscard(upSource, pathHashStr)
         val localMtimeMillis = localMtime.toEpochMilli()
         val nowMillis = System.currentTimeMillis()
-        // archive#311: mtime+size do not prove content identity — in-place writers
-        // that restore mtime can swap bytes underneath a resume. The tombstone
-        // pins a whole-file fingerprint at cold start; a mismatch (or a null,
-        // i.e. hand-written tombstone) forces fresh indexBytes so the pinned
-        // CTR keystream is never applied to different plaintext.
-        val contentDrifted = existingTomb != null && existingTomb.contentFingerprintHex != contentFingerprint
-        val resumeOk =
+        // The cheap fields first: a record that fails them, or pins no fingerprint (a cold pass stopped before it ended), cannot resume
+        // whatever the bytes are, so it is discarded below without reading the file.
+        val resumeEligible =
             existingTomb != null &&
                 existingTomb.localPath == tombKey &&
                 existingTomb.localMtimeMillis == localMtimeMillis &&
                 existingTomb.localSize == fileSize &&
                 existingTomb.existingRemoteId == existingRemoteId &&
                 existingTomb.bucket == bucket &&
-                !contentDrifted &&
+                existingTomb.contentFingerprintHex != null &&
                 (nowMillis - existingTomb.startedAtMillis) <= InternxtConfig.RESUME_TTL_MS
+        // A cold start has no record to compare with, so it reads nothing here: the encrypt pass below already hashes every plaintext byte
+        // it encrypts, and the record takes that value when the pass ends (one read of the file, not two). Only a record that could resume
+        // needs the fingerprint before the pass: it is what tells a resume that the bytes under the pinned keystream are the same.
+        val contentFingerprint = if (resumeEligible) tombstoneStore.contentFingerprintOrDiscard(upSource, pathHashStr) else null
+        // archive#311: mtime+size do not prove content identity — in-place writers
+        // that restore mtime can swap bytes underneath a resume. The tombstone
+        // pins a whole-file fingerprint; a mismatch forces fresh indexBytes so the pinned
+        // CTR keystream is never applied to different plaintext.
+        val contentDrifted = resumeEligible && existingTomb.contentFingerprintHex != contentFingerprint
+        val resumeOk = resumeEligible && !contentDrifted
         var tomb: UploadTombstone?
         if (existingTomb != null && !resumeOk) {
             log.info(
@@ -1481,7 +1483,7 @@ class InternxtProvider(
                 if (contentDrifted) {
                     "content-fingerprint drift"
                 } else {
-                    "mtime/size/existingRemoteId/bucket drift or TTL exceeded"
+                    "mtime/size/existingRemoteId/bucket drift, no pinned fingerprint or TTL exceeded"
                 },
             )
             withContext(Dispatchers.IO) { tombstoneStore.discard(pathHashStr) }
@@ -1551,8 +1553,9 @@ class InternxtProvider(
         val uploadStartedAtMillis = tomb?.startedAtMillis ?: nowMillis
         val uploadStartedAt = Instant.ofEpochMilli(uploadStartedAtMillis)
 
-        // Persist the initial tombstone BEFORE we touch the ciphertext.
-        // A kill mid-encrypt resumes with the same indexBytes and
+        // Persist the initial tombstone BEFORE we touch the ciphertext. A cold record pins no fingerprint until its
+        // encrypt pass ends, so a kill mid-encrypt leaves one the next attempt discards unread: it restarts cold
+        // with fresh indexBytes. A record that had its fingerprint resumes with the same indexBytes and
         // re-encrypts to the same deterministic temp path.
         var currentTomb =
             tomb ?: UploadTombstone(
