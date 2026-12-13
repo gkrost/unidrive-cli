@@ -122,6 +122,40 @@ class ResumableStagingTest {
         assertNotNull(ResumableStaging.open(destination, identity)).release()
     }
 
+    // #1407 stage 3: the owner's lock is on a byte far past the data, so another handle reads the growing partial (on Windows the
+    // lock is mandatory: a lock over the data refused every read of it, and a client could not serve a read from the prefix).
+    @Test
+    fun `a partial held by a download is readable by another handle while it grows`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, identity))
+        staging.write(payload, 0, 4_000)
+        staging.flush()
+
+        assertContentEquals(payload.copyOf(4_000), Files.readAllBytes(staging.partialPath), "the flushed prefix is readable under the lock")
+        staging.write(payload, 4_000, 3_000)
+        staging.flush()
+        assertEquals(7_000L, Files.size(staging.partialPath))
+        java.nio.channels.FileChannel.open(staging.partialPath, java.nio.file.StandardOpenOption.READ).use { reader ->
+            val seen = java.nio.ByteBuffer.allocate(3_000)
+            reader.read(seen, 4_000)
+            assertContentEquals(payload.copyOfRange(4_000, 7_000), seen.array())
+        }
+        assertNull(ResumableStaging.open(destination, identity), "the lock still keeps a second download out")
+        staging.release()
+    }
+
+    @Test
+    fun `discarding the partial of a download that holds it leaves it, and one nobody holds goes`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, identity))
+        staging.write(payload, 0, 1_000)
+        staging.flush()
+
+        ResumableStaging.discardFor(destination)
+        assertTrue(Files.exists(staging.partialPath), "a held partial is not deleted from under its download")
+        staging.release()
+        ResumableStaging.discardFor(destination)
+        assertFalse(Files.exists(staging.partialPath))
+    }
+
     @Test
     fun `a ranged answer is used only for a 206 whose Content-Range starts at the offset and ends at the last byte`() {
         fun answer(

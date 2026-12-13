@@ -57,7 +57,9 @@ enum class RangeAnswer {
  *  - The caller's size and content checks run over the whole result before [commit] / [finish].
  *
  * One download owns a partial: [open] takes a file lock and answers null while another download of the same
- * destination (in this process or another) holds it, so the caller falls back to a plain staged download.
+ * destination (in this process or another) holds it, so the caller falls back to a plain staged download. The lock
+ * is on one byte far past any real file ([LOCK_POSITION]), not on the data: on Windows a file lock is mandatory, and a lock
+ * over the data would refuse every read of the partial from another handle, a reader of the growing file included (#1407).
  *
  * [release] keeps the partial for a retry; [discard] deletes it. A one-attempt staging name (`.hydrating-<uuid>`,
  * `.unidrive-download-<uuid>`) can never be found again, so [persistent] is false and [cleanupOnFailure] deletes it.
@@ -276,6 +278,9 @@ class ResumableStaging private constructor(
     }
 
     companion object {
+        // A byte no file reaches (2^62): the owner's lock lives there, so the data stays readable. A lock may lie past the end of the file.
+        private const val LOCK_POSITION = 1L shl 62
+
         const val PARTIAL_SUFFIX = ".part${FrozenNames.STAGING_SUFFIX}"
         const val SIDECAR_SUFFIX = ".resume${FrozenNames.STAGING_SUFFIX}"
         private const val SIDECAR_NEW_SUFFIX = ".resume-new${FrozenNames.STAGING_SUFFIX}"
@@ -345,7 +350,7 @@ class ResumableStaging private constructor(
             val channel = FileChannel.open(partial, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
             val lock =
                 try {
-                    channel.tryLock()
+                    channel.tryLock(LOCK_POSITION, 1L, false)
                 } catch (_: OverlappingFileLockException) {
                     null
                 }
@@ -384,7 +389,7 @@ class ResumableStaging private constructor(
             channel.use {
                 val lock =
                     try {
-                        it.tryLock()
+                        it.tryLock(LOCK_POSITION, 1L, false)
                     } catch (_: OverlappingFileLockException) {
                         null
                     } ?: return
