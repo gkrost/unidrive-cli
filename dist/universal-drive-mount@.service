@@ -5,8 +5,8 @@
 # fusermount3, which NoNewPrivileges would block, and a private mount namespace would hide the mount.
 [Unit]
 Description=Universal Drive FUSE mount of profile %i
-After=unidrive@%i.service network-online.target
-Wants=unidrive@%i.service network-online.target
+After=universal-drive@%i.service network-online.target
+Wants=universal-drive@%i.service network-online.target
 StartLimitIntervalSec=1h
 StartLimitBurst=5
 

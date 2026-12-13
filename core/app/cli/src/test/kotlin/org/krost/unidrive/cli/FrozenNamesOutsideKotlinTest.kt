@@ -26,7 +26,7 @@ class FrozenNamesOutsideKotlinTest {
 
     @Test
     fun `the systemd units load the vault passphrase under SYSTEMD_CREDENTIAL_VAULT_PASS`() {
-        for (unit in listOf("dist/unidrive.service", "dist/unidrive@.service")) {
+        for (unit in listOf("dist/universal-drive.service", "dist/universal-drive@.service")) {
             val directives = repoFile(unit).lines().map { it.trim() }
             assertTrue("LoadCredentialEncrypted=${FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS}" in directives, unit)
         }

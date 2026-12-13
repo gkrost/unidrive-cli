@@ -20,9 +20,20 @@ data class DeadLiveGauge(
     val deadShare: Double get() = if (live + dead == 0L) 0.0 else dead.toDouble() / (live + dead)
 }
 
-/** The gauge of this state.db: one `COUNT(*) GROUP BY status` read, no write. */
+/**
+ * The gauge of this state.db from the two numbers the database object keeps in step with its writes
+ * ([StateDatabase.getEntryCount], [StateDatabase.deadEntryCount]): no table read unless one of them must be counted again.
+ * Another thread reads them as last committed ([CommittedRows]), without the monitor: never the rows of a transaction still
+ * open, and without waiting for a [StateDatabase.batch] block to end. The thread inside the transaction, and a database
+ * without readers, ask the counters themselves.
+ */
 fun StateDatabase.deadLiveGauge(): DeadLiveGauge =
-    readForReport("deadLiveGauge") { c ->
+    committedRows.takeUnless { Thread.holdsLock(this) || ownsOpenBatch() }?.read { deadLiveGaugeScan() }
+        ?: DeadLiveGauge(getEntryCount().toLong(), deadEntryCount())
+
+/** The exact gauge: one `COUNT(*) GROUP BY status` read over the table, no write. `doctor` uses it, which also checks the counters. */
+fun StateDatabase.deadLiveGaugeScan(): DeadLiveGauge =
+    readForReport("deadLiveGaugeScan") { c ->
         c.createStatement().use { stmt ->
             stmt.executeQuery("SELECT status, COUNT(*) FROM sync_entries WHERE status IN ('EXISTS', 'DELETED') GROUP BY status").use { rs ->
                 var live = 0L
@@ -46,9 +57,10 @@ fun DeadLiveGauge.summary(): String {
 
 /**
  * The gauge of this state.db for a status reply; null when the read fails (a status reply does not fail over a
- * gauge — the reply leaves `state_rows` out). Uncached on purpose: a status reply must show the rows as they are
- * now. The scan costs about 0.4 s at 2 million rows (measured). The wire member itself is the typed model's
- * (`StateRows`, gkrost/unidrive-cli#266).
+ * gauge — the reply leaves `state_rows` out). The rows as last committed, at no cost per call: both numbers move with the
+ * writes of this process, are published at each commit, and are counted again after a commit of another connection
+ * (see [DeadRowCount], [CommittedRows]).
+ * The wire member itself is the typed model's (`StateRows`, gkrost/unidrive-cli#266).
  */
 fun StateDatabase.deadLiveGaugeOrNull(): DeadLiveGauge? = runCatching { deadLiveGauge() }.getOrNull()
 

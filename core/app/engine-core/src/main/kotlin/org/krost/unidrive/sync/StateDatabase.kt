@@ -93,6 +93,8 @@ class StateDatabase(
     // until counted: the next [getEntryCount] counts once. Every write that changes the number of alive rows says by
     // how much ([countAlive]); a write that cannot say sets the number back to unknown ([forgetAliveCount]).
     private var aliveCount: Int = ALIVE_COUNT_UNKNOWN
+    internal val deadRows = DeadRowCount() // the DELETED rows, kept the same way (gkrost/universal-drive-core#1503)
+    internal val committedRows = CommittedRows({ readers != null }) { openReader() } // both counts as last committed, for status
 
     // The file's `data_version` when [aliveCount] was counted: SQLite changes it whenever ANOTHER connection (the CLI,
     // a second process, another StateDatabase on the file) commits to the file, never for this connection's own commits.
@@ -190,7 +192,7 @@ class StateDatabase(
                 try {
                     return body()
                 } finally {
-                    if (outermost) released = System.nanoTime()
+                    if (outermost) { publishCommittedRows(); released = System.nanoTime() } // after a write, out of a transaction
                 }
             }
         } finally {
@@ -285,7 +287,7 @@ class StateDatabase(
                     bootstrapSchema()
                     if (!isDisposable) restrictSidecars()
                     // The one scan: from here on the writes keep the number (a read-only handle counts at its first ask).
-                    recountAlive(dataVersion())
+                    recountAlive(dataVersion()); deadEntryCount() // and the tombstones, so a publish after a write counts nothing
                     readers = readerPoolFor()
                 } catch (e: Throwable) {
                     // A refused open (archive#323) must not leak the connection it opened.
@@ -371,7 +373,7 @@ class StateDatabase(
     private fun closeReaders() {
         val pool = readers ?: return
         readers = null
-        pool.close()
+        pool.close(); committedRows.close()
     }
 
     // Test seams: whether reads can run beside the writer, how many readers are open and the most that ever were, and a
@@ -521,7 +523,7 @@ class StateDatabase(
                     stmt.executeUpdate("DELETE FROM sync_state")
                 }
                 stampSchemaVersion()
-                aliveCount = 0
+                aliveCount = 0; deadRows.set(0)
             }
         }.also { scanStaging.reclaimSpace() } // outside the monitor: the staging's rewrite syncs to disk (#531, #865)
     }
@@ -587,7 +589,7 @@ class StateDatabase(
                 conn.createStatement().use { stmt -> stmt.executeUpdate("DELETE FROM sync_state") }
                 stampSchemaVersion()
                 // Every row left is one of the alive rows [keep] names, each by its primary key.
-                aliveCount = keep.size
+                aliveCount = keep.size; deadRows.set(0)
                 keep.size
             }
         }.also { scanStaging.reclaimSpace() } // outside the monitor, as in resetAll
@@ -1070,7 +1072,7 @@ class StateDatabase(
      * owns a batch whose transaction was closed that way, reopens it. A no-op when no batch is open.
      */
     internal fun beginWrite() {
-        val owner = batchOwner ?: return
+        committedRows.written = true; val owner = batchOwner ?: return
         if (owner === Thread.currentThread()) {
             if (batchSuspended) {
                 conn.openTransaction()
@@ -1120,7 +1122,7 @@ class StateDatabase(
             val evictedIds = linkedMapOf<String, Boolean>() // id -> was a pending row
             // The same lookup also says whether the row this one replaces (the same remote id) is alive: the alive
             // count changes by what the new row is minus what the old one was (see below).
-            var wasAlive = false
+            var oldStatus: String? = null
             var ownPending = false
             cached(UPSERT_PROBE_SQL) { stmt ->
                 stmt.setString(1, entry.path)
@@ -1130,7 +1132,7 @@ class StateDatabase(
                     while (rs.next()) {
                         val id = rs.getString(1)
                         if (id == storedId) {
-                            wasAlive = rs.getString(2) == EntryStatus.EXISTS.name; ownPending = rs.getInt(3) == 1
+                            oldStatus = rs.getString(2); ownPending = rs.getInt(3) == 1
                         } else evictedIds[id] = rs.getInt(3) == 1
                     }
                 }
@@ -1212,7 +1214,7 @@ class StateDatabase(
                 stmt.executeUpdate()
             }
             // INSERT OR REPLACE swapped the row of this remote id (nothing, a tombstone or an alive row) for the new one.
-            countAlive((if (entry.status == EntryStatus.EXISTS) 1 else 0) - (if (wasAlive) 1 else 0))
+            countAlive(DeadRowCount.delta(EntryStatus.EXISTS, oldStatus, entry.status), DeadRowCount.delta(EntryStatus.DELETED, oldStatus, entry.status))
         } }
     }
 
@@ -1441,6 +1443,8 @@ class StateDatabase(
             aliveCount
         }
 
+    /** The number of `DELETED` rows: kept in memory like [getEntryCount], counted again on a foreign commit or after [DeadRowCount.MAX_AGE]. */
+    fun deadEntryCount(): Long = locked("deadEntryCount") { deadRows.get(dataVersion(), System.nanoTime()) { DeadRowCount.scan(conn) } }
     // SQLite's counter of commits by other connections; this connection's own commits leave it as it is.
     private fun dataVersion(): Long =
         conn.createStatement().use { stmt ->
@@ -1464,14 +1468,10 @@ class StateDatabase(
     }
 
     // A write changed the number of alive rows by [delta] (negative: fewer).
-    private fun countAlive(delta: Int) {
-        if (aliveCount != ALIVE_COUNT_UNKNOWN) aliveCount += delta
-    }
+    private fun countAlive(delta: Int, deadDelta: Int = 0) { deadRows.add(deadDelta); if (aliveCount != ALIVE_COUNT_UNKNOWN) aliveCount += delta }
 
     // The number is unknown until the next [getEntryCount] counts it.
-    private fun forgetAliveCount() {
-        aliveCount = ALIVE_COUNT_UNKNOWN
-    }
+    private fun forgetAliveCount() { aliveCount = ALIVE_COUNT_UNKNOWN; deadRows.forget() }
 
     // A transaction was rolled back: the number is what it was when the transaction began ([count], counted at [version]).
     // A count taken inside it (another connection had committed, so the version moved) saw the transaction's own rows or
@@ -1480,7 +1480,7 @@ class StateDatabase(
         count: Int,
         version: Long,
     ) {
-        if (aliveCountVersion == version) aliveCount = count else forgetAliveCount()
+        deadRows.forget(); if (aliveCountVersion == version) aliveCount = count else forgetAliveCount() // the batch's tombstones are gone too
     }
 
     /**
@@ -1963,7 +1963,7 @@ class StateDatabase(
                                     stmt.setInt(5, if (expected.isHydrated) 1 else 0)
                                 }
                                 if (stmt.executeUpdate() > 0) {
-                                    countAlive(-1)
+                                    countAlive(-1, 1)
                                     deleted += raw
                                 }
                             }
@@ -2016,7 +2016,7 @@ class StateDatabase(
                 stmt.setString(4, upperBound)
                 stmt.setString(5, kept)
                 val tombstoned = stmt.executeUpdate()
-                countAlive(-tombstoned - dropped)
+                countAlive(-tombstoned - dropped, tombstoned)
                 return tombstoned + dropped
             }
         }

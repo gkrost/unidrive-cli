@@ -5,9 +5,10 @@
 # Installs:
 #   ~/.local/lib/unidrive/unidrive-<ver>.jar       (fat shadowJar, CLI)
 #   ~/.local/bin/unidrive                          (wrapper -> CLI)
-#   ~/.config/systemd/user/unidrive.service        (user-mode systemd unit)
-#   ~/.config/systemd/user/unidrive@.service       (per-profile template)
-#   ~/.config/systemd/user/unidrive-mount@.service (per-profile FUSE mount template)
+#   ~/.config/systemd/user/universal-drive.service        (user-mode systemd unit)
+#   ~/.config/systemd/user/universal-drive@.service       (per-profile template)
+#   ~/.config/systemd/user/universal-drive-mount@.service (per-profile FUSE mount template)
+#   ~/.local/share/systemd/user/unidrive*.service         (the old unit names, aliases of the three above)
 #   ~/.local/share/unidrive/                       (log dir)
 #
 # Usage:
@@ -16,7 +17,7 @@
 #
 # After install:
 #   systemctl --user daemon-reload
-#   systemctl --user enable --now unidrive.service
+#   systemctl --user enable --now universal-drive.service
 #
 set -euo pipefail
 
@@ -27,6 +28,19 @@ INSTALL_LIB="${HOME}/.local/lib/unidrive"
 INSTALL_BIN="${HOME}/.local/bin"
 LOG_DIR="${HOME}/.local/share/unidrive"
 SYSTEMD_DIR="${HOME}/.config/systemd/user"
+# The old unit names are alias symlinks here, not in SYSTEMD_DIR: `systemctl --user disable` deletes an alias symlink
+# that sits beside its unit in the config directory, and `enable` refuses an old name linked there ("linked unit file").
+SYSTEMD_ALIAS_DIR="${HOME}/.local/share/systemd/user"
+
+# The shipped units' current name for an old one (unidrive@work.service -> universal-drive@work.service), empty for
+# any other unit. The old names stay aliases until the second engine release after the rename (dist/README.md).
+current_unit_name() {
+    case "$1" in
+        unidrive.service) printf 'universal-drive.service' ;;
+        unidrive@*.service) printf 'universal-drive@%s' "${1#*@}" ;;
+        unidrive-mount@*.service) printf 'universal-drive-mount@%s' "${1#*@}" ;;
+    esac
+}
 
 # Fingerprint of the release signing key (release.yml signs the published JAR).
 # When set and a .asc signature sits next to the JAR being installed, the
@@ -131,12 +145,13 @@ fi
 
 # Stop every active unidrive service (daemon, per-profile, mount units) before replacing the jar they
 # run, and restart exactly those afterwards; a deliberately stopped service stays stopped. One stop and
-# one start call each so systemd applies the units' own ordering.
+# one start call each so systemd applies the units' own ordering. A shipped unit still running under its
+# old name is started again under its current one.
 ACTIVE_UNITS=()
 if command -v systemctl >/dev/null 2>&1; then
     while read -r unit _; do
-        if [[ "${unit}" == unidrive*.service ]]; then ACTIVE_UNITS+=("${unit}"); fi
-    done < <(systemctl --user list-units --state=active --no-legend --plain 'unidrive*.service' 2>/dev/null || true)
+        if [[ "${unit}" == unidrive*.service || "${unit}" == universal-drive*.service ]]; then ACTIVE_UNITS+=("${unit}"); fi
+    done < <(systemctl --user list-units --state=active --no-legend --plain 'unidrive*.service' 'universal-drive*.service' 2>/dev/null || true)
     if [[ ${#ACTIVE_UNITS[@]} -gt 0 ]]; then
         echo "Stopping: ${ACTIVE_UNITS[*]}"
         systemctl --user stop "${ACTIVE_UNITS[@]}"
@@ -238,18 +253,42 @@ mkdir -p "${LOG_DIR}"
 # ~/.local/lib/unidrive/unidrive-mount, /usr/lib/unidrive/unidrive-mount, or UNIDRIVE_MOUNT_BIN
 # (see dist/README.md). Install it from that repository's release or build.
 
-# Systemd user unit
-mkdir -p "${SYSTEMD_DIR}"
-for unit in unidrive.service unidrive@.service unidrive-mount@.service; do
+# Systemd user units, and the old names as aliases of them
+mkdir -p "${SYSTEMD_DIR}" "${SYSTEMD_ALIAS_DIR}"
+for old in unidrive.service unidrive@.service unidrive-mount@.service; do
+    unit="$(current_unit_name "${old}")"
     cp "${SCRIPT_DIR}/${unit}" "${SYSTEMD_DIR}/${unit}"
     echo "  ${SYSTEMD_DIR}/${unit}"
+    # An old unit file left in SYSTEMD_DIR would shadow the alias and run as a second unit for the same profile.
+    rm -f "${SYSTEMD_DIR}/${old}"
+    ln -sfn "${SYSTEMD_DIR}/${unit}" "${SYSTEMD_ALIAS_DIR}/${old}"
+    echo "  ${SYSTEMD_ALIAS_DIR}/${old} -> ${unit}"
+done
+# An enablement link under an old name (default.target.wants/unidrive@work.service) moves to the current name, so
+# that `systemctl --user disable universal-drive@work.service` finds it and it keeps working once the aliases are gone.
+# Only links to a shipped unit file move; a unit of the user's own with a similar name is left alone.
+for link in "${SYSTEMD_DIR}"/*.wants/unidrive*.service "${SYSTEMD_DIR}"/*.requires/unidrive*.service; do
+    [[ -L "${link}" ]] || continue
+    target="$(basename "$(readlink "${link}")")"
+    case "${target}" in unidrive.service | unidrive@.service | unidrive-mount@.service) ;; *) continue ;; esac
+    renamed="$(current_unit_name "$(basename "${link}")")"
+    [[ -n "${renamed}" ]] || continue
+    ln -sfn "${SYSTEMD_DIR}/$(current_unit_name "${target}")" "$(dirname "${link}")/${renamed}"
+    rm -f "${link}"
+    echo "  moved $(basename "$(dirname "${link}")")/$(basename "${link}") to ${renamed}"
 done
 
 if command -v systemctl >/dev/null 2>&1; then
     systemctl --user daemon-reload || true
     if [[ ${#ACTIVE_UNITS[@]} -gt 0 ]]; then
-        systemctl --user start "${ACTIVE_UNITS[@]}"
-        echo "Restarted: ${ACTIVE_UNITS[*]}"
+        RESTART_UNITS=()
+        for unit in "${ACTIVE_UNITS[@]}"; do
+            renamed="$(current_unit_name "${unit}")"
+            renamed="${renamed:-${unit}}"
+            [[ " ${RESTART_UNITS[*]} " == *" ${renamed} "* ]] || RESTART_UNITS+=("${renamed}")
+        done
+        systemctl --user start "${RESTART_UNITS[@]}"
+        echo "Restarted: ${RESTART_UNITS[*]}"
     fi
 fi
 
@@ -264,9 +303,10 @@ echo "Done. Usage:"
 echo "  unidrive --help                                  # CLI help"
 echo "  unidrive auth                                    # authenticate first"
 echo "  unidrive autostart                              # start the selected profile's mode"
-echo "  systemctl --user enable --now unidrive.service   # auto-start on login (default profile)"
-echo "  systemctl --user enable --now unidrive@<profile>.service         # ... or one unit per profile"
-echo "  systemctl --user enable --now unidrive-mount@<profile>.service   # FUSE mount, see dist/README.md"
+echo "  systemctl --user enable --now universal-drive.service   # auto-start on login (default profile)"
+echo "  systemctl --user enable --now universal-drive@<profile>.service         # ... or one unit per profile"
+echo "  systemctl --user enable --now universal-drive-mount@<profile>.service   # FUSE mount, see dist/README.md"
 echo "      (needs the unidrive-mount binary, not installed here: get it from the gkrost/unidrive-mount-linux release)"
-echo "  systemctl --user status unidrive.service         # check daemon status"
-echo "  journalctl --user -u unidrive.service -f         # follow logs"
+echo "  systemctl --user status universal-drive.service         # check daemon status"
+echo "  journalctl --user -u universal-drive.service -f         # follow logs"
+echo "  (the old unit names, unidrive.service and so on, stay aliases until the second engine release after the rename)"

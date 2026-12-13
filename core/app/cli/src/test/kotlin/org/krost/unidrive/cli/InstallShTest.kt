@@ -206,12 +206,18 @@ class InstallShTest {
         assertTrue(!Files.exists(Path.of(configDir)), "the throwaway config dir is removed after the run")
     }
 
+    // A shipped unit found running under its old name comes back under its current one; unidrive-mount.service is no
+    // shipped unit (the shipped mount unit is a template), so it keeps its name.
     @Test
     fun active_unidrive_units_are_stopped_before_the_copy_and_started_again_after() {
         install()
         val calls = Files.readAllLines(systemctlLog)
+        assertTrue(
+            calls.contains("--user list-units --state=active --no-legend --plain unidrive*.service universal-drive*.service"),
+            "both names are looked for: $calls",
+        )
         val stop = calls.indexOf("--user stop unidrive.service unidrive-mount.service")
-        val start = calls.indexOf("--user start unidrive.service unidrive-mount.service")
+        val start = calls.indexOf("--user start universal-drive.service unidrive-mount.service")
         assertTrue(stop >= 0, "stop call missing: $calls")
         assertTrue(start > stop, "start must follow stop: $calls")
     }
