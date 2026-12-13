@@ -21,6 +21,6 @@ fun StateDatabase.recordPendingWriteSize(
             ).use { stmt ->
                 stmt.setLong(1, size)
                 stmt.setString(2, PathNormalizer.nfc(pathRaw))
-                return stmt.executeUpdate() == 1
-            }
+                stmt.executeUpdate() == 1
+            }.also { publishCommittedRows() } // the monitor is not taken through locked: publish as it would
     }

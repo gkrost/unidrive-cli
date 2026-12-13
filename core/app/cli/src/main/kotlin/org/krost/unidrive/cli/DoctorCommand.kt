@@ -25,7 +25,7 @@ import org.krost.unidrive.sync.UploadRefusals
 import org.krost.unidrive.sync.ProfileInfo
 import org.krost.unidrive.sync.DEFAULT_TOMBSTONE_RETENTION_DAYS
 import org.krost.unidrive.sync.accumulating
-import org.krost.unidrive.sync.deadLiveGauge
+import org.krost.unidrive.sync.deadLiveGaugeScan
 import org.krost.unidrive.sync.deadRowReasons
 import org.krost.unidrive.sync.tombstoneRetentionDays
 import org.krost.unidrive.sync.hydratedFiles
@@ -158,7 +158,7 @@ class DoctorCommand : Runnable {
         retentionDays: Int,
         now: Instant,
     ): CheckResult {
-        val gauge = db.deadLiveGauge()
+        val gauge = db.deadLiveGaugeScan()
         val summary = gauge.summary() + if (gauge.dead > 0) "; " + db.deadRowReasons(retentionDays, now).summary(retentionDays) else ""
         return CheckResult("state-rows", if (gauge.accumulating()) Severity.WARN else Severity.OK, summary, emptyList())
     }

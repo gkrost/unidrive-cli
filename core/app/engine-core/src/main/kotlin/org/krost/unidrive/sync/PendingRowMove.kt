@@ -25,6 +25,6 @@ internal fun StateDatabase.movePendingUploadRow(
                 stmt.setString(2, remotePath)
                 stmt.setString(3, PathNormalizer.nfc(fromPath))
                 stmt.setString(4, PathNormalizer.nfc(toPath))
-                return stmt.executeUpdate() == 1
-            }
+                stmt.executeUpdate() == 1
+            }.also { publishCommittedRows() } // the monitor is not taken through locked: publish as it would
     }
