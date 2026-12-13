@@ -9,6 +9,7 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.RemoteContentRefusedForVersionException
+import org.krost.unidrive.http.StagingDrops
 import org.krost.unidrive.sync.FakeCloudProvider
 import java.io.InputStream
 import java.io.OutputStream
@@ -309,6 +310,46 @@ class XtraEncryptedProviderTest {
     @Test
     fun `a tag failure in the first segment leaves the previous destination untouched`() =
         stageAndDecryptFails { stored -> stored.copyOf().also { it[300] = (it[300].toInt() xor 0x55).toByte() } }
+
+    // #1407: a streamed read watches the destination and counts the drops of its staging file (StagingDrops).
+    private fun dropsOfADownload(
+        corrupt: (ByteArray) -> ByteArray,
+        outcome: (download: () -> Unit) -> Unit,
+    ): Int {
+        val tmpDir = TestScratch.directory("xtra-provider-test")
+        val storage = mutableMapOf<String, ByteArray>()
+        val xtra = provider(InMemoryProvider(storage), keys(tmpDir))
+        val localFile = tmpDir.resolve("src.bin")
+        Files.write(localFile, ByteArray(200_000) { (it * 31 + 7).toByte() })
+        kotlinx.coroutines.runBlocking { xtra.upload(localFile, "/f.bin") }
+        storage["/f.bin"] = corrupt(storage.getValue("/f.bin"))
+        val dest = Files.createDirectory(tmpDir.resolve("dest")).resolve("f.bin")
+        var n = 0
+        val count = { n++; Unit }
+        StagingDrops.watch(dest, count)
+        try {
+            outcome { kotlinx.coroutines.runBlocking { xtra.download("/f.bin", dest) } }
+        } finally {
+            StagingDrops.unwatch(dest, count)
+        }
+        return n
+    }
+
+    @Test
+    fun `a decrypt that fails after writing plaintext tells a streamed reader that its staging file is gone`() {
+        // The earlier segments authenticate and are written; the cut one fails its tag.
+        val n = dropsOfADownload({ it.copyOf(it.size - 20_000) }) { assertFailsWith<RemoteContentRefusedDownloadException> { it() } }
+
+        assertEquals(1, n)
+    }
+
+    @Test
+    fun `a decrypt that fails before any plaintext and a good one drop nothing`() {
+        val firstSegment = { stored: ByteArray -> stored.copyOf().also { it[300] = (it[300].toInt() xor 0x55).toByte() } }
+        assertEquals(0, dropsOfADownload(firstSegment) { assertFailsWith<RemoteContentRefusedDownloadException> { it() } })
+
+        assertEquals(0, dropsOfADownload({ it }) { it() })
+    }
 
     @Test
     fun `a good download replaces the destination and leaves no staging file`() {

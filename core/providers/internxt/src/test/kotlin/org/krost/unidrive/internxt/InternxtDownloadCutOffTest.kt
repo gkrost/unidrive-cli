@@ -7,9 +7,12 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.krost.unidrive.RemoteIncompleteDownloadException
+import org.krost.unidrive.http.StagingDrops
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -112,5 +115,46 @@ class InternxtDownloadCutOffTest {
             assertEquals("connection reset", e.message)
         }
         assertTrue(Files.notExists(destination))
+    }
+
+    // #1407: a streamed read watches the destination and counts the drops of its staging file (StagingDrops). Without a
+    // resume identity the shard is staged in a plain sibling that the next attempt truncates and writes again.
+    private fun shardDrops(
+        body: ByteReadChannel,
+        expectedSize: Long,
+        outcome: (download: () -> Unit) -> Unit,
+    ): Int {
+        val destination = TestScratch.directory("ud-dl-drops").resolve("out.bin")
+        val client = HttpClient(MockEngine { respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/octet-stream")) })
+        var n = 0
+        val count = { n++; Unit }
+        StagingDrops.watch(destination, count)
+        try {
+            loopbackService(client, listingSocketMs = 5_000).use { api ->
+                outcome {
+                    runBlocking { api.downloadFileStreaming("https://shard-host.invalid/get/shard-0", cipher(), destination, expectedSize = expectedSize, expectedShardHash = null) }
+                }
+            }
+        } finally {
+            StagingDrops.unwatch(destination, count)
+        }
+        return n
+    }
+
+    @Test
+    fun `a failed shard attempt that wrote bytes tells a streamed reader that its staging file is gone`() {
+        // The body is written whole, then refused for its length: the plain staging file held 100 bytes when it was deleted.
+        val n = shardDrops(ByteReadChannel(ByteArray(100)), expectedSize = 200L) { assertFailsWith<RemoteIncompleteDownloadException> { it() } }
+
+        assertEquals(1, n)
+    }
+
+    @Test
+    fun `a failed shard attempt that wrote nothing and a complete one drop nothing`() {
+        val empty = ByteChannel(autoFlush = true)
+        empty.cancel(IOException("connection reset"))
+        assertEquals(0, shardDrops(empty, expectedSize = 100L) { assertFailsWith<IOException> { it() } })
+
+        assertEquals(0, shardDrops(ByteReadChannel(ByteArray(100)), expectedSize = 100L) { it() })
     }
 }

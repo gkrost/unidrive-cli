@@ -17,6 +17,7 @@ import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.RemoteContentRefusedForVersionException
 import org.krost.unidrive.UploadSource
 import org.krost.unidrive.UploadSourceChangedException
+import org.krost.unidrive.http.StagingDrops
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.createOwnerOnlyFile
 import org.krost.unidrive.io.stagingSiblingName
@@ -402,10 +403,10 @@ private suspend fun decryptStaged(
         // write (the strategies that can bind it as associated data do). Another attempt reads the same
         // bytes, so it is a permanent refusal (quarantined by the engines, `content_refused` in hydration), neither a
         // retryable failure nor a local edit.
-        dropStaging(staging, e)
+        dropStaging(staging, absolute, e)
         throw RemoteContentRefusedDownloadException("X-tra content failed its integrity check: $encryptedFile", "authentication failed", e)
     } catch (e: Throwable) {
-        dropStaging(staging, e)
+        dropStaging(staging, absolute, e)
         throw e
     }
 }
@@ -439,9 +440,12 @@ private fun takePreviousPermissions(
 // A cleanup that fails must not replace the failure that matters.
 private fun dropStaging(
     staging: Path,
+    destination: Path,
     failure: Throwable,
 ) {
+    val held = runCatching { Files.size(staging) > 0L }.getOrDefault(false)
     runCatching { Files.deleteIfExists(staging) }.exceptionOrNull()?.let(failure::addSuppressed)
+    if (held) StagingDrops.dropped(destination) // #1407: a streamed read may hold plaintext of this attempt
 }
 
 private fun sha256Of(file: Path): String {

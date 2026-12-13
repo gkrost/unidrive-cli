@@ -5,6 +5,7 @@ import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CaseSensitivity
 import org.krost.unidrive.ContentProof
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.http.StagingDrops
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -386,6 +387,52 @@ class LocalFsProviderTest {
 
             assertEquals("the file the user has", Files.readString(dest), "a failed copy must not destroy what it was to replace")
             Files.list(outDir).use { names -> assertEquals(listOf("c.txt"), names.map { it.fileName.toString() }.toList()) }
+        }
+
+    // #1407: a streamed read watches the destination and counts the drops of its staging file (StagingDrops).
+    private suspend fun drops(
+        destination: Path,
+        block: suspend () -> Unit,
+    ): Int {
+        var n = 0
+        val count = { n++; Unit }
+        StagingDrops.watch(destination, count)
+        try {
+            block()
+        } finally {
+            StagingDrops.unwatch(destination, count)
+        }
+        return n
+    }
+
+    // The copy is complete in the staging file; the move onto the destination (a non-empty folder) fails.
+    private suspend fun dropsOfAFailedMove(content: String): Int {
+        val root = newRoot()
+        val p = LocalFsProvider(root)
+        p.authenticate()
+        Files.writeString(root.resolve("c.txt"), content)
+        val dest = Files.createDirectories(TestScratch.directory("out").resolve("c.txt"))
+        Files.writeString(dest.resolve("inside"), "x")
+        return drops(dest) { assertFailsWith<java.io.IOException> { p.download("/c.txt", dest) } }
+    }
+
+    @Test
+    fun a_failed_download_that_wrote_bytes_tells_a_streamed_reader_that_its_staging_file_is_gone() =
+        runTest {
+            assertEquals(1, dropsOfAFailedMove("from the cloud"))
+        }
+
+    @Test
+    fun a_failed_download_that_wrote_nothing_and_a_complete_one_drop_nothing() =
+        runTest {
+            assertEquals(0, dropsOfAFailedMove(""))
+
+            val root = newRoot()
+            val p = LocalFsProvider(root)
+            p.authenticate()
+            Files.writeString(root.resolve("c.txt"), "from the cloud")
+            val dest = TestScratch.directory("out").resolve("c.txt")
+            assertEquals(0, drops(dest) { p.download("/c.txt", dest) })
         }
 
     @Test

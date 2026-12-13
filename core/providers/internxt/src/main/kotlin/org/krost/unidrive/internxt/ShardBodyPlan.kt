@@ -14,6 +14,7 @@ import org.krost.unidrive.RemoteIncompleteDownloadException
 import org.krost.unidrive.http.RangeAnswer
 import org.krost.unidrive.http.ResumableStaging
 import org.krost.unidrive.http.ResumeIdentity
+import org.krost.unidrive.http.StagingDrops
 import org.krost.unidrive.io.withLocalIoRetry
 import java.io.IOException
 import java.io.OutputStream
@@ -181,20 +182,27 @@ private suspend fun stageShard(
         }
         return InternxtDownloadedContent(run.written, plaintextSha256, stagedSize, stagedMtimeMillis, mtimeAppliedBeforePlacement = plan.targetMtimeMillis != null)
     } catch (e: PermanentDownloadFailureException) {
-        dropStaged(partial, tmpPath)
+        dropStaged(partial, tmpPath, destination)
         throw e
     } catch (e: Exception) {
-        if (partial == null || finished) dropStaged(partial, tmpPath)
+        if (partial == null || finished) dropStaged(partial, tmpPath, destination)
         throw e
     }
 }
 
+// A partial signals its own drop (discard); the plain staging file is truncated and written again by the next attempt.
 private fun dropStaged(
     partial: ResumableStaging?,
     tmpPath: Path,
+    destination: Path,
 ) {
     partial?.discard()
-    Files.deleteIfExists(tmpPath)
+    val held = partial == null && runCatching { Files.size(tmpPath) > 0L }.getOrDefault(false)
+    try {
+        Files.deleteIfExists(tmpPath)
+    } finally {
+        if (held) StagingDrops.dropped(destination) // #1407: a streamed read may hold bytes of this attempt
+    }
 }
 
 private suspend fun copyShardBody(
