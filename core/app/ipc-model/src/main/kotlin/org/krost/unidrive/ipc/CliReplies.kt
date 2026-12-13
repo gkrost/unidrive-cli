@@ -11,11 +11,28 @@ import kotlinx.serialization.json.JsonContentPolymorphicSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
-/** `vault.internxt_password.clear`'s success: [removed] says whether there was an entry. */
+/**
+ * `vault.internxt_password.set`'s success. [staleMarker] is present (as `stale_marker: true`) only when the vault write
+ * committed but the stale sealing marker beside it could not be removed (#1386, #1494); the line of a clean write is
+ * `{"ok":true}`, as an older client always read it, and an older client ignores the member.
+ */
+@Serializable
+data class InternxtPasswordSetReply(
+    @EncodeDefault val ok: Boolean = true,
+    @SerialName("stale_marker") val staleMarker: Boolean = false,
+) : IpcLine {
+    override fun encode(): String = IpcWire.encode(serializer(), this)
+}
+
+/**
+ * `vault.internxt_password.clear`'s success: [removed] says whether there was an entry. [staleMarker] as for
+ * [InternxtPasswordSetReply].
+ */
 @Serializable
 data class InternxtPasswordClearReply(
     @EncodeDefault val ok: Boolean = true,
     val removed: Boolean,
+    @SerialName("stale_marker") val staleMarker: Boolean = false,
 ) : IpcLine {
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }

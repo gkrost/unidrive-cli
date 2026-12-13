@@ -64,10 +64,14 @@ class CliReplyRoundTripTest {
 
     @Test
     fun vault_internxt_password_replies_round_trip_byte_for_byte() {
-        val set = roundTrip("vault.internxt_password.set") { if (isRefusal(it)) refusal(it) else OkReply.serializer() }
+        val set = roundTrip("vault.internxt_password.set") { if (isRefusal(it)) refusal(it) else InternxtPasswordSetReply.serializer() }
         assertTrue(set >= 7)
         roundTrip("vault.internxt_password.clear") { if (isRefusal(it)) refusal(it) else InternxtPasswordClearReply.serializer() }
         assertEquals("""{"ok":true,"removed":false}""", InternxtPasswordClearReply(removed = false).encode())
+        // #1494: the optional `stale_marker` is absent from the line an older client always read.
+        assertEquals("""{"ok":true}""", InternxtPasswordSetReply().encode())
+        assertEquals("""{"ok":true,"stale_marker":true}""", InternxtPasswordSetReply(staleMarker = true).encode())
+        assertEquals("""{"ok":true,"removed":true,"stale_marker":true}""", InternxtPasswordClearReply(removed = true, staleMarker = true).encode())
     }
 
     @Test
