@@ -84,6 +84,30 @@ class StagedDownloadTest {
         }
 
     @Test
+    fun `a hashing download answers the SHA-256 of the body and the stats the finished file has`() =
+        runTest {
+            // #1406: the digest is taken as the body is written, over buffer boundaries too.
+            val payload = ByteArray(512 * 1024 + 4099) { (it * 7 % 251).toByte() }
+
+            val got = writeStagedDownloadHashing(ByteReadChannel(payload), destination, payload.size.toLong(), "test download")
+
+            val expected = java.security.MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) }
+            assertEquals(payload.size.toLong(), got.bytes)
+            assertEquals(expected, got.sha256)
+            assertEquals(Files.size(destination), got.stagedSize)
+            assertEquals(Files.getLastModifiedTime(destination).toMillis(), got.stagedMtimeMillis)
+        }
+
+    @Test
+    fun `a hashing download of a truncated body is refused and leaves no staging file`() =
+        runTest {
+            assertFailsWith<RemoteIncompleteDownloadException> {
+                writeStagedDownloadHashing(ByteReadChannel(ByteArray(10)), destination, 20L, "test download")
+            }
+            assertEquals(emptyList(), folder())
+        }
+
+    @Test
     fun `an unknown or negative declared length is not checked`() =
         runTest {
             assertEquals(3L, writeStagedDownload(ByteReadChannel("abc".toByteArray()), destination, null, "test download"))
@@ -297,6 +321,69 @@ class StagedDownloadTest {
             "no staging file stays behind",
         )
     }
+
+    // #1512: the stats of the staged file name a digest; a plain download has none to name and reads none.
+    private fun countingStats(
+        calls: java.util.concurrent.atomic.AtomicInteger,
+        fail: Boolean = false,
+    ) = StagedDownloadSteps(
+        attributes = {
+            calls.incrementAndGet()
+            if (fail) throw IOException("the scanner holds the file")
+            Files.readAttributes(it, java.nio.file.attribute.BasicFileAttributes::class.java)
+        },
+    )
+
+    @Test
+    fun `plain downloads of many small files read no stats of the staged file`() =
+        runTest {
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+            val steps = countingStats(calls)
+
+            repeat(200) { i -> writeStagedDownload(ByteReadChannel(ByteArray(4096) { it.toByte() }), dir.resolve("s$i.bin"), 4096L, "test download", steps) }
+
+            assertEquals(0, calls.get())
+        }
+
+    @Test
+    fun `hashing downloads of many small files read the staged file's stats once each`() =
+        runTest {
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+            val steps = countingStats(calls)
+
+            repeat(200) { i ->
+                val got = stageDownload(ByteReadChannel(ByteArray(4096)), dir.resolve("h$i.bin"), 4096L, "test download", steps, java.security.MessageDigest.getInstance("SHA-256"))
+                assertEquals(Files.size(dir.resolve("h$i.bin")), got.stagedSize)
+                assertEquals(Files.getLastModifiedTime(dir.resolve("h$i.bin")).toMillis(), got.stagedMtimeMillis)
+            }
+
+            assertEquals(200, calls.get())
+        }
+
+    @Test
+    fun `a plain download is not failed by stats it does not need`() =
+        runTest {
+            Files.writeString(destination, "old")
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+
+            assertEquals(4L, writeStagedDownload(ByteReadChannel("data".toByteArray()), destination, 4L, "test download", countingStats(calls, fail = true)))
+
+            assertEquals("data", Files.readString(destination))
+        }
+
+    @Test
+    fun `a hashing download whose stats cannot be read fails and leaves the old file and no staging file`() =
+        runTest {
+            Files.writeString(destination, "old")
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+
+            assertFailsWith<IOException> {
+                stageDownload(ByteReadChannel("data".toByteArray()), destination, 4L, "test download", countingStats(calls, fail = true), java.security.MessageDigest.getInstance("SHA-256"))
+            }
+
+            assertEquals("old", Files.readString(destination))
+            assertEquals(listOf("f.bin"), folder())
+        }
 
     // #1509: the mount's stall watchdog (DownloadStallWatchdog) sees a download's progress only in the staging file's size,
     // sampled every tenth of its limit; the limit is 60 s at the least. This is that rule, on virtual time.

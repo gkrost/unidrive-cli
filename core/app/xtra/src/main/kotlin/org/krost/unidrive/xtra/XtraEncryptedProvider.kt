@@ -10,6 +10,7 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.ContentProof
 import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.PathUploadSource
+import org.krost.unidrive.PlaintextDigestUnused
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.DownloadReceipt
 import org.krost.unidrive.RemoteContentRefusedDownloadException
@@ -189,7 +190,8 @@ class XtraEncryptedProvider(
     ): DownloadReceipt = mismatchMemory.rememberingRefusal(null, remotePath, { inner.getMetadata(remotePath) }) {
         val tmp = withContext(Dispatchers.IO) { XtraStaging.newFile() }
         try {
-            val receipt = inner.downloadWithHash(remotePath, tmp, targetMtimeMillis)
+            // The inner digest names the ciphertext; decryptToDestination answers the plaintext's instead.
+            val receipt = withContext(PlaintextDigestUnused) { inner.downloadWithHash(remotePath, tmp, targetMtimeMillis) }
             decryptToDestination(strategy, tmp, destination, receipt, targetMtimeMillis)
         } finally {
             Files.deleteIfExists(tmp)
@@ -204,7 +206,7 @@ class XtraEncryptedProvider(
     ): DownloadReceipt = mismatchMemory.rememberingRefusal(remoteId, remotePath, { inner.getMetadata(remotePath) }) {
         val tmp = withContext(Dispatchers.IO) { XtraStaging.newFile() }
         try {
-            val receipt = inner.downloadByIdWithHash(remoteId, remotePath, tmp, targetMtimeMillis)
+            val receipt = withContext(PlaintextDigestUnused) { inner.downloadByIdWithHash(remoteId, remotePath, tmp, targetMtimeMillis) }
             decryptToDestination(strategy, tmp, destination, receipt, targetMtimeMillis)
         } finally {
             Files.deleteIfExists(tmp)

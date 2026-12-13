@@ -16,6 +16,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
+import java.util.HexFormat
 
 // The body arrives in chunks of a few KiB; they are gathered here so the file takes one write per 512 KiB, not one per chunk (#1407).
 private const val STAGED_DOWNLOAD_BUFFER_BYTES = 512 * 1024
@@ -49,6 +52,30 @@ suspend fun writeStagedDownload(
 ): Long = writeStagedDownload(channel, destination, declaredBytes, what, StagedDownloadSteps())
 
 /**
+ * What a staged download brought: the [bytes] written, their [sha256] (lower-case hex; null unless the call hashed them), and the [stagedSize] and
+ * [stagedMtimeMillis] the finished file had when it was moved into place (the stats a [org.krost.unidrive.DownloadReceipt] names,
+ * so a reader can tell the file it holds is the one that was hashed).
+ */
+class StagedDownloadResult(
+    val bytes: Long,
+    val sha256: String?,
+    val stagedSize: Long,
+    val stagedMtimeMillis: Long,
+)
+
+/**
+ * [writeStagedDownload] that also computes the SHA-256 of the body as it is written (#1406): a provider whose rows carry no
+ * content hash of the plaintext (an S3 object of several parts) no longer needs a second read of the whole file to hash it.
+ */
+suspend fun writeStagedDownloadHashing(
+    channel: ByteReadChannel,
+    destination: Path,
+    declaredBytes: Long?,
+    what: String,
+): StagedDownloadResult =
+    stageDownload(channel, destination, declaredBytes, what, StagedDownloadSteps(), MessageDigest.getInstance("SHA-256"))
+
+/**
  * The steps of [writeStagedDownload] that touch the disk, replaceable so a test can hold the destination locked for a
  * moment (which Java's own file opens cannot do on Windows) and see that the data was forced to disk before the move.
  *
@@ -66,16 +93,26 @@ internal class StagedDownloadSteps(
     val delayMs: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
     val nanoTime: () -> Long = System::nanoTime,
     val io: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
+    val attributes: (Path) -> BasicFileAttributes = { Files.readAttributes(it, BasicFileAttributes::class.java) },
 )
 
-@Suppress("TooGenericExceptionCaught") // whatever fails (an Error too), the staging file goes and the failure is rethrown unchanged
 internal suspend fun writeStagedDownload(
     channel: ByteReadChannel,
     destination: Path,
     declaredBytes: Long?,
     what: String,
     steps: StagedDownloadSteps,
-): Long =
+): Long = stageDownload(channel, destination, declaredBytes, what, steps, null).bytes
+
+@Suppress("TooGenericExceptionCaught") // whatever fails (an Error too), the staging file goes and the failure is rethrown unchanged
+internal suspend fun stageDownload(
+    channel: ByteReadChannel,
+    destination: Path,
+    declaredBytes: Long?,
+    what: String,
+    steps: StagedDownloadSteps,
+    digest: MessageDigest?,
+): StagedDownloadResult =
     withContext(steps.io) {
         // gkrost/unidrive-cli#1207: only when missing (createDirectories on an existing folder throws and catches an
         // exception inside the JDK, and every download after the first into a folder paid for it).
@@ -95,6 +132,7 @@ internal suspend fun writeStagedDownload(
                     var filled = 0
                     var pendingSince = 0L
                     fun drain() {
+                        digest?.update(buf, 0, filled)
                         val bytes = ByteBuffer.wrap(buf, 0, filled)
                         while (bytes.hasRemaining()) out.write(bytes)
                         n += filled
@@ -124,8 +162,11 @@ internal suspend fun writeStagedDownload(
                     declaredBytes = declaredBytes,
                 )
             }
+            // The stats of the finished file name the digest, so only a hashing download reads them, in one call, before the move
+            // (the move keeps them, and nothing else holds this name). The plain download's result is only its byte count.
+            val stats = digest?.let { steps.attributes(staging) }
             withLocalIoRetry(delayMs = steps.delayMs, windows = steps.windows) { steps.move(staging, destination) }
-            written
+            StagedDownloadResult(written, digest?.let { HexFormat.of().formatHex(it.digest()) }, stats?.size() ?: 0L, stats?.lastModifiedTime()?.toMillis() ?: 0L)
         } catch (e: Throwable) {
             // A cleanup that fails (the same scanner holds the staging file) must not replace the failure that matters.
             runCatching { Files.deleteIfExists(staging) }.exceptionOrNull()?.let(e::addSuppressed)

@@ -61,6 +61,59 @@ class S3DownloadTimeoutTest {
         }
 
     @Test
+    fun `a download with hash answers the SHA-256 of the bytes it wrote and the stats of the file`() =
+        runTest {
+            // #1406: the digest is taken while the body is written; a reader trusts it only while the file has these stats.
+            val dir = TestScratch.directory("s3-dl-hash")
+            val fake = FakeS3()
+            val body = "x".repeat(1_300_000) + "tail"
+            fake.put("big.bin", body)
+            val provider = S3Provider(config(dir), fake.engine)
+            val destination = dir.resolve("big.bin")
+
+            val receipt = provider.downloadWithHash("/big.bin", destination)
+
+            val expected = java.security.MessageDigest.getInstance("SHA-256").digest(body.toByteArray()).joinToString("") { "%02x".format(it) }
+            assertEquals(body.length.toLong(), receipt.bytesWritten)
+            assertEquals(expected, receipt.plaintextSha256)
+            assertEquals(Files.size(destination), receipt.stagedSize)
+            assertEquals(Files.getLastModifiedTime(destination).toMillis(), receipt.stagedMtimeMillis)
+            assertEquals(listOf(HttpMethod.Get), fake.engine.requestHistory.map { it.method }, "still one GET")
+            provider.close()
+        }
+
+    // #1512: a caller that discards the digest (an MD5-named row, X-tra's ciphertext) gets the plain download, which takes none.
+    @Test
+    fun `a download with hash whose caller discards the digest is not hashed`() =
+        runTest {
+            val dir = TestScratch.directory("s3-dl-no-hash")
+            val fake = FakeS3()
+            val body = "y".repeat(700_000)
+            fake.put("md5.bin", body)
+            val provider = S3Provider(config(dir), fake.engine)
+            val destination = dir.resolve("md5.bin")
+
+            val receipt = kotlinx.coroutines.withContext(org.krost.unidrive.PlaintextDigestUnused) { provider.downloadWithHash("/md5.bin", destination) }
+            val byId = kotlinx.coroutines.withContext(org.krost.unidrive.PlaintextDigestUnused) { provider.downloadByIdWithHash("md5.bin", "/md5.bin", destination) }
+
+            assertEquals(org.krost.unidrive.DownloadReceipt(body.length.toLong()), receipt, "no digest, and no stats that would name one")
+            assertEquals(receipt, byId)
+            assertEquals(body, Files.readString(destination))
+            assertEquals(listOf(HttpMethod.Get, HttpMethod.Get), fake.engine.requestHistory.map { it.method }, "one GET each")
+            provider.close()
+        }
+
+    @Test
+    fun `a download with hash of a key that is gone is a permanent failure, as a plain download is`() =
+        runTest {
+            val dir = TestScratch.directory("s3-dl-hash-gone")
+            val provider = S3Provider(config(dir), FakeS3().engine)
+
+            assertFailsWith<org.krost.unidrive.PermanentDownloadFailureException> { provider.downloadWithHash("/gone.bin", dir.resolve("gone.bin")) }
+            provider.close()
+        }
+
+    @Test
     fun `the body cap is asked for the Content-Length of the GET`() =
         runTest {
             val dir = TestScratch.directory("s3-dl-timeout")
