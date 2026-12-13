@@ -21,7 +21,7 @@ internal class StreamedRead : AbstractCoroutineContextElement(Key) {
     @Volatile private var generation = 0L
 
     // The first stream_ready: what the client may read from here on was written at [generation] or later.
-    internal fun named(
+    internal fun announced(
         staging: StagedDownload,
         generation: Long,
     ) {
@@ -85,7 +85,7 @@ internal suspend fun watchStreamedRead(
             if (emit(HydrationEvent.StreamReady(path, handleId, file.toString(), totalOf(path)))) {
                 announced = file
                 maxSeen = look.bytes
-                read.named(staging, look.generation)
+                read.announced(staging, look.generation)
             }
             continue
         }
