@@ -454,6 +454,7 @@ open class OneDriveProviderFactory(
             webhookEnabled = properties["webhook"]?.toBoolean() ?: false,
             oauthRedirectHost = OneDriveConfig.resolveRedirectHost(properties[OneDriveConfig.REDIRECT_HOST_KEY]),
             credentialProtector = credentialProtector,
+            uploadFragmentMib = OneDriveConfig.resolveUploadFragmentMib(properties[OneDriveConfig.UPLOAD_FRAGMENT_KEY]),
         )
 
     private fun applicationIdOf(properties: Map<String, String?>): String {

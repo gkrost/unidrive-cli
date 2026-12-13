@@ -997,7 +997,7 @@ class GraphApiService(
         val itemId = target.itemId
         val (uploadUrl, initialOffset) =
             resolveUploadSession(source, target, fileSize, fileSystemInfo, conflictBehavior, ifMatchETag)
-        val chunkSize = 10L * 1024 * 1024 // 10 MiB (multiple of 320 KiB)
+        val chunkSize = config.uploadFragmentMib.toLong() * 1024 * 1024 // 10 MiB unless the profile says upload_fragment_mb (a multiple of 320 KiB)
         if (initialOffset > 0) log.debug("Upload resuming at offset {} / {} bytes", initialOffset, fileSize)
         var offset = initialOffset
         var result: DriveItem? = null
