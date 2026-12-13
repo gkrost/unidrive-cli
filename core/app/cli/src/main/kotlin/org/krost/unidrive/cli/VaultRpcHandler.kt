@@ -6,6 +6,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.InternxtPasswordClearReply
+import org.krost.unidrive.ipc.InternxtPasswordSetReply
 import org.krost.unidrive.ipc.IpcErrorTokens
 import org.krost.unidrive.ipc.OkReply
 import org.krost.unidrive.sync.GuessBackoff
@@ -134,7 +135,7 @@ internal class VaultRpcHandler(
             }
         return rewriteVerb(INTERNXT_PASSWORD_SET, body, refusal) { profile, data ->
             withVaultInternxtPassword(data, profile, requireNotNull(email), (password as JsonPrimitive).content)
-        } ?: OK
+        }.line { InternxtPasswordSetReply(staleMarker = it).encode() }
     }
 
     /** `vault.internxt_password.clear {passphrase}` (gkrost/unidrive-cli#861): removes the entry; `removed` says whether there was one. */
@@ -143,32 +144,47 @@ internal class VaultRpcHandler(
         return rewriteVerb(INTERNXT_PASSWORD_CLEAR, jsonRequest.asJsonObjectOrNull(), refusal = null) { profile, data ->
             removed = internxtPasswordSection(profile) in data
             withoutVaultInternxtPassword(data, profile)
-        } ?: InternxtPasswordClearReply(removed = removed).encode()
+        }.line { InternxtPasswordClearReply(removed = removed, staleMarker = it).encode() }
     }
 
-    // One vault rewrite of the internxt_password verbs under the transition mutex: null when it was written, else the
-    // refusal line. [refusal] is the request's own refusal, answered after the passphrase and the vault are checked.
+    // One vault rewrite of the internxt_password verbs under the transition mutex: [Rewrite.Written] when it was written
+    // (with whether its stale sealing marker stayed), else the refusal line. [refusal] is the request's own refusal,
+    // answered after the passphrase and the vault are checked.
+    private sealed class Rewrite {
+        class Written(val staleMarker: Boolean) : Rewrite()
+
+        class Refused(val line: String) : Rewrite()
+
+        /** The refusal line, or the success line [written] builds from whether the stale marker stayed. */
+        fun line(written: (staleMarker: Boolean) -> String): String =
+            when (this) {
+                is Written -> written(staleMarker)
+                is Refused -> line
+            }
+    }
+
     private suspend fun rewriteVerb(
         verb: String,
         body: kotlinx.serialization.json.JsonObject?,
         refusal: String?,
         change: (String, Map<String, Map<String, String>>) -> Map<String, Map<String, String>>,
-    ): String? {
-        val element = body?.get("passphrase") ?: return MISSING_PASSPHRASE
-        val passphrase = (element as? JsonPrimitive)?.takeIf { it.isString }?.content?.toCharArray() ?: return INVALID_PASSPHRASE
+    ): Rewrite {
+        val element = body?.get("passphrase") ?: return Rewrite.Refused(MISSING_PASSPHRASE)
+        val passphrase =
+            (element as? JsonPrimitive)?.takeIf { it.isString }?.content?.toCharArray() ?: return Rewrite.Refused(INVALID_PASSPHRASE)
         try {
-            val vault = this.vault ?: return VAULT_ABSENT
-            val profile = vault.internxtProfile ?: return NOT_INTERNXT
-            if (refusal != null) return refusal
+            val vault = this.vault ?: return Rewrite.Refused(VAULT_ABSENT)
+            val profile = vault.internxtProfile ?: return Rewrite.Refused(NOT_INTERNXT)
+            if (refusal != null) return Rewrite.Refused(refusal)
             return backoff.oneAtATime {
                 transition.withLock {
-                    if (vault.gate.locked) return@withLock VAULT_LOCKED
-                    when (vault.rewrite(passphrase) { data -> change(profile, data) }) {
-                        is VaultUnlockOutcome.Ok -> null
-                        VaultUnlockOutcome.BadPassphrase -> BAD_PASSPHRASE
-                        is VaultUnlockOutcome.Failed -> WRITE_FAILED
+                    if (vault.gate.locked) return@withLock Rewrite.Refused(VAULT_LOCKED)
+                    when (val outcome = vault.rewrite(passphrase) { data -> change(profile, data) }) {
+                        is VaultUnlockOutcome.Ok -> Rewrite.Written(outcome.staleMarker)
+                        VaultUnlockOutcome.BadPassphrase -> Rewrite.Refused(BAD_PASSPHRASE)
+                        is VaultUnlockOutcome.Failed -> Rewrite.Refused(WRITE_FAILED)
                     }
-                }.also { if (it == BAD_PASSPHRASE) backoff.failed(verb) else if (it == null) backoff.succeeded() }
+                }.also { if (it is Rewrite.Refused && it.line == BAD_PASSPHRASE) backoff.failed(verb) else if (it is Rewrite.Written) backoff.succeeded() }
             }
         } finally {
             passphrase.fill('\u0000')

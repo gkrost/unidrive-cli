@@ -161,6 +161,34 @@ class InternxtVaultPasswordTest {
         assertEquals("""{"ok":true,"removed":false}""", handler.internxtPasswordClearVerb("""{"passphrase":"${String(vaultPass)}"}"""))
     }
 
+    /** The marker beside the vault is a non-empty directory: no write can remove it, but the vault itself commits. */
+    private fun stickMarker() {
+        val marker = dir.resolve("vault.enc.sealing")
+        Files.createDirectory(marker)
+        Files.writeString(marker.resolve("occupant"), "x")
+    }
+
+    @Test
+    fun `the set verb answers a committed write whose stale marker stays with stale_marker true`() = runBlocking {
+        val (main, handler) = daemonMain(emptyMap())
+        stickMarker()
+        val reply = handler.internxtPasswordSetVerb(setRequest())
+        assertEquals("""{"ok":true,"stale_marker":true}""", reply)
+        assertEquals("pw-VAULT-1", vaultInternxtSignIn(Vault(dir.resolve("vault.enc")).read(vaultPass), "work")?.password, "the write committed")
+        assertEquals("pw-VAULT-1", main.vaultedInternxtSignIn("work")?.password, "and the daemon holds it")
+    }
+
+    @Test
+    fun `the clear verb answers a committed write whose stale marker stays with stale_marker true`() = runBlocking {
+        val (_, handler) = daemonMain(withVaultInternxtPassword(emptyMap(), "work", "ada@example.test", "pw-VAULT-1"))
+        stickMarker()
+        assertEquals(
+            """{"ok":true,"removed":true,"stale_marker":true}""",
+            handler.internxtPasswordClearVerb("""{"passphrase":"${String(vaultPass)}"}"""),
+        )
+        assertEquals(emptyMap(), Vault(dir.resolve("vault.enc")).read(vaultPass), "the write committed")
+    }
+
     @Test
     fun `with a locked vault the verbs refuse with vault_locked and write nothing`() = runBlocking {
         val (_, handler) = daemonMain(emptyMap(), DaemonVaultStart.Locked("no passphrase source"))

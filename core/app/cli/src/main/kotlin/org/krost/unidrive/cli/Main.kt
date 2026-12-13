@@ -423,7 +423,7 @@ open class Main : Runnable {
 
         val provider =
             try {
-                factory.create(properties, tokenPath)
+                factory.createRefusingBadValues(profileName, properties, tokenPath)
             } catch (e: org.krost.unidrive.ConfigurationException) {
                 val line = configurationErrorLine(profileName, type, e.message)
                 if (isNonInteractive) throw LifecycleError("configuration_error", line, e)
@@ -475,6 +475,7 @@ open class Main : Runnable {
             "upload_concurrency" to rp.upload_concurrency?.toString(),
             "upload_chunk_mb" to rp.upload_chunk_mb?.toString(),
             "upload_cutoff_mb" to rp.upload_cutoff_mb?.toString(),
+            "upload_fragment_mb" to rp.upload_fragment_mb?.toString(),
             "max_concurrent_transfers" to rp.max_concurrent_transfers?.toString(),
             "upload_queue_depth" to rp.upload_queue_depth?.toString(),
             "cache_access_grace_ms" to rp.cache_access_grace_ms?.toString(),

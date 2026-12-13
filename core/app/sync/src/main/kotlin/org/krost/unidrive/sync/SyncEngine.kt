@@ -302,6 +302,7 @@ open class SyncEngine(
         // are in the cloud. Otherwise PlaceholderManager keeps it as a conflict copy, recorded here.
         placeholder.fileInTheWayGuard = CloudCopyProof(db, provider.hashAlgorithm()) { passRemoteChanges }
         placeholder.onFileKeptAside = { path, copy -> recordFileKeptAside(path, copy) }
+        log.info(engineSettingsLine(verifyIntegrity, maxPendingAttempts, maxConcurrentLargeDownloadsOverride))
     }
 
     // archive#660: the mirror's own rules, read from the sync root (null on a mount profile, whose scan and plan

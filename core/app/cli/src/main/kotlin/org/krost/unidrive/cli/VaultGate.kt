@@ -9,7 +9,11 @@ import kotlinx.coroutines.CompletableDeferred
  * into the reply.
  */
 internal sealed class VaultUnlockOutcome {
-    data class Ok(val data: Map<String, Map<String, String>>) : VaultUnlockOutcome()
+    /** [staleMarker]: a rewrite committed, but the stale sealing marker beside the vault stayed (#1386, #1494). */
+    data class Ok(
+        val data: Map<String, Map<String, String>>,
+        val staleMarker: Boolean = false,
+    ) : VaultUnlockOutcome()
 
     object BadPassphrase : VaultUnlockOutcome()
 

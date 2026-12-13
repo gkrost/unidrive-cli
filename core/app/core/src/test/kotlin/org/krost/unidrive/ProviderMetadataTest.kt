@@ -160,11 +160,6 @@ class ProviderMetadataTest {
             meta.maxConcurrentTransfers,
             "default cap is 4 — conservative for un-audited providers",
         )
-        assertEquals(
-            0L,
-            meta.minRequestSpacingMs,
-            "default spacing is 0 — most providers don't pace per-request",
-        )
     }
 
     @Test
@@ -182,10 +177,8 @@ class ProviderMetadataTest {
                 signupUrl = null,
                 tier = "Local",
                 maxConcurrentTransfers = 16,
-                minRequestSpacingMs = 200L,
             )
         assertEquals(16, meta.maxConcurrentTransfers)
-        assertEquals(200L, meta.minRequestSpacingMs)
     }
 
     @Test

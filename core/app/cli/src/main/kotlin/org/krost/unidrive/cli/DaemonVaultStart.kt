@@ -197,12 +197,14 @@ internal fun Main.rewriteDaemonVault(
     return try {
         ConfigFileTransaction.withLock(baseConfigDir.resolve("config.toml")) {
             val data = change(vault.readTruncatedAsFailed(passphrase))
-            // #1386: the new vault is installed even when its stale sealing marker stays; the rewrite answers ok.
-            if (vault.writeReporting(passphrase, data).markerStale) {
+            // #1386: the new vault is installed even when its stale sealing marker stays; the rewrite answers ok, and
+            // says so in the outcome so the verb's reply carries the warning (#1494).
+            val stale = vault.writeReporting(passphrase, data).markerStale
+            if (stale) {
                 vaultStartLog.warn("Vault rewritten, but the stale sealing marker beside it could not be removed; the next vault read repairs it")
             }
             vaultDataCache = data
-            VaultUnlockOutcome.Ok(data)
+            VaultUnlockOutcome.Ok(data, staleMarker = stale)
         }
     } catch (_: javax.crypto.AEADBadTagException) {
         VaultUnlockOutcome.BadPassphrase
