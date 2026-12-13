@@ -19,6 +19,10 @@ import java.nio.file.StandardOpenOption
 
 // The body arrives in chunks of a few KiB; they are gathered here so the file takes one write per 512 KiB, not one per chunk (#1407).
 private const val STAGED_DOWNLOAD_BUFFER_BYTES = 512 * 1024
+
+// The oldest gathered byte is written once a chunk arrives this much later. The stall watchdog sees a download's progress in its
+// file (60 s at the least), and a line of 8 KiB/s fills 512 KiB in 64 s: a slow but live body would look stalled (#1509).
+internal const val PENDING_MAX_AGE_NANOS = 1_000_000_000L
 private const val STAGING_SUFFIX = FrozenNames.STAGING_SUFFIX
 
 /**
@@ -60,6 +64,8 @@ internal class StagedDownloadSteps(
     },
     val windows: Boolean = Os.isWindows(),
     val delayMs: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    val nanoTime: () -> Long = System::nanoTime,
+    val io: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
 )
 
 @Suppress("TooGenericExceptionCaught") // whatever fails (an Error too), the staging file goes and the failure is rethrown unchanged
@@ -70,7 +76,7 @@ internal suspend fun writeStagedDownload(
     what: String,
     steps: StagedDownloadSteps,
 ): Long =
-    withContext(Dispatchers.IO) {
+    withContext(steps.io) {
         // gkrost/unidrive-cli#1207: only when missing (createDirectories on an existing folder throws and catches an
         // exception inside the JDK, and every download after the first into a folder paid for it).
         ensureDirectory(destination.parent)
@@ -87,6 +93,7 @@ internal suspend fun writeStagedDownload(
                     val buf = ByteArray(STAGED_DOWNLOAD_BUFFER_BYTES)
                     var n = 0L
                     var filled = 0
+                    var pendingSince = 0L
                     fun drain() {
                         val bytes = ByteBuffer.wrap(buf, 0, filled)
                         while (bytes.hasRemaining()) out.write(bytes)
@@ -96,8 +103,10 @@ internal suspend fun writeStagedDownload(
                     while (true) {
                         val r = channel.readAvailable(buf, filled, buf.size - filled)
                         if (r <= 0) break
+                        val now = steps.nanoTime()
+                        if (filled == 0) pendingSince = now
                         filled += r
-                        if (filled == buf.size) drain()
+                        if (filled == buf.size || now - pendingSince >= PENDING_MAX_AGE_NANOS) drain()
                     }
                     if (filled > 0) drain()
                     // Only a body that is complete is worth the flush; a failed one is deleted below.
