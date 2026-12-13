@@ -17,6 +17,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import org.krost.unidrive.testing.TestScratch
 
 /** The profile key `upload_fragment_mb`: the size of one upload-session fragment, 10 MiB unless the profile says otherwise. */
@@ -93,11 +94,13 @@ class OneDriveUploadFragmentTest {
             val mib = 1024L * 1024L
             val fileSize = 45 * mib
             val local = TestScratch.file(tokenDir, "resume-fragments", ".bin")
-            Files.write(local, ByteArray(fileSize.toInt()) { 3 })
+            val content = ByteArray(fileSize.toInt()) { (it % 251).toByte() } // position-dependent: a fragment read from the wrong offset differs
+            Files.write(local, content)
             val uploadUrl = "https://upload.example/resume-fragments"
             // A session an earlier attempt opened (with 10 MiB fragments): the server holds its first 10 MiB.
             UploadSessionStore(tokenDir).put("/big.bin", uploadUrl, java.time.Instant.now().plusSeconds(3600), fileSize, Files.getLastModifiedTime(local).toMillis(), conflictBehavior = "replace")
             val ranges = mutableListOf<String?>()
+            val bodies = mutableListOf<ByteArray>()
             val probeAnswers = ArrayDeque(listOf(10 * mib, 40 * mib))
             var sessionsCreated = 0
             var lost = false
@@ -112,7 +115,7 @@ class OneDriveUploadFragmentTest {
                             respond("""{"nextExpectedRanges":["${probeAnswers.removeFirst()}-"],"expirationDateTime":"2030-01-01T00:00:00Z"}""", HttpStatusCode.OK, jsonHeaders())
                         request.method == HttpMethod.Put && request.url.toString() == uploadUrl -> {
                             ranges += request.headers["Content-Range"]
-                            request.body.toByteArray() // the server takes the whole fragment
+                            bodies += request.body.toByteArray() // the server takes the whole fragment
                             when {
                                 !lost -> {
                                     lost = true
@@ -139,15 +142,20 @@ class OneDriveUploadFragmentTest {
                 "one 30 MiB fragment from the resumed offset, then after the lost answer and the probe at 40 MiB only the final 5 MiB",
             )
             assertEquals(35 * mib, source.bytesRead.get(), "no byte the server holds is read again: 30 MiB, then 5 MiB")
+            assertEquals(listOf(10 * mib, 40 * mib), source.opens, "the source is opened at the resumed offset, then at the probed one")
+            assertEquals(listOf(30 * mib, 5 * mib), bodies.map { it.size.toLong() }, "each fragment carries exactly its range")
+            assertTrue(content.copyOfRange((10 * mib).toInt(), (40 * mib).toInt()).contentEquals(bodies[0]), "the first fragment is bytes [10, 40) MiB of the file")
+            assertTrue(content.copyOfRange((40 * mib).toInt(), (45 * mib).toInt()).contentEquals(bodies[1]), "the last fragment is bytes [40, 45) MiB of the file")
             assertEquals(0, probeAnswers.size, "the session was probed on resume and once after the lost answer")
         }
 
     /** [delegate] with a count of the bytes read through every stream it opens. */
     private class CountingUploadSource(private val delegate: org.krost.unidrive.UploadSource) : org.krost.unidrive.UploadSource by delegate {
         val bytesRead = java.util.concurrent.atomic.AtomicLong()
+        val opens = mutableListOf<Long>()
 
         override fun open(offset: Long): java.io.InputStream =
-            object : java.io.FilterInputStream(delegate.open(offset)) {
+            object : java.io.FilterInputStream(delegate.open(offset).also { opens += offset }) {
                 override fun read(): Int = super.read().also { if (it >= 0) bytesRead.incrementAndGet() }
 
                 override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) bytesRead.addAndGet(it.toLong()) }
