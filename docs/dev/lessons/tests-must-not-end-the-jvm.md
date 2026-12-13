@@ -38,5 +38,5 @@ JVM; the first frame of the test in that trace is the culprit. Do not commit the
 
 A red-by-design pull request (failing tests on purpose) fails `check`, `check-runtime-jdk` and `check-windows`, and when
 it also touches main code a `detekt` error (for example `LargeClass` on `Reconciler.kt`, seen on
-[#115](https://github.com/gkrost/unidrive-cli/pull/115)) ends `check` before any test runs. Read the first red step,
+[#115](https://github.com/gkrost/universal-drive-core/pull/115)) ends `check` before any test runs. Read the first red step,
 not the last.

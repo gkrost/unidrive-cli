@@ -381,7 +381,7 @@ From `core/` (the wrapper is `core/gradlew`; the repository root has no build):
 ./gradlew sizeRatchetLower                                                # after a file shrank
 ./gradlew :app:cli:detekt                                                 # manual
 ./gradlew check -PnoCoverage                                              # once, alone
-gh api repos/gkrost/unidrive-cli/issues/<pr>/labels -f 'labels[]=baseline-raise'   # E5 only
+gh api repos/gkrost/universal-drive-core/issues/<pr>/labels -f 'labels[]=baseline-raise'   # E5 only
 ```
 
 ## Appendix B — how this was measured
