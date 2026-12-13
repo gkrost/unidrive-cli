@@ -16,6 +16,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
 
@@ -92,6 +93,7 @@ internal class StagedDownloadSteps(
     val delayMs: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
     val nanoTime: () -> Long = System::nanoTime,
     val io: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
+    val attributes: (Path) -> BasicFileAttributes = { Files.readAttributes(it, BasicFileAttributes::class.java) },
 )
 
 internal suspend fun writeStagedDownload(
@@ -103,7 +105,7 @@ internal suspend fun writeStagedDownload(
 ): Long = stageDownload(channel, destination, declaredBytes, what, steps, null).bytes
 
 @Suppress("TooGenericExceptionCaught") // whatever fails (an Error too), the staging file goes and the failure is rethrown unchanged
-private suspend fun stageDownload(
+internal suspend fun stageDownload(
     channel: ByteReadChannel,
     destination: Path,
     declaredBytes: Long?,
@@ -160,11 +162,11 @@ private suspend fun stageDownload(
                     declaredBytes = declaredBytes,
                 )
             }
-            // The stats of the finished file, read before it moves: the move keeps them, and nothing else holds this name.
-            val stagedSize = Files.size(staging)
-            val stagedMtime = Files.getLastModifiedTime(staging).toMillis()
+            // The stats of the finished file name the digest, so only a hashing download reads them, in one call, before the move
+            // (the move keeps them, and nothing else holds this name). The plain download's result is only its byte count.
+            val stats = digest?.let { steps.attributes(staging) }
             withLocalIoRetry(delayMs = steps.delayMs, windows = steps.windows) { steps.move(staging, destination) }
-            StagedDownloadResult(written, digest?.let { HexFormat.of().formatHex(it.digest()) }, stagedSize, stagedMtime)
+            StagedDownloadResult(written, digest?.let { HexFormat.of().formatHex(it.digest()) }, stats?.size() ?: 0L, stats?.lastModifiedTime()?.toMillis() ?: 0L)
         } catch (e: Throwable) {
             // A cleanup that fails (the same scanner holds the staging file) must not replace the failure that matters.
             runCatching { Files.deleteIfExists(staging) }.exceptionOrNull()?.let(e::addSuppressed)
