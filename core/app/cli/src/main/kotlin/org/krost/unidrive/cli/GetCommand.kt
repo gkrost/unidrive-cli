@@ -86,9 +86,7 @@ class GetCommand : Callable<Int> {
                 if (isFolder) {
                     val prefix = if (normalizedPath.endsWith("/")) normalizedPath else "$normalizedPath/"
                     val candidates = db.getEntriesByPrefix(prefix).filterNot { it.isFolder }
-                    val excludedCount = candidates.count { child ->
-                        guard.isExcludedPath(child.path, false)
-                    }
+                    val excludedCount = candidates.count { guard.isExcludedPath(it.path, false) }
                     val children =
                         candidates.filterNot { child ->
                             guard.isExcludedPath(child.path, false)
@@ -179,8 +177,7 @@ class GetCommand : Callable<Int> {
                 } else {
                     val localPath = placeholder.resolveLocal(normalizedPath)
                     if (occupiedByNonFile(localPath)) {
-                        System.err.println("get: $normalizedPath is not a regular file in the sync root; nothing was downloaded.")
-                        exitCode = 1
+                        exitCode = refuseNonFile(normalizedPath)
                         return@runBlocking
                     }
                     if (entry?.isHydrated == true && placeholder.holdsFullCopy(localPath, entry.remoteSize)) {
@@ -246,3 +243,8 @@ private fun PlaceholderManager.holdsFullCopy(
 private fun occupiedByNonFile(local: java.nio.file.Path): Boolean =
     java.nio.file.Files.exists(local, java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
         !java.nio.file.Files.isRegularFile(local, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+
+private fun refuseNonFile(path: String): Int {
+    System.err.println("get: $path is not a regular file in the sync root; nothing was downloaded.")
+    return 1
+}
