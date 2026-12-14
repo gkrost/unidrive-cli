@@ -93,8 +93,8 @@ class GetCommand : Callable<Int> {
                         candidates.filterNot { child ->
                             guard.isExcludedPath(child.path, false)
                         }.filter { child ->
-                            if (!child.isHydrated) return@filter true
-                            placeholder.isSparse(placeholder.resolveLocal(child.path), child.remoteSize)
+                            val local = placeholder.resolveLocal(child.path) // #1450: a hydrated row whose copy is gone is fetched again
+                            !child.isHydrated || !java.nio.file.Files.exists(local) || placeholder.isSparse(local, child.remoteSize)
                         }
                     if (children.isEmpty()) {
                         if (excludedCount > 0) {
@@ -180,7 +180,7 @@ class GetCommand : Callable<Int> {
                     val localPath = placeholder.resolveLocal(normalizedPath)
                     val remoteSize = entry?.remoteSize ?: 0L
                     val isSparse = placeholder.isSparse(localPath, remoteSize)
-                    if (entry != null && entry.isHydrated && !isSparse) {
+                    if (entry != null && entry.isHydrated && java.nio.file.Files.exists(localPath) && !isSparse) {
                         println("Already hydrated: $normalizedPath")
                         return@runBlocking
                     }
