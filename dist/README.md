@@ -45,6 +45,10 @@ journalctl --user -u universal-drive.service -f
 
 The unit runs `unidrive autostart`, which starts `sync --watch` for a mirror profile or
 `daemon run` for a mount profile. It resolves the default profile each time the service starts.
+If a live `sync` or daemon already serves that profile (for example the default profile is enabled both as
+`universal-drive.service` and as `universal-drive@<profile>.service`), `autostart` prints one line naming the
+holder and exits 0, so the second unit stays inactive instead of restart-looping. A stale lock or a dead holder is
+taken over as before.
 These units are the Linux autostart. On Windows the tray client owns autostart
 and the engine installs no logon entry.
 
