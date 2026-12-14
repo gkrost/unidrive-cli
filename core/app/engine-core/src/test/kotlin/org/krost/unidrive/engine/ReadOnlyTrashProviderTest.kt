@@ -178,6 +178,19 @@ class ReadOnlyTrashProviderTest {
             provider.deletePermanentlyById("live", "/Live.txt")
             assertEquals(listOf("deletePermanently /Live.txt", "deletePermanentlyById live /Live.txt"), inner.calls)
         }
+
+    // gkrost/universal-drive-core#1385: the abandon of an upload can delete the empty item it reserved, so it is a write.
+    @Test
+    fun `the abandon of an upload is refused in the namespace and forwarded elsewhere`() =
+        runTest {
+            enterTrash()
+
+            assertFailsWith<TrashReadOnlyException> { provider.abandonNewUpload("/Papierkorb/Old/new.bin") }
+            assertEquals(emptyList(), inner.calls, "the decorator does not let it pass by delegation")
+
+            provider.abandonNewUpload("/Live.bin")
+            assertEquals(listOf("abandonNewUpload /Live.bin"), inner.calls)
+        }
     @Test
     fun `reading from the namespace is not a write`() =
         runTest {
@@ -291,6 +304,10 @@ class ReadOnlyTrashProviderTest {
 
         override suspend fun deletePermanently(remotePath: String) {
             calls += "deletePermanently $remotePath"
+        }
+
+        override suspend fun abandonNewUpload(remotePath: String) {
+            calls += "abandonNewUpload $remotePath"
         }
 
         override suspend fun deletePermanentlyById(

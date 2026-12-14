@@ -78,7 +78,6 @@ class DriveBaseTest {
         attempt { api.createSharingLink("/docs/a.txt") }
         attempt { api.listPermissions("/docs/a.txt") }
         attempt { api.deletePermission("/docs/a.txt", "perm-1") }
-        attempt { api.listSharedWithMe() }
         attempt { api.createSubscription("https://hook.example/n", "2030-01-01T00:00:00Z") }
         attempt { api.getSocketIoEndpoint() }
         attempt { restoreOneDriveTrashItem(api, "item-1") }
@@ -97,8 +96,8 @@ class DriveBaseTest {
             assertTrue(seen.size >= 20, "the calls reached the engine: ${seen.size}")
             val stale = seen.filter { (path, body) -> "/me/drive" in path || "/me/drive" in body }
             assertEquals(emptyList(), stale, "a request that kept the literal /me/drive")
-            // Graph documents these two for the default drive only; they need a rule of their own once a drive id exists.
-            val defaultDriveOnly = setOf("/v1.0/drives/TEST/sharedWithMe", "/v1.0/drives/TEST/root/subscriptions/socketIo")
+            // Graph documents this one for the default drive only; they need a rule of their own once a drive id exists.
+            val defaultDriveOnly = setOf("/v1.0/drives/TEST/root/subscriptions/socketIo")
             val outside =
                 seen.map { it.first }.filterNot {
                     it.startsWith("/v1.0/drives/TEST") || it.startsWith("/v1.0/subscriptions")

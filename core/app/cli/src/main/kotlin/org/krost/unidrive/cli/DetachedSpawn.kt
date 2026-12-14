@@ -32,19 +32,33 @@ internal fun startDetached(
     return pb.start()
 }
 
+/** gkrost/universal-drive-core#1455: how many earlier generations of the console log a new start keeps. */
+internal const val CONSOLE_LOG_GENERATIONS = 2
+
 /**
- * issue#37: the previous console log survives a new detached start. The engine side starts the daemon's console
- * output into one file (the autospawn's `daemon-spawn.log`); the Windows client's start script keeps the previous
- * ones, and so does the engine now: the existing log is renamed to `<name>.previous` (one generation, an older one
- * gives way) before the child's output lands, so every start begins with its own fresh file. A rename that fails
- * (the file held open, the folder unwritable) is not a failed start: the child then appends to the log as before,
- * and nothing is lost either way.
+ * issue#37 / #1455: the previous console logs survive a new detached start. The engine side starts the daemon's console
+ * output into one file (the autospawn's `daemon-spawn.log`); the existing log is renamed to `<name>.previous`, the one
+ * before it to `<name>.previous.2`, and so on up to [keep] generations (the oldest gives way), so every start begins with
+ * its own fresh file and the start before a failed one is not the only one left. A rename that fails (a file held open,
+ * the folder unwritable, an unreadable generation) is not a failed start: that step is skipped, the child then appends or
+ * starts fresh as before, and nothing already kept is lost.
  */
-private fun preservePreviousConsoleLog(logFile: Path) {
-    if (!Files.exists(logFile)) return
-    runCatching {
-        Files.move(logFile, logFile.resolveSibling(logFile.fileName.toString() + ".previous"), StandardCopyOption.REPLACE_EXISTING)
+internal fun preservePreviousConsoleLog(
+    logFile: Path,
+    keep: Int = CONSOLE_LOG_GENERATIONS,
+) {
+    if (keep < 1) return
+    fun generation(n: Int): Path =
+        logFile.resolveSibling(logFile.fileName.toString() + if (n == 1) ".previous" else ".previous.$n")
+    fun shift(
+        from: Path,
+        to: Path,
+    ) {
+        if (!Files.exists(from)) return
+        runCatching { Files.move(from, to, StandardCopyOption.REPLACE_EXISTING) }
     }
+    for (n in keep - 1 downTo 1) shift(generation(n), generation(n + 1))
+    shift(logFile, generation(1))
 }
 
 /** The null device of the platform: what the detached child reads as stdin. */
