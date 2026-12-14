@@ -42,6 +42,18 @@ class LinuxSealFallbackCredentialProtectorTest {
         sealKey = CredentialSealKey(CredentialSealKey.generateSecret(), enabled = true)
     }
 
+    // #1412 F5: the probe writes to the keyring; it is asked once, not on every read and write.
+    @Test
+    fun `the store is probed once, not on every read and write`() {
+        var probes = 0
+        val fallback = LinuxSealFallbackCredentialProtector(store, { true }) { probes++; false }
+
+        repeat(3) { fallback.decode("/id", "plain") }
+        fallback.protect("/id", "plain")
+
+        assertEquals(1, probes)
+    }
+
     @Test
     fun `sealing on and no Secret Service, the mnemonic is kept sealed in the owner-only file`() {
         store.reachable = false

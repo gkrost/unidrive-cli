@@ -9,16 +9,37 @@ import java.util.concurrent.TimeUnit
 import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.ProductNames
 
+/**
+ * What [LinuxSecretServiceCredentialProtector.probe] found (#1412). [OK] takes a write; [LOCKED] is a desktop session
+ * whose keyring refused it (locked, its unlock prompt dismissed or unanswered); the rest have no store to wait for.
+ */
+public enum class SecretServiceState {
+    OK,
+    LOCKED,
+    HEADLESS,
+    NO_SESSION_BUS,
+    NOT_INSTALLED,
+}
+
 /** Linux Secret Service backend, driven through libsecret's `secret-tool` CLI. */
 class LinuxSecretServiceCredentialProtector(
     private val executable: String = "secret-tool",
     private val timeoutSeconds: Long = 10,
+    // Test seam: the environment the probe reads to tell a desktop session from a headless host.
+    private val env: (String) -> String? = System::getenv,
 ) : CredentialProtector {
     override fun protect(id: String, plaintext: String): String {
         val key = keyFor(id)
         val revision = UUID.randomUUID().toString()
         run(storeArgs(key, revision), plaintext)
-        val retrieved = lookup(key, revision)
+        // A stored copy that cannot be read back is removed, so no orphaned copy of the credential stays in the keyring.
+        val retrieved =
+            try {
+                lookup(key, revision)
+            } catch (e: CredentialProtectionException) {
+                runCatching { clear(key, revision) }
+                throw e
+            }
         if (retrieved != plaintext) {
             clear(key, revision)
             throw CredentialProtectionException("Linux Secret Service did not verify stored credentials")
@@ -45,38 +66,61 @@ class LinuxSecretServiceCredentialProtector(
         if (runCatching { UUID.fromString(revision) }.isSuccess) clear(keyFor(id), revision)
     }
 
+    /** Whether the Secret Service takes a write now: [probe] is [SecretServiceState.OK]. */
+    fun isReachable(): Boolean = probe() == SecretServiceState.OK
+
     /**
      * Whether the Secret Service takes a write, by the round trip [protect] makes: a throwaway entry (a random value,
-     * no credential) stored, read back and cleared. A lookup alone cannot tell (#1412): a locked gnome-keyring answers a
-     * search that has no match without unlocking anything, and only the write then fails. A missing `secret-tool`, no
-     * D-Bus session or a keyring that is locked is "no". Can take up to [timeoutSeconds] per step while a keyring waits
-     * for its unlock prompt.
+     * no credential, its own label) stored, read back and cleared by its revision, so no other entry, nor another
+     * process's probe, is touched. A lookup alone cannot tell (#1412): a locked gnome-keyring answers a search that has
+     * no match without unlocking anything, and only the write then fails. A failed round trip is told apart by the
+     * environment: no `secret-tool`, no session bus, a host without a desktop session (no `DISPLAY`, no
+     * `WAYLAND_DISPLAY`, no graphical `XDG_SESSION_TYPE`; D-Bus may still have started a keyring nobody can unlock),
+     * else a desktop keyring that is locked. Can take up to [timeoutSeconds] per step while a keyring waits for its
+     * unlock prompt.
      */
-    fun isReachable(): Boolean {
+    fun probe(): SecretServiceState {
         val key = keyFor(PROBE_ID)
         val revision = UUID.randomUUID().toString()
-        try {
-            run(storeArgs(key, revision), revision)
-        } catch (_: CredentialProtectionException) {
-            return false
-        }
-        return try {
-            lookup(key, revision) == revision
-        } catch (_: CredentialProtectionException) {
-            false
-        } finally {
-            runCatching { clear(key, revision) }
+        val answered =
+            try {
+                run(storeArgs(key, revision, PROBE_LABEL), revision)
+                lookup(key, revision) == revision
+            } catch (e: CredentialProtectionException) {
+                if (e is SecretToolMissing) return SecretServiceState.NOT_INSTALLED
+                false
+            } finally {
+                runCatching { clear(key, revision) }
+            }
+        return when {
+            answered -> SecretServiceState.OK
+            !hasSessionBus() -> SecretServiceState.NO_SESSION_BUS
+            isHeadless() -> SecretServiceState.HEADLESS
+            else -> SecretServiceState.LOCKED
         }
     }
+
+    private fun hasSessionBus(): Boolean =
+        !env("DBUS_SESSION_BUS_ADDRESS").isNullOrBlank() ||
+            env("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }?.let { java.nio.file.Files.exists(java.nio.file.Path.of(it, "bus")) } == true
+
+    private fun isHeadless(): Boolean =
+        env("DISPLAY").isNullOrBlank() &&
+            env("WAYLAND_DISPLAY").isNullOrBlank() &&
+            env("XDG_SESSION_TYPE")?.lowercase() !in GRAPHICAL_SESSION_TYPES
 
     private fun lookup(key: String, revision: String): String =
         run(listOf("lookup", "application", FrozenNames.SECRET_SERVICE_APPLICATION, "credential", key, "revision", revision), "")
             .trimEnd('\n', '\r')
 
-    private fun storeArgs(key: String, revision: String): List<String> =
+    private fun storeArgs(
+        key: String,
+        revision: String,
+        label: String = "${ProductNames.PRODUCT_NAME} provider credentials",
+    ): List<String> =
         listOf(
             "store",
-            "--label=${ProductNames.PRODUCT_NAME} provider credentials",
+            "--label=$label",
             "application",
             FrozenNames.SECRET_SERVICE_APPLICATION,
             "credential",
@@ -97,7 +141,7 @@ class LinuxSecretServiceCredentialProtector(
     ): String {
         val process =
             runCatching { org.krost.unidrive.io.childProcessBuilder(listOf(executable) + args).start() }
-                .getOrElse { processFailure(it, retryable = false) } // secret-tool is not installed or not runnable: waiting fixes nothing
+                .getOrElse { throw SecretToolMissing(it) } // secret-tool is not installed or not runnable: waiting fixes nothing
         // Virtual threads, one per drain: on ForkJoinPool.commonPool() two blocking reads could park its few threads.
         val output = CompletableFuture.supplyAsync({
             process.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
@@ -174,6 +218,15 @@ class LinuxSecretServiceCredentialProtector(
     companion object {
         const val STORED_PREFIX = FrozenNames.CREDENTIAL_PREFIX_SECRET_SERVICE
         private const val PROBE_ID = "unidrive-secret-service-probe"
+        private val PROBE_LABEL = "${ProductNames.PRODUCT_NAME} reachability probe"
+        private val GRAPHICAL_SESSION_TYPES = setOf("x11", "wayland", "mir")
         private const val NO_ENTRY_MESSAGE = "Linux Secret Service has no entry for this credential (it was removed); sign in again"
     }
 }
+
+/** `secret-tool` is not installed or not runnable: final, as waiting fixes nothing. */
+private class SecretToolMissing(cause: Throwable) :
+    CredentialProtectionException(
+        "Linux Secret Service is unavailable or locked; install libsecret-tools, unlock the user keyring, and retry",
+        cause,
+    )

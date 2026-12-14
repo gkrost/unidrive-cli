@@ -21,6 +21,8 @@ class LinuxSecretServiceCredentialProtectorTest {
     private val hang = dir.resolve("hang")
     private val locked = dir.resolve("locked")
     private val prompt = dir.resolve("prompt")
+    private val storeFails = dir.resolve("store-fails")
+    private val lookupFails = dir.resolve("lookup-fails")
     private val executable = dir.resolve("secret-tool")
 
     @BeforeTest
@@ -48,11 +50,14 @@ class LinuxSecretServiceCredentialProtectorTest {
                 item="${'$'}3.${'$'}5.${'$'}7"
                 cat > '$state'/"${'$'}item"
                 printf '%s' "${'$'}{1#--label=}" > '$labels'/"${'$'}item"
+                # A store that wrote the item and still reports a failure.
+                [ ! -e '$storeFails' ] || { echo 'secret-tool: the prompt was dismissed' >&2; exit 1; }
                 ;;
               lookup)
                 item="${'$'}2.${'$'}4.${'$'}6"
                 [ -f '$state'/"${'$'}item" ] || exit 1
                 [ ! -e '$locked' ] || { echo 'secret-tool: Cannot get secret of a locked object' >&2; exit 1; }
+                [ ! -e '$lookupFails' ] || { echo 'secret-tool: the connection was closed' >&2; exit 1; }
                 cat '$state'/"${'$'}item"
                 ;;
               clear)
@@ -204,7 +209,7 @@ class LinuxSecretServiceCredentialProtectorTest {
         assertEquals("refresh-token-secret", reachable.decode("/profile/token.json", reference).plaintext)
 
         Files.createFile(unavailable)
-        val absent = LinuxAtRestCredentialProtector(LinuxSecretServiceCredentialProtector(executable.toString()))
+        val absent = LinuxAtRestCredentialProtector(protector(noBus))
         assertEquals("other-secret", absent.protect("/profile/token.json", "other-secret"))
     }
 
@@ -217,11 +222,38 @@ class LinuxSecretServiceCredentialProtectorTest {
         assertFalse(Files.list(state).use { it.findAny().isPresent }, "the probe leaves no entry")
     }
 
+    // The environments the probe tells apart (#1412, D-A). A bus address is enough for "a session bus"; nothing connects.
+    private val desktop = mapOf("DBUS_SESSION_BUS_ADDRESS" to "unix:path=/nonexistent/bus", "DISPLAY" to ":0", "XDG_SESSION_TYPE" to "x11")
+    private val headless = mapOf("DBUS_SESSION_BUS_ADDRESS" to "unix:path=/nonexistent/bus", "XDG_SESSION_TYPE" to "tty")
+    private val noBus = mapOf("XDG_RUNTIME_DIR" to "/nonexistent/run")
+
+    private fun protector(
+        environment: Map<String, String>,
+        tool: java.nio.file.Path = executable,
+        timeoutSeconds: Long = 10,
+    ) = LinuxSecretServiceCredentialProtector(tool.toString(), timeoutSeconds) { environment[it] }
+
+    private fun noItems() = Files.list(state).use { !it.findAny().isPresent }
+
     @Test
-    fun `a keyring waiting on its unlock prompt is not reported reachable once the timeout passes`() {
+    fun `the probe tells an open store, a locked desktop keyring, a headless host, no bus and no secret-tool apart`() {
+        assertEquals(SecretServiceState.OK, protector(desktop).probe())
+        assertEquals(SecretServiceState.NOT_INSTALLED, protector(desktop, dir.resolve("no-such-tool")).probe())
+        Files.createFile(locked)
+        assertEquals(SecretServiceState.LOCKED, protector(desktop).probe())
+        assertEquals(SecretServiceState.LOCKED, protector(mapOf("DBUS_SESSION_BUS_ADDRESS" to "x", "WAYLAND_DISPLAY" to "wayland-0")).probe())
+        // The production case: D-Bus activation started a keyring on a server without a desktop session.
+        assertEquals(SecretServiceState.HEADLESS, protector(headless).probe())
+        assertEquals(SecretServiceState.NO_SESSION_BUS, protector(noBus).probe())
+        assertTrue(noItems(), "the probe leaves no entry")
+    }
+
+    @Test
+    fun `an unanswered unlock prompt is a locked desktop keyring, and a headless host once the timeout passes`() {
         Files.createFile(prompt)
 
-        assertFalse(LinuxSecretServiceCredentialProtector(executable.toString(), timeoutSeconds = 1).isReachable())
+        assertEquals(SecretServiceState.LOCKED, protector(desktop, timeoutSeconds = 1).probe())
+        assertEquals(SecretServiceState.HEADLESS, protector(headless, timeoutSeconds = 1).probe())
     }
 
     @Test
@@ -231,53 +263,138 @@ class LinuxSecretServiceCredentialProtectorTest {
         assertFalse(LinuxSecretServiceCredentialProtector(executable.toString(), timeoutSeconds = 1).isReachable())
     }
 
+    // F5: an entry the store wrote before it reported failure is removed too.
+    @Test
+    fun `a probe whose store reports failure leaves no entry behind`() {
+        Files.createFile(storeFails)
+
+        assertEquals(SecretServiceState.LOCKED, protector(desktop).probe())
+        assertTrue(noItems(), "the probe's entry is cleared")
+    }
+
+    // F5: the probe clears its own entry by revision, never a real credential's.
+    @Test
+    fun `the probe leaves an existing entry untouched`() {
+        val p = protector(desktop)
+        val reference = p.protect("/profile/token.json", "refresh-token-secret")
+
+        assertEquals(SecretServiceState.OK, p.probe())
+
+        assertEquals("refresh-token-secret", p.decode("/profile/token.json", reference).plaintext)
+    }
+
+    @Test
+    fun `the probe's entry carries its own label`() {
+        protector(desktop).probe()
+
+        assertEquals("--label=${org.krost.unidrive.ProductNames.PRODUCT_NAME} reachability probe", Files.readString(dir.resolve("last-label")))
+    }
+
+    // F6: a stored copy of a real credential that cannot be read back is not left in the keyring.
+    @Test
+    fun `a store whose read-back fails leaves no copy of the credential behind`() {
+        Files.createFile(lookupFails)
+
+        assertFailsWith<CredentialProtectionException> { protector(desktop).protect("/profile/token.json", "refresh-token-secret") }
+
+        assertTrue(noItems(), "the stored copy is cleared")
+    }
+
     @kotlinx.serialization.Serializable
     private data class Tok(val access: String, val refresh: String)
 
     private val token = Tok("access-token-value", "refresh-token-secret")
 
     /** The OneDrive token store as the Linux default builds it, over this fake `secret-tool`, with no vault key. */
-    private fun tokenStore(profile: java.nio.file.Path, tool: java.nio.file.Path = executable, timeoutSeconds: Long = 10): CredentialStore<Tok> {
-        val atRest = LinuxAtRestCredentialProtector(LinuxSecretServiceCredentialProtector(tool.toString(), timeoutSeconds))
+    private fun tokenStore(
+        profile: java.nio.file.Path,
+        environment: Map<String, String>,
+        tool: java.nio.file.Path = executable,
+        timeoutSeconds: Long = 10,
+    ): CredentialStore<Tok> {
+        val atRest = LinuxAtRestCredentialProtector(protector(environment, tool, timeoutSeconds))
         return CredentialStore(profile, "token.json", kotlinx.serialization.serializer<Tok>(), protector = KeyedCredentialProtector(atRest) { CredentialSeal.Snapshot() })
     }
 
-    private fun plainTokenProfile(): java.nio.file.Path =
-        Files.createDirectory(dir.resolve("profile")).also { CredentialStore(it, "token.json", kotlinx.serialization.serializer<Tok>()).save(token) }
+    private fun plainTokenProfile(mode: String = "rw-------"): java.nio.file.Path =
+        Files.createDirectory(dir.resolve("profile")).also {
+            CredentialStore(it, "token.json", kotlinx.serialization.serializer<Tok>()).save(token)
+            Files.setPosixFilePermissions(it.resolve("token.json"), PosixFilePermissions.fromString(mode))
+        }
 
-    // #1412, as seen on a headless host: gnome-keyring installed, its login keyring locked, no one to unlock it.
+    private fun <R> warnings(block: () -> R): Pair<R, List<ch.qos.logback.classic.spi.ILoggingEvent>> {
+        val logger = org.slf4j.LoggerFactory.getLogger("org.krost") as ch.qos.logback.classic.Logger
+        val appender = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        val result = try { block() } finally { logger.detachAppender(appender) }
+        return result to appender.list.filter { it.level.isGreaterOrEqual(ch.qos.logback.classic.Level.WARN) && it.loggerName == CredentialStore::class.java.name }
+    }
+
+    // #1412, as seen on a headless server: gnome-keyring started by D-Bus activation, its login keyring locked, no one
+    // to unlock it. F1: the token is made owner-only and named once.
     @Test
-    fun `on a host with a locked keyring a plain token loads without the secret-service switch`() {
-        val profile = plainTokenProfile()
-        val before = Files.readString(profile.resolve("token.json"))
+    fun `on a headless host with a locked keyring a plain token loads, made owner-only and named in one WARN`() {
+        val profile = plainTokenProfile("rw-r--r--")
         Files.createFile(locked)
 
-        assertEquals(token, tokenStore(profile).load())
-        assertEquals(before, Files.readString(profile.resolve("token.json")), "the file stays as it was")
+        val (loaded, warned) = warnings { tokenStore(profile, headless).load() }
+
+        assertEquals(token, loaded)
+        assertEquals(1, warned.size, warned.map { it.formattedMessage }.toString())
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(profile.resolve("token.json"))))
     }
 
     @Test
-    fun `on a host with a locked keyring a refreshed token is saved, not refused`() {
+    fun `on a headless host with a locked keyring a new or refreshed token is saved plain, not refused`() {
         val profile = plainTokenProfile()
         Files.createFile(locked)
         val refreshed = token.copy(access = "access-after-refresh")
 
-        tokenStore(profile).save(refreshed)
+        tokenStore(profile, headless).save(refreshed)
+        Files.delete(profile.resolve("token.json"))
+        tokenStore(profile, headless).saveReplacingSealed(refreshed)
 
-        assertEquals(refreshed, tokenStore(profile).load())
+        assertEquals(refreshed, tokenStore(profile, headless).load())
         assertEquals(AtRestProtection.PLAINTEXT, AtRestProtection.ofFile(profile.resolve("token.json")))
-        assertFalse(Files.list(state).use { it.findAny().isPresent }, "nothing reached the keyring")
+        assertTrue(noItems(), "nothing reached the keyring")
+    }
+
+    // D-A: on a desktop a locked keyring is a store: the plain token loads and stays plain, a new one is refused.
+    @Test
+    fun `on a desktop with a locked keyring a plain token loads and a new credential is refused`() {
+        val profile = plainTokenProfile()
+        Files.createFile(locked)
+
+        assertEquals(token, tokenStore(profile, desktop).load())
+        Files.delete(profile.resolve("token.json"))
+        assertFailsWith<CredentialBackendUnavailableException> { tokenStore(profile, desktop).saveReplacingSealed(token) }
+        assertFalse(Files.exists(profile.resolve("token.json")))
     }
 
     @Test
     fun `a plain token loads when secret-tool is missing, has no session bus or hangs`() {
         val profile = plainTokenProfile()
-        assertEquals(token, tokenStore(profile, dir.resolve("no-such-tool")).load(), "secret-tool missing")
+        assertEquals(token, tokenStore(profile, desktop, dir.resolve("no-such-tool")).load(), "secret-tool missing")
         Files.createFile(unavailable)
-        assertEquals(token, tokenStore(profile).load(), "no D-Bus session")
+        assertEquals(token, tokenStore(profile, noBus).load(), "no D-Bus session")
         Files.delete(unavailable)
         Files.createFile(hang)
-        assertEquals(token, tokenStore(profile, timeoutSeconds = 1).load(), "hung secret-tool")
+        assertEquals(token, tokenStore(profile, headless, timeoutSeconds = 1).load(), "hung secret-tool")
+    }
+
+    // D-B: Internxt keeps the strict store. A legacy plain mnemonic with sealing off is refused on a locked keyring.
+    @Test
+    fun `an Internxt legacy plain mnemonic is refused on a locked keyring with sealing off`() {
+        val profile = Files.createDirectory(dir.resolve("internxt"))
+        CredentialStore(profile, "credentials.json", kotlinx.serialization.serializer<Tok>()).save(token)
+        val before = Files.readString(profile.resolve("credentials.json"))
+        Files.createFile(locked)
+        val internxt = KeyedCredentialProtector(LinuxSealFallbackCredentialProtector(protector(desktop), { false })) { CredentialSeal.Snapshot() }
+
+        assertFailsWith<CredentialBackendUnavailableException> {
+            CredentialStore(profile, "credentials.json", kotlinx.serialization.serializer<Tok>(), protector = internxt).load()
+        }
+        assertEquals(before, Files.readString(profile.resolve("credentials.json")))
     }
 
     @Test

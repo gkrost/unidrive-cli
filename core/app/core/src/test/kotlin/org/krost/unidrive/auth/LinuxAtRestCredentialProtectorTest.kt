@@ -146,7 +146,7 @@ class LinuxAtRestCredentialProtectorTest {
     @Test
     fun `a no from the store is asked again after a while, so a keyring unlocked later is found`() {
         var now = 0L
-        val atRest = LinuxAtRestCredentialProtector(store, retryNoAfterMs = 1_000, clock = { now }) { store.reachable }
+        val atRest = LinuxAtRestCredentialProtector(store, retryNoAfterMs = 1_000, clock = { now }) { store.state }
         store.reachable = false
         assertFalse(atRest.storeAvailable())
 
@@ -177,7 +177,7 @@ class LinuxAtRestCredentialProtectorTest {
         val reference = store.atRest().protect("/id", "secret-value")
         store.reachable = false
 
-        assertFailsWith<CredentialBackendUnavailableException> { LinuxAtRestCredentialProtector(store) { false }.decode("/id", reference) }
+        assertFailsWith<CredentialBackendUnavailableException> { LinuxAtRestCredentialProtector(store) { SecretServiceState.NO_SESSION_BUS }.decode("/id", reference) }
     }
 
     @Test

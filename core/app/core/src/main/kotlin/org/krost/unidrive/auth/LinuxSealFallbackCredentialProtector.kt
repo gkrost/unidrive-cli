@@ -9,9 +9,24 @@ package org.krost.unidrive.auth
 public class LinuxSealFallbackCredentialProtector(
     private val store: CredentialProtector = LinuxSecretServiceCredentialProtector(),
     private val sealOn: () -> Boolean = { CredentialSeal.current()?.enabled == true },
+    private val retryNoAfterMs: Long = LinuxAtRestCredentialProtector.DEFAULT_RETRY_NO_AFTER_MS,
+    private val clock: () -> Long = System::currentTimeMillis,
     private val reachable: () -> Boolean = { (store as? LinuxSecretServiceCredentialProtector)?.isReachable() ?: true },
 ) : CredentialProtector {
-    private fun sealedFile(): Boolean = sealOn() && !reachable()
+    // The probe writes to the keyring (#1412): "yes" is kept for the process, "no" for [retryNoAfterMs], as the at-rest
+    // default keeps them, not asked again on every read and write.
+    @Volatile private var answeredYes = false
+
+    @Volatile private var lastNoAt: Long? = null
+
+    private fun storeAnswers(): Boolean {
+        if (answeredYes) return true
+        val no = lastNoAt
+        if (no != null && clock() - no < retryNoAfterMs) return false
+        return reachable().also { yes -> if (yes) answeredYes = true else lastNoAt = clock() }
+    }
+
+    private fun sealedFile(): Boolean = sealOn() && !storeAnswers()
 
     override fun protect(id: String, plaintext: String): String {
         if (sealedFile()) return plaintext

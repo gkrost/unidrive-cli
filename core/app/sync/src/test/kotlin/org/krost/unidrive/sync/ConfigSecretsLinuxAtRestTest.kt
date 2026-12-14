@@ -75,6 +75,16 @@ class ConfigSecretsLinuxAtRestTest {
         assertEquals(Files.readString(configPath), ConfigSecrets.protectText(Files.readString(configPath), configPath, protector()), "left untouched")
     }
 
+    // #1412, D-A: a locked keyring is a store; a plaintext field is refused, as for a failed write, never "protected" plain.
+    @Test
+    fun `under a locked keyring a plaintext config is refused, not kept plain`() {
+        Files.writeString(configPath, config(fieldValue))
+        store.locked = true
+
+        assertFailsWith<CredentialBackendUnavailableException> { ConfigSecrets.migrateText(Files.readString(configPath), configPath, protector()) }
+        assertFailsWith<CredentialBackendUnavailableException> { ConfigSecrets.protectText(config(fieldValue), configPath, protector()) }
+    }
+
     @Test
     fun `without a Secret Service the plain field stays and is not rewritten on every write`() {
         store.reachable = false
