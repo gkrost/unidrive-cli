@@ -104,7 +104,7 @@ class KeyedCredentialProtectorPlatformTest {
     @Test
     fun `Secret Service item holds the sealed value, not the mnemonic`() {
         val items = fakeSecretTool()
-        assertSealedInside(LinuxSecretServiceCredentialProtector(dir.resolve("secret-tool").toString()), LinuxSecretServiceCredentialProtector.STORED_PREFIX)
+        assertSealedInside(linuxSecretService(), LinuxSecretServiceCredentialProtector.STORED_PREFIX)
         val held = Files.list(items).use { s -> s.map { Files.readString(it) }.toList() }
         assertEquals(1, held.size, "one item: $held")
         assertTrue(held.none { it.contains(value.mnemonic) }, "no Secret Service item holds the mnemonic")
@@ -113,7 +113,7 @@ class KeyedCredentialProtectorPlatformTest {
     @Test
     fun `re-sealing a Secret Service credential leaves no plaintext item behind`() {
         val items = fakeSecretTool()
-        val platform = LinuxSecretServiceCredentialProtector(dir.resolve("secret-tool").toString())
+        val platform = linuxSecretService()
         store(platform).save(value)
         assertEquals(value, store(KeyedCredentialProtector(platform) { CredentialSeal.Snapshot(seal) }).load(), "the first unlocked read migrates")
         val held = Files.list(items).use { s -> s.map { Files.readString(it) }.toList() }
@@ -129,6 +129,14 @@ class KeyedCredentialProtectorPlatformTest {
         assertEquals(1, keychain.items.size, "the platform-only item was discarded: ${keychain.items.keys}")
         assertTrue(keychain.items.values.none { it.contains(value.mnemonic) })
     }
+
+    // Over the fake `secret-tool`; no host `loginctl`, `systemctl` or environment is ever asked (#1412).
+    private fun linuxSecretService() =
+        LinuxSecretServiceCredentialProtector(
+            dir.resolve("secret-tool").toString(),
+            loginctl = dir.resolve("no-loginctl").toString(),
+            systemctl = dir.resolve("no-systemctl").toString(),
+        ) { null }
 
     // The fake `secret-tool` of LinuxSecretServiceCredentialProtectorTest: items are files named by revision.
     private fun fakeSecretTool(): Path {

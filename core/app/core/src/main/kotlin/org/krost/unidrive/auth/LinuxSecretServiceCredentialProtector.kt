@@ -9,16 +9,41 @@ import java.util.concurrent.TimeUnit
 import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.ProductNames
 
+/**
+ * What [LinuxSecretServiceCredentialProtector.probe] found (#1412). [OK] takes a write; [LOCKED] is a keyring that
+ * refused it (locked, its unlock prompt dismissed or unanswered) on a host with a desktop session, or where that cannot
+ * be told; the rest have no store to wait for.
+ */
+public enum class SecretServiceState {
+    OK,
+    LOCKED,
+    HEADLESS,
+    NO_SESSION_BUS,
+    NOT_INSTALLED,
+}
+
 /** Linux Secret Service backend, driven through libsecret's `secret-tool` CLI. */
 class LinuxSecretServiceCredentialProtector(
     private val executable: String = "secret-tool",
     private val timeoutSeconds: Long = 10,
+    // Test seams: logind's and the user manager's CLIs, and the environment, which the probe reads to tell a desktop
+    // host from a headless one.
+    private val loginctl: String = "loginctl",
+    private val systemctl: String = "systemctl",
+    private val env: (String) -> String? = System::getenv,
 ) : CredentialProtector {
     override fun protect(id: String, plaintext: String): String {
         val key = keyFor(id)
         val revision = UUID.randomUUID().toString()
         run(storeArgs(key, revision), plaintext)
-        val retrieved = lookup(key, revision)
+        // A stored copy that cannot be read back is removed, so no orphaned copy of the credential stays in the keyring.
+        val retrieved =
+            try {
+                lookup(key, revision)
+            } catch (e: CredentialProtectionException) {
+                runCatching { clear(key, revision) }
+                throw e
+            }
         if (retrieved != plaintext) {
             clear(key, revision)
             throw CredentialProtectionException("Linux Secret Service did not verify stored credentials")
@@ -45,29 +70,56 @@ class LinuxSecretServiceCredentialProtector(
         if (runCatching { UUID.fromString(revision) }.isSuccess) clear(keyFor(id), revision)
     }
 
+    /** Whether the Secret Service takes a write now: [probe] is [SecretServiceState.OK]. */
+    fun isReachable(): Boolean = probe() == SecretServiceState.OK
+
     /**
-     * Whether the Secret Service answers at all, by looking up an entry that cannot exist. "No such entry" is an answer;
-     * a missing `secret-tool`, no D-Bus session or a store that cannot be unlocked is not. Can take up to
-     * [timeoutSeconds] while a keyring waits for its unlock prompt.
+     * Whether the Secret Service takes a write, by the round trip [protect] makes: a throwaway entry (a random value,
+     * no credential, its own label) stored, read back and cleared by its revision, so no other entry, nor another
+     * process's probe, is touched. A lookup alone cannot tell (#1412): a locked gnome-keyring answers a search that has
+     * no match without unlocking anything, and only the write then fails. A failed round trip is told apart: no
+     * `secret-tool`, no session bus, else a locked keyring, which is [SecretServiceState.HEADLESS] only where the host
+     * shows no desktop for this user ([desktopOnHost]: logind's sessions and the user manager's environment). The
+     * process's own environment does not decide it: a systemd user unit, an SSH login or tmux has no `DISPLAY` on a
+     * desktop too. A `DISPLAY` or `WAYLAND_DISPLAY` here is a desktop without asking (also `ssh -X` into a headless host:
+     * it errs safe); a host that cannot be asked is not headless.
+     * Can take up to [timeoutSeconds] per step while a keyring waits for its unlock prompt.
      */
-    fun isReachable(): Boolean =
-        try {
-            lookup(keyFor(PROBE_ID), UUID.randomUUID().toString())
-            true
-        } catch (_: CredentialBackendUnavailableException) {
-            false
-        } catch (e: CredentialProtectionException) {
-            e.message == NO_ENTRY_MESSAGE
+    fun probe(): SecretServiceState {
+        val key = keyFor(PROBE_ID)
+        val revision = UUID.randomUUID().toString()
+        val answered =
+            try {
+                run(storeArgs(key, revision, PROBE_LABEL), revision)
+                lookup(key, revision) == revision
+            } catch (_: SecretToolMissing) {
+                return SecretServiceState.NOT_INSTALLED
+            } catch (_: CredentialProtectionException) {
+                false
+            } finally {
+                runCatching { clear(key, revision) }
+            }
+        return when {
+            answered -> SecretServiceState.OK
+            !hasSessionBus(env) -> SecretServiceState.NO_SESSION_BUS
+            hasDisplay(env) -> SecretServiceState.LOCKED
+            desktopOnHost(loginctl, systemctl, timeoutSeconds) == false -> SecretServiceState.HEADLESS
+            else -> SecretServiceState.LOCKED
         }
+    }
 
     private fun lookup(key: String, revision: String): String =
         run(listOf("lookup", "application", FrozenNames.SECRET_SERVICE_APPLICATION, "credential", key, "revision", revision), "")
             .trimEnd('\n', '\r')
 
-    private fun storeArgs(key: String, revision: String): List<String> =
+    private fun storeArgs(
+        key: String,
+        revision: String,
+        label: String = "${ProductNames.PRODUCT_NAME} provider credentials",
+    ): List<String> =
         listOf(
             "store",
-            "--label=${ProductNames.PRODUCT_NAME} provider credentials",
+            "--label=$label",
             "application",
             FrozenNames.SECRET_SERVICE_APPLICATION,
             "credential",
@@ -88,7 +140,7 @@ class LinuxSecretServiceCredentialProtector(
     ): String {
         val process =
             runCatching { org.krost.unidrive.io.childProcessBuilder(listOf(executable) + args).start() }
-                .getOrElse { processFailure(it, retryable = false) } // secret-tool is not installed or not runnable: waiting fixes nothing
+                .getOrElse { throw SecretToolMissing(it) } // secret-tool is not installed or not runnable: waiting fixes nothing
         // Virtual threads, one per drain: on ForkJoinPool.commonPool() two blocking reads could park its few threads.
         val output = CompletableFuture.supplyAsync({
             process.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
@@ -165,6 +217,92 @@ class LinuxSecretServiceCredentialProtector(
     companion object {
         const val STORED_PREFIX = FrozenNames.CREDENTIAL_PREFIX_SECRET_SERVICE
         private const val PROBE_ID = "unidrive-secret-service-probe"
+        private val PROBE_LABEL = "${ProductNames.PRODUCT_NAME} reachability probe"
         private const val NO_ENTRY_MESSAGE = "Linux Secret Service has no entry for this credential (it was removed); sign in again"
     }
+}
+
+/** `secret-tool` is not installed or not runnable: final, as waiting fixes nothing. */
+private class SecretToolMissing(cause: Throwable) :
+    CredentialProtectionException(
+        "Linux Secret Service is unavailable or locked; install libsecret-tools, unlock the user keyring, and retry",
+        cause,
+    )
+
+private val GRAPHICAL_SESSION_TYPES = setOf("x11", "wayland", "mir")
+
+private fun hasSessionBus(env: (String) -> String?): Boolean =
+    !env("DBUS_SESSION_BUS_ADDRESS").isNullOrBlank() ||
+        env("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }?.let { java.nio.file.Files.exists(java.nio.file.Path.of(it, "bus")) } == true
+
+private fun hasDisplay(env: (String) -> String?): Boolean = !env("DISPLAY").isNullOrBlank() || !env("WAYLAND_DISPLAY").isNullOrBlank()
+
+/**
+ * Whether this user may have a desktop on the host, so a locked keyring there is not headless (#1412). True when logind
+ * lists an active or online session of this user that is graphical (x11, wayland, mir) or sits at a local seat (a
+ * compositor started from a tty, `exec sway` or `startx`, keeps `Type=tty`), or when the user manager's environment
+ * (`systemctl --user show-environment`) has `DISPLAY` or `WAYLAND_DISPLAY`. False only when both answered and neither
+ * did; null when either cannot be asked (missing, no answer within [timeoutSeconds], a failure).
+ */
+internal fun desktopOnHost(
+    loginctl: String,
+    systemctl: String,
+    timeoutSeconds: Long,
+): Boolean? {
+    val sessions = desktopSession(loginctl, timeoutSeconds)
+    if (sessions == true) return true
+    val environment = runBounded(listOf(systemctl, "--user", "show-environment"), timeoutSeconds) ?: return null
+    val display = environment.lines().any { line -> DISPLAY_VARIABLES.any { line.startsWith("$it=") && line.length > it.length + 1 } }
+    return if (display) true else sessions
+}
+
+private val DISPLAY_VARIABLES = listOf("DISPLAY", "WAYLAND_DISPLAY")
+
+// `loginctl show-user <uid> -p Sessions`, then `show-session` of each: a live graphical or local-seat session.
+private fun desktopSession(
+    loginctl: String,
+    timeoutSeconds: Long,
+): Boolean? {
+    val uid = runCatching { org.krost.unidrive.io.OwnerOnly.posixUid() }.getOrNull() ?: return null
+    val ids =
+        runBounded(listOf(loginctl, "show-user", uid.toString(), "--property=Sessions", "--value"), timeoutSeconds)
+            ?.split(Regex("\\s+"))
+            ?.filter { it.isNotBlank() }
+            ?: return null
+    if (ids.isEmpty()) return false
+    val asked = listOf("--property=Type", "--property=State", "--property=Seat", "--property=Remote")
+    val shown = runBounded(listOf(loginctl, "show-session") + ids + asked, timeoutSeconds) ?: return null
+    return shown.split(Regex("\\n\\s*\\n")).any { block ->
+        val properties = block.lines().mapNotNull { line -> line.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0].trim() to it[1].trim() } }.toMap()
+        val localSeat = !properties["Seat"].isNullOrBlank() && properties["Remote"]?.lowercase() == "no"
+        properties["State"]?.lowercase() in LIVE_SESSION_STATES && (properties["Type"]?.lowercase() in GRAPHICAL_SESSION_TYPES || localSeat)
+    }
+}
+
+private val LIVE_SESSION_STATES = setOf("active", "online")
+
+// Standard output of a short command that exited 0 within the timeout; null otherwise. stderr is discarded.
+private fun runBounded(
+    command: List<String>,
+    timeoutSeconds: Long,
+): String? {
+    val process =
+        runCatching {
+            org.krost.unidrive.io.childProcessBuilder(command)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .redirectInput(ProcessBuilder.Redirect.from(java.io.File("/dev/null")))
+                .start()
+        }.getOrNull() ?: return null
+    val output =
+        CompletableFuture.supplyAsync(
+            { process.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() } },
+            { r -> Thread.ofVirtual().start(r) },
+        )
+    if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+        process.destroyForcibly()
+        output.cancel(true)
+        return null
+    }
+    val text = runCatching { output.get(timeoutSeconds, TimeUnit.SECONDS) }.getOrNull()
+    return text.takeIf { process.exitValue() == 0 }
 }

@@ -37,12 +37,25 @@ What the code on the default branch does, so that a report can say what it chang
   never a plaintext file. OneDrive's and Dropbox's tokens (Dropbox also its pending sign-in) are protected the same way
   on Windows (DPAPI) and macOS (Keychain) by default, and a `token.json` written earlier is protected the first time it
   is read; a front-end that embeds the engine can pass its own `CredentialProtector`. On Linux they go to the Secret
-  Service where one answers (a plaintext `token.json` is moved there the next time it is read). Where none answers (a
-  headless daemon, no `secret-tool`, no D-Bus session), the token stays in `token.json` in the profile folder: written
-  atomically, owner-only (`0600` in a `0700` folder on POSIX), not encrypted; the engine logs that once, `unidrive
-  doctor` reports it as a warning, and a sign-in or `profile add` says so in its answer. Plain text is written only
-  where no store answered: a store that answered and then refuses a write fails the write, and a file already kept in
-  the store is not replaced by a plain copy while the store cannot be asked (a "no" is asked again after five minutes).
+  Service where one answers (a plaintext `token.json` is moved there the next time it is read).
+  Where none answers (no `secret-tool`, no D-Bus session, or a keyring that does not take a write on a headless host),
+  the token stays in `token.json` in the profile folder: written atomically, owner-only (`0600` in a `0700` folder on
+  POSIX, never changed through a symbolic link), not encrypted; the engine names it once per file in a warning,
+  `unidrive doctor` reports it, and a sign-in or `profile add` says so in its answer. A host is headless only when
+  logind lists no live graphical or local-seat session for the user (a compositor started from a tty keeps `Type=tty`
+  at a local seat) and the user manager's environment (`systemctl --user show-environment`) has no `DISPLAY` or
+  `WAYLAND_DISPLAY`; the process's own environment does not decide it, since a daemon running as a systemd user unit,
+  an SSH login or tmux has no `DISPLAY` on a desktop too, and a host that cannot be asked counts as a desktop. A
+  `DISPLAY` in the process does count, so `ssh -X` into a headless host is treated as a desktop and refuses sign-ins
+  under a locked keyring (`unset DISPLAY` first). On a desktop a locked keyring, or a dismissed unlock prompt, is a
+  store and not its absence: it is asked once per process (again once a store entry has been read back), a plaintext
+  `token.json` still loads and its refresh stays plain and owner-only with that warning (with `vault seal-credentials
+  on`, sealed over the owner-only file instead: at the next refresh, not at a read, so `vault seal-credentials on`
+  reports the profile as not migrated, `rewrite_failed`, until then), but a sign-in, a new credential, a file sealed
+  over a store entry and a `config.toml` field are refused until the keyring is unlocked. A store that answered and
+  then refuses a write fails the write; a file kept in the store is never replaced by a plain copy, and a sign-out
+  removes its store entry or fails. No store is asked again after five minutes; asking stores and clears a throwaway
+  entry of its own.
   A token or field kept in the Secret Service needs the user's session bus and an unlocked keyring to be read: a daemon
   started without them waits for a token (as for Internxt), and refuses a `config.toml` field with a retryable error
   naming the field. The provider secret fields of
@@ -58,7 +71,8 @@ What the code on the default branch does, so that a report can say what it chang
   platform protection (on a Linux host without a Secret Service over the owner-only file or the plain field). A sign-in
   or `profile add` opens the vault first and writes the sealed form at once; one that cannot open it (no passphrase
   source, or a running daemon whose vault is locked) writes the platform form, says so, and the next unlocked process
-  seals it. A sealed file cannot be read while the
+  seals it. Turning sealing off rewrites a sealed file into the platform form; under a locked keyring it stays sealed
+  until the keyring is unlocked. A sealed file cannot be read while the
   vault is locked, and is lost with the vault: the recovery is a new sign-in (README, `vault`). The vault can also keep
   the X-tra passphrase and, opt-in, an Internxt password for the daemon's own re-sign-in; no command reads the password
   back. The passphrase reaches the engine on standard input or through the unlock helper
