@@ -16,7 +16,7 @@ import java.io.IOException
  * hydration cache, not in a sync root, so both verbs ask the daemon: `hydration.hydrate` and `hydration.dehydrate` over
  * an owner-token connection, after a `hydration.stat` that tells a file from a folder and an unknown path. With no
  * daemon running they start it first, as `mount` and `refresh` do (owner decision 2026-12-14); a profile another
- * unidrive process holds starts nothing. `get <folder>` hydrates each file below it once; those copies stay evictable.
+ * process holds starts nothing. `get <folder>` hydrates each file below it once; those copies stay evictable.
  * `free <folder>` is refused, as on a mirror profile. The daemon's own refusals apply: `dehydrate` answers `busy`
  * while a handle is open, a transfer runs, or the copy is the only one; `busy` exits [BUSY_EXIT] so a script can retry.
  */
