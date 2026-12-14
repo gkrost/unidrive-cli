@@ -28,19 +28,23 @@ internal class UploadReservationStore(
     data class Reservation(
         val itemId: String,
         val recordedAt: String, // ISO-8601 Instant
+        // gkrost/universal-drive-core#1385: the server's clock (the `Date` of the session create's answer, whole seconds): an
+        // item created before it may predate the session and is never deleted as its placeholder. Null in older entries.
+        val sessionServerTime: String? = null,
     )
 
     private val store = ResumeSessionStore(storeDir, Reservation.serializer(), fileName = FILE_NAME)
 
-    /** Records that this profile's upload session reserved the empty item [itemId] at [remotePath]. */
+    /** Records that this profile's upload session, created at [sessionServerTime] by the server's clock, reserved the empty item [itemId] at [remotePath]. */
     @Synchronized
     fun record(
         remotePath: String,
         itemId: String,
+        sessionServerTime: Instant? = null,
     ) {
         val cutoff = now().minus(MAX_AGE)
         val map = store.load().filterValues { Instant.parse(it.recordedAt).isAfter(cutoff) }.toMutableMap()
-        map[remotePath] = Reservation(itemId, now().toString())
+        map[remotePath] = Reservation(itemId, now().toString(), sessionServerTime?.toString())
         store.replace(map)
     }
 
@@ -54,10 +58,10 @@ internal class UploadReservationStore(
         return reservation.itemId == itemId && Instant.parse(reservation.recordedAt).isAfter(now().minus(MAX_AGE))
     }
 
-    /** The id of the item an upload session of this profile reserved at [remotePath], null when none is recorded. */
+    /** The reservation an upload session of this profile recorded at [remotePath], null when none is recorded. */
     @Synchronized
-    fun reservedId(remotePath: String): String? =
-        store.load()[remotePath]?.takeIf { Instant.parse(it.recordedAt).isAfter(now().minus(MAX_AGE)) }?.itemId
+    fun reserved(remotePath: String): Reservation? =
+        store.load()[remotePath]?.takeIf { Instant.parse(it.recordedAt).isAfter(now().minus(MAX_AGE)) }
 
     /** Drops the reservation of [remotePath]: an upload to it completed, or its item was removed. */
     @Synchronized
@@ -77,7 +81,10 @@ private val reservationLog = org.slf4j.LoggerFactory.getLogger(UploadReservation
 // A `fail` session was just created for a new name: the item at the path is the empty one it reserved (no other upload can
 // create that name while the session holds it). Its id is recorded. Best effort: a failed lookup records nothing, and a
 // later collision with the item then keeps both, as for any empty file that is not known to be this profile's.
-internal suspend fun GraphApiService.recordReservedItem(remotePath: String) {
+internal suspend fun GraphApiService.recordReservedItem(
+    remotePath: String,
+    sessionServerTime: java.time.Instant?,
+) {
     val item =
         try {
             getItemByPath(remotePath)
@@ -89,7 +96,7 @@ internal suspend fun GraphApiService.recordReservedItem(remotePath: String) {
             return reservationLookupFailed(remotePath, e)
         }
     if (item.isFolder || item.file == null || item.size != 0L) return
-    uploadReservations.record(remotePath, item.id)
+    uploadReservations.record(remotePath, item.id, sessionServerTime)
     reservationLog.debug("Upload session of {} reserved the empty item {}", remotePath, item.id)
 }
 

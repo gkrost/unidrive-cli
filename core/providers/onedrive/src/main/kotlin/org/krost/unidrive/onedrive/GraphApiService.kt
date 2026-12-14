@@ -1354,7 +1354,7 @@ class GraphApiService(
         // The store keeps one session per path: the one this replaces would be lost to the store, so it is cancelled.
         sessionStore.getSession(remotePath)?.uploadUrl?.takeIf { it != url }?.let { cancelUploadSession(remotePath, it) }
         sessionStore.put(remotePath, url, expiresAt, fileSize, localMtimeMillis, ifMatchETag, conflictBehavior)
-        if (conflictBehavior == "fail" && itemId == null) recordReservedItem(remotePath)
+        if (conflictBehavior == "fail" && itemId == null) recordReservedItem(remotePath, serverTimeOf(sessionResponse.headers[HttpHeaders.Date]))
         log.info("Upload session created: {} ({} bytes, conflictBehavior={})", remotePath, fileSize, conflictBehavior)
         return url to 0L
     }
@@ -1548,9 +1548,12 @@ class GraphApiService(
         return runCatching { json.decodeFromString<UploadSession>(body) }.getOrNull()?.nextExpectedRanges.nextExpectedStart()
     }
 
-    // #1385: the upload of [remotePath] is given up for good: its stored session, if any, is discarded.
+    // #1385: the upload of [remotePath] is given up for good: its stored session, if any, is cancelled. The record stays until the
+    // server acknowledged the cancel, so a failed cancel is thrown and asked again; it is never lost while the session lives.
     internal suspend fun discardStoredSession(remotePath: String) {
-        sessionStore.getSession(remotePath)?.let { discardSession(remotePath, it.uploadUrl) }
+        val stored = sessionStore.getSession(remotePath) ?: return
+        if (!cancelUploadSession(remotePath, stored.uploadUrl)) throw GraphApiException("the upload session of $remotePath was not cancelled")
+        sessionStore.delete(remotePath)
     }
 
     // A session that is given up: its record goes, and it is cancelled on the server.
@@ -1565,11 +1568,12 @@ class GraphApiService(
     // #69: an upload session that is given up is cancelled (DELETE on its upload URL), so the server does not keep it, and
     // whatever it holds, until it expires. The upload URL is pre-authenticated: Graph wants no Authorization header on
     // it, so the request bypasses sendThrottled. Best effort: a failed cancel is logged once and never fails the upload;
-    // the session then expires on the server as before. A 404 means it is gone already.
+    // the session then expires on the server as before. A 404 means it is gone already. True when the server answered for good
+    // (a success, a 404, or another 4xx that asking again cannot change); false when it may be asked again.
     private suspend fun cancelUploadSession(
         remotePath: String,
         uploadUrl: String,
-    ) {
+    ): Boolean {
         val response =
             try {
                 httpClient.delete(uploadUrl) {
@@ -1578,14 +1582,15 @@ class GraphApiService(
             } catch (e: java.io.IOException) {
                 log.warn("Cancelling the upload session of {} failed ({}); it expires on the server", LogPath.of(remotePath), e.javaClass.simpleName)
                 log.debug("Cancelling the upload session of {} failed ({}); it expires on the server", remotePath, e.message)
-                return
+                return false
             }
         if (response.status.isSuccess() || response.status == HttpStatusCode.NotFound) {
             log.debug("Upload session of {} cancelled ({})", remotePath, response.status)
-        } else {
-            log.warn("Cancelling the upload session of {} answered {}; it expires on the server", LogPath.of(remotePath), response.status)
-            log.debug("Cancelling the upload session of {} answered {}; it expires on the server", remotePath, response.status)
+            return true
         }
+        log.warn("Cancelling the upload session of {} answered {}; it expires on the server", LogPath.of(remotePath), response.status)
+        log.debug("Cancelling the upload session of {} answered {}; it expires on the server", remotePath, response.status)
+        return isTerminalStatus(response.status.value)
     }
 
     private fun List<String>?.nextExpectedStart(): Long? = this?.firstOrNull()?.substringBefore("-")?.toLongOrNull()
