@@ -2032,6 +2032,8 @@ class MountEngine private constructor(
         provider.discardStagedUpload(resolveCachePath(logicalPath).toAbsolutePath().toString())
     }
 
+    suspend fun abandonNewUpload(path: String) = provider.abandonNewUpload(remotePathOf(path)) // #1385, see CloudProvider.abandonNewUpload
+
     /**
      * Rename a remote item from [oldPath] to [newPath] and update state.db.
      * Used by the hydration SPI (HydrationImpl.rename) to back FUSE rename

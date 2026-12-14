@@ -1057,15 +1057,14 @@ class DaemonRuntime(
             } finally {
                 // Stop accepting hydration verbs and cancel in-flight request handlers first. Upload
                 // workers have their own scope, so join them explicitly before cleanup closes state.db.
-                server.close()
+                phases.phase("server-close") { server.close() }
                 ipcServer = null
-                pre.serveJob.cancelAndJoin()
+                phases.phase("serve-join") { pre.serveJob.cancelAndJoin() }
                 try {
-                    hydrationLink.hydration?.shutdownUploads(uploadDrainMs)
+                    phases.phase("upload-drain") { hydrationLink.hydration?.shutdownUploads(uploadDrainMs) }
                 } finally {
                     // archive#652: after the uploads are joined (their last rows are queued by then), before state.db closes.
-                    historyRpc?.close()
-                    closeTransferHistory(transferHistory)
+                    phases.phase("history-close") { historyRpc?.close(); closeTransferHistory(transferHistory) }
                 }
             }
         } catch (e: StateDbCorruptException) {
@@ -1179,17 +1178,18 @@ class DaemonRuntime(
         }
     }
 
+    private val phases = ShutdownPhases({ log.info(it) })
     private fun cleanup() {
-        runCatching { ipcServer?.close() }
+        phases.phase("ipc-close") { runCatching { ipcServer?.close() } }
         ipcServer = null
         // gkrost/unidrive-cli#455: the provider's notification channel and HTTP client end with the daemon, not with the JVM:
         // an in-process restart (and every test) would otherwise keep them open.
-        servingProvider?.let { provider -> runCatching { provider.close() }.onFailure { log.debug("closing the provider failed", it) } }
+        phases.phase("provider-close") { servingProvider?.let { provider -> runCatching { provider.close() }.onFailure { log.debug("closing the provider failed", it) } } }
         servingProvider = null
-        runCatching { quotaMonitor.retryQuotaPersist(db) }
-        runCatching { db?.close() }
+        phases.phase("quota-persist") { runCatching { quotaMonitor.retryQuotaPersist(db) } }
+        phases.phase("database-close") { runCatching { db?.close() } }
         db = null
-        runCatching { lock?.unlock() }
+        phases.phase("lock-release") { runCatching { lock?.unlock() } }
         lock = null
     }
 

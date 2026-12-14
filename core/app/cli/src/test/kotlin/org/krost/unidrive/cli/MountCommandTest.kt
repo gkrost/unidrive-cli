@@ -372,6 +372,13 @@ class MountCommandTest {
     }
 
     @Test
+    fun `exit_message_names_a_live_holder_instead_of_claiming_the_daemon_is_not_running`() {
+        val msg = MountCommand.coDaemonExitMessage(1, "p1", MountCommand.DaemonStatus.NOT_RUNNING, holderPid = 4242L)
+        assertFalse(msg.contains("is not running"), msg)
+        assertTrue(msg.contains("pid 4242") && msg.contains("starting or stopping"), msg)
+    }
+
+    @Test
     fun `exit_message_for_a_socket_that_does_not_answer_names_starting_and_stale_not_down`() {
         val msg = MountCommand.coDaemonExitMessage(1, "p1", MountCommand.DaemonStatus.SOCKET_NOT_ANSWERING)
         assertFalse(msg.contains("is not running"), msg)

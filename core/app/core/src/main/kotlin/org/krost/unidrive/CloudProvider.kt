@@ -201,6 +201,14 @@ interface CloudProvider {
     suspend fun discardStagedUpload(localPath: String) {}
 
     /**
+     * gkrost/universal-drive-core#1385: the upload of the new file at [remotePath] is given up for good: the delete of its
+     * never-uploaded row calls this before the row goes. A provider whose unfinished upload of a new name leaves state in the
+     * cloud (OneDrive's upload session and the empty item it reserves) removes what is provably its own, and nothing else.
+     * Throws a transient failure, so the caller keeps its row and asks again. A provider without such state never overrides it.
+     */
+    suspend fun abandonNewUpload(remotePath: String) {}
+
+    /**
      * Delete the remote item at [remotePath].
      *
      * A non-null [ifMatchETag] makes the delete conditional on the caller's view of the item being current (OneDrive
