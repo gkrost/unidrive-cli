@@ -621,7 +621,7 @@ class DoctorCommand : Runnable {
             if (mode == ProfileMode.MOUNT) {
                 "run `unidrive refresh`; the daemon log names each with its reason (#40)"
             } else {
-                "a re-run of sync leaves these rows alone: the mark ends only when the cloud delivers the item changed or renamed"
+                "a re-run of sync leaves these rows alone: the mark ends only when the cloud delivers the item changed or renamed, or, for a strict-name refusal, once strict mode is off"
             }
         val pointer = if (!full && rows.size > SAMPLE_DETAIL) "; `unidrive doctor --full --verbose` lists every path" else ""
         val lines = rows.map { (path, at) -> "  $path${at?.let { " — since $it" } ?: ""}" }
