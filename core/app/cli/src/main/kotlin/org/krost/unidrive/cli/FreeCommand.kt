@@ -18,7 +18,7 @@ class FreeCommand : Callable<Int> {
     lateinit var path: String
 
     override fun call(): Int {
-        parent.requireMirrorProfile("free")
+        parent.mountRouteOrMirror("free") { mountFree(it, path) }?.let { return it }
         val lock = parent.acquireProfileLock()
         try {
             val config = parent.loadSyncConfig()
