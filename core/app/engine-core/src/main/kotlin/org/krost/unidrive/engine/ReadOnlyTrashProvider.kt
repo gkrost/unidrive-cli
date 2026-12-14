@@ -143,6 +143,12 @@ class ReadOnlyTrashProvider(
         inner.deletePermanentlyById(remoteId, remotePath)
     }
 
+    // gkrost/universal-drive-core#1385: the abandon of an upload can delete the item it reserved; `by inner` would hand it past the guard.
+    override suspend fun abandonNewUpload(remotePath: String) {
+        refuse(remotePath)
+        inner.abandonNewUpload(remotePath)
+    }
+
     override suspend fun createFolder(path: String): CloudItem {
         refuse(path)
         return inner.createFolder(path)

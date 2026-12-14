@@ -57,7 +57,7 @@ class OneDriveSharedMoveNameTest {
                 }
             }
         val dir = TestScratch.directory("ud-shared-move-name").also { dirs.add(it) }
-        val config = OneDriveConfig(tokenPath = dir, includeShared = true)
+        val config = OneDriveConfig(tokenPath = dir)
         val service = GraphApiService(config = config, httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" })
         return OneDriveProvider(config, graphApi = service).also { providers.add(it) }
     }

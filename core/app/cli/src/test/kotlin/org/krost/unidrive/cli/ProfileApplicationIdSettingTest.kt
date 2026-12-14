@@ -121,4 +121,16 @@ class ProfileApplicationIdSettingTest {
         }
         assertEquals(oneProfile, Files.readString(configFile))
     }
+
+    // #1247: include_shared is retired; setting it is refused by name, and the profile is left as it was.
+    @Test
+    fun `profile set include_shared is refused as retired and changes nothing`() {
+        writeConfig(oneProfile)
+
+        for (value in listOf("true", "false")) {
+            assertEquals(1, run("profile", "set", "work", "include_shared", value, "--json"), stderr())
+            assertEquals("key_retired", json().getValue("error").jsonPrimitive.content, "value '$value'")
+        }
+        assertEquals(oneProfile, Files.readString(configFile))
+    }
 }

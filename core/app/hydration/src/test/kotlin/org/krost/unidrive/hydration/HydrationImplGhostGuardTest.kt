@@ -101,6 +101,15 @@ class HydrationImplGhostGuardTest {
             lastDeletePath = remotePath
         }
 
+        // #1385: the paths whose upload of a new file the engine gave up; [abandonError] is thrown instead when set.
+        val abandoned = mutableListOf<String>()
+        var abandonError: Throwable? = null
+
+        override suspend fun abandonNewUpload(remotePath: String) {
+            abandonError?.let { throw it }
+            abandoned += remotePath
+        }
+
         override suspend fun createFolder(path: String): CloudItem = error("not used")
 
         override suspend fun move(fromPath: String, toPath: String): CloudItem {
@@ -388,6 +397,66 @@ class HydrationImplGhostGuardTest {
             assertNull(db.getEntry("/a.txt"))
             assertNull(assertNotNull(db.getEntry("/b.txt")).remoteId, "the moved file's upload is still owed")
             assertEquals("source", Files.readString(env.engine.resolveCachePath("/b.txt")))
+        }
+
+    // #1385: the empty item a OneDrive upload session reserved at the name is not the row's upload (other size), so the ghost
+    // rule keeps it as another device's file; the provider, which knows the item as its own, is asked to remove it before the row goes.
+    @Test
+    fun `an unlinked never-uploaded row hands its given-up upload to the provider before the row goes`() =
+        runTest {
+            val env = freshEnv()
+            val (hydration, provider, db) = env
+            env.seedLocalGhostRow("/big.bin")
+            provider.ghostAt = "/big.bin"
+            provider.ghostSize = 0L // the session's empty placeholder
+            provider.ghostHash = null
+
+            val result = hydration.unlink("/big.bin")
+
+            assertEquals(UnlinkResult.Ok, result)
+            assertEquals(listOf("/big.bin"), provider.abandoned, "the provider removes what the given-up upload left in the cloud")
+            assertNull(provider.lastDeletePath, "the engine itself deletes nothing it cannot prove its own")
+            assertNull(db.getEntry("/big.bin"))
+        }
+
+    @Test
+    fun `a failed abandon of the upload fails the unlink and keeps the row for the retry`() =
+        runTest {
+            val env = freshEnv()
+            val (hydration, provider, db) = env
+            env.seedLocalGhostRow("/big.bin")
+            provider.abandonError = ProviderException("OneDrive 500 Internal Server Error")
+
+            val result = hydration.unlink("/big.bin")
+
+            assertTrue(result is UnlinkResult.Failed, "the placeholder may still be there: the unlink must not drop the only record of it")
+            assertNotNull(db.getEntry("/big.bin"), "the row stays so the retry asks again")
+            assertTrue(Files.exists(env.engine.resolveCachePath("/big.bin")), "the local copy stays with its row")
+        }
+
+    @Test
+    fun `a cancellation during the abandon ends the unlink instead of failing it`() =
+        runTest {
+            val env = freshEnv()
+            val (hydration, provider, db) = env
+            env.seedLocalGhostRow("/big.bin")
+            provider.abandonError = kotlinx.coroutines.CancellationException("the caller went away")
+
+            assertFailsWith<kotlinx.coroutines.CancellationException> { hydration.unlink("/big.bin") }
+            assertNotNull(db.getEntry("/big.bin"), "the row stays")
+        }
+
+    @Test
+    fun `a ghost unlink deletes the row's own upload and abandons nothing`() =
+        runTest {
+            val env = freshEnv()
+            val (hydration, provider) = env
+            env.seedLocalGhostRow("/ghost.deb")
+            provider.ghostAt = "/ghost.deb"
+
+            assertEquals(UnlinkResult.Ok, hydration.unlink("/ghost.deb"))
+            assertEquals("/ghost.deb", provider.lastDeletePath)
+            assertTrue(provider.abandoned.isEmpty(), "the upload landed: there is nothing to abandon")
         }
 
     private companion object {
