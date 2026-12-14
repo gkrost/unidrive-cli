@@ -1548,6 +1548,11 @@ class GraphApiService(
         return runCatching { json.decodeFromString<UploadSession>(body) }.getOrNull()?.nextExpectedRanges.nextExpectedStart()
     }
 
+    // #1385: the upload of [remotePath] is given up for good: its stored session, if any, is discarded.
+    internal suspend fun discardStoredSession(remotePath: String) {
+        sessionStore.getSession(remotePath)?.let { discardSession(remotePath, it.uploadUrl) }
+    }
+
     // A session that is given up: its record goes, and it is cancelled on the server.
     private suspend fun discardSession(
         remotePath: String,
@@ -1847,30 +1852,6 @@ class GraphApiService(
         // Only a refused token is an error here; any other answer is "not removed".
         if (response.status == HttpStatusCode.Unauthorized) requireSuccess(response, "Delete permission")
         return response.status == HttpStatusCode.NoContent
-    }
-
-    suspend fun listSharedWithMe(): List<DriveItem> {
-        val accumulated = mutableListOf<DriveItem>()
-        val seenUrls = mutableSetOf<String>()
-        var nextUrl: String? = "$driveBase/sharedWithMe"
-        var pageIndex = 0
-        // Same walk as listChildren, through the same throttled request path. A server that repeats a
-        // nextLink would otherwise loop forever. The caller takes this list as the complete shared set
-        // (an item missing from it reads as removed), so a walk that cannot finish fails instead of
-        // returning the pages it got.
-        while (nextUrl != null) {
-            if (!seenUrls.add(nextUrl)) {
-                throw ProviderException("sharedWithMe repeated a nextLink after $pageIndex pages; the shared listing is incomplete")
-            }
-            val response = authenticatedRequest(nextUrl)
-            val body = response.bodyAsText()
-            val collection = json.decodeFromString<DriveItemCollectionResponse>(body)
-            accumulated.addAll(collection.value)
-            log.debug("listSharedWithMe page {}: {} items, hasMore={}", pageIndex, collection.value.size, collection.nextLink != null)
-            nextUrl = collection.nextLink
-            pageIndex++
-        }
-        return accumulated
     }
 
     suspend fun createSubscription(

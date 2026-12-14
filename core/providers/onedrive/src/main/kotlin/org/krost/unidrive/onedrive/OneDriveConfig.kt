@@ -12,7 +12,6 @@ data class OneDriveConfig(
     val oauthRedirectHost: String = DEFAULT_REDIRECT_HOST,
     val redirectUri: String = "http://$oauthRedirectHost:$oauthCallbackPort/callback",
     val authEndpoint: String = DEFAULT_AUTH_ENDPOINT,
-    val includeShared: Boolean = false,
     val webhookEnabled: Boolean = false,
     val webhookPort: Int = 8081,
     // archive#111: open the socket.io change channel when the engine asks for remote-change hints (profile key remote_notifications).
@@ -123,8 +122,7 @@ data class OneDriveConfig(
     /**
      * The Graph scopes this profile's sign-in and its admin-consent URL ask for. The default is the own-drive read/write
      * scope alone. A webhook subscription on OneDrive for Business needs the read-all form, asked at sign-in on every
-     * authority a personal account cannot be signed in at. `include_shared` asks nothing wider: the sharedWithMe listing
-     * it served is retired, and its rows are held until the successor lands (#1247). [OAuthService] adds the OIDC scopes.
+     * authority a personal account cannot be signed in at. [OAuthService] adds the OIDC scopes.
      */
     fun requestedGraphScopes(): List<String> =
         buildList {

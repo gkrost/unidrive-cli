@@ -110,6 +110,11 @@ if [[ "$gc_at" -ge 0 ]]; then
     # Daemon-only (gkrost/unidrive-cli#1028 item 8): a periodic G1 collection returns the heap an upload burst
     # grew (649 MB RSS 39 min after a burst, 28.7 MB in use). Same value as DaemonAutospawn.G1_PERIODIC_GC_FLAG.
     diag_args+=("-XX:G1PeriodicGCInterval=300000")
+    # Daemon-only (gkrost/universal-drive-core#1441): trim glibc's malloc arenas. Same value as DaemonAutospawn.TRIM_NATIVE_HEAP_FLAG.
+    # Linux only: elsewhere the JVM ignores the flag but prints a warning on every start.
+    if [[ "$(uname -s 2>/dev/null)" == Linux ]]; then
+        diag_args+=("-XX:TrimNativeHeapInterval=60000")
+    fi
 fi
 # The OOM heap dump is OFF unless UNIDRIVE_HEAP_DUMP=1 asks for it: a dump holds the decrypted tokens, the
 # vault passphrase and the X-tra master key. Asked for, the diagnostics dir must be owner-only (mode 700,

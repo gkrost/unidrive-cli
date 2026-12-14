@@ -54,11 +54,4 @@ class OAuthServiceAuthorizationUrlTest {
         assertEquals(org.krost.unidrive.auth.Pkce.generateChallenge(verifier), url.parameters["code_challenge"])
         assertEquals("/consumers/oauth2/v2.0/authorize", url.encodedPath)
     }
-
-    @Test
-    fun `an include_shared profile's authorize url asks the own-drive form alone`() {
-        val url = Url(OAuthService(OneDriveConfig(includeShared = true)).getAuthorizationUrl("s").first)
-
-        assertEquals("openid offline_access https://graph.microsoft.com/Files.ReadWrite", url.parameters["scope"])
-    }
 }

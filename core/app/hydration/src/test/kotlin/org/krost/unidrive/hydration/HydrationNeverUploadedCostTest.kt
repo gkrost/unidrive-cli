@@ -73,6 +73,12 @@ class HydrationNeverUploadedCostTest {
             deleteCalls += remotePath
         }
 
+        val abandonCalls = mutableListOf<String>()
+
+        override suspend fun abandonNewUpload(remotePath: String) {
+            abandonCalls += remotePath
+        }
+
         override suspend fun download(remotePath: String, destination: Path): Long = error("not used")
 
         override suspend fun delta(cursor: String?, onPageProgress: ((Int) -> Unit)?, scanContext: org.krost.unidrive.ScanContext?): DeltaPage =
@@ -151,6 +157,15 @@ class HydrationNeverUploadedCostTest {
         assertEquals(emptyList(), provider.metadataCalls, "no cloud write of a row that never had an upload submitted can have landed, so no probe is owed")
         assertEquals(emptyList(), provider.deleteCalls)
         assertNull(db.getEntry("/t/~\$lock.tmp"), "the row is gone")
+    }
+
+    // #1385 pin: the abandon of an upload is a provider call too; a row that never had an upload submitted has nothing to abandon.
+    @Test
+    fun `an unlink that owes no probe abandons no upload either`() = runTest {
+        seedRow("/t/~\$lock.tmp", neverSubmitted = true)
+
+        assertIs<UnlinkResult.Ok>(hydration.unlink("/t/~\$lock.tmp", false))
+        assertEquals(emptyList(), provider.abandonCalls)
     }
 
     @Test

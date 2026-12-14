@@ -3129,6 +3129,17 @@ class HydrationImpl(
                     UnlinkResult.Failed(HydrationError.Generic(e.message ?: "unlink failed"))
                 }
             }
+            // gkrost/universal-drive-core#1385: what the given-up upload left in the cloud (a OneDrive session and the empty item
+            // it reserved) is the provider's to remove, before the row that is its only record goes. A failure keeps the row.
+            if (probeOwed) {
+                try {
+                    mount.abandonNewUpload(normalised)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return UnlinkResult.Failed(HydrationError.Generic(e.message ?: "the upload could not be abandoned"))
+                }
+            }
             return runCatching {
                 evictCacheFile(normalised)
                 // WB-3 (archive#87): the staged encrypted copy of a failed upload is the only other copy of
