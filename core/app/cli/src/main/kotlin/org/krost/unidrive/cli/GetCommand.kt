@@ -87,15 +87,22 @@ class GetCommand : Callable<Int> {
                     val prefix = if (normalizedPath.endsWith("/")) normalizedPath else "$normalizedPath/"
                     val candidates = db.getEntriesByPrefix(prefix).filterNot { it.isFolder }
                     val excludedCount = candidates.count { guard.isExcludedPath(it.path, false) }
-                    val children =
+                    val (blocked, wanted) =
                         candidates.filterNot { child ->
                             guard.isExcludedPath(child.path, false)
-                        }.filter { child ->
+                        }.partition { child -> occupiedByNonFile(placeholder.resolveLocal(child.path)) }
+                    // #1450: a link or a directory at the path is left alone, as for a single file.
+                    blocked.forEach { refuseNonFile(it.path) }
+                    if (blocked.isNotEmpty()) exitCode = SKIPPED_EXIT
+                    val children =
+                        wanted.filter { child ->
                             if (!child.isHydrated) return@filter true
                             placeholder.isSparse(placeholder.resolveLocal(child.path), child.remoteSize)
                         }
                     if (children.isEmpty()) {
-                        if (excludedCount > 0) {
+                        if (blocked.isNotEmpty()) {
+                            // Already said above which files were refused.
+                        } else if (excludedCount > 0) {
                             println("Skipped $excludedCount excluded file(s) under $normalizedPath")
                         } else {
                             println("Already hydrated: $normalizedPath")

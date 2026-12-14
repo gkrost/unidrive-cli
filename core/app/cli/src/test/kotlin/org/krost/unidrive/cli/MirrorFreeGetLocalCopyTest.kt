@@ -147,6 +147,24 @@ class MirrorFreeGetLocalCopyTest {
         }
 
     @Test
+    fun `get on a folder leaves a symlink at an unhydrated child's path and its target intact`() =
+        withDeletedLocalCopy { p ->
+            p.withDb { it.upsertEntry(hydratedRow().copy(isHydrated = false, localSize = null, localMtime = null)) }
+            val target = Files.write(p.configDir.resolve("outside.bin"), LOCAL_BYTES)
+            Files.createDirectories(p.local.parent)
+            try {
+                Files.createSymbolicLink(p.local, target)
+            } catch (e: Exception) {
+                org.junit.Assume.assumeNoException("this OS refuses symbolic links", e)
+            }
+            val run = p.run("get", "/d")
+            assertEquals(1, run.exit, run.out + run.err)
+            assertTrue("not a regular file" in run.err, run.err)
+            assertTrue(Files.isSymbolicLink(p.local), "the link stays")
+            assertContentEquals(LOCAL_BYTES, Files.readAllBytes(target), "the link's target must not be written")
+        }
+
+    @Test
     fun `free refuses a symlink at the path and leaves its target intact`() =
         withDeletedLocalCopy { p ->
             val target = Files.write(p.configDir.resolve("outside.bin"), LOCAL_BYTES)
