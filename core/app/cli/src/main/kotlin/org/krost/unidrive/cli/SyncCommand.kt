@@ -582,7 +582,6 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                 // provider type must not share one hydration cache dir and collide on identical remote paths.
                 cacheKey = profile.name,
                 useTrash = config.useTrash,
-                includeShared = profile.rawProvider?.include_shared == true,
                 echoSuppress = watcher?.let { w -> { path: String -> w.suppress(path) } },
                 echoUnsuppress = watcher?.let { w -> { path: String -> w.unsuppress(path) } },
                 trashManager = trashManager,

@@ -25,7 +25,7 @@ internal object GraphEndpoints {
             literals =
                 setOf(
                     OneDriveConfig.GRAPH_VERSION, "me", "drive", "drives", "root", "items", "children", "content", "delta",
-                    "createUploadSession", "createLink", "permissions", "sharedWithMe", "subscriptions", "socketIo",
+                    "createUploadSession", "createLink", "permissions", "subscriptions", "socketIo",
                 ),
         )
 }

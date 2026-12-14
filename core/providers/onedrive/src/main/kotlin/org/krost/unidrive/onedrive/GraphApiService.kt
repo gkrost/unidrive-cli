@@ -1854,30 +1854,6 @@ class GraphApiService(
         return response.status == HttpStatusCode.NoContent
     }
 
-    suspend fun listSharedWithMe(): List<DriveItem> {
-        val accumulated = mutableListOf<DriveItem>()
-        val seenUrls = mutableSetOf<String>()
-        var nextUrl: String? = "$driveBase/sharedWithMe"
-        var pageIndex = 0
-        // Same walk as listChildren, through the same throttled request path. A server that repeats a
-        // nextLink would otherwise loop forever. The caller takes this list as the complete shared set
-        // (an item missing from it reads as removed), so a walk that cannot finish fails instead of
-        // returning the pages it got.
-        while (nextUrl != null) {
-            if (!seenUrls.add(nextUrl)) {
-                throw ProviderException("sharedWithMe repeated a nextLink after $pageIndex pages; the shared listing is incomplete")
-            }
-            val response = authenticatedRequest(nextUrl)
-            val body = response.bodyAsText()
-            val collection = json.decodeFromString<DriveItemCollectionResponse>(body)
-            accumulated.addAll(collection.value)
-            log.debug("listSharedWithMe page {}: {} items, hasMore={}", pageIndex, collection.value.size, collection.nextLink != null)
-            nextUrl = collection.nextLink
-            pageIndex++
-        }
-        return accumulated
-    }
-
     suspend fun createSubscription(
         notificationUrl: String,
         expirationDateTime: String,

@@ -23,11 +23,4 @@ class OneDriveShareTest {
         val shareMethod = methods.find { it.name == "share" }
         assertNotNull(shareMethod, "OneDriveProvider should have share method")
     }
-
-    @Test
-    fun `OneDriveProvider implements deltaWithShared method`() {
-        val methods = OneDriveProvider::class.java.declaredMethods
-        val deltaMethod = methods.find { it.name == "deltaWithShared" }
-        assertNotNull(deltaMethod, "OneDriveProvider should have deltaWithShared method")
-    }
 }
