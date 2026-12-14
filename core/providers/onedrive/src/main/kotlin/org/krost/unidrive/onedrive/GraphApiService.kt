@@ -1548,6 +1548,11 @@ class GraphApiService(
         return runCatching { json.decodeFromString<UploadSession>(body) }.getOrNull()?.nextExpectedRanges.nextExpectedStart()
     }
 
+    // #1385: the upload of [remotePath] is given up for good: its stored session, if any, is discarded.
+    internal suspend fun discardStoredSession(remotePath: String) {
+        sessionStore.getSession(remotePath)?.let { discardSession(remotePath, it.uploadUrl) }
+    }
+
     // A session that is given up: its record goes, and it is cancelled on the server.
     private suspend fun discardSession(
         remotePath: String,
