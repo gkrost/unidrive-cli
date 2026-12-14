@@ -177,5 +177,5 @@ org.ow2.asm:asm-tree:9.11.1=jacocoAnt
 org.ow2.asm:asm:9.11.1=jacocoAnt
 org.slf4j:slf4j-api:2.0.20=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 org.snakeyaml:snakeyaml-engine:2.7=detekt
-org.xerial:sqlite-jdbc:3.54.1.0=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
+org.xerial:sqlite-jdbc:3.55.0.0=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 empty=annotationProcessor,detektPlugins,implementationDependenciesMetadata,kotlinCompilerPluginClasspath,kotlinNativeCompilerPluginClasspath,kotlinScriptDefExtensions,testAnnotationProcessor,testImplementationDependenciesMetadata,testKotlinScriptDefExtensions
