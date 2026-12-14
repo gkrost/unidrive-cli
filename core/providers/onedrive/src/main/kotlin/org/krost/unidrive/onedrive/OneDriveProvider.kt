@@ -600,8 +600,12 @@ class OneDriveProvider(
         }
     }
 
-    // #1385: the session of the given-up upload and the empty item it reserved, see GraphApiService.abandonNewUpload.
-    override suspend fun abandonNewUpload(remotePath: String) = graphApi.abandonNewUpload(remotePath)
+    // #1385: the session of the given-up upload and the empty item it reserved, see GraphApiService.abandonNewUpload. A file whose
+    // name the drive refused as similar uploads under its server name ([serverPathFor]), and its session is kept under that one.
+    override suspend fun abandonNewUpload(remotePath: String) {
+        graphApi.abandonNewUpload(remotePath)
+        serverPathFor(remotePath).takeIf { it != remotePath }?.let { graphApi.abandonNewUpload(it) }
+    }
 
     override suspend fun delete(remotePath: String, ifMatchETag: String?) {
         val item =

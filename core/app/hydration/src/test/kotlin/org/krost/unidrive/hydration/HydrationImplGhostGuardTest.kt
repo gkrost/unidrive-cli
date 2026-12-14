@@ -459,6 +459,49 @@ class HydrationImplGhostGuardTest {
             assertTrue(provider.abandoned.isEmpty(), "the upload landed: there is nothing to abandon")
         }
 
+    // #1385: a cloud that keeps failing the abandon must not make the local file undeletable: three tries, then the delete goes on.
+    @Test
+    fun `a delete whose abandon keeps failing goes on after three tries`() =
+        runTest {
+            val env = freshEnv()
+            val (hydration, provider, db) = env
+            env.seedLocalGhostRow("/big.bin")
+            provider.abandonError = ProviderException("OneDrive 500 Internal Server Error")
+
+            assertIs<UnlinkResult.Failed>(hydration.unlink("/big.bin"))
+            assertIs<UnlinkResult.Failed>(hydration.unlink("/big.bin"))
+            assertEquals(UnlinkResult.Ok, hydration.unlink("/big.bin"), "the third failed abandon in a row no longer keeps the file")
+            assertNull(db.getEntry("/big.bin"))
+        }
+
+    // #1385: the abandon names the path the cloud knows the file by: a folder above it that landed under a server name carries it.
+    @Test
+    fun `the abandon of an upload uses the remote path of the row, not its local one`() =
+        runTest {
+            val env = freshEnv()
+            val (hydration, provider, db) = env
+            db.upsertEntry(
+                SyncEntry(
+                    path = "/dir",
+                    remoteId = "dir-id",
+                    remoteHash = null,
+                    remoteSize = 0L,
+                    remoteModified = Instant.now(),
+                    localMtime = null,
+                    localSize = null,
+                    isFolder = true,
+                    isPinned = false,
+                    isHydrated = true,
+                    lastSynced = Instant.now(),
+                    remotePath = "/dir (server)",
+                ),
+            )
+            env.seedLocalGhostRow("/dir/big.bin")
+
+            assertEquals(UnlinkResult.Ok, hydration.unlink("/dir/big.bin"))
+            assertEquals(listOf("/dir (server)/big.bin"), provider.abandoned)
+        }
+
     private companion object {
         const val GHOST_SIZE = 4242L
     }

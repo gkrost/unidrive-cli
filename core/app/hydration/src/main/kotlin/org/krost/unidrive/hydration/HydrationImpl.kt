@@ -364,6 +364,19 @@ class HydrationImpl(
         // archive#1095: epoch ms at which the slot's running upload starts its next attempt while it waits in a retry backoff
         // (set before the failed event goes out, cleared when the backoff ends); null otherwise. Read by the status.
         @Volatile var retryAtMs: Long? = null
+
+        // gkrost/universal-drive-core#1385: the path the slot's running transfer attempt uploads to; a rename rekeys the slot, not
+        // the attempt. Null between attempts (one attempt at a time: the slot serializes them).
+        @Volatile var attemptPath: String? = null
+
+        suspend fun <T> attempting(path: String, attempt: suspend () -> T): T {
+            attemptPath = path
+            try {
+                return attempt()
+            } finally {
+                attemptPath = null
+            }
+        }
     }
     private val uploadSlots = ConcurrentHashMap<String, UploadSlot>()
     internal fun isUploading(path: String): Boolean = uploadSlots.containsKey(path) // gkrost/unidrive-cli#848: busy while a slot holds the path
@@ -371,6 +384,7 @@ class HydrationImpl(
     // gkrost/unidrive-cli#584: the old spelling of each never-uploaded file the user renamed by its case only (keyed by the new
     // spelling, NFC): what a stale cloud item of that file is looked for under once its upload ends ([settleStaleSpelling]).
     private val caseRenamedFrom = ConcurrentHashMap<String, String>()
+    private val abandons = UploadAbandons { mount.abandonNewUpload(it) } // gkrost/universal-drive-core#1385
 
     // gkrost/unidrive-cli#23: the running downloads of open_read and hydrate, one per path, each stopped when the last caller
     // waiting for it is cancelled. [SharedRead.tx] is the history handle of the caller that started it.
@@ -1228,7 +1242,7 @@ class HydrationImpl(
             attempt++
             try {
                 recordMoveRetryOrStop(retryingMove)
-                val outcome = strayed ?: runWatchedTransferAttempt(path, cachePath, baseEtag, onProgress, tx, onPermitAcquired)
+                val outcome = strayed ?: slot.attempting(path) { runWatchedTransferAttempt(path, cachePath, baseEtag, onProgress, tx, onPermitAcquired) }
                 if (outcome.keptBothAs != null) return completeKeptBoth(path, handleId, outcome, tx)
                 // Kept while the move runs: a failed move is retried by the next attempt.
                 strayed = outcome.takeIf { followsRenames }
@@ -3086,6 +3100,9 @@ class HydrationImpl(
         // would grow sync_entries unboundedly with dead tombstones. deleteEntry
         // removes the row outright, matching the pending-upload cleanup path.
         if (entry.remoteId == null) {
+            // gkrost/universal-drive-core#1385: a renamed file's upload still running at this path is not this row's, but the probe
+            // and the abandon below would take what it holds in the cloud for this row's.
+            if (attemptRunsAt(normalised)) return UnlinkResult.Busy
             // Ghost check (see rename): a local: row whose content actually landed
             // on the cloud must be deleted remotely, not just dropped locally —
             // otherwise the cloud copy is orphaned. Probe the remote; on a hit
@@ -3129,17 +3146,8 @@ class HydrationImpl(
                     UnlinkResult.Failed(HydrationError.Generic(e.message ?: "unlink failed"))
                 }
             }
-            // gkrost/universal-drive-core#1385: what the given-up upload left in the cloud (a OneDrive session and the empty item
-            // it reserved) is the provider's to remove, before the row that is its only record goes. A failure keeps the row.
-            if (probeOwed) {
-                try {
-                    mount.abandonNewUpload(normalised)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    return UnlinkResult.Failed(HydrationError.Generic(e.message ?: "the upload could not be abandoned"))
-                }
-            }
+            // gkrost/universal-drive-core#1385: what the given-up upload left in the cloud is the provider's to remove, before the row goes.
+            if (probeOwed) abandons.refusalOf(normalised)?.let { return it }
             return runCatching {
                 evictCacheFile(normalised)
                 // WB-3 (archive#87): the staged encrypted copy of a failed upload is the only other copy of
@@ -3167,8 +3175,19 @@ class HydrationImpl(
     }
 
     // Test drive 3: paused, a never-uploaded file's upload only waits and nothing of it is in the cloud: cancelled, the file may go.
-    private suspend fun dropsWaitingUpload(entry: org.krost.unidrive.sync.model.SyncEntry): Boolean =
-        entry.remoteId == null && pause.isPaused && cancelUpload(entry.path)
+    // gkrost/universal-drive-core#1385: the cancelled workers are waited for, so a session create already on the wire is on record
+    // before the delete asks the provider to abandon the upload.
+    private suspend fun dropsWaitingUpload(entry: org.krost.unidrive.sync.model.SyncEntry): Boolean {
+        if (entry.remoteId != null || !pause.isPaused) return false
+        val workers = uploadSlots[entry.path]?.jobs?.toList().orEmpty()
+        if (!cancelUpload(entry.path)) return false
+        workers.forEach { it.join() }
+        return true
+    }
+
+    // gkrost/universal-drive-core#1385: whether a transfer attempt of any slot is running at [path] (see [UploadSlot.attemptPath]).
+    private fun attemptRunsAt(path: String): Boolean =
+        uploadSlots.values.any { slot -> slot.attemptPath?.let { PathNormalizer.nfc(it) == PathNormalizer.nfc(path) } == true }
 
     // WB-3 (archive#87): the staged copy goes with a delete, but failing to remove it must not fail a
     // delete that already happened (the cloud copy is trashed, or the row is about to go): the
