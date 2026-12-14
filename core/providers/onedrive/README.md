@@ -18,7 +18,7 @@ By default sign-in uses this build's public client registration. A fork or redis
 
 `include_shared` is retired. Microsoft retired `GET /me/drive/sharedWithMe`, the listing it read, and the engine no longer calls it. A profile that still sets the key (to any value) loads and logs one WARN per process; the key changes nothing, and `profile set <profile> include_shared ...` answers `key_retired`. To sync shared content, add it to My files in OneDrive ("Add shortcut to My files"): a shortcut that carries its facets and size at the top level flows through the plain delta like any item of your own drive, with no switch. A shortcut whose facets and size are only on `remoteItem` is counted under `skipped.remote_item` and nothing of it syncs.
 
-Rows already synced under `shared:` ids stay held: they are held: never deleted by a sync. The plain delta names `DeltaPage.heldIdPrefixes = {"shared:"}` on every page, so the absence sweep keeps them. The local `Shared` folder is no longer refreshed; it can be removed by hand.
+Rows already synced under `shared:` ids stay held: never deleted by a sync. The plain delta names `DeltaPage.heldIdPrefixes = {"shared:"}` on every page, so the absence sweep keeps them. The local `Shared` folder is no longer refreshed; it can be removed by hand.
 
 ## API surface used
 
