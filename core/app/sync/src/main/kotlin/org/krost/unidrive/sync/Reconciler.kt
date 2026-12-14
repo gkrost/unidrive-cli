@@ -702,15 +702,13 @@ class Reconciler(
         // The move covers the new name: its pending-upload row is no orphan for the recovery below to refuse.
         coveredPaths.addAll(renamedInCase)
         val recoveryStartIdx = actions.size
-        // UD-225 recovery — unhydrated DB rows surfacing as orphan downloads.
+        // UD-225 recovery — unhydrated DB rows surfacing as orphan downloads; a quarantined row waits for a changed delivery (#1426).
         for (entry in allDbEntries) {
-            if (entry.isFolder || entry.isHydrated) continue
+            if (entry.isFolder || entry.isHydrated || entry.downloadQuarantined) continue
             if (entry.remoteSize <= 0) continue
             if (entry.path in coveredPaths) continue
             if (excludePatterns.any { matchesGlob(entry.path, it) } || isIgnored(entry.path, false)) continue
             if (!SyncScope.contains(entry.path, syncPaths)) continue
-            // Permanent-failure quarantine: the delta loop skips these; a full re-enumeration must not re-plan one either.
-            if (entry.downloadQuarantined) continue
             // archive#115: delta keyed at the canonical remote path; DownloadContent
             // path stays real-local so bytes land in the alias-named folder.
             val effectiveRemote = entry.remotePath ?: entry.path
