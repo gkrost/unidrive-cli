@@ -93,8 +93,8 @@ class GetCommand : Callable<Int> {
                         candidates.filterNot { child ->
                             guard.isExcludedPath(child.path, false)
                         }.filter { child ->
-                            val local = placeholder.resolveLocal(child.path) // #1450: a hydrated row whose copy is gone is fetched again
-                            !child.isHydrated || !placeholder.holdsFullCopy(local, child.remoteSize)
+                            if (!child.isHydrated) return@filter true
+                            placeholder.isSparse(placeholder.resolveLocal(child.path), child.remoteSize)
                         }
                     if (children.isEmpty()) {
                         if (excludedCount > 0) {
@@ -178,6 +178,11 @@ class GetCommand : Callable<Int> {
                     }
                 } else {
                     val localPath = placeholder.resolveLocal(normalizedPath)
+                    if (occupiedByNonFile(localPath)) {
+                        System.err.println("get: $normalizedPath is not a regular file in the sync root; nothing was downloaded.")
+                        exitCode = 1
+                        return@runBlocking
+                    }
                     if (entry?.isHydrated == true && placeholder.holdsFullCopy(localPath, entry.remoteSize)) {
                         println("Already hydrated: $normalizedPath")
                         return@runBlocking
@@ -234,4 +239,10 @@ class GetCommand : Callable<Int> {
 private fun PlaceholderManager.holdsFullCopy(
     local: java.nio.file.Path,
     remoteSize: Long,
-): Boolean = java.nio.file.Files.exists(local) && !isSparse(local, remoteSize)
+): Boolean =
+    java.nio.file.Files.isRegularFile(local, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !isSparse(local, remoteSize)
+
+// #1450: something other than a regular file (a directory, a link) sits where the file belongs.
+private fun occupiedByNonFile(local: java.nio.file.Path): Boolean =
+    java.nio.file.Files.exists(local, java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
+        !java.nio.file.Files.isRegularFile(local, java.nio.file.LinkOption.NOFOLLOW_LINKS)

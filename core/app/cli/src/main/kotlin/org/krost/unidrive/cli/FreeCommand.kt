@@ -54,8 +54,15 @@ class FreeCommand : Callable<Int> {
 
             // #1450: the copy was deleted or moved since the last sync. Nothing to free; the row stays as it is, so the
             // next sync still sees the deletion.
-            if (!Files.exists(localPath)) {
+            if (!Files.exists(localPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 System.err.println("No local copy: $normalizedPath. It was deleted or moved since the last sync; nothing was freed.")
+                db.close()
+                return 1
+            }
+
+            // #1450: a link or a directory is no file to free; dehydrating would truncate the link's target.
+            if (!Files.isRegularFile(localPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                System.err.println("free: $normalizedPath is not a regular file in the sync root (a link or a directory); nothing was freed.")
                 db.close()
                 return 1
             }
