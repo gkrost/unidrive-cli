@@ -93,8 +93,8 @@ class GetCommand : Callable<Int> {
                         candidates.filterNot { child ->
                             guard.isExcludedPath(child.path, false)
                         }.filter { child ->
-                            if (!child.isHydrated) return@filter true
-                            placeholder.isSparse(placeholder.resolveLocal(child.path), child.remoteSize)
+                            val local = placeholder.resolveLocal(child.path) // #1450: a hydrated row whose copy is gone is fetched again
+                            !child.isHydrated || !placeholder.holdsFullCopy(local, child.remoteSize)
                         }
                     if (children.isEmpty()) {
                         if (excludedCount > 0) {
@@ -178,9 +178,7 @@ class GetCommand : Callable<Int> {
                     }
                 } else {
                     val localPath = placeholder.resolveLocal(normalizedPath)
-                    val remoteSize = entry?.remoteSize ?: 0L
-                    val isSparse = placeholder.isSparse(localPath, remoteSize)
-                    if (entry != null && entry.isHydrated && !isSparse) {
+                    if (entry?.isHydrated == true && placeholder.holdsFullCopy(localPath, entry.remoteSize)) {
                         println("Already hydrated: $normalizedPath")
                         return@runBlocking
                     }
@@ -231,3 +229,9 @@ class GetCommand : Callable<Int> {
         const val SKIPPED_EXIT = 1
     }
 }
+
+// #1450: the full content is at local. An absent file is no copy, and isSparse is false for it.
+private fun PlaceholderManager.holdsFullCopy(
+    local: java.nio.file.Path,
+    remoteSize: Long,
+): Boolean = java.nio.file.Files.exists(local) && !isSparse(local, remoteSize)

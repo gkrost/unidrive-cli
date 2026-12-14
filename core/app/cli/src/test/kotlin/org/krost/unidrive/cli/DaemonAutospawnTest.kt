@@ -132,6 +132,11 @@ class DaemonAutospawnTest {
         assertTrue(command.none { it == "-XX:+HeapDumpOnOutOfMemoryError" || it.startsWith("-XX:HeapDumpPath=") }, "GHSA-2gr6: no heap dump unless asked for")
         assertTrue(command.contains("-Xlog:gc*:file=${diagPath}gc-p.log:time,uptime:filecount=5,filesize=10m"), "the GC log is the profile's own")
         assertTrue(command.contains("-XX:G1PeriodicGCInterval=300000"), "the spawned daemon returns idle heap after a burst (#1028 item 8)")
+        assertEquals(
+            org.krost.unidrive.io.Os.isLinux(),
+            command.contains("-XX:TrimNativeHeapInterval=60000"),
+            "the spawned daemon trims glibc's malloc arenas on Linux only (#1441)",
+        )
         assertTrue(Files.isDirectory(diag), "the diagnostics dir exists before the child starts")
     }
 

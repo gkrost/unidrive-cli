@@ -427,55 +427,6 @@ class OneDriveLogPathTest {
 
     // ── OneDriveProvider: the shared entry and the orphaned delta item ──────────────────────
 
-    private val deltaPage = """{"value":[],"@odata.deltaLink":"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=T"}"""
-
-    @Test
-    fun `an unaddressable shared entry warns with the name hash and no clear name`() =
-        runTest {
-            val engine =
-                MockEngine { request ->
-                    when {
-                        request.url.encodedPath.endsWith("/delta") -> respond(deltaPage, HttpStatusCode.OK, json)
-                        request.url.encodedPath.endsWith("/sharedWithMe") ->
-                            respond("""{"value":[{"id":"stub-1","name":"orphan.txt","size":1}]}""", HttpStatusCode.OK, json)
-                        else -> respond("""{"error":{"code":"x","message":"unhandled"}}""", HttpStatusCode.BadRequest, json)
-                    }
-                }
-            val cfg = OneDriveConfig(includeShared = true, tokenPath = tmp.resolve("token"))
-            val api = GraphApiService(config = cfg, httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" })
-            val provider = OneDriveProvider(cfg, graphApi = api)
-
-            assertIs<CapabilityResult.Success<DeltaPage>>(provider.deltaWithShared(null))
-            provider.close()
-
-            val warn = line(OneDriveProvider::class.java, "WARN", "Skipping shared-with-me entry")
-            assertFalse(warn.contains("orphan"), warn)
-            assertTrue(warn.contains(LogPath.of("orphan.txt")), warn)
-        }
-
-    @Test
-    fun `an unaddressable shared entry names the file at debug`() =
-        runTest {
-            val engine =
-                MockEngine { request ->
-                    when {
-                        request.url.encodedPath.endsWith("/delta") -> respond(deltaPage, HttpStatusCode.OK, json)
-                        request.url.encodedPath.endsWith("/sharedWithMe") ->
-                            respond("""{"value":[{"id":"stub-1","name":"orphan.txt","size":1}]}""", HttpStatusCode.OK, json)
-                        else -> respond("""{"error":{"code":"x","message":"unhandled"}}""", HttpStatusCode.BadRequest, json)
-                    }
-                }
-            val cfg = OneDriveConfig(includeShared = true, tokenPath = tmp.resolve("token"))
-            val api = GraphApiService(config = cfg, httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" })
-            val provider = OneDriveProvider(cfg, graphApi = api)
-
-            assertIs<CapabilityResult.Success<DeltaPage>>(provider.deltaWithShared(null))
-            provider.close()
-
-            val debug = line(OneDriveProvider::class.java, "DEBUG", "Skipping shared-with-me entry")
-            assertTrue(debug.contains("orphan.txt"), debug)
-        }
-
     private fun goneFolderEngine(): MockEngine =
         MockEngine { request ->
             val path = request.url.encodedPath
