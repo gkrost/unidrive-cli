@@ -24,8 +24,9 @@ import java.nio.file.Path
  * reference always asks the store, and its failure propagates (a locked keyring is not "signed out").
  *
  * [probe] (a `secret-tool` round trip, up to its timeout on a keyring waiting for an unlock prompt) is asked at the
- * first [protect], [decode] of a plain value or [delete]; [SecretServiceState.OK] is kept for the process, anything
- * else for [retryNoAfterMs], so a daemon started before the keyring was unlocked finds it later.
+ * first [protect], [decode] of a plain value or [delete]. [SecretServiceState.OK] and [SecretServiceState.LOCKED] are
+ * kept for the process (owner decision 2026-12-14: a locked keyring prompts once per process, a restart asks again);
+ * no store is kept for [retryNoAfterMs], so a daemon started before a store came up finds it later.
  */
 public class LinuxAtRestCredentialProtector(
     private val store: CredentialProtector = LinuxSecretServiceCredentialProtector(),
@@ -35,17 +36,17 @@ public class LinuxAtRestCredentialProtector(
         (store as? LinuxSecretServiceCredentialProtector)?.probe() ?: SecretServiceState.OK
     },
 ) : CredentialProtector {
-    // answeredYes: a store answered. lastNo: the last other answer and its time, null when not asked yet.
-    @Volatile private var answeredYes = false
+    // kept: an answer kept for the process (OK, LOCKED). lastNo: the last other answer and its time, null when not asked yet.
+    @Volatile private var kept: SecretServiceState? = null
 
     @Volatile private var lastNo: Pair<SecretServiceState, Long>? = null
 
     @Volatile private var told = false
 
     public fun state(): SecretServiceState {
-        if (answeredYes) return SecretServiceState.OK
+        kept?.let { return it }
         lastNo?.let { (state, at) -> if (clock() - at < retryNoAfterMs) return state }
-        return probe().also { if (it == SecretServiceState.OK) answeredYes = true else lastNo = it to clock() }
+        return probe().also { if (it == SecretServiceState.OK || it == SecretServiceState.LOCKED) kept = it else lastNo = it to clock() }
     }
 
     public fun storeAvailable(): Boolean = state() == SecretServiceState.OK
@@ -124,7 +125,7 @@ public class LinuxAtRestCredentialProtector(
 
         // The credential file at [id] (the store's id is its path) holds a Secret Service reference, sealed or not. A
         // config.toml id never does: its references are per field, and a field the store cannot read is left untouched.
-        private fun holdsStoreReference(id: String): Boolean =
+        internal fun holdsStoreReference(id: String): Boolean =
             runCatching {
                 Files.newBufferedReader(Path.of(id)).use { reader ->
                     val head = CharArray(REFERENCE_HEADS.maxOf { it.length })

@@ -158,6 +158,23 @@ class LinuxAtRestCredentialProtectorTest {
         assertFalse(atRest.decode("/id", "plain").protected, "and a plain value now migrates")
     }
 
+    // #1412 F4 (owner decision 2026-12-14): a locked keyring prompts once per process; a restart asks again.
+    @Test
+    fun `after a LOCKED answer the store is not probed again for the process`() {
+        var now = 0L
+        var probes = 0
+        val atRest = LinuxAtRestCredentialProtector(store, retryNoAfterMs = 1_000, clock = { now }) { probes++; SecretServiceState.LOCKED }
+
+        repeat(3) {
+            now += 5_000
+            atRest.decode("/id", "plain")
+            runCatching { atRest.protect("/id", "plain") }
+            atRest.delete("/id")
+        }
+
+        assertEquals(1, probes)
+    }
+
     // Review of #1196: the production default (no system property) is the Secret Service on Linux.
     @Test
     fun `without the switch-off property the Linux default is the Secret Service`() {

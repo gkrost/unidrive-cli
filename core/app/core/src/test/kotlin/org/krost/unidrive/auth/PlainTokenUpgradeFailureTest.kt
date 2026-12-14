@@ -20,6 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -167,9 +168,12 @@ class PlainTokenUpgradeFailureTest {
         Files.createSymbolicLink(file, target)
         lockKeyring()
 
-        assertFailsWith<IOException> { tokenStore().load() }
+        val (loaded, warned) = warnings { tokenStore().load() }
 
+        assertIs<IOException>(loaded.exceptionOrNull())
         assertEquals("rw-r--r--", mode(target))
+        // F5.2: the failure is named by LogPath; an I/O message names the path in clear.
+        assertFalse(dir.toString() in text(warned), text(warned))
     }
 
     @Test
@@ -208,20 +212,66 @@ class PlainTokenUpgradeFailureTest {
         assertFalse(Files.exists(file), "no plain file was written")
     }
 
-    // D-A: a sealed file is refused under a locked keyring, as on main; it stays sealed.
+    // F3 (owner decision 2026-12-14): with sealing on, a refresh the locked keyring refused takes the vault seal over the
+    // owner-only file, never plain JSON.
     @Test
-    fun `under a locked keyring the refresh of a sealed token is refused and the file stays sealed`() {
+    fun `under a locked keyring with sealing on the refresh of a plain token is sealed over the owner-only file`() {
+        writePlainToken()
+        sealKey = CredentialSealKey(CredentialSealKey.generateSecret(), enabled = true)
+        lockKeyring()
+        val refreshed = token.copy(access = "access-after-refresh")
+
+        tokenStore().save(refreshed)
+
+        assertEquals(AtRestProtection.SEALED, AtRestProtection.ofFile(file))
+        assertFalse("refresh-token-secret" in Files.readString(file))
+        assertEquals(refreshed, tokenStore().load(), "and it keeps loading")
+    }
+
+    // F3: a token sealed over the owner-only file is refreshed into the same form, and sync keeps reading it.
+    @Test
+    fun `under a locked keyring with sealing on the refresh of a sealed token stays sealed and keeps loading`() {
         sealKey = CredentialSealKey(CredentialSealKey.generateSecret(), enabled = true)
         store.reachable = false
         tokenStore().save(token)
-        val before = Files.readString(file)
-        assertEquals(AtRestProtection.SEALED, AtRestProtection.of(before))
+        assertEquals(AtRestProtection.SEALED, AtRestProtection.ofFile(file))
         store.reachable = true
         lockKeyring()
+        val refreshed = token.copy(access = "rotated")
 
-        assertFailsWith<CredentialBackendUnavailableException> { tokenStore().save(token.copy(access = "rotated")) }
+        tokenStore().save(refreshed)
 
-        assertEquals(before, Files.readString(file))
+        assertEquals(AtRestProtection.SEALED, AtRestProtection.ofFile(file))
+        assertFalse("refresh-token-secret" in Files.readString(file))
+        assertEquals(refreshed, tokenStore().load())
+        tokenStore().save(refreshed.copy(access = "rotated-again"))
+        assertEquals(refreshed.copy(access = "rotated-again"), tokenStore().load())
+    }
+
+    // F2 (D-A): a sign-in brings a new credential: refused under a locked keyring whatever plain file it would replace.
+    @Test
+    fun `under a locked keyring a sign-in over a plain, an empty or a garbage file is refused`() {
+        lockKeyring()
+        for (content in listOf("""{"access":"old-access","refresh":"old-refresh"}""", "", "not a credential")) {
+            Files.writeString(file, content)
+
+            assertFailsWith<CredentialBackendUnavailableException>(content) { tokenStore().saveReplacingSealed(token) }
+
+            assertEquals(content, Files.readString(file), "the file stays as it was")
+        }
+    }
+
+    // F2: only a refresh of a file that parses as a credential stays plain.
+    @Test
+    fun `under a locked keyring a refresh over an empty or a garbage file is refused`() {
+        lockKeyring()
+        for (content in listOf("", "not a credential")) {
+            Files.writeString(file, content)
+
+            assertFailsWith<CredentialBackendUnavailableException>(content) { tokenStore().save(token) }
+
+            assertEquals(content, Files.readString(file))
+        }
     }
 
     @Test

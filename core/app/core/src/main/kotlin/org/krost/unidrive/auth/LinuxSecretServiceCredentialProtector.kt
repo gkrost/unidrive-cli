@@ -10,8 +10,9 @@ import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.ProductNames
 
 /**
- * What [LinuxSecretServiceCredentialProtector.probe] found (#1412). [OK] takes a write; [LOCKED] is a desktop session
- * whose keyring refused it (locked, its unlock prompt dismissed or unanswered); the rest have no store to wait for.
+ * What [LinuxSecretServiceCredentialProtector.probe] found (#1412). [OK] takes a write; [LOCKED] is a keyring that
+ * refused it (locked, its unlock prompt dismissed or unanswered) on a host with a desktop session, or where that cannot
+ * be told; the rest have no store to wait for.
  */
 public enum class SecretServiceState {
     OK,
@@ -25,7 +26,8 @@ public enum class SecretServiceState {
 class LinuxSecretServiceCredentialProtector(
     private val executable: String = "secret-tool",
     private val timeoutSeconds: Long = 10,
-    // Test seam: the environment the probe reads to tell a desktop session from a headless host.
+    // Test seams: logind's CLI, and the environment, which the probe reads to tell a desktop host from a headless one.
+    private val loginctl: String = "loginctl",
     private val env: (String) -> String? = System::getenv,
 ) : CredentialProtector {
     override fun protect(id: String, plaintext: String): String {
@@ -73,11 +75,12 @@ class LinuxSecretServiceCredentialProtector(
      * Whether the Secret Service takes a write, by the round trip [protect] makes: a throwaway entry (a random value,
      * no credential, its own label) stored, read back and cleared by its revision, so no other entry, nor another
      * process's probe, is touched. A lookup alone cannot tell (#1412): a locked gnome-keyring answers a search that has
-     * no match without unlocking anything, and only the write then fails. A failed round trip is told apart by the
-     * environment: no `secret-tool`, no session bus, a host without a desktop session (no `DISPLAY`, no
-     * `WAYLAND_DISPLAY`, no graphical `XDG_SESSION_TYPE`; D-Bus may still have started a keyring nobody can unlock),
-     * else a desktop keyring that is locked. Can take up to [timeoutSeconds] per step while a keyring waits for its
-     * unlock prompt.
+     * no match without unlocking anything, and only the write then fails. A failed round trip is told apart: no
+     * `secret-tool`, no session bus, else a locked keyring, which is [SecretServiceState.HEADLESS] only where logind
+     * says this user has no graphical session (x11, wayland, mir; active or online) on the host. The process's own
+     * environment does not decide it: a systemd user unit, an SSH login or tmux has no `DISPLAY` on a desktop too. A
+     * `DISPLAY` or `WAYLAND_DISPLAY` here is a desktop without asking; a logind that cannot be asked is not headless.
+     * Can take up to [timeoutSeconds] per step while a keyring waits for its unlock prompt.
      */
     fun probe(): SecretServiceState {
         val key = keyFor(PROBE_ID)
@@ -96,7 +99,8 @@ class LinuxSecretServiceCredentialProtector(
         return when {
             answered -> SecretServiceState.OK
             !hasSessionBus(env) -> SecretServiceState.NO_SESSION_BUS
-            isHeadless(env) -> SecretServiceState.HEADLESS
+            hasDisplay(env) -> SecretServiceState.LOCKED
+            graphicalSessionOnHost(loginctl, timeoutSeconds) == false -> SecretServiceState.HEADLESS
             else -> SecretServiceState.LOCKED
         }
     }
@@ -228,7 +232,55 @@ private fun hasSessionBus(env: (String) -> String?): Boolean =
     !env("DBUS_SESSION_BUS_ADDRESS").isNullOrBlank() ||
         env("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }?.let { java.nio.file.Files.exists(java.nio.file.Path.of(it, "bus")) } == true
 
-private fun isHeadless(env: (String) -> String?): Boolean =
-    env("DISPLAY").isNullOrBlank() &&
-        env("WAYLAND_DISPLAY").isNullOrBlank() &&
-        env("XDG_SESSION_TYPE")?.lowercase() !in GRAPHICAL_SESSION_TYPES
+private fun hasDisplay(env: (String) -> String?): Boolean = !env("DISPLAY").isNullOrBlank() || !env("WAYLAND_DISPLAY").isNullOrBlank()
+
+/**
+ * Whether logind lists a graphical session (x11, wayland, mir) that is active or online for this user, on any seat:
+ * `loginctl show-user <uid> -p Sessions`, then `show-session` of each. Null when logind cannot be asked (no `loginctl`,
+ * no answer within [timeoutSeconds], a failure, a session gone between the two calls).
+ */
+internal fun graphicalSessionOnHost(
+    loginctl: String,
+    timeoutSeconds: Long,
+): Boolean? {
+    val uid = runCatching { org.krost.unidrive.io.OwnerOnly.posixUid() }.getOrNull() ?: return null
+    val ids =
+        runBounded(listOf(loginctl, "show-user", uid.toString(), "--property=Sessions", "--value"), timeoutSeconds)
+            ?.split(Regex("\\s+"))
+            ?.filter { it.isNotBlank() }
+            ?: return null
+    if (ids.isEmpty()) return false
+    val shown = runBounded(listOf(loginctl, "show-session") + ids + listOf("--property=Type", "--property=State"), timeoutSeconds) ?: return null
+    return shown.split(Regex("\\n\\s*\\n")).any { block ->
+        val properties = block.lines().mapNotNull { line -> line.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0].trim() to it[1].trim() } }.toMap()
+        properties["Type"]?.lowercase() in GRAPHICAL_SESSION_TYPES && properties["State"]?.lowercase() in LIVE_SESSION_STATES
+    }
+}
+
+private val LIVE_SESSION_STATES = setOf("active", "online")
+
+// Standard output of a short command that exited 0 within the timeout; null otherwise. stderr is discarded.
+private fun runBounded(
+    command: List<String>,
+    timeoutSeconds: Long,
+): String? {
+    val process =
+        runCatching {
+            org.krost.unidrive.io.childProcessBuilder(command)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .redirectInput(ProcessBuilder.Redirect.from(java.io.File("/dev/null")))
+                .start()
+        }.getOrNull() ?: return null
+    val output =
+        CompletableFuture.supplyAsync(
+            { process.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() } },
+            { r -> Thread.ofVirtual().start(r) },
+        )
+    if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+        process.destroyForcibly()
+        output.cancel(true)
+        return null
+    }
+    val text = runCatching { output.get(timeoutSeconds, TimeUnit.SECONDS) }.getOrNull()
+    return text.takeIf { process.exitValue() == 0 }
+}

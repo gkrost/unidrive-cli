@@ -34,7 +34,7 @@ class LinuxSealFallbackCredentialProtectorTest {
         dir.toFile().deleteRecursively()
     }
 
-    private fun protector() = KeyedCredentialProtector(LinuxSealFallbackCredentialProtector(store, { sealKey?.enabled == true }) { store.reachable }) { CredentialSeal.Snapshot(sealKey) }
+    private fun protector() = KeyedCredentialProtector(LinuxSealFallbackCredentialProtector(store, { sealKey?.enabled == true }) { store.state }) { CredentialSeal.Snapshot(sealKey) }
 
     private fun credentials() = CredentialStore(dir, "credentials.json", serializer<Mnemonic>(), protector = protector())
 
@@ -46,12 +46,40 @@ class LinuxSealFallbackCredentialProtectorTest {
     @Test
     fun `the store is probed once, not on every read and write`() {
         var probes = 0
-        val fallback = LinuxSealFallbackCredentialProtector(store, { true }) { probes++; false }
+        val fallback = LinuxSealFallbackCredentialProtector(store, { true }) { probes++; SecretServiceState.NO_SESSION_BUS }
 
         repeat(3) { fallback.decode("/id", "plain") }
         fallback.protect("/id", "plain")
 
         assertEquals(1, probes)
+    }
+
+    @Test
+    fun `after a LOCKED answer the Internxt fallback does not probe again`() {
+        var now = 0L
+        var probes = 0
+        val fallback = LinuxSealFallbackCredentialProtector(store, { true }, retryNoAfterMs = 1_000, clock = { now }) { probes++; SecretServiceState.LOCKED }
+
+        repeat(3) {
+            now += 5_000
+            fallback.decode("/id", "plain")
+        }
+
+        assertEquals(1, probes)
+    }
+
+    // #1412 F5: a mnemonic sealed over a Secret Service entry takes the entry with it at sign-out, or the sign-out fails.
+    @Test
+    fun `a sign-out under a locked keyring of a mnemonic kept in the store fails rather than orphan its entry`() {
+        sealingOn()
+        credentials().saveReplacingSealed(secret)
+        assertTrue(Files.readString(file).startsWith(KeyedCredentialProtector.PREFIX + LinuxSecretServiceCredentialProtector.STORED_PREFIX))
+        store.locked = true
+
+        assertFailsWith<CredentialBackendUnavailableException> { credentials().delete() }
+
+        assertTrue(Files.exists(file), "the file stays with its entry")
+        assertTrue(store.secrets.isNotEmpty())
     }
 
     @Test

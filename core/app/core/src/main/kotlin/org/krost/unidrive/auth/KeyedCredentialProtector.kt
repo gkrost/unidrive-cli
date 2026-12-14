@@ -170,6 +170,15 @@ public class KeyedCredentialProtector(
         return CredentialData(open(key, id, platform.plaintext), platform.protected && key.enabled)
     }
 
+    /**
+     * #1412: the vault seal over the owner-only file, for a refresh the platform store refused (a locked keyring); null
+     * without an enabled key. Never a downgrade, and the next read that finds the store moves it there.
+     */
+    internal fun sealOverFile(
+        id: String,
+        plaintext: String,
+    ): String? = sealState().key?.takeIf { it.enabled }?.let { PREFIX + seal(it, id, plaintext) }
+
     override fun delete(id: String) = inner.delete(id)
 
     // The platform reference follows the marker, so the prior item is discarded with or without the key.

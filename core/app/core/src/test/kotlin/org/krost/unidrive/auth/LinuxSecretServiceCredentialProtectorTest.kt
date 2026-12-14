@@ -25,6 +25,17 @@ class LinuxSecretServiceCredentialProtectorTest {
     private val lookupFails = dir.resolve("lookup-fails")
     private val executable = dir.resolve("secret-tool")
 
+    // A fake `loginctl` (#1412 F1): `show-user` prints the session ids in `login-sessions`, `show-session` the properties in
+    // `session-<id>` for each, a blank line between. `login-fails` makes it fail, `login-hangs` hang.
+    private val fakeLoginctl = dir.resolve("loginctl")
+    private val loginFails = dir.resolve("login-fails")
+    private val loginHangs = dir.resolve("login-hangs")
+
+    private fun logindSessions(vararg sessions: Pair<String, String>) {
+        Files.writeString(dir.resolve("login-sessions"), sessions.joinToString(" ") { it.first })
+        sessions.forEach { (id, properties) -> Files.writeString(dir.resolve("session-$id"), properties) }
+    }
+
     @BeforeTest
     fun setUp() {
         assumeTrue("Fake secret-tool harness requires Linux", System.getProperty("os.name").lowercase().contains("linux"))
@@ -72,6 +83,31 @@ class LinuxSecretServiceCredentialProtectorTest {
             """.trimIndent(),
         )
         Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwx------"))
+        Files.writeString(
+            fakeLoginctl,
+            """
+            #!/bin/sh
+            set -eu
+            [ ! -e '$loginFails' ] || exit 1
+            [ ! -e '$loginHangs' ] || exec sleep 20
+            case "${'$'}1" in
+              show-user) cat '$dir'/login-sessions 2>/dev/null || true; echo ;;
+              show-session)
+                shift
+                first=1
+                for id in "${'$'}@"; do
+                  case "${'$'}id" in --*) continue ;; esac
+                  [ -f '$dir'/session-"${'$'}id" ] || exit 1
+                  [ "${'$'}first" = 1 ] || echo
+                  first=0
+                  cat '$dir'/session-"${'$'}id"; echo
+                done
+                ;;
+              *) exit 2 ;;
+            esac
+            """.trimIndent(),
+        )
+        Files.setPosixFilePermissions(fakeLoginctl, PosixFilePermissions.fromString("rwx------"))
     }
 
     @AfterTest
@@ -224,14 +260,17 @@ class LinuxSecretServiceCredentialProtectorTest {
 
     // The environments the probe tells apart (#1412, D-A). A bus address is enough for "a session bus"; nothing connects.
     private val desktop = mapOf("DBUS_SESSION_BUS_ADDRESS" to "unix:path=/nonexistent/bus", "DISPLAY" to ":0", "XDG_SESSION_TYPE" to "x11")
-    private val headless = mapOf("DBUS_SESSION_BUS_ADDRESS" to "unix:path=/nonexistent/bus", "XDG_SESSION_TYPE" to "tty")
+    // A systemd user unit (and an SSH login, tmux): the session bus, no display variables, on a desktop host or not.
+    private val systemdUnit = mapOf("DBUS_SESSION_BUS_ADDRESS" to "unix:path=/nonexistent/bus", "XDG_SESSION_TYPE" to "tty")
+    private val graphicalSession = "Type=wayland\nState=active"
     private val noBus = mapOf("XDG_RUNTIME_DIR" to "/nonexistent/run")
 
     private fun protector(
         environment: Map<String, String>,
         tool: java.nio.file.Path = executable,
         timeoutSeconds: Long = 10,
-    ) = LinuxSecretServiceCredentialProtector(tool.toString(), timeoutSeconds) { environment[it] }
+        loginctl: java.nio.file.Path = fakeLoginctl,
+    ) = LinuxSecretServiceCredentialProtector(tool.toString(), timeoutSeconds, loginctl.toString()) { environment[it] }
 
     private fun noItems() = Files.list(state).use { !it.findAny().isPresent }
 
@@ -243,17 +282,73 @@ class LinuxSecretServiceCredentialProtectorTest {
         assertEquals(SecretServiceState.LOCKED, protector(desktop).probe())
         assertEquals(SecretServiceState.LOCKED, protector(mapOf("DBUS_SESSION_BUS_ADDRESS" to "x", "WAYLAND_DISPLAY" to "wayland-0")).probe())
         // The production case: D-Bus activation started a keyring on a server without a desktop session.
-        assertEquals(SecretServiceState.HEADLESS, protector(headless).probe())
+        assertEquals(SecretServiceState.HEADLESS, protector(systemdUnit).probe())
         assertEquals(SecretServiceState.NO_SESSION_BUS, protector(noBus).probe())
         assertTrue(noItems(), "the probe leaves no entry")
     }
 
+    // F1: a desktop must be LOCKED, also for a process without display variables (a systemd user unit).
     @Test
-    fun `an unanswered unlock prompt is a locked desktop keyring, and a headless host once the timeout passes`() {
+    fun `an unanswered unlock prompt on a desktop is LOCKED, also for a systemd user unit`() {
         Files.createFile(prompt)
+        logindSessions("4" to graphicalSession)
 
         assertEquals(SecretServiceState.LOCKED, protector(desktop, timeoutSeconds = 1).probe())
-        assertEquals(SecretServiceState.HEADLESS, protector(headless, timeoutSeconds = 1).probe())
+        assertEquals(SecretServiceState.LOCKED, protector(systemdUnit, timeoutSeconds = 1).probe())
+    }
+
+    // F1: the daemon runs as a systemd user unit, whose environment has the bus and no display even on a desktop.
+    @Test
+    fun `a systemd user unit on a host with a graphical logind session is LOCKED`() {
+        Files.createFile(locked)
+        logindSessions("2" to "Type=tty\nState=active", "7" to graphicalSession)
+        assertEquals(SecretServiceState.LOCKED, protector(systemdUnit).probe())
+
+        logindSessions("9" to "Type=x11\nState=online")
+        assertEquals(SecretServiceState.LOCKED, protector(systemdUnit).probe(), "an online session counts")
+    }
+
+    @Test
+    fun `a systemd user unit on a host without a graphical logind session is HEADLESS`() {
+        Files.createFile(locked)
+        assertEquals(SecretServiceState.HEADLESS, protector(systemdUnit).probe(), "no session at all")
+
+        logindSessions("3" to "Type=tty\nState=active")
+        assertEquals(SecretServiceState.HEADLESS, protector(systemdUnit).probe(), "an SSH login")
+
+        logindSessions("5" to "Type=wayland\nState=closing")
+        assertEquals(SecretServiceState.HEADLESS, protector(systemdUnit).probe(), "a graphical session that is closing")
+    }
+
+    @Test
+    fun `when logind cannot be asked a locked keyring is LOCKED, never HEADLESS`() {
+        Files.createFile(locked)
+        assertEquals(SecretServiceState.LOCKED, protector(systemdUnit, loginctl = dir.resolve("no-such-loginctl")).probe(), "no loginctl")
+        Files.createFile(loginFails)
+        assertEquals(SecretServiceState.LOCKED, protector(systemdUnit).probe(), "loginctl fails")
+        Files.delete(loginFails)
+        Files.createFile(loginHangs)
+        assertEquals(SecretServiceState.LOCKED, protector(systemdUnit, timeoutSeconds = 1).probe(), "loginctl hangs")
+    }
+
+    @Test
+    fun `a session bus at XDG_RUNTIME_DIR-bus counts as a session bus`() {
+        Files.createFile(locked)
+        val runtime = Files.createDirectory(dir.resolve("run"))
+        Files.createFile(runtime.resolve("bus"))
+
+        assertEquals(SecretServiceState.HEADLESS, protector(mapOf("XDG_RUNTIME_DIR" to runtime.toString())).probe())
+    }
+
+    // F1 end to end: a sign-in through the daemon (a systemd user unit) on a desktop with a locked keyring is refused.
+    @Test
+    fun `a sign-in through a systemd user unit on a locked desktop is refused, not written plain`() {
+        val profile = Files.createDirectory(dir.resolve("unit-profile"))
+        Files.createFile(locked)
+        logindSessions("2" to graphicalSession)
+
+        assertFailsWith<CredentialBackendUnavailableException> { tokenStore(profile, systemdUnit).saveReplacingSealed(token) }
+        assertFalse(Files.exists(profile.resolve("token.json")))
     }
 
     @Test
@@ -337,7 +432,7 @@ class LinuxSecretServiceCredentialProtectorTest {
         val profile = plainTokenProfile("rw-r--r--")
         Files.createFile(locked)
 
-        val (loaded, warned) = warnings { tokenStore(profile, headless).load() }
+        val (loaded, warned) = warnings { tokenStore(profile, systemdUnit).load() }
 
         assertEquals(token, loaded)
         assertEquals(1, warned.size, warned.map { it.formattedMessage }.toString())
@@ -350,11 +445,11 @@ class LinuxSecretServiceCredentialProtectorTest {
         Files.createFile(locked)
         val refreshed = token.copy(access = "access-after-refresh")
 
-        tokenStore(profile, headless).save(refreshed)
+        tokenStore(profile, systemdUnit).save(refreshed)
         Files.delete(profile.resolve("token.json"))
-        tokenStore(profile, headless).saveReplacingSealed(refreshed)
+        tokenStore(profile, systemdUnit).saveReplacingSealed(refreshed)
 
-        assertEquals(refreshed, tokenStore(profile, headless).load())
+        assertEquals(refreshed, tokenStore(profile, systemdUnit).load())
         assertEquals(AtRestProtection.PLAINTEXT, AtRestProtection.ofFile(profile.resolve("token.json")))
         assertTrue(noItems(), "nothing reached the keyring")
     }
@@ -379,7 +474,7 @@ class LinuxSecretServiceCredentialProtectorTest {
         assertEquals(token, tokenStore(profile, noBus).load(), "no D-Bus session")
         Files.delete(unavailable)
         Files.createFile(hang)
-        assertEquals(token, tokenStore(profile, headless, timeoutSeconds = 1).load(), "hung secret-tool")
+        assertEquals(token, tokenStore(profile, systemdUnit, timeoutSeconds = 1).load(), "hung secret-tool")
     }
 
     // D-B: Internxt keeps the strict store. A legacy plain mnemonic with sealing off is refused on a locked keyring.

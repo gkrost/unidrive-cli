@@ -11,19 +11,23 @@ public class LinuxSealFallbackCredentialProtector(
     private val sealOn: () -> Boolean = { CredentialSeal.current()?.enabled == true },
     private val retryNoAfterMs: Long = LinuxAtRestCredentialProtector.DEFAULT_RETRY_NO_AFTER_MS,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val reachable: () -> Boolean = { (store as? LinuxSecretServiceCredentialProtector)?.isReachable() ?: true },
+    private val probe: () -> SecretServiceState = {
+        (store as? LinuxSecretServiceCredentialProtector)?.probe() ?: SecretServiceState.OK
+    },
 ) : CredentialProtector {
-    // The probe writes to the keyring (#1412): "yes" is kept for the process, "no" for [retryNoAfterMs], as the at-rest
-    // default keeps them, not asked again on every read and write.
-    @Volatile private var answeredYes = false
+    // The probe writes to the keyring (#1412): OK and LOCKED are kept for the process, no store for [retryNoAfterMs], as
+    // the at-rest default keeps them, not asked again on every read and write.
+    @Volatile private var kept: SecretServiceState? = null
 
     @Volatile private var lastNoAt: Long? = null
 
     private fun storeAnswers(): Boolean {
-        if (answeredYes) return true
+        kept?.let { return it == SecretServiceState.OK }
         val no = lastNoAt
         if (no != null && clock() - no < retryNoAfterMs) return false
-        return reachable().also { yes -> if (yes) answeredYes = true else lastNoAt = clock() }
+        val state = probe()
+        if (state == SecretServiceState.OK || state == SecretServiceState.LOCKED) kept = state else lastNoAt = clock()
+        return state == SecretServiceState.OK
     }
 
     private fun sealedFile(): Boolean = sealOn() && !storeAnswers()
@@ -43,9 +47,10 @@ public class LinuxSealFallbackCredentialProtector(
         return if (sealedFile()) CredentialData(stored, true) else store.decode(id, stored)
     }
 
-    // No store, no entry to remove: a sign-out on a host without one must not fail over it.
+    // A file kept in the store (sealed or not) always takes its entry with it, and a failure surfaces, so no secret is
+    // orphaned in the keyring. Otherwise no store, no entry to remove: a sign-out on a host without one must not fail.
     override fun delete(id: String) {
-        if (!sealedFile()) store.delete(id)
+        if (LinuxAtRestCredentialProtector.holdsStoreReference(id) || !sealedFile()) store.delete(id)
     }
 
     override fun discard(id: String, reference: String) = store.discard(id, reference)
