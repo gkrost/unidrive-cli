@@ -248,6 +248,50 @@ class PlainTokenUpgradeFailureTest {
         assertEquals(refreshed.copy(access = "rotated-again"), tokenStore().load())
     }
 
+    // N1: a file sealed over a store reference is never replaced by the seal over the owner-only file, whatever refuses.
+    @Test
+    fun `with sealing on a file sealed over a store reference is never replaced by a seal over the owner-only file`() {
+        sealKey = CredentialSealKey(CredentialSealKey.generateSecret(), enabled = true)
+        tokenStore().save(token)
+        val before = Files.readString(file)
+        assertTrue(before.startsWith(KeyedCredentialProtector.PREFIX + LinuxSecretServiceCredentialProtector.STORED_PREFIX))
+        lockKeyring()
+
+        assertFailsWith<CredentialBackendUnavailableException> { tokenStore().save(token.copy(access = "rotated")) }
+        assertEquals(before, Files.readString(file), "byte-identical")
+
+        // Even a protector that calls its refusal "kept as it is" does not get the reference replaced.
+        val refusing =
+            object : CredentialProtector {
+                override fun protect(id: String, plaintext: String): String = throw CredentialUpgradeRefusedException("refused (test)")
+
+                override fun decode(id: String, stored: String): CredentialData = CredentialData(stored, true)
+
+                override fun delete(id: String) = Unit
+            }
+        assertFailsWith<CredentialUpgradeRefusedException> { tokenStore(KeyedCredentialProtector(refusing) { CredentialSeal.Snapshot(sealKey) }).save(token) }
+        assertEquals(before, Files.readString(file), "byte-identical")
+    }
+
+    // N3(b): sealing off with the key present, a file sealed over the owner-only file is not unsealed under a locked
+    // keyring: the refresh is refused and the file stays as it was.
+    @Test
+    fun `under a locked keyring with sealing off a refresh of a file sealed over the owner-only file is refused`() {
+        val secret = CredentialSealKey.generateSecret()
+        sealKey = CredentialSealKey(secret, enabled = true)
+        store.reachable = false
+        tokenStore().save(token)
+        val before = Files.readString(file)
+        assertEquals(AtRestProtection.SEALED, AtRestProtection.of(before))
+        sealKey = CredentialSealKey(secret, enabled = false)
+        store.reachable = true
+        lockKeyring()
+
+        assertFailsWith<CredentialBackendUnavailableException> { tokenStore().save(token.copy(access = "rotated")) }
+
+        assertEquals(before, Files.readString(file))
+    }
+
     // F2 (D-A): a sign-in brings a new credential: refused under a locked keyring whatever plain file it would replace.
     @Test
     fun `under a locked keyring a sign-in over a plain, an empty or a garbage file is refused`() {

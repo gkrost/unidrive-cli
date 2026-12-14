@@ -175,6 +175,21 @@ class LinuxAtRestCredentialProtectorTest {
         assertEquals(1, probes)
     }
 
+    // #1412 R2: a cached LOCKED must not keep refreshes plain after the keyring was unlocked; a store entry read back
+    // proves it open.
+    @Test
+    fun `a store entry read back drops a kept LOCKED, so the next need asks again`() {
+        val reference = store.protect("/id", "secret-value")
+        var probes = 0
+        val atRest = LinuxAtRestCredentialProtector(store) { probes++; if (probes == 1) SecretServiceState.LOCKED else SecretServiceState.OK }
+        assertEquals(SecretServiceState.LOCKED, atRest.state())
+
+        assertEquals("secret-value", atRest.decode("/id", reference).plaintext)
+
+        assertEquals(SecretServiceState.OK, atRest.state())
+        assertEquals(2, probes)
+    }
+
     // Review of #1196: the production default (no system property) is the Secret Service on Linux.
     @Test
     fun `without the switch-off property the Linux default is the Secret Service`() {

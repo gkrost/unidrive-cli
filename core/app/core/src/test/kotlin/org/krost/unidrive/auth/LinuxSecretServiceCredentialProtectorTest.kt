@@ -31,6 +31,10 @@ class LinuxSecretServiceCredentialProtectorTest {
     private val loginFails = dir.resolve("login-fails")
     private val loginHangs = dir.resolve("login-hangs")
 
+    // A fake `systemctl` (#1412 R1): `--user show-environment` prints `user-env`; `systemctl-fails` makes it fail.
+    private val fakeSystemctl = dir.resolve("systemctl")
+    private val systemctlFails = dir.resolve("systemctl-fails")
+
     private fun logindSessions(vararg sessions: Pair<String, String>) {
         Files.writeString(dir.resolve("login-sessions"), sessions.joinToString(" ") { it.first })
         sessions.forEach { (id, properties) -> Files.writeString(dir.resolve("session-$id"), properties) }
@@ -108,6 +112,17 @@ class LinuxSecretServiceCredentialProtectorTest {
             """.trimIndent(),
         )
         Files.setPosixFilePermissions(fakeLoginctl, PosixFilePermissions.fromString("rwx------"))
+        Files.writeString(
+            fakeSystemctl,
+            """
+            #!/bin/sh
+            set -eu
+            [ ! -e '$systemctlFails' ] || exit 1
+            [ "${'$'}1 ${'$'}2" = "--user show-environment" ] || exit 2
+            cat '$dir'/user-env 2>/dev/null || true
+            """.trimIndent(),
+        )
+        Files.setPosixFilePermissions(fakeSystemctl, PosixFilePermissions.fromString("rwx------"))
     }
 
     @AfterTest
@@ -117,7 +132,7 @@ class LinuxSecretServiceCredentialProtectorTest {
 
     @Test
     fun `stores each version by reference and resolves the referenced secret`() {
-        val protector = LinuxSecretServiceCredentialProtector(executable.toString())
+        val protector = this.protector(desktop)
         val value = "{\"jwt\":\"private-token\"}"
         val first = protector.protect("/profile/credentials.json", value)
         val second = protector.protect("/profile/credentials.json", "rotated")
@@ -132,7 +147,7 @@ class LinuxSecretServiceCredentialProtectorTest {
     // attributes, which stay frozen, so an entry stored under the old label still resolves.
     @Test
     fun `the keyring entry's label names the product`() {
-        val protector = LinuxSecretServiceCredentialProtector(executable.toString())
+        val protector = this.protector(desktop)
         val stored = protector.protect("/profile/credentials.json", "secret")
 
         assertEquals("--label=${org.krost.unidrive.ProductNames.PRODUCT_NAME} provider credentials", Files.readString(dir.resolve("last-label")))
@@ -152,7 +167,7 @@ class LinuxSecretServiceCredentialProtectorTest {
         Files.writeString(labels.resolve(item), "Unidrive provider credentials")
         // The same credential under another application is not this entry: the lookup matches the whole tuple.
         Files.writeString(state.resolve("other-app.$key.00000000-0000-0000-0000-0000000014a2"), "not-ours")
-        val protector = LinuxSecretServiceCredentialProtector(executable.toString())
+        val protector = this.protector(desktop)
         val oldReference = "${LinuxSecretServiceCredentialProtector.STORED_PREFIX}$revision"
 
         assertEquals("stored-before-the-rename", protector.decode(id, oldReference).plaintext)
@@ -172,7 +187,7 @@ class LinuxSecretServiceCredentialProtectorTest {
     @Test
     fun `missing or locked Secret Service fails closed`() {
         Files.createFile(unavailable)
-        val protector = LinuxSecretServiceCredentialProtector(executable.toString())
+        val protector = this.protector(desktop)
 
         val error = assertFailsWith<CredentialProtectionException> {
             protector.protect("/profile/credentials.json", "secret")
@@ -184,7 +199,7 @@ class LinuxSecretServiceCredentialProtectorTest {
 
     @Test
     fun `missing keyring item for a protected marker never falls back to marker text`() {
-        val protector = LinuxSecretServiceCredentialProtector(executable.toString())
+        val protector = this.protector(desktop)
         val marker = "unidrive-secret-service-v1:00000000-0000-0000-0000-000000000001"
 
         val error = assertFailsWith<CredentialProtectionException> {
@@ -199,7 +214,7 @@ class LinuxSecretServiceCredentialProtectorTest {
     @Test
     fun `an unreachable Secret Service is reported as a temporary failure`() {
         Files.createFile(unavailable)
-        val protector = LinuxSecretServiceCredentialProtector(executable.toString())
+        val protector = this.protector(desktop)
         val marker = "unidrive-secret-service-v1:00000000-0000-0000-0000-000000000001"
 
         assertFailsWith<CredentialBackendUnavailableException> { protector.decode("/profile/credentials.json", marker) }
@@ -207,7 +222,7 @@ class LinuxSecretServiceCredentialProtectorTest {
 
     @Test
     fun `a missing secret-tool executable is not a temporary failure`() {
-        val protector = LinuxSecretServiceCredentialProtector(dir.resolve("no-such-tool").toString())
+        val protector = this.protector(desktop, dir.resolve("no-such-tool"))
         val marker = "unidrive-secret-service-v1:00000000-0000-0000-0000-000000000001"
 
         val error = assertFailsWith<CredentialProtectionException> { protector.decode("/profile/credentials.json", marker) }
@@ -217,7 +232,7 @@ class LinuxSecretServiceCredentialProtectorTest {
     @Test
     fun `hung Secret Service process is terminated and reported`() {
         Files.createFile(hang)
-        val protector = LinuxSecretServiceCredentialProtector(executable.toString(), timeoutSeconds = 1)
+        val protector = this.protector(desktop, timeoutSeconds = 1)
 
         val error = assertFailsWith<CredentialProtectionException> {
             protector.protect("/profile/credentials.json", "secret")
@@ -230,16 +245,16 @@ class LinuxSecretServiceCredentialProtectorTest {
     // #1174: the Linux at-rest default asks this before it writes to the store; the probe leaves nothing behind (#1412).
     @Test
     fun `the reachability probe tells a store that answers from one that cannot be asked`() {
-        assertTrue(LinuxSecretServiceCredentialProtector(executable.toString()).isReachable(), "no such entry is an answer")
-        assertFalse(LinuxSecretServiceCredentialProtector(dir.resolve("no-such-tool").toString()).isReachable(), "secret-tool missing")
+        assertTrue(protector(desktop).isReachable(), "no such entry is an answer")
+        assertFalse(protector(desktop, dir.resolve("no-such-tool")).isReachable(), "secret-tool missing")
         Files.createFile(unavailable)
-        assertFalse(LinuxSecretServiceCredentialProtector(executable.toString()).isReachable(), "no D-Bus session")
+        assertFalse(protector(desktop).isReachable(), "no D-Bus session")
         assertFalse(Files.list(state).use { it.findAny().isPresent }, "the probe stores nothing")
     }
 
     @Test
     fun `without a Secret Service the at-rest default keeps the value as it is, with one the store holds it`() {
-        val reachable = LinuxAtRestCredentialProtector(LinuxSecretServiceCredentialProtector(executable.toString()))
+        val reachable = LinuxAtRestCredentialProtector(protector(desktop))
         val reference = reachable.protect("/profile/token.json", "refresh-token-secret")
         assertTrue(reference.startsWith(LinuxSecretServiceCredentialProtector.STORED_PREFIX))
         assertEquals("refresh-token-secret", reachable.decode("/profile/token.json", reference).plaintext)
@@ -254,7 +269,7 @@ class LinuxSecretServiceCredentialProtectorTest {
     fun `a locked keyring that refuses a write is not reported reachable`() {
         Files.createFile(locked)
 
-        assertFalse(LinuxSecretServiceCredentialProtector(executable.toString()).isReachable())
+        assertFalse(protector(desktop).isReachable())
         assertFalse(Files.list(state).use { it.findAny().isPresent }, "the probe leaves no entry")
     }
 
@@ -270,7 +285,8 @@ class LinuxSecretServiceCredentialProtectorTest {
         tool: java.nio.file.Path = executable,
         timeoutSeconds: Long = 10,
         loginctl: java.nio.file.Path = fakeLoginctl,
-    ) = LinuxSecretServiceCredentialProtector(tool.toString(), timeoutSeconds, loginctl.toString()) { environment[it] }
+        systemctl: java.nio.file.Path = fakeSystemctl,
+    ) = LinuxSecretServiceCredentialProtector(tool.toString(), timeoutSeconds, loginctl.toString(), systemctl.toString()) { environment[it] }
 
     private fun noItems() = Files.list(state).use { !it.findAny().isPresent }
 
@@ -313,11 +329,49 @@ class LinuxSecretServiceCredentialProtectorTest {
         Files.createFile(locked)
         assertEquals(SecretServiceState.HEADLESS, protector(systemdUnit).probe(), "no session at all")
 
-        logindSessions("3" to "Type=tty\nState=active")
-        assertEquals(SecretServiceState.HEADLESS, protector(systemdUnit).probe(), "an SSH login")
+        logindSessions("3" to "Type=tty\nState=active\nSeat=\nRemote=yes")
+        assertEquals(SecretServiceState.HEADLESS, protector(systemdUnit).probe(), "a remote-only SSH login, no seat, no display")
 
         logindSessions("5" to "Type=wayland\nState=closing")
         assertEquals(SecretServiceState.HEADLESS, protector(systemdUnit).probe(), "a graphical session that is closing")
+    }
+
+    // R1: a compositor started from a tty (`exec sway`, Hyprland, `startx`) keeps logind's Type=tty, at a local seat.
+    @Test
+    fun `a desktop started from a tty at a local seat is LOCKED`() {
+        Files.createFile(locked)
+        logindSessions("1" to "Type=tty\nState=active\nSeat=seat0\nRemote=no")
+
+        assertEquals(SecretServiceState.LOCKED, protector(systemdUnit).probe())
+    }
+
+    @Test
+    fun `a user manager environment with a display is LOCKED`() {
+        Files.createFile(locked)
+        Files.writeString(dir.resolve("user-env"), "HOME=/home/someone\nWAYLAND_DISPLAY=wayland-1\nPATH=/usr/bin\n")
+        assertEquals(SecretServiceState.LOCKED, protector(systemdUnit).probe(), "WAYLAND_DISPLAY")
+
+        Files.writeString(dir.resolve("user-env"), "DISPLAY=:0\n")
+        assertEquals(SecretServiceState.LOCKED, protector(systemdUnit).probe(), "DISPLAY")
+    }
+
+    @Test
+    fun `when the user manager cannot be asked a locked keyring is LOCKED, never HEADLESS`() {
+        Files.createFile(locked)
+        assertEquals(SecretServiceState.LOCKED, protector(systemdUnit, systemctl = dir.resolve("no-such-systemctl")).probe(), "no systemctl")
+        Files.createFile(systemctlFails)
+        assertEquals(SecretServiceState.LOCKED, protector(systemdUnit).probe(), "systemctl fails")
+    }
+
+    // R1 end to end: no plain sign-in on a tty-started desktop.
+    @Test
+    fun `a sign-in on a desktop started from a tty is refused under a locked keyring`() {
+        val profile = Files.createDirectory(dir.resolve("tty-desktop"))
+        Files.createFile(locked)
+        logindSessions("1" to "Type=tty\nState=active\nSeat=seat0\nRemote=no")
+
+        assertFailsWith<CredentialBackendUnavailableException> { tokenStore(profile, systemdUnit).saveReplacingSealed(token) }
+        assertFalse(Files.exists(profile.resolve("token.json")))
     }
 
     @Test
@@ -355,7 +409,7 @@ class LinuxSecretServiceCredentialProtectorTest {
     fun `a hung secret-tool is not reported reachable once the timeout passes`() {
         Files.createFile(hang)
 
-        assertFalse(LinuxSecretServiceCredentialProtector(executable.toString(), timeoutSeconds = 1).isReachable())
+        assertFalse(protector(desktop, timeoutSeconds = 1).isReachable())
     }
 
     // F5: an entry the store wrote before it reported failure is removed too.
@@ -494,7 +548,7 @@ class LinuxSecretServiceCredentialProtectorTest {
 
     @Test
     fun `delete succeeds repeatedly when no item matches`() {
-        val protector = LinuxSecretServiceCredentialProtector(executable.toString())
+        val protector = this.protector(desktop)
 
         protector.delete("/profile/credentials.json")
         protector.delete("/profile/credentials.json")

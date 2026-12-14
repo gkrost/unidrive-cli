@@ -43,7 +43,10 @@ public class LinuxSealFallbackCredentialProtector(
     }
 
     override fun decode(id: String, stored: String): CredentialData {
-        if (stored.startsWith(LinuxSecretServiceCredentialProtector.STORED_PREFIX)) return store.decode(id, stored)
+        if (stored.startsWith(LinuxSecretServiceCredentialProtector.STORED_PREFIX)) {
+            // A store entry read back proves the keyring open now: a kept LOCKED is asked again at the next need.
+            return store.decode(id, stored).also { if (kept == SecretServiceState.LOCKED) kept = null }
+        }
         return if (sealedFile()) CredentialData(stored, true) else store.decode(id, stored)
     }
 

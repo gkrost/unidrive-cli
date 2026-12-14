@@ -26,8 +26,10 @@ public enum class SecretServiceState {
 class LinuxSecretServiceCredentialProtector(
     private val executable: String = "secret-tool",
     private val timeoutSeconds: Long = 10,
-    // Test seams: logind's CLI, and the environment, which the probe reads to tell a desktop host from a headless one.
+    // Test seams: logind's and the user manager's CLIs, and the environment, which the probe reads to tell a desktop
+    // host from a headless one.
     private val loginctl: String = "loginctl",
+    private val systemctl: String = "systemctl",
     private val env: (String) -> String? = System::getenv,
 ) : CredentialProtector {
     override fun protect(id: String, plaintext: String): String {
@@ -76,10 +78,11 @@ class LinuxSecretServiceCredentialProtector(
      * no credential, its own label) stored, read back and cleared by its revision, so no other entry, nor another
      * process's probe, is touched. A lookup alone cannot tell (#1412): a locked gnome-keyring answers a search that has
      * no match without unlocking anything, and only the write then fails. A failed round trip is told apart: no
-     * `secret-tool`, no session bus, else a locked keyring, which is [SecretServiceState.HEADLESS] only where logind
-     * says this user has no graphical session (x11, wayland, mir; active or online) on the host. The process's own
-     * environment does not decide it: a systemd user unit, an SSH login or tmux has no `DISPLAY` on a desktop too. A
-     * `DISPLAY` or `WAYLAND_DISPLAY` here is a desktop without asking; a logind that cannot be asked is not headless.
+     * `secret-tool`, no session bus, else a locked keyring, which is [SecretServiceState.HEADLESS] only where the host
+     * shows no desktop for this user ([desktopOnHost]: logind's sessions and the user manager's environment). The
+     * process's own environment does not decide it: a systemd user unit, an SSH login or tmux has no `DISPLAY` on a
+     * desktop too. A `DISPLAY` or `WAYLAND_DISPLAY` here is a desktop without asking (also `ssh -X` into a headless host:
+     * it errs safe); a host that cannot be asked is not headless.
      * Can take up to [timeoutSeconds] per step while a keyring waits for its unlock prompt.
      */
     fun probe(): SecretServiceState {
@@ -100,7 +103,7 @@ class LinuxSecretServiceCredentialProtector(
             answered -> SecretServiceState.OK
             !hasSessionBus(env) -> SecretServiceState.NO_SESSION_BUS
             hasDisplay(env) -> SecretServiceState.LOCKED
-            graphicalSessionOnHost(loginctl, timeoutSeconds) == false -> SecretServiceState.HEADLESS
+            desktopOnHost(loginctl, systemctl, timeoutSeconds) == false -> SecretServiceState.HEADLESS
             else -> SecretServiceState.LOCKED
         }
     }
@@ -235,11 +238,28 @@ private fun hasSessionBus(env: (String) -> String?): Boolean =
 private fun hasDisplay(env: (String) -> String?): Boolean = !env("DISPLAY").isNullOrBlank() || !env("WAYLAND_DISPLAY").isNullOrBlank()
 
 /**
- * Whether logind lists a graphical session (x11, wayland, mir) that is active or online for this user, on any seat:
- * `loginctl show-user <uid> -p Sessions`, then `show-session` of each. Null when logind cannot be asked (no `loginctl`,
- * no answer within [timeoutSeconds], a failure, a session gone between the two calls).
+ * Whether this user may have a desktop on the host, so a locked keyring there is not headless (#1412). True when logind
+ * lists an active or online session of this user that is graphical (x11, wayland, mir) or sits at a local seat (a
+ * compositor started from a tty, `exec sway` or `startx`, keeps `Type=tty`), or when the user manager's environment
+ * (`systemctl --user show-environment`) has `DISPLAY` or `WAYLAND_DISPLAY`. False only when both answered and neither
+ * did; null when either cannot be asked (missing, no answer within [timeoutSeconds], a failure).
  */
-internal fun graphicalSessionOnHost(
+internal fun desktopOnHost(
+    loginctl: String,
+    systemctl: String,
+    timeoutSeconds: Long,
+): Boolean? {
+    val sessions = desktopSession(loginctl, timeoutSeconds)
+    if (sessions == true) return true
+    val environment = runBounded(listOf(systemctl, "--user", "show-environment"), timeoutSeconds) ?: return null
+    val display = environment.lines().any { line -> DISPLAY_VARIABLES.any { line.startsWith("$it=") && line.length > it.length + 1 } }
+    return if (display) true else sessions
+}
+
+private val DISPLAY_VARIABLES = listOf("DISPLAY", "WAYLAND_DISPLAY")
+
+// `loginctl show-user <uid> -p Sessions`, then `show-session` of each: a live graphical or local-seat session.
+private fun desktopSession(
     loginctl: String,
     timeoutSeconds: Long,
 ): Boolean? {
@@ -250,10 +270,12 @@ internal fun graphicalSessionOnHost(
             ?.filter { it.isNotBlank() }
             ?: return null
     if (ids.isEmpty()) return false
-    val shown = runBounded(listOf(loginctl, "show-session") + ids + listOf("--property=Type", "--property=State"), timeoutSeconds) ?: return null
+    val asked = listOf("--property=Type", "--property=State", "--property=Seat", "--property=Remote")
+    val shown = runBounded(listOf(loginctl, "show-session") + ids + asked, timeoutSeconds) ?: return null
     return shown.split(Regex("\\n\\s*\\n")).any { block ->
         val properties = block.lines().mapNotNull { line -> line.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0].trim() to it[1].trim() } }.toMap()
-        properties["Type"]?.lowercase() in GRAPHICAL_SESSION_TYPES && properties["State"]?.lowercase() in LIVE_SESSION_STATES
+        val localSeat = !properties["Seat"].isNullOrBlank() && properties["Remote"]?.lowercase() == "no"
+        properties["State"]?.lowercase() in LIVE_SESSION_STATES && (properties["Type"]?.lowercase() in GRAPHICAL_SESSION_TYPES || localSeat)
     }
 }
 

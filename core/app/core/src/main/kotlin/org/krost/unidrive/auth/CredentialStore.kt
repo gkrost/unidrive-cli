@@ -123,7 +123,11 @@ public class CredentialStore<T>(
         val previousReference = if (Files.exists(file)) Files.readString(file) else null
         val keepable =
             previousReference?.takeIf { previous ->
-                keepPlain && (AtRestProtection.of(previous) == AtRestProtection.SEALED || runCatching { json.decodeFromString(serializer, previous) }.isSuccess)
+                // Never a store reference, sealed or not: a seal over the owner-only file must not replace one (#1412).
+                val platform = previous.removePrefix(KeyedCredentialProtector.PREFIX)
+                keepPlain &&
+                    CredentialProtectors.REFERENCE_PREFIXES.none { platform.startsWith(it) } &&
+                    (AtRestProtection.of(previous) == AtRestProtection.SEALED || runCatching { json.decodeFromString(serializer, previous) }.isSuccess)
             }
         val id = canonicalId()
         val backend = protector

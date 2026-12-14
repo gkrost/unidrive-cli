@@ -25,8 +25,9 @@ import java.nio.file.Path
  *
  * [probe] (a `secret-tool` round trip, up to its timeout on a keyring waiting for an unlock prompt) is asked at the
  * first [protect], [decode] of a plain value or [delete]. [SecretServiceState.OK] and [SecretServiceState.LOCKED] are
- * kept for the process (owner decision 2026-12-14: a locked keyring prompts once per process, a restart asks again);
- * no store is kept for [retryNoAfterMs], so a daemon started before a store came up finds it later.
+ * kept for the process (owner decision 2026-12-14: a locked keyring prompts once per process), LOCKED until a store
+ * entry is read back, which proves the keyring open; no store is kept for [retryNoAfterMs], so a daemon started before
+ * a store came up finds it later.
  */
 public class LinuxAtRestCredentialProtector(
     private val store: CredentialProtector = LinuxSecretServiceCredentialProtector(),
@@ -73,7 +74,10 @@ public class LinuxAtRestCredentialProtector(
     }
 
     override fun decode(id: String, stored: String): CredentialData {
-        if (stored.startsWith(LinuxSecretServiceCredentialProtector.STORED_PREFIX)) return store.decode(id, stored)
+        if (stored.startsWith(LinuxSecretServiceCredentialProtector.STORED_PREFIX)) {
+            // A store entry read back proves the keyring open now: a kept LOCKED is asked again at the next need.
+            return store.decode(id, stored).also { if (kept == SecretServiceState.LOCKED) kept = null }
+        }
         val state = state()
         return CredentialData(stored, state != SecretServiceState.OK && state != SecretServiceState.LOCKED)
     }

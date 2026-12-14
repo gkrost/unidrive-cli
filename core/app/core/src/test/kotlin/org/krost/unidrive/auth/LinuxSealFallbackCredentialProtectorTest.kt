@@ -68,6 +68,20 @@ class LinuxSealFallbackCredentialProtectorTest {
         assertEquals(1, probes)
     }
 
+    // #1412 R2: a store entry read back drops a kept LOCKED.
+    @Test
+    fun `a store entry read back drops a kept LOCKED in the Internxt fallback`() {
+        val reference = store.protect("/id", "words")
+        var probes = 0
+        val fallback = LinuxSealFallbackCredentialProtector(store, { true }) { probes++; SecretServiceState.LOCKED }
+        fallback.decode("/id", "plain")
+
+        fallback.decode("/id", reference)
+        fallback.decode("/id", "plain")
+
+        assertEquals(2, probes)
+    }
+
     // #1412 F5: a mnemonic sealed over a Secret Service entry takes the entry with it at sign-out, or the sign-out fails.
     @Test
     fun `a sign-out under a locked keyring of a mnemonic kept in the store fails rather than orphan its entry`() {
