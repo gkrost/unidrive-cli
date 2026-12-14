@@ -3,7 +3,6 @@ app/core/src/main/kotlin/org/krost/unidrive/auth/CredentialStore.kt|log.warn( "C
 app/core/src/main/kotlin/org/krost/unidrive/auth/CredentialStore.kt|log.warn( "Credential file at {} is not readable ({}); discarding so the caller refreshes", file, describeDecodeError(e), )
 app/core/src/main/kotlin/org/krost/unidrive/auth/CredentialStore.kt|log.warn("Could not remove a superseded protected credential version for {}", file)
 app/core/src/main/kotlin/org/krost/unidrive/auth/CredentialStore.kt|log.warn("Credential file at {} vanished while it was read; treating as signed out", file, e)
-app/core/src/main/kotlin/org/krost/unidrive/auth/CredentialStore.kt|log.warn("Failed to load credentials from {}: {}", file, e.message)
 app/sync/src/main/kotlin/org/krost/unidrive/sync/CloudRelocator.kt|gcLog.warn("UD-269: failed to delete stale relocate tempdir: {}", dir)
 app/sync/src/main/kotlin/org/krost/unidrive/sync/CloudRelocator.kt|log.warn( "targetIndex failed for '{}', its files are not transferred: {}: {}", path, e.javaClass.simpleName, e.message, e, )
 app/sync/src/main/kotlin/org/krost/unidrive/sync/FailureJournal.kt|journalLog.warn("#742: the {} {} cannot be written ({}); further write errors on it are not reported until it recovers", what, path, e.toString())

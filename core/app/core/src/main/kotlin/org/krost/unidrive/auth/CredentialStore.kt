@@ -2,6 +2,7 @@ package org.krost.unidrive.auth
 
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.withLocalIoRetryBlocking
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
@@ -53,11 +54,9 @@ public class CredentialStore<T>(
             val raw = withLocalIoRetryBlocking { readFile(file) }
             requireSealReadable(raw)
             val decoded = protector?.let { decodeWithAnyId(it, raw) }
-            if (migrate && decoded != null && !decoded.protected) {
-                // Protect even malformed legacy content before parsing it, so migration does not depend on valid
-                // JSON. The decoded text, not the raw file: a re-seal rewrites a value protected by another layer.
-                saveSerialized { decoded.plaintext }
-            }
+            // Protect even malformed legacy content before parsing it, so migration does not depend on valid
+            // JSON. The decoded text, not the raw file: a re-seal rewrites a value protected by another layer.
+            if (migrate && decoded != null) upgradeOrKeep(file, raw, decoded.protected, log) { saveSerialized(keepPlain = false) { decoded.plaintext } }
             val parsed = json.decodeFromString(serializer, decoded?.plaintext ?: raw)
             if (!validate(parsed)) {
                 log.warn(
@@ -81,7 +80,10 @@ public class CredentialStore<T>(
             log.warn("Credential file at {} vanished while it was read; treating as signed out", file, e)
             null
         } catch (e: Exception) {
-            log.warn("Failed to load credentials from {}: {}", file, e.message)
+            // The message of an I/O failure names the path in clear; the WARN names the file by LogPath and the kind.
+            val named = LogPath.of(file)
+            log.warn("Failed to load credentials from {}: {}", named, e.javaClass.simpleName)
+            log.debug("Credential file {} is {}: {}", named, file, e.message)
             throw e
         }
     }
@@ -103,16 +105,30 @@ public class CredentialStore<T>(
      * credentials from the account. [save] stays strict, so a refresh in a locked process never downgrades a sealed file.
      */
     public fun saveReplacingSealed(value: T) {
-        saveSerialized(replaceSealed = true) { json.encodeToString(serializer, value) }
+        // A sign-in brings a new credential: never kept plain where the store refuses it (#1412, D-A).
+        saveSerialized(replaceSealed = true, keepPlain = false) { json.encodeToString(serializer, value) }
     }
 
+    // [keepPlain]: a refresh may keep the form the store refused to replace (#1412): a token that parses as a credential
+    // stays plain, or takes the vault seal over the owner-only file where sealing is on; a seal over the owner-only file
+    // stays one. Not a sign-in, which brings a new credential, nor a write that only re-protects what is there (a read,
+    // [migrate]): that leaves the file untouched.
     private fun saveSerialized(
         replaceSealed: Boolean = false,
+        keepPlain: Boolean = true,
         serialize: () -> String,
     ) {
         Files.createDirectories(dir)
         OwnerOnly.requireDirectory(dir)
         val previousReference = if (Files.exists(file)) Files.readString(file) else null
+        val keepable =
+            previousReference?.takeIf { previous ->
+                // Never a store reference, sealed or not: a seal over the owner-only file must not replace one (#1412).
+                val platform = previous.removePrefix(KeyedCredentialProtector.PREFIX)
+                keepPlain &&
+                    CredentialProtectors.REFERENCE_PREFIXES.none { platform.startsWith(it) } &&
+                    (AtRestProtection.of(previous) == AtRestProtection.SEALED || runCatching { json.decodeFromString(serializer, previous) }.isSuccess)
+            }
         val id = canonicalId()
         val backend = protector
         var onDisk: String? = null
@@ -124,7 +140,9 @@ public class CredentialStore<T>(
                 val serialized = serialize()
                 val written =
                     protector?.let { p ->
-                        if (replaceSealed && p is KeyedCredentialProtector) p.protectReplacingSealed(id, serialized) else p.protect(id, serialized)
+                        keepFormIfRefused(file, keepable, serialized, log, { (p as? KeyedCredentialProtector)?.sealOverFile(id, serialized) }) {
+                            if (replaceSealed && p is KeyedCredentialProtector) p.protectReplacingSealed(id, serialized) else p.protect(id, serialized)
+                        }
                     } ?: serialized
                 onDisk = written
                 written.toByteArray(Charsets.UTF_8)
@@ -169,7 +187,7 @@ public class CredentialStore<T>(
         requireSealReadable(raw)
         val decoded = decodeWithAnyId(backend, raw)
         if (decoded.protected) return false
-        saveSerialized { decoded.plaintext }
+        saveSerialized(keepPlain = false) { decoded.plaintext }
         return true
     }
 
@@ -216,4 +234,67 @@ public class CredentialStore<T>(
         }
         throw first ?: CredentialProtectionException("no credential identity for $file")
     }
+}
+
+// #1412 (owner decisions 2026-12-10 and 2026-12-14): after a read, a file that is still plain although a protector is
+// set is made owner-only and named once per process in a WARN: where no store exists (the protector read it as
+// protected), and where the store refused to take it (a locked keyring, [CredentialUpgradeRefusedException]: nothing was
+// written, so nothing is downgraded and a sealed file stays sealed). Any other failure of the rewrite throws: the strict
+// Secret Service of Internxt, the vault-locked policy, a file that cannot be made owner-only.
+private fun upgradeOrKeep(
+    file: Path,
+    raw: String,
+    protectedAlready: Boolean,
+    log: org.slf4j.Logger,
+    upgrade: () -> Unit,
+) {
+    if (!protectedAlready) {
+        try {
+            upgrade()
+            return
+        } catch (_: CredentialUpgradeRefusedException) {
+            // Kept as it is; a plain one is named below.
+        }
+    }
+    if (AtRestProtection.of(raw) != AtRestProtection.PLAINTEXT) return
+    // Not through a link: the permissions of whatever it points at are not this file's to change.
+    if (Files.isSymbolicLink(file)) throw java.io.IOException("Credential file ${LogPath.of(file)} is a symbolic link; not restricting its target")
+    OwnerOnly.requireFile(file)
+    warnPlainOnce(file, log)
+}
+
+// A refresh whose protection the store refused keeps the form on disk, never a downgrade: the vault seal over the
+// owner-only file where sealing is on ([sealOverFile], over a plain or such a sealed file), else plain over a plain file.
+// [keepable] null (a new credential, a sign-in, any other form) is refused.
+private fun keepFormIfRefused(
+    file: Path,
+    keepable: String?,
+    serialized: String,
+    log: org.slf4j.Logger,
+    sealOverFile: () -> String?,
+    protect: () -> String,
+): String =
+    try {
+        protect()
+    } catch (e: CredentialUpgradeRefusedException) {
+        val kept = keepable?.let(AtRestProtection::of)
+        val sealed = if (kept == AtRestProtection.PLAINTEXT || kept == AtRestProtection.SEALED) sealOverFile() else null
+        when {
+            sealed != null -> sealed
+            kept == AtRestProtection.PLAINTEXT -> serialized.also { warnPlainOnce(file, log) }
+            else -> throw e
+        }
+    }
+
+private val warnedPlain: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+// Fixed text: a protector's message may name a path in clear.
+private fun warnPlainOnce(
+    file: Path,
+    log: org.slf4j.Logger,
+) {
+    if (!warnedPlain.add(file.toAbsolutePath().normalize().toString())) return
+    val named = LogPath.of(file)
+    log.warn("Credential file {} is kept unencrypted (owner-only): no Secret Service takes it now", named)
+    log.debug("Credential file {} is {}", named, file)
 }
