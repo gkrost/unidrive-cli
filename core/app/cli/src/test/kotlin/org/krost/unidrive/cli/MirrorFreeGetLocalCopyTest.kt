@@ -131,16 +131,78 @@ class MirrorFreeGetLocalCopyTest {
             assertEquals(0, run.exit, run.out + run.err)
             assertFalse("Already hydrated" in run.out, run.out)
             assertContentEquals(BYTES, Files.readAllBytes(p.local))
-            assertEquals(Files.getLastModifiedTime(p.local).toMillis(), p.withDb { it.getEntry("/$FILE") }?.localMtime)
+            val row = kotlin.test.assertNotNull(p.withDb { it.getEntry("/$FILE") })
+            assertTrue(row.isHydrated, "the row says hydrated after get: $row")
+            assertEquals(Files.size(p.local), row.localSize, "the row records the restored file's size")
+            assertEquals(Files.getLastModifiedTime(p.local).toMillis(), row.localMtime, "the next sync sees the file unchanged")
         }
 
     @Test
-    fun `get on a folder downloads a hydrated child whose local copy is gone`() =
+    fun `get on a folder does not bring back a child deleted since the last sync`() =
         withDeletedLocalCopy { p ->
             val run = p.run("get", "/d")
             assertEquals(0, run.exit, run.out + run.err)
+            assertFalse(Files.exists(p.local), "a deleted or moved child stays gone: the next sync would upload a duplicate")
+            assertTrue("Already hydrated: /d" in run.out, run.out)
+        }
+
+    @Test
+    fun `get on a folder leaves a symlink at an unhydrated child's path and its target intact`() =
+        withDeletedLocalCopy { p ->
+            p.withDb { it.upsertEntry(hydratedRow().copy(isHydrated = false, localSize = null, localMtime = null)) }
+            val target = Files.write(p.configDir.resolve("outside.bin"), LOCAL_BYTES)
+            Files.createDirectories(p.local.parent)
+            try {
+                Files.createSymbolicLink(p.local, target)
+            } catch (e: Exception) {
+                org.junit.Assume.assumeNoException("this OS refuses symbolic links", e)
+            }
+            val run = p.run("get", "/d")
+            assertEquals(1, run.exit, run.out + run.err)
+            assertTrue("not a regular file" in run.err, run.err)
+            assertTrue(Files.isSymbolicLink(p.local), "the link stays")
+            assertContentEquals(LOCAL_BYTES, Files.readAllBytes(target), "the link's target must not be written")
+        }
+
+    @Test
+    fun `free refuses a symlink at the path and leaves its target intact`() =
+        withDeletedLocalCopy { p ->
+            val target = Files.write(p.configDir.resolve("outside.bin"), LOCAL_BYTES)
+            Files.setLastModifiedTime(target, java.nio.file.attribute.FileTime.fromMillis(hydratedRow().localMtime!!))
+            Files.createDirectories(p.local.parent)
+            try {
+                Files.createSymbolicLink(p.local, target)
+            } catch (e: Exception) {
+                org.junit.Assume.assumeNoException("this OS refuses symbolic links", e)
+            }
+            val run = p.run("free", "/$FILE")
+            assertEquals(1, run.exit, run.out + run.err)
+            assertTrue("not a regular file" in run.err, run.err)
+            assertContentEquals(LOCAL_BYTES, Files.readAllBytes(target), "the link's target must not be truncated")
+            assertTrue(Files.isSymbolicLink(p.local), "the link stays")
+            assertTrue(p.withDb { it.getEntry("/$FILE") }?.isHydrated == true, "the row is untouched")
+        }
+
+    @Test
+    fun `free refuses a directory at the path`() =
+        withDeletedLocalCopy { p ->
+            Files.createDirectories(p.local)
+            val run = p.run("free", "/$FILE")
+            assertEquals(1, run.exit, run.out + run.err)
+            assertTrue("not a regular file" in run.err, run.err)
+            assertTrue(Files.isDirectory(p.local), "the directory stays")
+            assertTrue(p.withDb { it.getEntry("/$FILE") }?.isHydrated == true, "the row is untouched")
+        }
+
+    @Test
+    fun `get refuses a directory where the file belongs instead of answering Already hydrated`() =
+        withDeletedLocalCopy { p ->
+            Files.createDirectories(p.local)
+            val run = p.run("get", "/$FILE")
+            assertEquals(1, run.exit, run.out + run.err)
             assertFalse("Already hydrated" in run.out, run.out)
-            assertContentEquals(BYTES, Files.readAllBytes(p.local))
+            assertTrue("not a regular file" in run.err, run.err)
+            assertTrue(Files.isDirectory(p.local), "nothing is downloaded over the directory")
         }
 
     @Test

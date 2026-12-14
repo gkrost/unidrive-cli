@@ -86,20 +86,18 @@ class GetCommand : Callable<Int> {
                 if (isFolder) {
                     val prefix = if (normalizedPath.endsWith("/")) normalizedPath else "$normalizedPath/"
                     val candidates = db.getEntriesByPrefix(prefix).filterNot { it.isFolder }
-                    val excludedCount = candidates.count { child ->
-                        guard.isExcludedPath(child.path, false)
-                    }
+                    val excludedCount = candidates.count { guard.isExcludedPath(it.path, false) }
+                    val (blocked, wanted) = refuseOccupied(candidates, placeholder) { guard.isExcludedPath(it, false) }
+                    exitCode = minOf(blocked, SKIPPED_EXIT)
                     val children =
-                        candidates.filterNot { child ->
-                            guard.isExcludedPath(child.path, false)
-                        }.filter { child ->
-                            val local = placeholder.resolveLocal(child.path) // #1450: a hydrated row whose copy is gone is fetched again
-                            !child.isHydrated || !placeholder.holdsFullCopy(local, child.remoteSize)
+                        wanted.filter { child ->
+                            if (!child.isHydrated) return@filter true
+                            placeholder.isSparse(placeholder.resolveLocal(child.path), child.remoteSize)
                         }
                     if (children.isEmpty()) {
                         if (excludedCount > 0) {
                             println("Skipped $excludedCount excluded file(s) under $normalizedPath")
-                        } else {
+                        } else if (blocked == 0) {
                             println("Already hydrated: $normalizedPath")
                         }
                         return@runBlocking
@@ -178,6 +176,10 @@ class GetCommand : Callable<Int> {
                     }
                 } else {
                     val localPath = placeholder.resolveLocal(normalizedPath)
+                    if (occupiedByNonFile(localPath)) {
+                        exitCode = refuseNonFile(normalizedPath)
+                        return@runBlocking
+                    }
                     if (entry?.isHydrated == true && placeholder.holdsFullCopy(localPath, entry.remoteSize)) {
                         println("Already hydrated: $normalizedPath")
                         return@runBlocking
@@ -234,4 +236,27 @@ class GetCommand : Callable<Int> {
 private fun PlaceholderManager.holdsFullCopy(
     local: java.nio.file.Path,
     remoteSize: Long,
-): Boolean = java.nio.file.Files.exists(local) && !isSparse(local, remoteSize)
+): Boolean =
+    java.nio.file.Files.isRegularFile(local, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !isSparse(local, remoteSize)
+
+// #1450: something other than a regular file (a directory, a link) sits where the file belongs.
+private fun occupiedByNonFile(local: java.nio.file.Path): Boolean =
+    java.nio.file.Files.exists(local, java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
+        !java.nio.file.Files.isRegularFile(local, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+
+// #1450: a link or a directory at a child's path is left alone, as for a single file. Returns the refused count and the rest.
+private fun refuseOccupied(
+    files: List<org.krost.unidrive.sync.model.SyncEntry>,
+    placeholder: PlaceholderManager,
+    excluded: (String) -> Boolean,
+): Pair<Int, List<org.krost.unidrive.sync.model.SyncEntry>> {
+    val (blocked, wanted) =
+        files.filterNot { excluded(it.path) }.partition { occupiedByNonFile(placeholder.resolveLocal(it.path)) }
+    blocked.forEach { refuseNonFile(it.path) }
+    return blocked.size to wanted
+}
+
+private fun refuseNonFile(path: String): Int {
+    System.err.println("get: $path is not a regular file in the sync root; nothing was downloaded.")
+    return 1
+}
