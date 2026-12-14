@@ -93,15 +93,6 @@ class IncludeSharedRetiredTest {
     }
 
     @Test
-    fun `include_shared with a value that is no boolean loads as before and is named as retired`() {
-        val factory = OneDriveProviderFactory(credentialProtector = null)
-
-        create(factory, mapOf("include_shared" to "yes please")).close()
-
-        assertEquals(1, warnings().size, warnings().toString())
-    }
-
-    @Test
     fun `a profile without the key logs no retirement WARN`() {
         create(OneDriveProviderFactory(credentialProtector = null), emptyMap()).close()
 

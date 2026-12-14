@@ -47,13 +47,20 @@ class FullScanQuarantineGuardTest {
     @Test
     fun `the full-scan plans a quarantined path when the remote item was delivered changed`() {
         db.upsertEntry(row("/dead.txt", quarantined = true))
-        val delivered = SyncAction.DownloadContent("/dead.txt", item("/dead.txt", hash = "h2"))
-        val actions = finalize(listOf(delivered), "/dead.txt")
-        assertEquals(1, downloads(actions, "/dead.txt").size, "the changed delivery is planned exactly once; got: $actions")
+        val reconciler = Reconciler(db, TestScratch.directory("unidrive-q1426-root"), ConflictPolicy.KEEP_BOTH)
+        val page = mapOf("/dead.txt" to item("/dead.txt", hash = "h2"))
+        val local = emptyMap<String, ChangeState>()
+        val buffer = StreamingReconcileBuffer()
+        val safe = buffer.classify(reconciler.resolveSlice(page, local, landedRemoteId = buffer::landedIdAt))
+        val actions = reconciler.finalizeStreaming(safe + buffer.drainDeferred(), page, local, enumerationComplete = true)
+        val planned = downloads(actions, "/dead.txt")
+        assertEquals(1, planned.size, "the changed delivery is planned exactly once; got: $actions")
+        assertEquals("h2", planned.single().remoteItem.hash)
     }
 
+    /** A guard, not a red test: it passes on main too, and pins that the guard does not suppress a lifted row. */
     @Test
-    fun `the full-scan plans a row once its quarantine is lifted`() {
+    fun `guard - the full-scan still plans a row once its quarantine is lifted`() {
         db.upsertEntry(row("/lifted.txt", quarantined = true))
         db.upsertEntry(row("/lifted.txt", quarantined = false))
         val actions = finalize(emptyList(), "/lifted.txt")

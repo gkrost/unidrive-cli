@@ -215,4 +215,16 @@ class SyncConfigStrictTest {
             }
         assertTrue(warns.isEmpty(), "no warnings expected for clean config; saw: ${warns.map { it.formattedMessage }}")
     }
+
+    // #1247: include_shared is retired but its type is unchanged: a boolean loads, anything else is refused at decode, as on main.
+    @Test
+    fun `include_shared with a value that is no boolean is refused by the config parse`() {
+        fun toml(value: String) = "[general]\ndefault_profile = \"home\"\n\n[providers.home]\ntype = \"onedrive\"\ninclude_shared = $value\n"
+
+        assertEquals(true, SyncConfig.parseRaw(toml("true")).providers.getValue("home").include_shared)
+        assertEquals(false, SyncConfig.parseRaw(toml("false")).providers.getValue("home").include_shared)
+        val refused = kotlin.runCatching { SyncConfig.parseRaw(toml("\"yes\"")) }.exceptionOrNull()
+        assertNotNull(refused, "a string is refused")
+        assertTrue(generateSequence(refused) { it.cause }.any { "include_shared" in (it.message ?: "") }, "the error names the key: $refused")
+    }
 }
