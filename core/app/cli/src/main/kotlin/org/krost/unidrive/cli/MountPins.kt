@@ -125,7 +125,10 @@ internal class MountPins(
             downloading.withLock {
                 for (path in paths) {
                     val r = hydrate(path)
-                    if (r is HydrateResult.Failed) log.warn("pinned file {} not downloaded: {}", path, r.error.message)
+                    if (r is HydrateResult.Failed) {
+                        log.warn("pinned file {} not downloaded: {}", org.krost.unidrive.io.LogPath.of(path), r.error.message)
+                        log.debug("pinned file {} not downloaded", path)
+                    }
                 }
             }
         }

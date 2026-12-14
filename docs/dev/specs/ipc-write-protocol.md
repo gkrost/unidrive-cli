@@ -1277,6 +1277,8 @@ The token list, with each token's wire form, is generated from the engine's regi
 | `new_path_exists` | rename | destination exists and replace was not asked, or it was asked and the destination or the source is a folder (replace overwrites a file with a file only); also when the provider refuses the move with HTTP 409 (the name is taken in the cloud although no row stood at it), where an older engine answered the provider's free text |
 | `old_path_not_found` / `new_parent_not_found` | rename | row/parent missing |
 | `path_is_folder` / `path_is_file` | unlink/rmdir/open_write_begin | wrong kind |
+| `missing_pattern` / `invalid_pattern` | pin, unpin | no `pattern` member; an empty one, or a glob the matcher cannot build |
+| `no_such_rule` | unpin | no pin rule with that pattern is stored; nothing was changed |
 | `path_is_file` | mkdir with `parents`, create and rename with `create_parents` | a file is at the path or above it (mkdir), or at or above the parent of the new path (create, rename); nothing was made below it (section 3.8) |
 | `not_empty` | rmdir | folder still has children (plain), or a file below holds bytes only this computer has (recursive, archive#1035) |
 | `permanent_unsupported` | unlink, rmdir | `"permanent":true` was asked (section 3.7) and the provider cannot delete for good (no permanent-delete capability); nothing was touched |

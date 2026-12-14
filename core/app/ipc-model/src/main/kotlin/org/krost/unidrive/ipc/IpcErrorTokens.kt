@@ -101,6 +101,11 @@ enum class IpcErrorTokens(
     TooManyIds("too_many_ids", false),
     CreateFailed("create_failed", false),
 
+    // hydration.pin / hydration.unpin (gkrost/universal-drive-core#1450).
+    MissingPattern("missing_pattern", false),
+    InvalidPattern("invalid_pattern", false),
+    NoSuchRule("no_such_rule", false),
+
     // The generic answer where the provider's own code failed: the redacted text is `message` (level 31).
     ProviderError("provider_error", false),
 
