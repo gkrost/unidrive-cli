@@ -52,14 +52,20 @@ class FreeCommand : Callable<Int> {
             val placeholder = PlaceholderManager(config.syncRoot)
             val localPath = placeholder.resolveLocal(normalizedPath)
 
+            // #1450: the copy was deleted or moved since the last sync. Nothing to free; the row stays as it is, so the
+            // next sync still sees the deletion.
+            if (!Files.exists(localPath)) {
+                System.err.println("No local copy: $normalizedPath. It was deleted or moved since the last sync; nothing was freed.")
+                db.close()
+                return 1
+            }
+
             // Check for local modifications
-            if (Files.exists(localPath)) {
-                val currentMtime = Files.getLastModifiedTime(localPath).toMillis()
-                if (entry.localMtime != null && currentMtime != entry.localMtime) {
-                    System.err.println("File modified since last sync. Sync first, then free.")
-                    db.close()
-                    return 1
-                }
+            val currentMtime = Files.getLastModifiedTime(localPath).toMillis()
+            if (entry.localMtime != null && currentMtime != entry.localMtime) {
+                System.err.println("File modified since last sync. Sync first, then free.")
+                db.close()
+                return 1
             }
 
             val freed = entry.localSize ?: 0
