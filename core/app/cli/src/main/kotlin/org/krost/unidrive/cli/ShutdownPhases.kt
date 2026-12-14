@@ -8,6 +8,7 @@ package org.krost.unidrive.cli
 internal class ShutdownPhases(
     private val info: (String) -> Unit,
     @PublishedApi internal val nowNanos: () -> Long = System::nanoTime,
+    @PublishedApi internal val debug: (String, Throwable) -> Unit = { _, _ -> },
 ) {
     @Suppress("TooGenericExceptionCaught")
     inline fun <T> phase(
@@ -34,8 +35,9 @@ internal class ShutdownPhases(
     ) {
         try {
             phase(name, block)
-        } catch (_: Throwable) {
-            // already reported by phase
+        } catch (t: Throwable) {
+            // the INFO line is already written by phase; the message and stack go to DEBUG
+            debug("shutdown phase '$name' failed", t)
         }
     }
 

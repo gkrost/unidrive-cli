@@ -231,8 +231,8 @@ class DaemonRuntime(
     // gkrost/unidrive-cli#860: the hold of the row-adding hydration verbs across a live scope change (ScopeWriteGate).
     private val scopeWriteGate = org.krost.unidrive.engine.ScopeWriteGate()
 
-    private var lock: ProcessLock? = null
-    private var db: StateDatabase? = null
+    internal var lock: ProcessLock? = null
+    internal var db: StateDatabase? = null
 
     /** gkrost/unidrive-cli#581: set when a mount-mode start found state.db corrupt and moved it aside; reported by daemon.status. */
     @Volatile private var stateRecovery: StateDbRecovery? = null
@@ -1178,7 +1178,11 @@ class DaemonRuntime(
         }
     }
 
-    internal var phases = ShutdownPhases({ log.info(it) })
+    internal var phases = ShutdownPhases({ log.info(it) }, debug = { msg, t -> log.debug(msg, t) })
+
+    /** Test seam: how [cleanup] closes the state database. */
+    internal var closeDatabase: (StateDatabase) -> Unit = { it.close() }
+
     internal fun cleanup() {
         phases.quietly("ipc-close") { ipcServer?.close() }
         ipcServer = null
@@ -1187,7 +1191,7 @@ class DaemonRuntime(
         phases.quietly("provider-close") { servingProvider?.close() }
         servingProvider = null
         phases.quietly("quota-persist") { quotaMonitor.retryQuotaPersist(db) }
-        phases.quietly("database-close") { db?.close() }
+        phases.quietly("database-close") { db?.let(closeDatabase) }
         db = null
         phases.quietly("lock-release") { lock?.unlock() }
         lock = null

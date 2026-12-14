@@ -58,7 +58,8 @@ internal fun preservePreviousConsoleLog(
     for (n in keep - 1 downTo 1) {
         if (Files.exists(generation(n))) runCatching { move(generation(n), generation(n + 1)) }
     }
-    runCatching { move(moving, generation(1)) }
+    // The last move failing leaves the head under its own name again, so the start finds what it left.
+    if (runCatching { move(moving, generation(1)) }.isFailure) runCatching { move(moving, logFile) }
 }
 
 /** The null device of the platform: what the detached child reads as stdin. */

@@ -75,4 +75,14 @@ class ShutdownPhasesTest {
             lines,
         )
     }
+
+    @Test
+    fun `a swallowed failure hands its throwable to the debug sink`() {
+        val seen = mutableListOf<Pair<String, Throwable>>()
+        val p = ShutdownPhases({ lines += it }, { nanos }, { m, t -> seen += m to t })
+        p.quietly("database-close") { error("busy") }
+        assertEquals(1, seen.size)
+        assertEquals("busy", seen[0].second.message)
+        assertEquals(true, "database-close" in seen[0].first)
+    }
 }
