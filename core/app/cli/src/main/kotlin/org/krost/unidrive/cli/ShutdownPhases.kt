@@ -26,6 +26,19 @@ internal class ShutdownPhases(
         }
     }
 
+    /** A phase whose failure the stop swallows and goes on from: the line says "failed" and nothing propagates. */
+    @Suppress("TooGenericExceptionCaught", "SwallowedException")
+    inline fun quietly(
+        name: String,
+        block: () -> Unit,
+    ) {
+        try {
+            phase(name, block)
+        } catch (_: Throwable) {
+            // already reported by phase
+        }
+    }
+
     @PublishedApi
     internal fun report(
         name: String,

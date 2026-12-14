@@ -46,19 +46,19 @@ internal const val CONSOLE_LOG_GENERATIONS = 2
 internal fun preservePreviousConsoleLog(
     logFile: Path,
     keep: Int = CONSOLE_LOG_GENERATIONS,
+    move: (Path, Path) -> Unit = { from, to -> Files.move(from, to, StandardCopyOption.REPLACE_EXISTING) },
 ) {
-    if (keep < 1) return
+    if (keep < 1 || !Files.exists(logFile)) return
     fun generation(n: Int): Path =
         logFile.resolveSibling(logFile.fileName.toString() + if (n == 1) ".previous" else ".previous.$n")
-    fun shift(
-        from: Path,
-        to: Path,
-    ) {
-        if (!Files.exists(from)) return
-        runCatching { Files.move(from, to, StandardCopyOption.REPLACE_EXISTING) }
+    // The head moves first, to a name of its own: a log that cannot be renamed (Windows, still held open by a stopping
+    // daemon) then leaves every kept generation as it was, instead of losing the oldest to a shift nothing replaces.
+    val moving = logFile.resolveSibling(logFile.fileName.toString() + ".rotating")
+    if (runCatching { move(logFile, moving) }.isFailure) return
+    for (n in keep - 1 downTo 1) {
+        if (Files.exists(generation(n))) runCatching { move(generation(n), generation(n + 1)) }
     }
-    for (n in keep - 1 downTo 1) shift(generation(n), generation(n + 1))
-    shift(logFile, generation(1))
+    runCatching { move(moving, generation(1)) }
 }
 
 /** The null device of the platform: what the detached child reads as stdin. */
