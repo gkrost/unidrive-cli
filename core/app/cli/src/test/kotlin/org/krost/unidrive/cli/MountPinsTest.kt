@@ -2,6 +2,7 @@ package org.krost.unidrive.cli
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -38,6 +39,8 @@ class MountPinsTest {
     private fun withPins(
         budget: Long = 0,
         failing: Set<String> = emptySet(),
+        pause: org.krost.unidrive.hydration.PauseGate? = null,
+        answer: (suspend (String) -> HydrateResult)? = null,
         body: suspend (Setup) -> Unit,
     ) = runBlocking {
         val dir = TestScratch.directory("mount-pins")
@@ -46,12 +49,12 @@ class MountPinsTest {
         val hydrated = Collections.synchronizedList(mutableListOf<String>())
         val hydrate: suspend (String) -> HydrateResult = { path ->
             hydrated += path
-            if (path in failing) HydrateResult.Failed(HydrationError.Generic("provider down")) else HydrateResult.Ok
+            answer?.invoke(path) ?: if (path in failing) HydrateResult.Failed(HydrationError.Generic("provider down")) else HydrateResult.Ok
         }
         try {
             for (path in listOf("/x/a.bin", "/x/b.bin", "/y/c.bin")) db.upsertEntry(row(path))
             db.upsertEntry(row("/x", folder = true))
-            body(Setup(db, MountPins(db, hydrate, budget, scope), hydrated, scope))
+            body(Setup(db, MountPins(db, hydrate, budget, scope, pause), hydrated, scope))
         } finally {
             scope.coroutineContext.job.cancel()
             db.close()
@@ -196,6 +199,114 @@ class MountPinsTest {
             assertTrue(pinnedAtSweep, "the sweep sees the row pinned, so it keeps the copy")
             assertEquals(0, downloadsAtSweep, "nothing is downloaded before the sweep")
             assertEquals(listOf("/y/c.bin"), s.hydrated)
+        }
+
+    private fun logged(block: suspend () -> Unit): List<ch.qos.logback.classic.spi.ILoggingEvent> {
+        val appender = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().also { it.start() }
+        val loggers = listOf(MountPins::class.java, PinDownloads::class.java).map { org.slf4j.LoggerFactory.getLogger(it) as ch.qos.logback.classic.Logger }
+        loggers.forEach { it.addAppender(appender) }
+        try {
+            runBlocking { block() }
+        } finally {
+            loggers.forEach { it.detachAppender(appender) }
+        }
+        return appender.list.toList()
+    }
+
+    @Test
+    fun `a start that finds no rule does not undo a pin that comes in meanwhile`() {
+        // The start and a pin race on threads of their own; whatever order they run in, a stored rule has its rows pinned.
+        repeat(200) { round ->
+            withPins { s ->
+                val start = s.scope.async(kotlinx.coroutines.Dispatchers.Default) { s.pins.applyAtStart() }
+                val pin = s.scope.async(kotlinx.coroutines.Dispatchers.Default) { s.pins.pin(req(MountPins.PIN, "x/*")) }
+                start.await()
+                pin.await()
+                assertTrue(s.pinned("/x/a.bin") && s.pinned("/x/b.bin"), "round $round: the pin's rows stay pinned")
+            }
+        }
+    }
+
+    @Test
+    fun `a pause stops the pinned downloads and the resume takes them up again, said once`() {
+        val gate = org.krost.unidrive.hydration.PauseGate()
+        val events =
+            logged {
+                withPins(pause = gate, answer = { if (gate.isPaused) HydrateResult.Failed(HydrationError.Paused) else HydrateResult.Ok }) { s ->
+                    gate.pause("metered", auto = true)
+                    s.pins.pin(req(MountPins.PIN, "x/*"))
+                    s.settle()
+                    assertEquals(1, s.hydrated.size, "the batch stops at the first paused answer: ${s.hydrated}")
+                    gate.resume()
+                    s.settle()
+                    assertEquals(listOf("/x/a.bin", "/x/b.bin"), s.hydrated.drop(1).sorted(), "the resume downloads what was left")
+                }
+            }
+        assertEquals(1, events.count { "wait for the daemon to resume" in it.formattedMessage }, events.map { it.formattedMessage }.toString())
+        assertTrue(events.none { it.level == ch.qos.logback.classic.Level.WARN }, "a pause is no failure")
+    }
+
+    @Test
+    fun `unpin while downloads are queued stops them`() {
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        withPins(answer = { path ->
+            if (path == "/x/a.bin") release.await()
+            HydrateResult.Ok
+        }) { s ->
+            s.pins.pin(req(MountPins.PIN, "x/*"))
+            kotlinx.coroutines.yield()
+            s.pins.unpin(req(MountPins.UNPIN, "x/*"))
+            release.complete(Unit)
+            s.settle()
+            assertEquals(listOf("/x/a.bin"), s.hydrated, "the queued /x/b.bin is no longer wanted")
+        }
+    }
+
+    @Test
+    fun `a second trigger does not download a queued file twice`() {
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        withPins(answer = { path ->
+            if (path == "/x/a.bin") release.await()
+            HydrateResult.Ok
+        }) { s ->
+            s.pins.pin(req(MountPins.PIN, "x/*"))
+            kotlinx.coroutines.yield()
+            s.pins.onRowsChanged(emptyList(), full = true)
+            s.pins.pin(req(MountPins.PIN, "**/b.bin"))
+            release.complete(Unit)
+            s.settle()
+            assertEquals(listOf("/x/a.bin", "/x/b.bin"), s.hydrated.sorted(), "each queued file once")
+        }
+    }
+
+    @Test
+    fun `a file that keeps failing is tried a bounded number of times and warned about once`() {
+        val events =
+            logged {
+                withPins(failing = setOf("/x/a.bin", "/x/b.bin")) { s ->
+                    s.pins.pin(req(MountPins.PIN, "x/*"))
+                    s.settle()
+                    repeat(5) {
+                        s.pins.onRowsChanged(emptyList(), full = true)
+                        kotlinx.coroutines.yield()
+                        s.settle()
+                    }
+                    assertEquals(PinDownloads.MAX_FAILURES, s.hydrated.count { it == "/x/a.bin" }, s.hydrated.toString())
+                }
+            }
+        assertEquals(2, events.count { it.level == ch.qos.logback.classic.Level.WARN }, "one WARN per path: ${events.map { it.formattedMessage }}")
+    }
+
+    @Test
+    fun `a file written through the mount under a rule is pinned when its upload is queued`() =
+        withPins { s ->
+            s.pins.pin(req(MountPins.PIN, "x/*"))
+            s.settle()
+            // The mount's write: a row with the only copy, waiting for its upload.
+            s.db.upsertEntry(row("/x/new.bin").copy(remoteId = null, isHydrated = true))
+            s.pins.onEvent(org.krost.unidrive.hydration.HydrationEvent.Queued("/x/new.bin"))
+            s.settle()
+            assertTrue(s.pinned("/x/new.bin"), "pinned long before its copy can be reclaimed")
         }
 
     // ── error paths ──────────────────────────────────────────────────────────────────

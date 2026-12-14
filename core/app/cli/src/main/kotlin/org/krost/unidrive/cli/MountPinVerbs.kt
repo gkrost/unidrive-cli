@@ -17,10 +17,12 @@ private val log = LoggerFactory.getLogger("org.krost.unidrive.cli.MountPinVerbs"
 internal fun registerPinVerbs(
     server: IpcServer,
     pins: MountPins?,
+    gate: org.krost.unidrive.engine.ScopeWriteGate,
 ) {
     val wrongMode = org.krost.unidrive.ipc.ErrorReply(error = org.krost.unidrive.ipc.IpcErrorTokens.WrongMode.token).encode()
-    server.registerHandler(MountPins.PIN) { _, json -> pins?.pin(json) ?: wrongMode }
-    server.registerHandler(MountPins.UNPIN) { _, json -> pins?.unpin(json) ?: wrongMode }
+    // They write rows' is_pinned: held across a scope change (#860), as the hydration verbs that write rows are.
+    server.registerHandler(MountPins.PIN) { _, json -> pins?.let { gate.write { it.pin(json) } } ?: wrongMode }
+    server.registerHandler(MountPins.UNPIN) { _, json -> pins?.let { gate.write { it.unpin(json) } } ?: wrongMode }
 }
 
 /**

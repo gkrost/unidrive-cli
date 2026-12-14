@@ -94,6 +94,28 @@ class MountPinUnpinTest {
             }
         }
 
+    @Test
+    fun `free of a pinned file is refused with its rule and keeps the copy`() =
+        withMountFixture { f ->
+            f.withDb { it.addPinRule("x/*", pinned = true) }
+            f.withStandIn(mapOf("hydration.stat" to statReplies(mapOf("/x/a.bin" to fileEntry("/x/a.bin"))), "hydration.dehydrate" to okReply)) { asked ->
+                val run = f.run("free", "/x/a.bin")
+                assertEquals(1, run.exit, run.output)
+                assertTrue("free: '/x/a.bin' is pinned by rule 'x/*'; unpin it first. Nothing was freed." in run.output, run.output)
+                assertTrue(asked.none { it.verb == "hydration.dehydrate" }, "the copy is kept")
+            }
+        }
+
+    @Test
+    fun `a bare folder name that pins no file gets a hint`() =
+        withMountFixture { f ->
+            f.withStandIn(mapOf(MountPins.PIN to { _ -> """{"ok":true,"pinned":0,"pinned_bytes":0}""" })) { _ ->
+                val run = f.run("pin", "docs")
+                assertEquals(0, run.exit, run.output)
+                assertTrue("To pin the files of a folder, use 'docs/**'." in run.output, run.output)
+            }
+        }
+
     // ── unpin with no daemon (D4) ─────────────────────────────────────────────────────
 
     @Test

@@ -40,6 +40,6 @@ internal class DaemonHydrationLink {
     fun dispatchEvent(event: HydrationEvent) {
         bound?.ipc?.dispatchEvent(event)
         // #1450: rows a pass added or changed get the stored pin rules (a pin is eager on rows that arrive later too).
-        if (event is HydrationEvent.ViewInvalidated) bound?.pins?.onRowsChanged(event.paths + event.moved.map { it.to }, event.full)
+        bound?.pins?.onEvent(event)
     }
 }

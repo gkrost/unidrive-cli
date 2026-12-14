@@ -23,6 +23,9 @@ internal fun mountPin(
     return when (val r = mount.ask(MountPins.PIN, pattern, PIN_REPLY_TIMEOUT_MS, member = "pattern")) {
         is MountHydration.Answer.Ok -> {
             println("Pinned: $pattern (${r.json.number("pinned")} file(s); downloading what is not here yet)")
+            if (r.json.number("pinned") == 0L && pattern.none { it in "*?[" }) {
+                println("Note: '$pattern' matches no file; a rule names files. To pin the files of a folder, use '$pattern/**'.")
+            }
             r.json.number("over_by_bytes")?.let { over -> budgetLine(r.json.number("pinned_bytes") ?: 0, over, r.json.number("budget_bytes") ?: 0) }
             0
         }
@@ -93,6 +96,24 @@ private fun budgetLine(
             "pin: the pinned files need $need, ${CliProgressReporter.formatSize(over)} over the cache budget of " +
                 "${CliProgressReporter.formatSize(budget)}; they are kept anyway. Raise hydration_cache_max_bytes, or unpin something.",
         )
+    }
+}
+
+/**
+ * The pin rule that keeps [path] (#1450), or null: read from the profile's state.db read-only, as `ls` reads it beside a
+ * running daemon. `free` refuses a pinned file, which the daemon would only download again.
+ */
+internal fun pinningRule(
+    main: Main,
+    path: String,
+): String? {
+    val file = main.providerConfigDir().resolve("state.db")
+    if (!Files.exists(file)) return null
+    val db = runCatching { StateDatabase(file, readOnly = true).also { it.initialize() } }.getOrNull() ?: return null
+    return try {
+        db.getPinRules().firstOrNull { (p, _) -> org.krost.unidrive.sync.Reconciler.matchesGlob(path, p) }?.takeIf { it.second }?.first
+    } finally {
+        db.close()
     }
 }
 

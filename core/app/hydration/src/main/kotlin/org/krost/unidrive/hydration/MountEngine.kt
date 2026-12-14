@@ -1278,7 +1278,7 @@ class MountEngine private constructor(
         val entry = db.getEntry(path) ?: return null
         // gkrost/unidrive-cli#746 finding 6: a row that holds an edit owns its copy, whoever vetted it before.
         if (entry.editBase != null) return null
-        if (disposableOnly && dispositionOf(path, entry) == CacheDisposition.PROTECTED) return null
+        if (disposableOnly && (entry.isPinned || dispositionOf(path, entry) == CacheDisposition.PROTECTED)) return null // #1450: this row decides
         val cache = rowCachePath(path) ?: return null
         val size = runCatching { Files.size(cache) }.getOrNull() ?: return null
         val mtime = runCatching { Files.getLastModifiedTime(cache).toMillis() }.getOrNull() ?: return null

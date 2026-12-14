@@ -498,7 +498,7 @@ class DaemonRuntime(
                 val sweeps = org.krost.unidrive.hydration.DeleteSweepAuthorizations(ipcTokenDir.resolve(org.krost.unidrive.hydration.DeleteSweepAuthorizations.FILE), deleteSweep = deleteSweep)
                 val hydrationIpc: HydrationIpcHandler? =
                     hydration?.let { h -> // gkrost/unidrive-cli#24: the name_clash guard's first spellings persist in state.db, so a restart keeps them
-                        HydrationIpcHandler(h, spellingsStore = db?.let { StateDbNameSpellingStore(it) }, deleteSweep = deleteSweep, sweeps = sweeps, markedDeleteNeedsSweep = presence.policy == org.krost.unidrive.sync.PresencePolicy.DESTRUCTIVE).also { hydrationLink.bind(h, it, db?.let { d -> MountPins(d, { p -> h.hydrate(p) }, hydrationCacheMaxBytes, serveScope) }) }
+                        HydrationIpcHandler(h, spellingsStore = db?.let { StateDbNameSpellingStore(it) }, deleteSweep = deleteSweep, sweeps = sweeps, markedDeleteNeedsSweep = presence.policy == org.krost.unidrive.sync.PresencePolicy.DESTRUCTIVE).also { hydrationLink.bind(h, it, db?.let { d -> MountPins(d, { p -> h.hydrate(p) }, hydrationCacheMaxBytes, serveScope, pause) }) }
                     }
 
                 // The construction order from here on is explicit: every handler and the poller exist
@@ -565,6 +565,7 @@ class DaemonRuntime(
                     serveScope.launch {
                         hydration.events.collect {
                             hydrationIpc.dispatchEvent(it)
+                            hydrationLink.pins?.onEvent(it) // #1450: a file written through the mount meets the pin rules
                             if (it.provesProviderReachable()) poller?.providerReachable()
                         }
                     }
@@ -582,7 +583,7 @@ class DaemonRuntime(
                 // The mount wiring below (handlers, subscribe-hook, upload replay, poller)
                 // is mount-only; a mirror daemon keeps sync.subscribe, refresh.run (legacy reconcile)
                 // and daemon.status.
-                registerPinVerbs(server, hydrationLink.pins.takeIf { mountMode }) // #1450
+                registerPinVerbs(server, hydrationLink.pins.takeIf { mountMode }, scopeWriteGate) // #1450
                 for (verb in HydrationIpcHandler.VERBS) {
                     if (!mountMode) {
                         server.registerHandler(verb) { _, _ -> wrongModeReply }

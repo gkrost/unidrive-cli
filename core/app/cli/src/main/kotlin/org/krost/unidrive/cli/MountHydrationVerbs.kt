@@ -89,6 +89,10 @@ internal class MountHydration(
             System.err.println("free: '$path' is a folder; free frees one file at a time, and nothing was freed.")
             return 1
         }
+        pinningRule(main, path)?.let { rule ->
+            System.err.println("free: '$path' is pinned by rule '$rule'; unpin it first. Nothing was freed.")
+            return 1
+        }
         return when (val r = ask("hydration.dehydrate", path, SHORT_REPLY_TIMEOUT_MS)) {
             is Answer.Ok -> 0.also { println("Freed $path") }
             is Answer.Refused -> refusal(r, path)

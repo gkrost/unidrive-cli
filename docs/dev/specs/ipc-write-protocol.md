@@ -749,7 +749,9 @@ answers ok.
 **Pin rules (`hydration.pin`, `hydration.unpin`, write class, gkrost/universal-drive-core#1450).** A pin is a stored rule,
 applied eagerly: `hydration.pin` stores the glob in `pin_rules`, sets `is_pinned` on every file row it matches (the
 matcher and the first-match rule of a mirror profile's pins; folders are never pinned), and queues the download of the
-newly pinned files, one at a time, after the reply. Rows that arrive later (a listing, a poll) get the rules too, and a
+pinned files without a local copy, one at a time, after the reply. A file is queued once; a file unpinned before its turn
+is skipped; a pause holds the queue until the resume; a file whose download keeps failing is tried at most three times
+in a daemon run. Rows that arrive later (a listing, a poll, a file written through the mount) get the rules too, and a
 daemon start logs the stored rules and applies them before its cache sweep. A pinned row keeps its cache copy when its
 last handle closes, in the budget pass and in the start sweep. A pin that puts the pinned files past the cache budget
 still pins; the reply then names the budget and the overshoot. `hydration.unpin` removes the rule and clears

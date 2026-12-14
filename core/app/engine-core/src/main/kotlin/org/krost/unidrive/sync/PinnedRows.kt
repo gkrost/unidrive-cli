@@ -29,3 +29,20 @@ fun StateDatabase.clearAllPinned(): Int =
     withWriter("clearAllPinned") { c ->
         c.createStatement().use { it.executeUpdate("UPDATE sync_entries SET is_pinned = 0 WHERE is_pinned <> 0") }
     }
+
+/** A live file row that carries `is_pinned` (#1450): its path, its size in the cloud and whether its copy is local. */
+class PinnedRow(
+    val path: String,
+    val size: Long,
+    val hydrated: Boolean,
+)
+
+/** The live file rows that carry `is_pinned`: one short query, where a scan of every row would hold the monitor. */
+fun StateDatabase.pinnedRows(): List<PinnedRow> =
+    readForReport("pinnedRows") { c ->
+        c.createStatement().use { stmt ->
+            stmt.executeQuery("SELECT path, remote_size, is_hydrated FROM sync_entries WHERE status = 'EXISTS' AND is_pinned = 1 AND is_folder = 0").use { rs ->
+                buildList { while (rs.next()) add(PinnedRow(rs.getString(1), rs.getLong(2), rs.getInt(3) == 1)) }
+            }
+        }
+    }
