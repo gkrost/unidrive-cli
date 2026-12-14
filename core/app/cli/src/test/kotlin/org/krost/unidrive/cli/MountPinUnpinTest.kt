@@ -198,13 +198,16 @@ class MountPinUnpinTest {
                     val pin = f.run("pin", "x/*")
                     assertEquals(0, pin.exit, pin.output)
                     assertTrue("Pinned: x/* (2 file(s)" in pin.output, pin.output)
-                    // The eager downloads announce themselves on the event stream: read until both are hydrated.
+                    // The eager downloads announce themselves on the event stream: read until both are hydrated. A stream
+                    // that stays silent is closed after a minute, which ends the blocking read.
+                    val watchdog = Thread { runCatching { Thread.sleep(60_000); events.close() } }.apply { isDaemon = true; start() }
                     val seen = HashSet<String>()
                     val pending = StringBuilder()
                     val buf = ByteBuffer.allocate(8192)
                     while (seen.size < 2) {
                         buf.clear()
-                        if (events.read(buf) <= 0) fail("the event stream ended before both files were hydrated: $seen")
+                        val read = runCatching { events.read(buf) }.getOrDefault(-1)
+                        if (read <= 0) fail("the event stream ended or stayed silent before both files were hydrated: $seen")
                         pending.append(String(buf.array(), 0, buf.position()))
                         while ('\n' in pending) {
                             val line = pending.substring(0, pending.indexOf("\n")).also { pending.delete(0, it.length + 1) }
@@ -212,6 +215,7 @@ class MountPinUnpinTest {
                             if (json["event"]?.toString() == "\"hydrated\"") seen += json["path"].toString().trim('"')
                         }
                     }
+                    watchdog.interrupt()
                 }
             } finally {
                 f.stopDaemon()
