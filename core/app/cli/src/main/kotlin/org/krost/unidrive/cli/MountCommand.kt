@@ -125,7 +125,13 @@ class MountCommand : Runnable {
                     answers = DaemonAutospawn.daemonAnswers(profile.name, socketPath, parent.providerConfigDir()),
                     socketExists = Files.exists(socketPath),
                 )
-            System.err.println(coDaemonExitMessage(exit, profile.name, daemonStatus))
+            val holderPid =
+                if (daemonStatus != DaemonStatus.NOT_RUNNING) {
+                    null
+                } else {
+                    (runCatching { DaemonAutospawn.lockCheck(profile.name, parent.providerConfigDir()) }.getOrNull() as? DaemonLockCheck.Running)?.pid
+                }
+            System.err.println(coDaemonExitMessage(exit, profile.name, daemonStatus, holderPid))
         }
         System.exit(exit)
     }
@@ -217,6 +223,7 @@ class MountCommand : Runnable {
             exit: Int,
             profileName: String,
             daemonStatus: DaemonStatus,
+            holderPid: Long? = null,
         ): String {
             val head = "unidrive mount: co-daemon exited with code $exit."
             return when (daemonStatus) {
@@ -228,8 +235,13 @@ class MountCommand : Runnable {
                         "starting (run the mount again in a moment) or a killed daemon left a stale socket " +
                         "(check `unidrive -p $profileName daemon status`)."
                 DaemonStatus.NOT_RUNNING ->
-                    "$head The daemon for profile '$profileName' is not running. " +
-                        "Start it with: `unidrive -p $profileName daemon run`."
+                    if (holderPid != null) {
+                        "$head A daemon (pid $holderPid) holds the profile for '$profileName' and has not bound its socket: " +
+                            "it may still be starting or stopping (run the mount again in a moment)."
+                    } else {
+                        "$head The daemon for profile '$profileName' is not running. " +
+                            "Start it with: `unidrive -p $profileName daemon run`."
+                    }
             }
         }
 
