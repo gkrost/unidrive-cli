@@ -3063,11 +3063,8 @@ class HydrationImpl(
         permanent: Boolean,
     ): UnlinkResult = unlinkRow(path, permanent).also { if (it is UnlinkResult.Ok) announceRemoved(path) }
 
-    // archive#1199: a delete through this verb may come from the CLI (`unidrive rm`), not from the client that shows the
-    // mount, and a provider whose listing lags a trash never reports it back. The subscribers learn of it here.
-    // The delete is done by now, so the announcement may wait for a subscriber, never the reply: the mount has no deadline on a
-    // request. It goes out at once while the buffer has room, as before the reply. While a subscriber keeps the buffer full it
-    // waits on the scope and goes out when the subscriber moves; it is not dropped (gkrost/unidrive-cli#746 finding 8).
+    // archive#1199: a delete through this verb may come from the CLI (`unidrive rm`) and a lagging listing never reports it, so the subscribers learn of it here.
+    // The reply never waits for them (the mount has no deadline): with the buffer full the event waits on the scope and is not dropped (gkrost/unidrive-cli#746 finding 8).
     private fun announceRemoved(path: String) {
         val event = HydrationEvent.ViewInvalidated(paths = listOf(path.trimEnd('/').ifEmpty { "/" }))
         if (!stampingEvents.tryEmit(event)) recoveryUploadScope.launch { stampingEvents.emit(event) }
