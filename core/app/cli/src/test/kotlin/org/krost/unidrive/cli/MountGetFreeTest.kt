@@ -4,7 +4,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.test.fail
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.ProcessLock
 import java.nio.file.Files
@@ -44,7 +43,7 @@ class MountGetFreeTest {
             ) { _ ->
                 val run = f.run("free", "/d/f.bin")
                 assertEquals(75, run.exit, run.output)
-                assertTrue("free: '/d/f.bin' is open or transferring; nothing was freed. Close it and try again." in run.output, run.output)
+                assertTrue("free: '/d/f.bin' is open, transferring or has changes not yet uploaded; nothing was freed." in run.output, run.output)
             }
         }
 
@@ -159,19 +158,173 @@ class MountGetFreeTest {
             }
         }
 
+    @Test
+    fun `get of the root walks the drive's folders and not the view, trash or backups roots`() =
+        withMountFixture { f ->
+            val listings =
+                mapOf(
+                    "" to listOf(
+                        fileEntry("/a.bin"), folderEntry("/d"),
+                        """{"path":"/Recents","size":0,"mtime_ms":1,"folder":true,"hydrated":false,"read_only":true,"view":"recents"}""",
+                        """{"path":"/.Trash","size":0,"mtime_ms":1,"folder":true,"hydrated":false,"trash_root":true}""",
+                        """{"path":"/.Backups","size":0,"mtime_ms":1,"folder":true,"hydrated":false,"backups_root":true}""",
+                    ),
+                    // An entry that does not lie below the folder that listed it is not this walk's.
+                    "/d" to listOf(fileEntry("/d/b.bin"), fileEntry("/elsewhere/x.bin")),
+                )
+            f.withStandIn(
+                mapOf(
+                    "hydration.list" to { prefix -> """{"ok":true,"entries":[${listings[prefix].orEmpty().joinToString(",")}],"complete":true}""" },
+                    "hydration.hydrate" to okReply,
+                ),
+            ) { asked ->
+                val run = f.run("get", "/")
+                assertEquals(0, run.exit, run.output)
+                assertEquals(listOf("", "/d"), asked.filter { it.verb == "hydration.list" }.map { it.path })
+                assertEquals(listOf("/a.bin", "/d/b.bin"), asked.filter { it.verb == "hydration.hydrate" }.map { it.path }.sortedBy { it })
+                assertTrue("the cache keeps them until it needs the room" in run.output, run.output)
+            }
+        }
+
+    @Test
+    fun `a folder the listings name twice is listed and hydrated once`() =
+        withMountFixture { f ->
+            val listings = mapOf("/d" to listOf(folderEntry("/d/s"), folderEntry("/d/s")), "/d/s" to listOf(fileEntry("/d/s/b.bin")))
+            f.withStandIn(
+                mapOf(
+                    "hydration.stat" to statReplies(mapOf("/d" to folderEntry("/d"))),
+                    "hydration.list" to { prefix -> """{"ok":true,"entries":[${listings[prefix].orEmpty().joinToString(",")}],"complete":true}""" },
+                    "hydration.hydrate" to okReply,
+                ),
+            ) { asked ->
+                assertEquals(0, f.run("get", "/d").exit)
+                assertEquals(1, asked.count { it.verb == "hydration.list" && it.path == "/d/s" })
+                assertEquals(1, asked.count { it.verb == "hydration.hydrate" })
+            }
+        }
+
+    @Test
+    fun `a folder whose listing is not complete yet says so and exits 1`() =
+        withMountFixture { f ->
+            f.withStandIn(
+                mapOf(
+                    "hydration.stat" to statReplies(mapOf("/d" to folderEntry("/d"))),
+                    "hydration.list" to { _ -> """{"ok":true,"entries":[${fileEntry("/d/a.bin")}],"complete":false}""" },
+                    "hydration.hydrate" to okReply,
+                ),
+            ) { _ ->
+                val run = f.run("get", "/d")
+                assertEquals(1, run.exit, run.output)
+                assertTrue("is not complete yet" in run.output, run.output)
+                assertTrue("Fetched 1 of the 1 file(s) listed so far under /d" in run.output, run.output)
+            }
+        }
+
+    @Test
+    fun `get of a folder on a mount profile hydrates --concurrency files at a time`() =
+        withMountFixture { f ->
+            val inFlight = java.util.concurrent.atomic.AtomicInteger()
+            val most = java.util.concurrent.atomic.AtomicInteger()
+            val bothIn = java.util.concurrent.CountDownLatch(2)
+            f.withStandIn(
+                mapOf(
+                    "hydration.stat" to statReplies(mapOf("/d" to folderEntry("/d"))),
+                    "hydration.list" to { _ -> """{"ok":true,"entries":[${fileEntry("/d/a.bin")},${fileEntry("/d/b.bin")}],"complete":true}""" },
+                    "hydration.hydrate" to { _ ->
+                        most.accumulateAndGet(inFlight.incrementAndGet(), ::maxOf)
+                        bothIn.countDown()
+                        // Both requests are in flight at once only when the CLI sends them side by side.
+                        bothIn.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                        inFlight.decrementAndGet()
+                        """{"ok":true}"""
+                    },
+                ),
+            ) { _ ->
+                val run = f.run("get", "/d", "--concurrency", "2")
+                assertEquals(0, run.exit, run.output)
+                assertEquals(2, most.get(), "--concurrency 2 sends two hydrations side by side")
+            }
+        }
+
+    @Test
+    fun `get of a file the cache holds already says it is local`() =
+        withMountFixture { f ->
+            val local = """{"path":"/d/f.bin","size":5,"mtime_ms":1,"folder":false,"hydrated":true}"""
+            f.withStandIn(mapOf("hydration.stat" to statReplies(mapOf("/d/f.bin" to local)), "hydration.hydrate" to okReply)) { _ ->
+                val run = f.run("get", "/d/f.bin")
+                assertEquals(0, run.exit, run.output)
+                assertTrue("Already local: /d/f.bin" in run.output, run.output)
+                assertFalse("Downloaded" in run.output, run.output)
+            }
+        }
+
+    @Test
+    fun `an unknown path is asked again after the folders above it are listed root down`() =
+        withMountFixture { f ->
+            val listed = java.util.concurrent.atomic.AtomicBoolean(false)
+            f.withStandIn(
+                mapOf(
+                    "hydration.stat" to { path -> if (listed.get() && path == "/d/s/f.bin") """{"ok":true,"entry":${fileEntry("/d/s/f.bin")}}""" else """{"ok":false,"error":"unknown_path"}""" },
+                    "hydration.list" to { prefix -> """{"ok":true,"entries":[],"complete":true}""".also { if (prefix == "/d/s") listed.set(true) } },
+                    "hydration.hydrate" to okReply,
+                ),
+            ) { asked ->
+                val run = f.run("get", "/d/s/f.bin")
+                assertEquals(0, run.exit, run.output)
+                assertEquals(listOf("", "/d", "/d/s"), asked.filter { it.verb == "hydration.list" }.map { it.path })
+                assertEquals(2, asked.count { it.verb == "hydration.stat" }, "one retry, not a loop")
+            }
+        }
+
+    @Test
+    fun `a locked daemon, a paused daemon, an excluded file and a busy hydrate are each said and touch nothing`() =
+        withMountFixture { f ->
+            val entries = mapOf("/d/f.bin" to fileEntry("/d/f.bin"), "/d/x.tmp" to fileEntry("/d/x.tmp", excluded = true))
+            val hydrate = java.util.concurrent.atomic.AtomicReference("""{"ok":false,"error":"paused"}""")
+            f.withStandIn(
+                mapOf(
+                    "hydration.stat" to { path -> if (path == "/locked.bin") """{"ok":false,"error":"vault_locked"}""" else statReplies(entries)(path) },
+                    "hydration.hydrate" to { _ -> hydrate.get() },
+                ),
+            ) { asked ->
+                val locked = f.run("get", "/locked.bin")
+                assertEquals(1, locked.exit, locked.output)
+                assertTrue("is locked" in locked.output, locked.output)
+                val paused = f.run("get", "/d/f.bin")
+                assertEquals(75, paused.exit, paused.output)
+                assertTrue("is paused" in paused.output, paused.output)
+                hydrate.set("""{"ok":false,"error":"busy"}""")
+                val busy = f.run("get", "/d/f.bin")
+                assertEquals(75, busy.exit, busy.output)
+                assertTrue("is being moved or written" in busy.output, busy.output)
+                val excluded = f.run("get", "/d/x.tmp")
+                assertEquals(1, excluded.exit, excluded.output)
+                assertTrue("get: skipped excluded item: /d/x.tmp" in excluded.output, excluded.output)
+                assertTrue(asked.none { it.verb == "hydration.hydrate" && it.path == "/d/x.tmp" })
+            }
+        }
+
+    @Test
+    fun `get through a daemon that refuses the owner token downloads nothing`() =
+        withMountFixture { f ->
+            f.withStandIn(
+                mapOf("hydration.stat" to statReplies(mapOf("/d/f.bin" to fileEntry("/d/f.bin"))), "hydration.hydrate" to okReply),
+                afterIssue = { Files.writeString(IpcAuth.tokenFile(f.profileDir, IpcAuth.Scope.FULL), "0".repeat(64)) },
+            ) { asked ->
+                val run = f.run("get", "/d/f.bin")
+                assertEquals(1, run.exit, run.output)
+                assertTrue("refused the connection" in run.output && "nothing was downloaded" in run.output, run.output)
+                assertTrue(asked.none { it.verb == "hydration.hydrate" })
+            }
+        }
+
     // ── a real daemon ────────────────────────────────────────────────────────────────
     @Test
     fun `get and free on a mount profile go through the running daemon`() =
         withMountFixture { f ->
             Files.write(f.remote.resolve("a.bin"), BYTES)
-            val daemon = f.cli("daemon", "run", "--poll-interval", "0").redirectErrorStream(true).start()
+            val daemon = f.startRealDaemon()
             try {
-                // Its own stdout says when it is ready: the line before that is read, not slept on.
-                val out = daemon.inputStream.bufferedReader()
-                while (true) {
-                    val line = out.readLine() ?: fail("daemon run ended before it was ready")
-                    if (line.startsWith("daemon ready, pid ")) break
-                }
                 val get = f.run("get", "/a.bin")
                 assertEquals(0, get.exit, get.output)
                 assertTrue("\"hydrated\":true" in f.statOf("/a.bin"), f.statOf("/a.bin"))

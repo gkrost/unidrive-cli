@@ -21,6 +21,7 @@ import java.nio.file.Path
 import java.util.Collections
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /**
  * The harness of the mount-verb tests (#1450, [MountGetFreeTest], [MountPinUnpinTest]): the CLI as a subprocess, pointed
@@ -82,8 +83,33 @@ internal class MountFixture(val scratch: Path) {
 
     fun run(vararg args: String): MountRun {
         val process = cli(*args).redirectErrorStream(true).start()
-        assertTrue(process.waitFor(120, TimeUnit.SECONDS), "`unidrive ${args.joinToString(" ")}` must terminate")
+        if (!process.waitFor(120, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            fail("`unidrive ${args.joinToString(" ")}` did not terminate")
+        }
         return MountRun(process.exitValue(), process.inputStream.bufferedReader().readText())
+    }
+
+    /**
+     * A real `daemon run` of the profile, once its stdout says it is ready (at most [READY_TIMEOUT_S]). Its output is
+     * drained on a thread of its own for as long as it runs, so a full pipe never blocks it.
+     */
+    fun startRealDaemon(): Process {
+        val daemon = cli("daemon", "run", "--poll-interval", "0").redirectErrorStream(true).start()
+        val lines = java.util.concurrent.LinkedBlockingQueue<String>()
+        Thread {
+            daemon.inputStream.bufferedReader().useLines { all -> all.forEach { lines.add(it) } }
+            lines.add(END_OF_OUTPUT)
+        }.apply { isDaemon = true }.start()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(READY_TIMEOUT_S)
+        while (true) {
+            val line = lines.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
+            if (line == null || line == END_OF_OUTPUT) {
+                daemon.destroyForcibly()
+                fail(if (line == null) "daemon run was not ready within ${READY_TIMEOUT_S}s" else "daemon run ended before it was ready")
+            }
+            if (line.startsWith("daemon ready, pid ")) return daemon
+        }
     }
 }
 
@@ -157,10 +183,18 @@ internal fun MountFixture.statOf(path: String): String =
 
 internal fun MountFixture.stopDaemon() {
     val stop = cli("daemon", "stop").redirectErrorStream(true).start()
-    stop.waitFor(30, TimeUnit.SECONDS)
-    // A daemon that did not stop is ended, so no test leaves a process behind.
-    ProcessLock(profileDir.resolve(".lock")).readHolderInfo()?.pid?.let { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
+    if (!stop.waitFor(30, TimeUnit.SECONDS)) stop.destroyForcibly()
+    // A daemon that did not stop is ended, and waited for, so no test leaves a process behind or deletes its folder under it.
+    ProcessLock(profileDir.resolve(".lock")).readHolderInfo()?.pid?.let { pid ->
+        ProcessHandle.of(pid).ifPresent { holder ->
+            holder.destroyForcibly()
+            runCatching { holder.onExit().get(30, TimeUnit.SECONDS) }
+        }
+    }
 }
+
+private const val READY_TIMEOUT_S = 60L
+private const val END_OF_OUTPUT = "\u0000end"
 
 
 internal fun mountToml(p: Path) = p.toAbsolutePath().toString().replace('\\', '/')

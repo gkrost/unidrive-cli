@@ -188,13 +188,8 @@ class MountPinUnpinTest {
             Files.createDirectories(f.remote.resolve("x"))
             Files.write(f.remote.resolve("x/a.bin"), ByteArray(3000) { 1 })
             Files.write(f.remote.resolve("x/b.bin"), ByteArray(3000) { 2 })
-            val daemon = f.cli("daemon", "run", "--poll-interval", "0").redirectErrorStream(true).start()
+            val daemon = f.startRealDaemon()
             try {
-                val out = daemon.inputStream.bufferedReader()
-                while (true) {
-                    val line = out.readLine() ?: fail("daemon run ended before it was ready")
-                    if (line.startsWith("daemon ready, pid ")) break
-                }
                 // A fresh daemon knows a folder once it is listed, as the mount lists it.
                 assertEquals(0, f.run("ls", "/").exit)
                 assertEquals(0, f.run("ls", "/x").exit)
