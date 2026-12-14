@@ -26,7 +26,10 @@ class PinCommand : Runnable {
                 "glob pattern must not be empty",
             )
         }
-        parent.requireMirrorProfile("pin")
+        parent.mountRouteOrMirror("pin") { mountPin(it, pattern) }?.let { exit ->
+            if (exit != 0) System.exit(exit)
+            return
+        }
         val lock = parent.acquireProfileLock()
         try {
             val dbPath = parent.providerConfigDir().resolve("state.db")
@@ -59,7 +62,10 @@ class UnpinCommand : Runnable {
                 "glob pattern must not be empty",
             )
         }
-        parent.requireMirrorProfile("unpin")
+        parent.mountRouteOrMirror("unpin") { mountUnpin(it, pattern) }?.let { exit ->
+            if (exit != 0) System.exit(exit)
+            return
+        }
         val lock = parent.acquireProfileLock()
         try {
             val dbPath = parent.providerConfigDir().resolve("state.db")

@@ -181,7 +181,7 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
 ### Storage
 - `ls` — list a remote folder (no recursion; `--live` forces a provider query)
 - `get` — download file content (hydrate). On a mount profile the daemon fetches it into its cache (started first if it is not running); `get <folder>` fetches each file below it once
-- `pin / unpin` — add or remove an eager-download rule (glob pattern; mirror profiles, a mount profile exits 78)
+- `pin / unpin` — add or remove an eager-download rule (glob pattern). On a mount profile the daemon keeps the matching files in its cache and downloads them at once (started first if it is not running); a pin past the cache budget warns. `unpin` with no daemon running removes the rule without starting one
 - `free` — dehydrate to sparse markers. On a mount profile the daemon drops its cache copy; a file that is open or transferring exits 75 and keeps it
 - `quota` — show storage quota
 - `share` — generate a shareable link for a file or folder

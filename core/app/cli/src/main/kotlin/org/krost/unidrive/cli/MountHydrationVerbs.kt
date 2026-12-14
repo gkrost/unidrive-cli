@@ -16,7 +16,7 @@ import java.io.IOException
  * hydration cache, not in a sync root, so both verbs ask the daemon: `hydration.hydrate` and `hydration.dehydrate` over
  * an owner-token connection, after a `hydration.stat` that tells a file from a folder and an unknown path. With no
  * daemon running they start it first, as `mount` and `refresh` do (owner decision 2026-12-14); a profile another
- * unidrive process holds starts nothing. `get <folder>` hydrates each file below it once; those copies stay evictable.
+ * process holds starts nothing. `get <folder>` hydrates each file below it once; those copies stay evictable.
  * `free <folder>` is refused, as on a mirror profile. The daemon's own refusals apply: `dehydrate` answers `busy`
  * while a handle is open, a transfer runs, or the copy is the only one; `busy` exits [BUSY_EXIT] so a script can retry.
  */
@@ -46,16 +46,22 @@ internal const val BUSY_EXIT: Int = 75
 private const val HYDRATE_REPLY_TIMEOUT_MS = 24L * 60 * 60 * 1000
 private const val SHORT_REPLY_TIMEOUT_MS = 120_000L
 
-private class MountHydration(
+internal class MountHydration(
     private val main: Main,
     private val verb: String,
 ) {
     private val profile = main.resolveCurrentProfile().name
     private val endpoint = IpcEndpoint(IpcServer.defaultSocketPath(profile), main.providerConfigDir(), profile)
-    private val nothing = if (verb == "free") "nothing was freed" else "nothing was downloaded"
+    private val nothing =
+        when (verb) {
+            "free" -> "nothing was freed"
+            "get" -> "nothing was downloaded"
+            "pin" -> "nothing was pinned"
+            else -> "nothing was changed"
+        }
 
     /** The daemon's answer to one request, or the exit code once the problem has been said. */
-    private sealed interface Answer {
+    sealed interface Answer {
         class Ok(val json: JsonObject) : Answer
 
         class Refused(val token: String, val message: String?) : Answer
@@ -143,7 +149,7 @@ private class MountHydration(
     }
 
     // archive#142: the first client starts the profile's daemon. Null when one serves; else the exit code, said already.
-    private fun startDaemon(): Int? =
+    fun startDaemon(): Int? =
         DaemonAutospawn.ensureDaemonRunning(
             profileName = profile,
             configDir = main.providerConfigDir(),
@@ -165,7 +171,7 @@ private class MountHydration(
         return ask("hydration.stat", path, SHORT_REPLY_TIMEOUT_MS)
     }
 
-    private fun ask(
+    fun ask(
         requestVerb: String,
         path: String,
         timeoutMs: Long,
@@ -203,7 +209,7 @@ private class MountHydration(
         return 1
     }
 
-    private fun refusal(
+    fun refusal(
         r: Answer.Refused,
         path: String,
     ): Int {

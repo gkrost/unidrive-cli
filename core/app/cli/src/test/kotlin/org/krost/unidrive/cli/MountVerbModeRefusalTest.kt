@@ -1,6 +1,5 @@
 package org.krost.unidrive.cli
 
-import org.krost.unidrive.sync.ProcessLock
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
@@ -9,16 +8,13 @@ import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * `pin` and `unpin` work on a mirror profile's pin rules. On a mount profile nothing reads a pin rule yet, so both refuse
- * with the mode gate: exit 78, the mode message, nothing touched — after the checks on the options and before the
- * profile lock. `get` and `free` on a mount profile go through its daemon (#1450, [MountGetFreeTest]); a profile without
- * a mode is still refused by all four.
+ * `pin`, `unpin`, `get` and `free` serve both modes: on a mount profile through its daemon (#1450, [MountGetFreeTest],
+ * [MountPinUnpinTest]). A profile without a mode is refused by all four with the mode gate (exit 78, nothing touched),
+ * after the checks on the options.
  *
  * The CLI runs as a subprocess, as in [SweepCommandTest]: the gate ends in `System.exit`.
  */
@@ -103,60 +99,6 @@ class MountVerbModeRefusalTest {
         lastSynced = Instant.parse("2026-04-18T12:00:00Z"),
     )
 
-    /** The first two sentences of the gate's message, as [Main.requireProfileMode] prints them. */
-    private fun assertModeRefusal(
-        run: Run,
-        verb: String,
-    ) {
-        assertEquals(MODE_REFUSAL_EXIT, run.exit, run.output)
-        assertTrue("Error: profile '$NAME' is a mount profile; '$verb' needs a mirror profile. Nothing was touched." in run.output, run.output)
-    }
-
-    @Test
-    fun `pin on a mount profile exits 78 with the mode message instead of reporting the rule pinned`() =
-        withProfile { p ->
-            val run = p.run("pin", RULE)
-            assertModeRefusal(run, "pin")
-            assertFalse("Pinned:" in run.output, run.output)
-        }
-
-    @Test
-    fun `unpin on a mount profile exits 78 with the mode message instead of reporting the rule removed`() =
-        withProfile { p ->
-            p.withDb { it.addPinRule(RULE, pinned = true) }
-            val run = p.run("unpin", RULE)
-            assertModeRefusal(run, "unpin")
-            assertFalse("Unpinned:" in run.output, run.output)
-        }
-
-    @Test
-    fun `pin and unpin open no state database on a fresh mount profile`() =
-        withProfile { p ->
-            for (args in listOf(listOf("pin", RULE), listOf("unpin", RULE))) {
-                assertModeRefusal(p.run(*args.toTypedArray()), args.first())
-                assertFalse(Files.exists(p.profileDir.resolve("state.db")), "${args.first()} must not create state.db")
-            }
-        }
-
-    @Test
-    fun `pin on a mount profile writes no pin rule`() =
-        withProfile { p ->
-            assertModeRefusal(p.run("pin", RULE), "pin")
-            assertTrue(p.withDb { it.getPinRules() }.isEmpty(), "pin must not write a rule")
-        }
-
-    @Test
-    fun `unpin on a mount profile leaves the pin rules as they were`() =
-        withProfile { p ->
-            p.withDb {
-                it.addPinRule(RULE, pinned = true)
-                it.addPinRule("$RULE.keep", pinned = true)
-            }
-            val before = p.withDb { it.getPinRules() }
-            assertModeRefusal(p.run("unpin", RULE), "unpin")
-            assertEquals(before, p.withDb { it.getPinRules() }, "unpin must not remove a rule")
-        }
-
     @Test
     fun `a bad option is refused with the usage error before the mode gate on a mount profile`() =
         withProfile { p ->
@@ -171,30 +113,6 @@ class MountVerbModeRefusalTest {
                 assertEquals(2, empty.exit, empty.output)
                 assertTrue("glob pattern must not be empty" in empty.output, empty.output)
             }
-        }
-
-    @Test
-    fun `the mode gate comes before the profile lock`() =
-        withProfile { p ->
-            p.withDb {
-                it.upsertEntry(row(hydrated = true))
-                it.addPinRule(RULE, pinned = true)
-            }
-            val holder = ProcessLock(p.profileDir.resolve(".lock"))
-            assertTrue(holder.tryLock(ProcessLock.Mode.SYNC))
-            try {
-                assertModeRefusal(p.run("pin", RULE), "pin")
-                assertModeRefusal(p.run("unpin", RULE), "unpin")
-            } finally {
-                holder.unlock()
-            }
-        }
-
-    @Test
-    fun `the mode gate comes before the provider is built`() =
-        withProfile(rootPath = false) { p ->
-            // localfs without root_path: building the profile's provider is a configuration error.
-            assertModeRefusal(p.run("pin", RULE), "pin")
         }
 
     @Test

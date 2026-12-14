@@ -746,6 +746,25 @@ answers ok.
 {"ok":false,"error":"provider_error","message":"..."}   the delete failed; the copy stays
 ```
 
+**Pin rules (`hydration.pin`, `hydration.unpin`, write class, gkrost/universal-drive-core#1450).** A pin is a stored rule,
+applied eagerly: `hydration.pin` stores the glob in `pin_rules`, sets `is_pinned` on every file row it matches (the
+matcher and the first-match rule of a mirror profile's pins; folders are never pinned), and queues the download of the
+newly pinned files, one at a time, after the reply. Rows that arrive later (a listing, a poll) get the rules too, and a
+daemon start logs the stored rules and applies them before its cache sweep. A pinned row keeps its cache copy when its
+last handle closes, in the budget pass and in the start sweep. A pin that puts the pinned files past the cache budget
+still pins; the reply then names the budget and the overshoot. `hydration.unpin` removes the rule and clears
+`is_pinned` on the rows no other rule matches; their copies fall to the usual reclaim.
+
+```
+{"verb":"hydration.pin","pattern":"docs/*"}
+{"ok":true,"pinned":2,"pinned_bytes":1600}                                          files the rule matches; bytes of all pinned files
+{"ok":true,"pinned":2,"pinned_bytes":1600,"budget_bytes":1000,"over_by_bytes":600}  past the budget (a budget of 0 is unlimited)
+{"verb":"hydration.unpin","pattern":"docs/*"}
+{"ok":true,"unpinned":2}                                                            rows no rule keeps pinned any more
+{"ok":false,"error":"no_such_rule"}                                                 unpin: the rule is not stored
+{"ok":false,"error":"missing_pattern"}  /  "invalid_pattern"                        absent; empty, or not a glob the matcher reads
+```
+
 **Where an item is now (`hydration.locate`, read class, gkrost/unidrive-cli#632).** One answer per remote id, in request
 order. The state is what the provider answers by the id (an item another client moved is still `listed`); the `path` is
 what this daemon's rows hold, which can lag such a move until the next listing, and is `null` when no row names the id.
