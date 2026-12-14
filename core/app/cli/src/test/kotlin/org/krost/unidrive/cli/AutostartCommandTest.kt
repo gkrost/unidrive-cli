@@ -40,15 +40,79 @@ class AutostartCommandTest {
     }
 
     @Test
-    fun `autostart sees a live sync holder of the profile and names it`() = withScratchLock { lockFile ->
+    fun `autostart sees a live sync --watch holder of the profile and names it`() = withScratchLock { lockFile ->
         val held = ProcessLock(lockFile)
         try {
             assertTrue(held.tryLock(ProcessLock.Mode.SYNC))
-            val holder = assertNotNull(liveProfileHolder(lockFile))
+            val holder = assertNotNull(liveProfileHolder(lockFile) { cli("-p", "p", "sync", "--watch") })
             assertEquals(ProcessLock.Mode.SYNC, holder.mode)
             val line = alreadyServedLine("p", holder)
-            assertTrue(line.contains("'p'") && line.contains("`unidrive sync`") && line.contains("PID ${holder.pid}"), line)
+            assertTrue(line.contains("'p'") && line.contains("`unidrive sync --watch`") && line.contains("PID ${holder.pid}"), line)
             assertTrue(!line.contains("\n"), "a single line")
+        } finally {
+            held.unlock()
+        }
+    }
+
+    // #1529 review: every one-shot that takes the profile lock stamps SYNC too. Taking one for a serving watcher made
+    // autostart exit 0 while it ran, and nothing served the profile once it ended.
+    @Test
+    fun `a one-shot holder of the sync lock does not serve the profile`() = withScratchLock { lockFile ->
+        val held = ProcessLock(lockFile)
+        try {
+            assertTrue(held.tryLock(ProcessLock.Mode.SYNC))
+            val oneShots = listOf(listOf("sync"), listOf("get", "/x"), listOf("free", "/x"), listOf("pin", "x/*"), listOf("unpin", "x/*"), listOf("auth"), listOf("sweep"), listOf("pending"))
+            for (verb in oneShots) {
+                assertNull(liveProfileHolder(lockFile) { cli("-p", "p", *verb.toTypedArray()) }, "a one-shot `${verb.joinToString(" ")}` serves nothing")
+            }
+        } finally {
+            held.unlock()
+        }
+    }
+
+    @Test
+    fun `a sync holder started with -w or by autostart serves the profile`() = withScratchLock { lockFile ->
+        val held = ProcessLock(lockFile)
+        try {
+            assertTrue(held.tryLock(ProcessLock.Mode.SYNC))
+            for (args in listOf(cli("sync", "-w"), cli("autostart"), cli("-p", "p", "autostart"))) {
+                assertNotNull(liveProfileHolder(lockFile) { args }, "served by: $args")
+            }
+        } finally {
+            held.unlock()
+        }
+    }
+
+    @Test
+    fun `a profile named after a long-running verb does not make a one-shot holder serve`() = withScratchLock { lockFile ->
+        val held = ProcessLock(lockFile)
+        try {
+            assertTrue(held.tryLock(ProcessLock.Mode.SYNC))
+            assertNull(liveProfileHolder(lockFile) { cli("-p", "autostart", "get", "/x") })
+        } finally {
+            held.unlock()
+        }
+    }
+
+    @Test
+    fun `a sync holder whose command line cannot be read or parsed does not serve the profile`() = withScratchLock { lockFile ->
+        val held = ProcessLock(lockFile)
+        try {
+            assertTrue(held.tryLock(ProcessLock.Mode.SYNC))
+            assertNull(liveProfileHolder(lockFile) { null }, "arguments withheld by the platform")
+            assertNull(liveProfileHolder(lockFile) { listOf("-cp", "x.jar", "some.other.Main", "sync", "--watch") }, "not a unidrive command line")
+            assertNull(liveProfileHolder(lockFile) { cli("--no-such-option", "sync", "--watch") }, "a command line this build cannot parse")
+        } finally {
+            held.unlock()
+        }
+    }
+
+    @Test
+    fun `a daemon holder serves the profile whatever its command line`() = withScratchLock { lockFile ->
+        val held = ProcessLock(lockFile)
+        try {
+            assertTrue(held.tryLock(ProcessLock.Mode.DAEMON))
+            assertNotNull(liveProfileHolder(lockFile) { null })
         } finally {
             held.unlock()
         }
@@ -123,20 +187,45 @@ class AutostartCommandTest {
         }
     }
 
-    @Test
-    fun `autostart with a live sync holder exits 0 with one line and starts nothing`() = withDefaultProfile { cfg, lockFile, run ->
-        val held = ProcessLock(lockFile)
+    /** A subprocess holding [lockFile] as SYNC whose command line ends in `-jar <jar> <cli>`, as the launcher's does. */
+    private fun <T> withHolderProcess(lockFile: Path, vararg cli: String, body: (Process) -> T): T {
+        val process =
+            ProcessBuilder(
+                listOf(
+                    Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    "-cp", System.getProperty("java.class.path"), FakeLockHolder::class.java.name,
+                    lockFile.toString(), "-jar", System.getProperty("unidrive.runtime.test.jar"),
+                ) + cli,
+            ).start()
         try {
-            assertTrue(held.tryLock(ProcessLock.Mode.SYNC))
+            assertEquals("held", process.inputStream.bufferedReader().readLine(), "the holder took the lock")
+            return body(process)
+        } finally {
+            process.outputStream.close() // the holder unlocks and exits at the end of its stdin
+            assertTrue(process.waitFor(60, TimeUnit.SECONDS), "the holder must exit")
+        }
+    }
+
+    @Test
+    fun `autostart with a live sync --watch holder exits 0 with one line and starts nothing`() = withDefaultProfile { cfg, lockFile, run ->
+        // The holder's command line must be readable (Linux /proc; elsewhere the JDK may withhold it, and autostart then exits 1).
+        org.junit.Assume.assumeTrue(Files.isReadable(Path.of("/proc/self/cmdline")))
+        withHolderProcess(lockFile, "-c", cfg.toString(), "-p", "p", "sync", "--watch") { holder ->
             val r = run()
             assertEquals(0, r.exit, "a served profile is a clean exit; stderr: ${r.err}")
-            assertTrue(r.out.contains("already served by `unidrive sync`") && r.out.contains("PID ${ProcessHandle.current().pid()}"), r.out)
+            assertTrue(r.out.contains("already served by `unidrive sync --watch`") && r.out.contains("PID ${holder.pid()}"), r.out)
             assertEquals(1, r.out.lines().count { it.contains("already served") }, "a single line: ${r.out}")
             assertTrue(!r.err.contains("Another `unidrive sync`"), "the lock-failure path was not reached: ${r.err}")
             assertTrue(!Files.exists(cfg.resolve("p").resolve("state.db")), "no sync was started: it would have created the state database")
-            assertEquals(ProcessHandle.current().pid(), held.readHolderInfo()?.pid, "the holder is still the test")
-        } finally {
-            held.unlock()
+        }
+    }
+
+    @Test
+    fun `autostart with a live one-shot sync holder exits 1 so the unit retries`() = withDefaultProfile { cfg, lockFile, run ->
+        withHolderProcess(lockFile, "-c", cfg.toString(), "-p", "p", "sync") {
+            val r = run()
+            assertEquals(1, r.exit, "a one-shot ends soon and serves nothing: Restart=on-failure must retry; out: ${r.out}")
+            assertTrue(!r.out.contains("already served"), r.out)
         }
     }
 
@@ -152,5 +241,20 @@ class AutostartCommandTest {
         } finally {
             held.unlock()
         }
+    }
+}
+
+/** The command line of a launcher-started CLI: `java ... -jar <jar> [cli]`. */
+private fun cli(vararg args: String): List<String> = listOf("-Xmx2g", "-jar", "unidrive.jar") + args
+
+/** Holds the lock at `args[0]` as SYNC, says `held`, and lets go when its stdin ends. The rest of its arguments are its disguise. */
+object FakeLockHolder {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val lock = ProcessLock(Path.of(args[0]))
+        println(if (lock.tryLock(ProcessLock.Mode.SYNC)) "held" else "busy")
+        System.out.flush()
+        readlnOrNull()
+        lock.unlock()
     }
 }
