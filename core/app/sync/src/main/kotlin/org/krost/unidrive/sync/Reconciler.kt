@@ -709,6 +709,8 @@ class Reconciler(
             if (entry.path in coveredPaths) continue
             if (excludePatterns.any { matchesGlob(entry.path, it) } || isIgnored(entry.path, false)) continue
             if (!SyncScope.contains(entry.path, syncPaths)) continue
+            // Permanent-failure quarantine: the delta loop skips these; a full re-enumeration must not re-plan one either.
+            if (entry.downloadQuarantined) continue
             // archive#115: delta keyed at the canonical remote path; DownloadContent
             // path stays real-local so bytes land in the alias-named folder.
             val effectiveRemote = entry.remotePath ?: entry.path
