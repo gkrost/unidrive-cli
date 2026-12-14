@@ -28,7 +28,7 @@ internal class PinDownloads(
     private val db: StateDatabase,
     private val hydrate: suspend (String) -> HydrateResult,
     private val scope: CoroutineScope,
-    pause: PauseGate? = null,
+    private val pause: PauseGate? = null,
 ) {
     private val log = LoggerFactory.getLogger(PinDownloads::class.java)
     private val running = Mutex()
@@ -58,8 +58,12 @@ internal class PinDownloads(
             queued.remove(path)
             if (r !is HydrateResult.Failed) continue
             if (r.error == HydrationError.Paused) {
-                val left = batch.drop(i)
+                val left = batch.drop(i) // this file too: its transfer was aborted mid-flight
                 queued.removeAll(left.toSet())
+                if (pause?.isPaused != true) {
+                    enqueue(left) // the daemon resumed while the transfer was aborted; the download starts over
+                    return
+                }
                 waitingForResume += left
                 log.info("pinned downloads wait for the daemon to resume: {} file(s)", left.size)
                 return

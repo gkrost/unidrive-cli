@@ -247,6 +247,30 @@ class MountPinsTest {
     }
 
     @Test
+    fun `a resume that lands while the transfer is aborted is not waited for`() {
+        // The gate is paused when the transfer starts, but the resume fires before the batch requeues:
+        // the files must be downloaded again at once, not parked for a resume that already happened.
+        val gate = org.krost.unidrive.hydration.PauseGate()
+        val events =
+            logged {
+                withPins(pause = gate, answer = { path ->
+                    if (!gate.isPaused) HydrateResult.Ok
+                    else {
+                        gate.resume() // the resume lands while hydrate is aborting the transfer
+                        HydrateResult.Failed(HydrationError.Paused)
+                    }
+                }) { s ->
+                    gate.pause("metered", auto = true)
+                    s.pins.pin(req(MountPins.PIN, "x/*"))
+                    s.settle()
+                    // The aborted file's transfer starts over, so it is asked twice; both files end up downloaded.
+                    assertEquals(listOf("/x/a.bin", "/x/a.bin", "/x/b.bin"), s.hydrated.sorted(), "the resumed batch downloads every file")
+                }
+            }
+        assertEquals(0, events.count { "wait for the daemon to resume" in it.formattedMessage }, "nothing waits for a resume that already happened")
+    }
+
+    @Test
     fun `unpin while downloads are queued stops them`() {
         val release = kotlinx.coroutines.CompletableDeferred<Unit>()
         withPins(answer = { path ->
