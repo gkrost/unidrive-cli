@@ -220,6 +220,7 @@ class LauncherShTemplateTest {
         val j25 = fakeJdk(dir.resolve("jvm"), "jdk-25", "25.0.4")
         for (pass in listOf(arrayOf("daemon", "run"), arrayOf("-p", "work", "daemon", "run"), arrayOf("sync", "--watch"), arrayOf("autostart"))) {
             assertTrue(run(j25, *pass).args.contains("-XX:G1PeriodicGCInterval=300000"), "periodic GC for ${pass.toList()}")
+            assertTrue(run(j25, *pass).args.contains("-XX:TrimNativeHeapInterval=60000"), "native heap trim for ${pass.toList()}")
         }
     }
 
@@ -238,6 +239,7 @@ class LauncherShTemplateTest {
         for (pass in spellings) {
             val r = run(j25, *pass)
             assertTrue(r.args.contains("-XX:G1PeriodicGCInterval=300000"), "periodic GC for ${pass.toList()}")
+            assertTrue(r.args.contains("-XX:TrimNativeHeapInterval=60000"), "native heap trim for ${pass.toList()}")
             assertTrue(r.args.any { it.startsWith("-Xlog:gc*:file=") }, "GC log for ${pass.toList()}")
         }
     }
@@ -259,6 +261,7 @@ class LauncherShTemplateTest {
         for (pass in oneShots) {
             val r = run(j25, *pass)
             assertTrue(r.args.none { it.startsWith("-XX:G1PeriodicGC") }, "no periodic GC for ${pass.toList()}")
+            assertTrue(r.args.none { it.startsWith("-XX:TrimNativeHeap") }, "no native heap trim for ${pass.toList()}")
             assertTrue(r.args.none { it.startsWith("-Xlog:gc*") }, "no GC log for ${pass.toList()}")
         }
     }
@@ -279,6 +282,7 @@ class LauncherShTemplateTest {
         val j25 = fakeJdk(dir.resolve("jvm"), "jdk-25", "25.0.4")
         for (pass in listOf(arrayOf("status"), arrayOf("sync", "--once"), arrayOf("-p", "work", "ls"), arrayOf("daemon", "stop"))) {
             assertTrue(run(j25, *pass).args.none { it.startsWith("-XX:G1PeriodicGC") }, "no periodic GC for ${pass.toList()}")
+            assertTrue(run(j25, *pass).args.none { it.startsWith("-XX:TrimNativeHeap") }, "no native heap trim for ${pass.toList()}")
         }
     }
 

@@ -216,7 +216,7 @@ command autospawns inherits the parent's locale.
 The folder for post-mortem diagnostics: fatal-crash `hs_err_pid<pid>.log`
 files, the OOM heap dump (only with `UNIDRIVE_HEAP_DUMP=1`) and each daemon's bounded GC log (`gc-<profile>.log`,
 5 files of 10 MB per profile, only for `daemon run`, `sync --watch` and
-`autostart`); those daemon launches also carry `-XX:G1PeriodicGCInterval=300000`
+`autostart`); those daemon launches also carry `-XX:TrimNativeHeapInterval=60000` (returns glibc's freed native memory; no effect off glibc) and `-XX:G1PeriodicGCInterval=300000`
 (an idle-time G1 collection every 5 minutes that returns the heap an upload burst grew;
 one-shot commands do not get it). The profile is the `daemon run <profile>` argument, else the global
 `-p`/`--provider` value, else `default` (`gc-default.log`). Before this, every

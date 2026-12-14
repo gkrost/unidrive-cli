@@ -219,10 +219,12 @@ class LauncherTemplateTest {
         for (pass in listOf(arrayOf("autostart"), arrayOf("-p", "work", "autostart"), arrayOf("sync", "--watch"))) {
             assertTrue(launcherArgs(*pass).any { it.startsWith("-Xlog:gc*:file=") }, "GC log for ${pass.toList()}")
             assertTrue(launcherArgs(*pass).contains("-XX:G1PeriodicGCInterval=300000"), "periodic GC for ${pass.toList()}")
+            assertTrue(launcherArgs(*pass).contains("-XX:TrimNativeHeapInterval=60000"), "native heap trim for ${pass.toList()}")
         }
         for (pass in listOf(arrayOf("status"), arrayOf("sync", "--once"), arrayOf("-p", "work", "ls"))) {
             assertTrue(launcherArgs(*pass).none { it.startsWith("-Xlog:gc*") }, "no GC log for the one-shot ${pass.toList()}")
             assertTrue(launcherArgs(*pass).none { it.startsWith("-XX:G1PeriodicGC") }, "no periodic GC for the one-shot ${pass.toList()}")
+            assertTrue(launcherArgs(*pass).none { it.startsWith("-XX:TrimNativeHeap") }, "no native heap trim for the one-shot ${pass.toList()}")
         }
     }
 
@@ -231,9 +233,10 @@ class LauncherTemplateTest {
         assumeTrue("Windows PowerShell 5.1 only exists on Windows", System.getProperty("os.name").startsWith("Windows"))
         for (pass in listOf(arrayOf("sync", "-w"), arrayOf("sync", "--force-delete", "--watch"), arrayOf("sync", "-yw"), arrayOf("-p", "work", "sync", "--exclude", "*.tmp", "-w"))) {
             assertTrue(launcherArgs(*pass).contains("-XX:G1PeriodicGCInterval=300000"), "periodic GC for ${pass.toList()}")
+            assertTrue(launcherArgs(*pass).contains("-XX:TrimNativeHeapInterval=60000"), "native heap trim for ${pass.toList()}")
         }
         for (pass in listOf(arrayOf("-p", "autostart", "status"), arrayOf("--config-dir", "autostart", "ls"), arrayOf("sync", "--exclude", "-w"), arrayOf("ls", "--watch"))) {
-            assertTrue(launcherArgs(*pass).none { it.startsWith("-XX:G1PeriodicGC") || it.startsWith("-Xlog:gc*") }, "no GC flags for the one-shot ${pass.toList()}")
+            assertTrue(launcherArgs(*pass).none { it.startsWith("-XX:G1PeriodicGC") || it.startsWith("-XX:TrimNativeHeap") || it.startsWith("-Xlog:gc*") }, "no GC flags for the one-shot ${pass.toList()}")
         }
     }
 

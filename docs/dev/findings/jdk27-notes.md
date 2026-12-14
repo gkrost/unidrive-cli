@@ -112,6 +112,8 @@ Runtime flags and caches (the launcher templates `dist/launcher/unidrive.sh.tmpl
 - `-XX:G1PeriodicGCInterval=300000` on the daemon command only (`DaemonAutospawn.kt:57`,
   `dist/launcher/unidrive.sh.tmpl:112`, `dist/launcher/unidrive.ps1.tmpl:123`) — the idle heap
   return of #1189, off the CLI one-shots as finding 8 proposed.
+- `-XX:TrimNativeHeapInterval=60000` beside it (`DaemonAutospawn.TRIM_NATIVE_HEAP_FLAG`, both launcher templates):
+  returns glibc's freed malloc-arena memory (~0.9 GB held in 64 arenas, #1441); a no-op off glibc.
 - JFR redaction is added only on Java 27 or newer:
   `-XX:FlightRecorderOptions=redact-key=+*pass*` (`DaemonAutospawn.kt:44`,
   `dist/launcher/unidrive.sh.tmpl:195-200`, `dist/launcher/unidrive.ps1.tmpl:233`,
