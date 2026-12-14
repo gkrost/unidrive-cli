@@ -600,6 +600,9 @@ class OneDriveProvider(
         }
     }
 
+    // #1385: the session of the given-up upload and the empty item it reserved, see GraphApiService.abandonNewUpload.
+    override suspend fun abandonNewUpload(remotePath: String) = graphApi.abandonNewUpload(remotePath)
+
     override suspend fun delete(remotePath: String, ifMatchETag: String?) {
         val item =
             try {
