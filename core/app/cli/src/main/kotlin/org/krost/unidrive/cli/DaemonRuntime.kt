@@ -1179,15 +1179,11 @@ class DaemonRuntime(
     }
 
     internal var phases = ShutdownPhases({ log.info(it) }, debug = { msg, t -> log.debug(msg, t) })
-
-    /** Test seam: how [cleanup] closes the state database. */
-    internal var closeDatabase: (StateDatabase) -> Unit = { it.close() }
-
+    internal var closeDatabase: (StateDatabase) -> Unit = { it.close() } // test seam
     internal fun cleanup() {
         phases.quietly("ipc-close") { ipcServer?.close() }
         ipcServer = null
-        // gkrost/unidrive-cli#455: the provider's notification channel and HTTP client end with the daemon, not with the JVM:
-        // an in-process restart (and every test) would otherwise keep them open.
+        // gkrost/unidrive-cli#455: the provider's notification channel and HTTP client end with the daemon, not with the JVM: an in-process restart (and every test) would otherwise keep them open.
         phases.quietly("provider-close") { servingProvider?.close() }
         servingProvider = null
         phases.quietly("quota-persist") { quotaMonitor.retryQuotaPersist(db) }
