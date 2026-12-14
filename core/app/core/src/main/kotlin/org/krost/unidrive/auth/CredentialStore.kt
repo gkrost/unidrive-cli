@@ -101,8 +101,10 @@ public class CredentialStore<T>(
         } catch (e: CredentialBackendUnavailableException) {
             if (AtRestProtection.of(raw) != AtRestProtection.PLAINTEXT) throw e
             OwnerOnly.requireFile(file)
-            // The message, as the "Failed to load" line below logged it before; never the value.
-            log.warn("Credential file at {} stays unencrypted: protecting it failed ({}); loaded as it is", file, e.message)
+            // The message, as the "Failed to load" line below logged it before (it names no path here); never the value.
+            val named = org.krost.unidrive.io.LogPath.of(file)
+            log.warn("Credential file {} stays unencrypted: protecting it failed ({}); loaded as it is", named, e.message)
+            log.debug("Credential file {} is {}", named, file)
         }
     }
 

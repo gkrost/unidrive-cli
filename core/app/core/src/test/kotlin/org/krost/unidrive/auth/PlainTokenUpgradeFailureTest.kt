@@ -102,7 +102,7 @@ class PlainTokenUpgradeFailureTest {
     }
 
     @Test
-    fun `the WARN of a failed protection upgrade carries no token material`() {
+    fun `the WARN of a failed protection upgrade carries no token material and no clear path`() {
         writePlainToken()
         lockKeyring()
 
@@ -116,6 +116,7 @@ class PlainTokenUpgradeFailureTest {
         assertTrue(logged.isNotEmpty(), "the load warns")
         assertFalse("access-token-value" in logged, logged)
         assertFalse("refresh-token-secret" in logged, logged)
+        assertFalse(dir.toString() in logged, "the WARN names the file by LogPath, not its clear path: $logged")
     }
 
     // The upgrade would have left the file owner-only; keeping it plain must not leave it wider.
