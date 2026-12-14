@@ -106,11 +106,11 @@ private class MountHydration(
                     is Answer.Stop -> return stat.exit
                 }
             }
-        if (path == "/" || entry.flag("folder")) return getFolder(path, concurrency, delayMs)
         if (entry.flag("excluded")) {
             System.err.println("get: skipped excluded item: $path")
             return GetCommand.EXCLUDED_EXIT
         }
+        if (path == "/" || entry.flag("folder")) return getFolder(path, concurrency, delayMs)
         return when (val r = ask("hydration.hydrate", path, HYDRATE_REPLY_TIMEOUT_MS)) {
             is Answer.Ok -> 0.also { println(if (entry.flag("hydrated")) "Already local: $path" else "Downloaded $path") }
             is Answer.Refused -> refusal(r, path)
@@ -133,7 +133,9 @@ private class MountHydration(
             }
         val outcomes = hydrateAll(walk.files.map { it.first }, concurrency, delayMs)
         outcomes.firstNotNullOfOrNull { (it as? Answer.Stop)?.exit }?.let { return it }
-        val failed = outcomes.count { it is Answer.Refused }
+        // A file the listing already called local can still be refused (busy, its copy vanished): it is either
+        // already local or skipped, never both, or the fetched count goes negative.
+        val failed = walk.files.zip(outcomes).count { (file, o) -> !file.second && o is Answer.Refused }
         val local = walk.files.count { it.second }
         val fetched = walk.files.size - failed - local
         val listed = if (walk.incomplete.isEmpty()) "" else " listed so far"

@@ -142,6 +142,38 @@ class MountGetFreeTest {
         }
 
     @Test
+    fun `a file the listing calls local that the hydrate then refuses is counted once, never a negative fetched`() =
+        withMountFixture { f ->
+            f.withStandIn(
+                mapOf(
+                    "hydration.stat" to statReplies(mapOf("/d" to folderEntry("/d"))),
+                    "hydration.list" to { _ -> """{"ok":true,"entries":[{"path":"/d/a.bin","size":5,"mtime_ms":1,"folder":false,"hydrated":true}],"complete":true}""" },
+                    "hydration.hydrate" to { _ -> """{"ok":false,"error":"busy"}""" },
+                ),
+            ) { _ ->
+                val run = f.run("get", "/d")
+                assertTrue("Fetched 0 of the 1 file(s) under /d" in run.output, run.output)
+                assertTrue("(1 already local, 0 skipped" in run.output, run.output)
+                assertEquals(0, run.exit, run.output)
+            }
+        }
+
+    @Test
+    fun `get of an excluded folder on a mount profile is skipped like an excluded file and exits 1`() =
+        withMountFixture { f ->
+            f.withStandIn(
+                mapOf(
+                    "hydration.stat" to statReplies(mapOf("/d" to """{"path":"/d","size":0,"mtime_ms":1,"folder":true,"hydrated":false,"excluded":true}""")),
+                ),
+            ) { asked ->
+                val run = f.run("get", "/d")
+                assertEquals(1, run.exit, run.output)
+                assertTrue("skipped excluded item: /d" in run.output, run.output)
+                assertTrue(asked.none { it.verb == "hydration.list" }, "an excluded folder is not walked")
+            }
+        }
+
+    @Test
     fun `with another unidrive process holding the profile no daemon is started and nothing is asked`() =
         withMountFixture { f ->
             val lock = ProcessLock(f.profileDir.resolve(".lock"))
