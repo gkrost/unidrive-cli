@@ -156,6 +156,19 @@ class ShortcutItemTest {
         }
 
     @Test
+    fun `a shortcut to neither a file nor a folder is a counted package skip and never reaches the engine`() =
+        runTest {
+            val notebook = """{"id":"R9","parentReference":{"driveId":"D2"},"size":77}"""
+            val engine = MockEngine { respond("""{"value":[${shortcut("S9", "Notes", "", notebook)}]$deltaLink""", HttpStatusCode.OK, json) }
+            val provider = providerWith(engine)
+
+            assertTrue(provider.delta(null, null, null).items.isEmpty())
+            assertEquals(1L, provider.skippedEntries().packageEntries)
+            assertEquals(0L, provider.skippedEntries().remoteItem)
+            provider.close()
+        }
+
+    @Test
     fun `a row from the old include_shared path is listed again by every full listing and no tombstone is sent for it`() =
         runTest {
             val engine = MockEngine { respond(remoteOnlyWithHashPage, HttpStatusCode.OK, json) }
