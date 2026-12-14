@@ -57,6 +57,13 @@ object DaemonAutospawn {
      */
     internal const val G1_PERIODIC_GC_FLAG = "-XX:G1PeriodicGCInterval=300000"
 
+    /**
+     * Daemon-only (#1441): trims glibc's malloc arenas every 60 s. On Linux a daemon held ~0.9 GB of freed native
+     * memory in 64 arenas; the trim returns it. Linux only: elsewhere the JVM ignores it but warns on every start.
+     * One-shot commands do not get it. The sh launcher carries the same literal.
+     */
+    internal const val TRIM_NATIVE_HEAP_FLAG = "-XX:TrimNativeHeapInterval=60000"
+
     /** Who holds the profile lock; the tests' seam for the sidecar and the process table. */
     @Volatile internal var lockCheck: (String, Path) -> DaemonLockCheck = { name, dir -> checkDaemonLock(name, dir.resolve(".lock.pid")) }
 
@@ -288,6 +295,7 @@ object DaemonAutospawn {
             }
             add("-Xlog:gc*:file=$diag${gcLogFileName(profileName)}:time,uptime:filecount=5,filesize=10m")
             add(G1_PERIODIC_GC_FLAG)
+            if (Os.isLinux()) add(TRIM_NATIVE_HEAP_FLAG)
         }
     }
 
