@@ -45,7 +45,7 @@ class OneDriveProvider(
     private val oauthService = OAuthService(config, oauthHttpClient(engine))
     internal val tokenManager = TokenManager(config, oauthService, identityOf = { graphUserId(config, it, engine) })
 
-    private val listing = OneDriveListing(config.includeShared, log)
+    private val listing = OneDriveListing(log)
     override fun skippedEntries(): SkippedEntries = listing.skippedEntries()
 
     // The folders delta pages and id lookups showed, by id, kept across the pages of a walk and across walks: a drive
@@ -54,9 +54,6 @@ class OneDriveProvider(
     // path: a later page that renames or moves it replaces the item, and its descendants' paths follow at once, also those of a folder
     // kept with a parentReference.path (its parent's kept item wins over that path, #835). A folder tombstone removes it.
     private val knownFolders = java.util.concurrent.ConcurrentHashMap<String, DriveItem>()
-
-    // #1247: the retired GET /me/drive/sharedWithMe answers empty on every walk; WARN once per process, then DEBUG.
-    private val emptySharedWarned = java.util.concurrent.atomic.AtomicBoolean()
 
     private val graphApi =
         graphApi ?: GraphApiService(config, engine = engine) { forceRefresh, rejectedToken ->
@@ -71,12 +68,10 @@ class OneDriveProvider(
         get() = tokenManager.isAuthenticated
         set(_) { /* delegated to tokenManager; setter is a no-op */ }
     override val canAuthenticate: Boolean get() = Files.exists(config.tokenPath.resolve("token.json"))
-    val includeShared: Boolean get() = config.includeShared
 
     override fun capabilities(): Set<Capability> =
         setOf(
             Capability.Delta,
-            Capability.DeltaShared,
             Capability.Share,
             Capability.ListShares,
             Capability.RevokeShare,
@@ -823,6 +818,8 @@ class OneDriveProvider(
             items = items,
             cursor = result.deltaLink ?: result.nextLink ?: "",
             hasMore = result.nextLink != null,
+            // #1247: shared-with-me rows are retired, never listed again; the sweep keeps every stored one.
+            heldIdPrefixes = setOf(SharedItemId.PREFIX),
         ).withSkipped(result)
     }
 
@@ -872,83 +869,9 @@ class OneDriveProvider(
                 items = items,
                 cursor = result.deltaLink ?: result.nextLink ?: "",
                 hasMore = result.nextLink != null,
+                heldIdPrefixes = setOf(SharedItemId.PREFIX),
             ).withSkipped(result),
         )
-    }
-
-    override suspend fun deltaWithShared(cursor: String?): CapabilityResult<DeltaPage> {
-        if (!config.includeShared) {
-            // The capability is supported in principle, but the config has not
-            // opted in. Fall through to a plain delta by returning Unsupported so
-            // callers can decide what to do — mirrors the previous super call.
-            return CapabilityResult.Unsupported(
-                Capability.DeltaShared,
-                "includeShared is disabled in provider config",
-            )
-        }
-        if (cursor == null) knownFolders.clear()
-        val result = getDeltaConverting410(cursor)
-
-        val mainItems = placed(visibleDeltaItems(result.items))
-
-        // The gather calls this once per delta page, and listSharedWithMe is one full listing of the
-        // shared set: fetch it on the last page of the walk only (hasMore == false). On every page it
-        // ran hundreds of listings over one initial walk on the same throttle budget and delivered the
-        // shared set once per page.
-        val sharedItems = if (result.nextLink == null) readSharedWithMe() else emptyList()
-
-        return CapabilityResult.Success(
-            DeltaPage(
-                items = mainItems + (sharedItems ?: emptyList()),
-                cursor = result.deltaLink ?: result.nextLink ?: "",
-                hasMore = result.nextLink != null,
-                // #1247: an unreadable or empty shared listing is unknown, not empty: every shared row is
-                // held by its id prefix, so the absence sweep (detectMissingAfterFullSync) keeps it instead
-                // of deleting its local copy, also in a process that never saw the shared items delivered.
-                heldIdPrefixes = if (sharedItems == null) setOf(SharedItemId.PREFIX) else emptySet(),
-            ).withSkipped(result),
-        )
-    }
-
-    // The shared set of a walk's last page, or null when it cannot be read as authoritative. GET
-    // /me/drive/sharedWithMe is retired (Microsoft: no data after November 2026); an error or an
-    // empty answer is treated as unknown — never as "unshared". The append is skipped, the walk goes
-    // on, and the page holds every shared row by its id prefix ([DeltaPage.heldIdPrefixes]) instead
-    // of letting the sweep delete the local copies. An empty answer cannot tell "nothing is shared"
-    // from "retired"; holding nothing that is not there costs nothing.
-    private suspend fun readSharedWithMe(): List<CloudItem>? {
-        val shared =
-            try {
-                graphApi.listSharedWithMe().mapNotNull { it.toSharedCloudItem() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: ProviderException) {
-                log.warn(
-                    "GET ${OneDriveConfig.DRIVE_PATH}/sharedWithMe failed ({}): shared items are treated as unknown, not as unshared; " +
-                        "skipping the shared append and holding the shared rows",
-                    e.message ?: e::class.simpleName ?: "error",
-                )
-                return null
-            } catch (_: java.io.IOException) {
-                log.warn(
-                    "GET ${OneDriveConfig.DRIVE_PATH}/sharedWithMe failed on the transport: shared items are treated as unknown, not as unshared; " +
-                        "skipping the shared append and holding the shared rows",
-                )
-                return null
-            } catch (_: kotlinx.serialization.SerializationException) {
-                log.warn(
-                    "GET ${OneDriveConfig.DRIVE_PATH}/sharedWithMe answered an undecodable body: shared items are treated as unknown, not as unshared; " +
-                        "skipping the shared append and holding the shared rows",
-                )
-                return null
-            }
-        if (shared.isEmpty()) {
-            val line = "GET ${OneDriveConfig.DRIVE_PATH}/sharedWithMe answered empty: the retired endpoint's answer is treated as unknown, not as unshared; holding the shared rows"
-            if (emptySharedWarned.compareAndSet(false, true)) log.warn(line) else log.debug(line)
-            return null
-        }
-        log.debug("Delta: {} shared items", shared.size)
-        return shared
     }
 
     override suspend fun quota(): QuotaInfo = graphApi.getQuota()
@@ -980,44 +903,6 @@ class OneDriveProvider(
             if (e.statusCode != 404) throw e
             ItemRemoteState.NotFound
         }
-
-    // A shared-with-me entry as the engine sees it. The entry itself is a stub in the caller's drive; the item is
-    // `remoteItem`, and its drive is `remoteItem.parentReference.driveId` (on OneDrive Business the stub has no
-    // parentReference at all, and the file or folder facet and the hashes are only on `remoteItem`). The pair is
-    // what addresses the item (see [SharedItemId]); an entry without it cannot be reached by any call, so it is left out.
-    private fun DriveItem.toSharedCloudItem(): CloudItem? {
-        val remote = remoteItem
-        val itemId = remote?.id?.takeIf { it.isNotEmpty() }
-        val driveId = (remote?.parentReference?.driveId ?: remote?.driveId)?.takeIf { it.isNotEmpty() }
-        if (remote == null || itemId == null || driveId == null) {
-            log.warn("Skipping shared-with-me entry '{}': it names no remote drive and item, so it cannot be addressed", name?.let { LogPath.of(it) } ?: "(unnamed)")
-            log.debug("Skipping shared-with-me entry '{}': it names no remote drive and item, so it cannot be addressed", name ?: "(unnamed)")
-            return null
-        }
-        val displayName = name ?: remote.name ?: "unnamed"
-        val hashes = file?.hashes ?: remote.file?.hashes
-        val modified =
-            usableTime(fileSystemInfo?.lastModifiedDateTime, remote.fileSystemInfo?.lastModifiedDateTime)
-                ?: usableTime(lastModifiedDateTime, remote.lastModifiedDateTime)
-        val created =
-            usableTime(fileSystemInfo?.createdDateTime, remote.fileSystemInfo?.createdDateTime)
-                ?: usableTime(createdDateTime, remote.createdDateTime)
-        return CloudItem(
-            id = SharedItemRef(driveId, itemId).id,
-            name = displayName,
-            path = "/Shared/$displayName",
-            size = if (size > 0) size else remote.size ?: 0,
-            isFolder = folder != null || remote.folder != null,
-            modified = modified,
-            created = created,
-            // Only a QuickXor hash: hashAlgorithm() is QuickXor, and a hash of another algorithm never matches it.
-            hash = hashes?.quickXorHash,
-            contentId = oneDriveContentId(hashes, if (size > 0) size else remote.size ?: 0),
-            mimeType = file?.mimeType ?: remote.file?.mimeType,
-            // No version: the entry's own eTag is the stub's, not the shared item's. A write of the item then
-            // fetches the item's current eTag by its id (see upload).
-        )
-    }
 
     // archive#287: a deletion tombstone is never the root item. Graph's documented minimal
     // tombstone shape carries just id + removal marker — parentReference, when present
@@ -1251,14 +1136,6 @@ class OneDriveProvider(
     // gkrost/unidrive-cli#233: every file a listing converts names its bytes by its content hash (CloudItem.contentId, oneDriveContentId),
     // so the once-per-profile backfill fills the rows from before the column.
     override val reportsContentIds: Boolean get() = true
-
-    override fun statusFields(): List<StatusField> =
-        listOf(
-            StatusField(
-                label = "Include shared",
-                value = config.includeShared.toString(),
-            ),
-        )
 }
 
 /**

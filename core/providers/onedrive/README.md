@@ -16,7 +16,9 @@ By default sign-in uses this build's public client registration. A fork or redis
 
 ## Migrating `include_shared` (#1247)
 
-Microsoft retired `GET /me/drive/sharedWithMe`, the listing `include_shared = true` reads. With the flag on, an empty or failing listing is treated as unknown, not as empty: rows already synced under `shared:` ids are held, never deleted locally, but no new shares are discovered and changed shared items are not refreshed through that listing. To sync shared content, add it to My files in OneDrive ("Add shortcut to My files") and set `include_shared = true`: a shortcut whose facets and size are only on `remoteItem` is followed (listed with the facets, size and hash of `remoteItem`) only while `include_shared` is on. With the default `include_shared = false` it is counted under `skipped.remote_item` and nothing of it syncs. The stored `shared:` rows stay held; they are not removed automatically.
+`include_shared` is retired. Microsoft retired `GET /me/drive/sharedWithMe`, the listing it read, and the engine no longer calls it. A profile that still sets the key (to any value) loads and logs one WARN per process; the key changes nothing, and `profile set <profile> include_shared ...` answers `key_retired`. To sync shared content, add it to My files in OneDrive ("Add shortcut to My files"): a shortcut that carries its facets and size at the top level flows through the plain delta like any item of your own drive, with no switch. A shortcut whose facets and size are only on `remoteItem` is counted under `skipped.remote_item` and nothing of it syncs.
+
+Rows already synced under `shared:` ids stay held: they are never deleted locally and never uploaded. The plain delta names `DeltaPage.heldIdPrefixes = {"shared:"}` on every page, so the absence sweep keeps them. The local `Shared` folder is no longer refreshed; it can be removed by hand.
 
 ## API surface used
 
@@ -36,7 +38,6 @@ Microsoft retired `GET /me/drive/sharedWithMe`, the listing `include_shared = tr
 | `POST /me/drive/items/{id}/createLink` | `createSharingLink` | |
 | `GET /me/drive/items/{id}/permissions` | `listPermissions` | |
 | `DELETE /me/drive/items/{id}/permissions/{permId}` | `deletePermission` | |
-| `GET /me/drive/sharedWithMe` | `listSharedWithMe` | Surfaced through `CloudProvider.deltaWithShared` (the `DeltaShared` capability); shared items are addressed by their shared id. Microsoft retired the endpoint (no data after November 2026; #1247): it is read once per walk, on the last page. An empty or failed answer is treated as unknown, never as "unshared": the shared append is skipped and the page names `DeltaPage.heldIdPrefixes = {"shared:"}`, so the absence sweep keeps every shared row, also in a process that never saw them delivered. Only a non-empty answer is authoritative. |
 | `POST /subscriptions`, `PATCH`, `DELETE` | webhook lifecycle | |
 
 ## Names the drive compares as equal
@@ -131,7 +132,7 @@ no decode failures): the stub appeared in `root/children` but never in delta. Th
 documented Microsoft guarantee — which is why the `children` filter is treated as the load-bearing one and the capture instrument
 reports a walk with decode skips or a page cap as INCOMPLETE rather than concluding absence. The stub's shape is the filter's signature: no folder/file/package facet, size 0, and a name from the vault locale list or any non-blank
 name; an ordinary folder that merely shares a vault display name has a real folder facet and is synced normally. The skips are counted per
-daemon run and surface in `daemon.status` under `provider_health.skipped` (`vault`, `package`, and `remote_item`: shortcut items whose facets and size are only on `remoteItem`, skipped while `include_shared` is off and listed with the facets, size and hash of `remoteItem` while it is on; never counted as vault) (`EntrySkipReporting`; present only while a run skipped something).
+daemon run and surface in `daemon.status` under `provider_health.skipped` (`vault`, `package`, and `remote_item`: shortcut items whose facets and size are only on `remoteItem`, skipped; never counted as vault) (`EntrySkipReporting`; present only while a run skipped something).
 A package (a OneNote notebook, the `package` facet) is left out of the listings by the same mechanism, so the engine never tries to download it.
 The live capture instrument is `LiveVaultCaptureTest` (gated, read-only; run it against a test account or the account owner's own profile).
 

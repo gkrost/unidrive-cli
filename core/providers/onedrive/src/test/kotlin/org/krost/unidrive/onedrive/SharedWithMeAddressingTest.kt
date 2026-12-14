@@ -11,8 +11,6 @@ import io.ktor.http.content.OutgoingContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.CapabilityResult
-import org.krost.unidrive.CloudItem
-import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.PermanentDownloadFailureException
 import org.krost.unidrive.ProviderException
 import java.net.URLDecoder
@@ -23,21 +21,18 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.krost.unidrive.testing.TestScratch
 
 /**
  * A shared-with-me item lives in another user's drive: every call that takes its id must address it as
  * `/drives/{remoteItem.parentReference.driveId}/items/{remoteItem.id}`, never as `/me/drive/items/{id}`.
- * Driven by the two response shapes of `/me/drive/sharedWithMe` (Consumer and Business, fixtures under
- * `resources/graph`) and a mock transport; no account, no network.
+ * Driven by the two id shapes a stored `shared:` row carries (Consumer and Business; the listing that wrote them is
+ * retired, #1247) and a mock transport; no account, no network.
  */
 class SharedWithMeAddressingTest {
     private data class Shape(
         val name: String,
-        val fixture: String,
         val fileDriveId: String,
         val fileItemId: String,
         val fileSize: Long,
@@ -50,7 +45,6 @@ class SharedWithMeAddressingTest {
         listOf(
             Shape(
                 "consumer",
-                "/graph/sharedwithme-consumer.json",
                 "c0ffee0123456789",
                 "C0FFEE0123456789!1042",
                 52428800,
@@ -60,7 +54,6 @@ class SharedWithMeAddressingTest {
             ),
             Shape(
                 "business",
-                "/graph/sharedwithme-business.json",
                 "b!Tq3m-8XkZr9PLwq1Ef2g_dHs0aBcDeFgHiJkLmNoPqRsTuVwXyZ012345678",
                 "01Z6X7Y8W9V0U1T2S3R4Q5P6O7N8M9L0",
                 83011,
@@ -97,67 +90,24 @@ class SharedWithMeAddressingTest {
             else -> ""
         }
 
-    private fun fixture(resource: String): String = javaClass.getResource(resource)!!.readText()
-
     private fun tempDir(): Path = TestScratch.directory("ud-shared-addressing").also { tempDirs.add(it) }
 
     private fun providerWith(engine: MockEngine): OneDriveProvider {
-        val config = OneDriveConfig(tokenPath = tempDir(), includeShared = true)
+        val config = OneDriveConfig(tokenPath = tempDir())
         val service = GraphApiService(config = config, httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" })
         val provider = OneDriveProvider(config, graphApi = service)
         providers += provider
         return provider
     }
 
-    /** The shared items [shape] lists, by display name, as the engine receives them. */
-    private suspend fun listedBy(
-        shape: Shape,
-        requests: MutableList<Recorded> = mutableListOf(),
-    ): Map<String, CloudItem> {
-        val engine =
-            MockEngine { request ->
-                val path = decodedPath(request)
-                requests += Recorded(request.method, path, "", emptyMap())
-                when {
-                    path.endsWith("/sharedWithMe") -> respond(fixture(shape.fixture), HttpStatusCode.OK, jsonHeaders)
-                    else -> respond("""{"value":[],"@odata.deltaLink":"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=T"}""", HttpStatusCode.OK, jsonHeaders)
-                }
-            }
-        val provider = providerWith(engine)
-        val page = assertIs<CapabilityResult.Success<DeltaPage>>(provider.deltaWithShared(null)).value
-        return page.items.associateBy { it.name }
-    }
-
-    private fun fileOf(items: Map<String, CloudItem>, shape: Shape): CloudItem =
-        assertNotNull(items.values.firstOrNull { !it.isFolder }, "${shape.name}: the shared file is listed")
-
-    private fun folderOf(items: Map<String, CloudItem>, shape: Shape): CloudItem =
-        assertNotNull(items.values.firstOrNull { it.isFolder }, "${shape.name}: the shared folder is listed")
-
-    @Test
-    fun `the id of a shared item carries the remote drive and item id in both response shapes`() =
-        runTest {
-            for (shape in shapes) {
-                val items = listedBy(shape)
-                val file = fileOf(items, shape)
-                val folder = folderOf(items, shape)
-
-                assertTrue(file.id.startsWith("shared:"), "${shape.name}: ${file.id}")
-                assertTrue(file.id.contains(shape.fileDriveId) && file.id.contains(shape.fileItemId), "${shape.name} file id: ${file.id}")
-                assertTrue(folder.id.contains(shape.folderDriveId) && folder.id.contains(shape.folderItemId), "${shape.name} folder id: ${folder.id}")
-                assertEquals(2, items.size, "${shape.name}: both entries are listed")
-                assertEquals(shape.fileSize, file.size, "${shape.name}: size comes from the entry or its remoteItem")
-                assertEquals(shape.fileHash, file.hash, "${shape.name}: the hash is on remoteItem")
-                assertEquals("quickxor:${shape.fileHash}|${shape.fileSize}", file.contentId, "${shape.name}: the bytes are named by that hash and the size")
-                assertEquals("/Shared/${file.name}", file.path)
-            }
-        }
+    /** The id a stored `shared:` row of [shape] carries. */
+    private fun storedFileId(shape: Shape): String = SharedItemRef(shape.fileDriveId, shape.fileItemId).id
 
     @Test
     fun `download of a shared item is addressed in the remote drive and never in the own drive`() =
         runTest {
             for (shape in shapes) {
-                val id = fileOf(listedBy(shape), shape).id
+                val id = storedFileId(shape)
                 val requests = mutableListOf<Recorded>()
                 val engine =
                     MockEngine { request ->
@@ -191,7 +141,7 @@ class SharedWithMeAddressingTest {
     fun `a shared item's download receipt names the bytes it read, as the listing of that item does`() =
         runTest {
             for (shape in shapes) {
-                val id = fileOf(listedBy(shape), shape).id
+                val id = storedFileId(shape)
                 val engine =
                     MockEngine { request ->
                         when {
@@ -218,7 +168,7 @@ class SharedWithMeAddressingTest {
     fun `download falls back to the content endpoint of the remote drive`() =
         runTest {
             val shape = shapes[1]
-            val id = fileOf(listedBy(shape), shape).id
+            val id = storedFileId(shape)
             val requests = mutableListOf<Recorded>()
             val engine =
                 MockEngine { request ->
@@ -246,7 +196,7 @@ class SharedWithMeAddressingTest {
     fun `download of a shared item that is gone is a permanent failure`() =
         runTest {
             val shape = shapes[0]
-            val id = fileOf(listedBy(shape), shape).id
+            val id = storedFileId(shape)
             val engine =
                 MockEngine { respond("""{"error":{"code":"itemNotFound","message":"gone"}}""", HttpStatusCode.NotFound, jsonHeaders) }
             val provider = providerWith(engine)
@@ -260,7 +210,7 @@ class SharedWithMeAddressingTest {
     fun `delete by id of a shared item is addressed in the remote drive`() =
         runTest {
             for (shape in shapes) {
-                val id = fileOf(listedBy(shape), shape).id
+                val id = storedFileId(shape)
                 val requests = mutableListOf<Recorded>()
                 val engine =
                     MockEngine { request ->
@@ -279,7 +229,7 @@ class SharedWithMeAddressingTest {
     fun `verifyItemExists reads a shared item from the remote drive`() =
         runTest {
             for (shape in shapes) {
-                val id = fileOf(listedBy(shape), shape).id
+                val id = storedFileId(shape)
                 val seen = mutableListOf<String>()
                 var status = HttpStatusCode.OK
                 val engine =
@@ -301,7 +251,7 @@ class SharedWithMeAddressingTest {
     fun `a shared item is renamed in place by id and keeps its shared id`() =
         runTest {
             for (shape in shapes) {
-                val id = fileOf(listedBy(shape), shape).id
+                val id = storedFileId(shape)
                 val requests = mutableListOf<Recorded>()
                 val engine =
                     MockEngine { request ->
@@ -330,7 +280,7 @@ class SharedWithMeAddressingTest {
     fun `a shared item is not moved out of its folder into the own drive`() =
         runTest {
             val shape = shapes[0]
-            val id = fileOf(listedBy(shape), shape).id
+            val id = storedFileId(shape)
             val requests = mutableListOf<Recorded>()
             val engine =
                 MockEngine { request ->
@@ -348,7 +298,7 @@ class SharedWithMeAddressingTest {
     fun `a small update of a shared file replaces it in place in the remote drive and keeps the shared id`() =
         runTest {
             for (shape in shapes) {
-                val id = fileOf(listedBy(shape), shape).id
+                val id = storedFileId(shape)
                 val requests = mutableListOf<Recorded>()
                 val engine =
                     MockEngine { request ->
@@ -381,7 +331,7 @@ class SharedWithMeAddressingTest {
     fun `a large update of a shared file opens its upload session in the remote drive`() =
         runTest {
             val shape = shapes[1]
-            val id = fileOf(listedBy(shape), shape).id
+            val id = storedFileId(shape)
             val requests = mutableListOf<Recorded>()
             val engine =
                 MockEngine { request ->
@@ -422,29 +372,6 @@ class SharedWithMeAddressingTest {
             }
             assertEquals(CapabilityResult.Success(false), provider.verifyItemExists("shared:LEGACYID"))
             assertTrue(requests.isEmpty(), "requests were $requests")
-        }
-
-    @Test
-    fun `an entry that names no remote drive is left out of the listing`() =
-        runTest {
-            val engine =
-                MockEngine { request ->
-                    if (decodedPath(request).endsWith("/sharedWithMe")) {
-                        respond(
-                            """{"value":[{"id":"stub","name":"orphan.txt","size":1,"file":{}},""" +
-                                """{"id":"stub2","name":"ok.txt","size":1,"remoteItem":{"id":"R1","file":{},"parentReference":{"driveId":"D1"}}}]}""",
-                            HttpStatusCode.OK,
-                            jsonHeaders,
-                        )
-                    } else {
-                        respond("""{"value":[],"@odata.deltaLink":"https://graph.microsoft.com/v1.0/me/drive/root/delta?token=T"}""", HttpStatusCode.OK, jsonHeaders)
-                    }
-                }
-            val provider = providerWith(engine)
-
-            val page = assertIs<CapabilityResult.Success<DeltaPage>>(provider.deltaWithShared(null)).value
-
-            assertEquals(listOf("ok.txt"), page.items.map { it.name })
         }
 
     @Test
