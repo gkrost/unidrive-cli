@@ -19,6 +19,8 @@ class LinuxSecretServiceCredentialProtectorTest {
     private val labels = Files.createDirectory(dir.resolve("labels"))
     private val unavailable = dir.resolve("unavailable")
     private val hang = dir.resolve("hang")
+    private val locked = dir.resolve("locked")
+    private val prompt = dir.resolve("prompt")
     private val executable = dir.resolve("secret-tool")
 
     @BeforeTest
@@ -31,6 +33,11 @@ class LinuxSecretServiceCredentialProtectorTest {
             set -eu
             [ ! -e '$unavailable' ] || { echo 'secret-tool: Cannot autolaunch D-Bus without X11' >&2; exit 1; }
             [ ! -e '$hang' ] || exec sleep 20
+            # A locked keyring (#1412): a search with no match is answered without unlocking anything, as gnome-keyring
+            # does, while a write, or a read of an item that exists, needs the unlock. `locked` refuses it at once (no
+            # prompter on a headless host); `prompt` waits for an unlock prompt nobody answers.
+            [ ! -e '$prompt' ] || [ "${'$'}1" != store ] || exec sleep 20
+            [ ! -e '$locked' ] || [ "${'$'}1" != store ] || { echo 'secret-tool: Cannot create an item in a locked collection' >&2; exit 1; }
             command="${'$'}1"
             shift
             # Items are keyed by the full (application, credential, revision) tuple, as the Secret Service matches them;
@@ -45,6 +52,7 @@ class LinuxSecretServiceCredentialProtectorTest {
               lookup)
                 item="${'$'}2.${'$'}4.${'$'}6"
                 [ -f '$state'/"${'$'}item" ] || exit 1
+                [ ! -e '$locked' ] || { echo 'secret-tool: Cannot get secret of a locked object' >&2; exit 1; }
                 cat '$state'/"${'$'}item"
                 ;;
               clear)
@@ -198,6 +206,78 @@ class LinuxSecretServiceCredentialProtectorTest {
         Files.createFile(unavailable)
         val absent = LinuxAtRestCredentialProtector(LinuxSecretServiceCredentialProtector(executable.toString()))
         assertEquals("other-secret", absent.protect("/profile/token.json", "other-secret"))
+    }
+
+    // #1412: a locked gnome-keyring answers a lookup that has no match, so only a write tells it from an open one.
+    @Test
+    fun `a locked keyring that refuses a write is not reported reachable`() {
+        Files.createFile(locked)
+
+        assertFalse(LinuxSecretServiceCredentialProtector(executable.toString()).isReachable())
+        assertFalse(Files.list(state).use { it.findAny().isPresent }, "the probe leaves no entry")
+    }
+
+    @Test
+    fun `a keyring waiting on its unlock prompt is not reported reachable once the timeout passes`() {
+        Files.createFile(prompt)
+
+        assertFalse(LinuxSecretServiceCredentialProtector(executable.toString(), timeoutSeconds = 1).isReachable())
+    }
+
+    @Test
+    fun `a hung secret-tool is not reported reachable once the timeout passes`() {
+        Files.createFile(hang)
+
+        assertFalse(LinuxSecretServiceCredentialProtector(executable.toString(), timeoutSeconds = 1).isReachable())
+    }
+
+    @kotlinx.serialization.Serializable
+    private data class Tok(val access: String, val refresh: String)
+
+    private val token = Tok("access-token-value", "refresh-token-secret")
+
+    /** The OneDrive token store as the Linux default builds it, over this fake `secret-tool`, with no vault key. */
+    private fun tokenStore(profile: java.nio.file.Path, tool: java.nio.file.Path = executable, timeoutSeconds: Long = 10): CredentialStore<Tok> {
+        val atRest = LinuxAtRestCredentialProtector(LinuxSecretServiceCredentialProtector(tool.toString(), timeoutSeconds))
+        return CredentialStore(profile, "token.json", kotlinx.serialization.serializer<Tok>(), protector = KeyedCredentialProtector(atRest) { CredentialSeal.Snapshot() })
+    }
+
+    private fun plainTokenProfile(): java.nio.file.Path =
+        Files.createDirectory(dir.resolve("profile")).also { CredentialStore(it, "token.json", kotlinx.serialization.serializer<Tok>()).save(token) }
+
+    // #1412, as seen on a headless host: gnome-keyring installed, its login keyring locked, no one to unlock it.
+    @Test
+    fun `on a host with a locked keyring a plain token loads without the secret-service switch`() {
+        val profile = plainTokenProfile()
+        val before = Files.readString(profile.resolve("token.json"))
+        Files.createFile(locked)
+
+        assertEquals(token, tokenStore(profile).load())
+        assertEquals(before, Files.readString(profile.resolve("token.json")), "the file stays as it was")
+    }
+
+    @Test
+    fun `on a host with a locked keyring a refreshed token is saved, not refused`() {
+        val profile = plainTokenProfile()
+        Files.createFile(locked)
+        val refreshed = token.copy(access = "access-after-refresh")
+
+        tokenStore(profile).save(refreshed)
+
+        assertEquals(refreshed, tokenStore(profile).load())
+        assertEquals(AtRestProtection.PLAINTEXT, AtRestProtection.ofFile(profile.resolve("token.json")))
+        assertFalse(Files.list(state).use { it.findAny().isPresent }, "nothing reached the keyring")
+    }
+
+    @Test
+    fun `a plain token loads when secret-tool is missing, has no session bus or hangs`() {
+        val profile = plainTokenProfile()
+        assertEquals(token, tokenStore(profile, dir.resolve("no-such-tool")).load(), "secret-tool missing")
+        Files.createFile(unavailable)
+        assertEquals(token, tokenStore(profile).load(), "no D-Bus session")
+        Files.delete(unavailable)
+        Files.createFile(hang)
+        assertEquals(token, tokenStore(profile, timeoutSeconds = 1).load(), "hung secret-tool")
     }
 
     @Test
