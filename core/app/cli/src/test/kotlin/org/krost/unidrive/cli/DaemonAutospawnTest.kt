@@ -898,10 +898,11 @@ class DaemonAutospawnTest {
         assertTrue(first.waitFor(10, java.util.concurrent.TimeUnit.SECONDS), "the first child ended")
         assertEquals("the previous run's output\n", Files.readString(dir.resolve("spawn.log.previous")), "the previous console log survives")
         assertEquals("new-run\n", Files.readString(log), "the new log is where the old code put it")
-        // A second start gives way: one generation of previous console log is kept.
+        // A second start: two generations of previous console log are kept.
         val second = startDetached(listOf("sh", "-c", "echo second-run"), log)
         assertTrue(second.waitFor(10, java.util.concurrent.TimeUnit.SECONDS), "the second child ended")
         assertEquals("new-run\n", Files.readString(dir.resolve("spawn.log.previous")))
+        assertEquals("the previous run's output\n", Files.readString(dir.resolve("spawn.log.previous.2")), "a second generation is kept (#1455)")
         assertEquals("second-run\n", Files.readString(log))
     }
 

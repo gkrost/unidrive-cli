@@ -231,8 +231,8 @@ class DaemonRuntime(
     // gkrost/unidrive-cli#860: the hold of the row-adding hydration verbs across a live scope change (ScopeWriteGate).
     private val scopeWriteGate = org.krost.unidrive.engine.ScopeWriteGate()
 
-    private var lock: ProcessLock? = null
-    private var db: StateDatabase? = null
+    internal var lock: ProcessLock? = null
+    internal var db: StateDatabase? = null
 
     /** gkrost/unidrive-cli#581: set when a mount-mode start found state.db corrupt and moved it aside; reported by daemon.status. */
     @Volatile private var stateRecovery: StateDbRecovery? = null
@@ -1178,18 +1178,18 @@ class DaemonRuntime(
         }
     }
 
-    private val phases = ShutdownPhases({ log.info(it) })
-    private fun cleanup() {
-        phases.phase("ipc-close") { runCatching { ipcServer?.close() } }
+    internal var phases = ShutdownPhases({ log.info(it) }, debug = { msg, t -> log.debug(msg, t) })
+    internal var closeDatabase: (StateDatabase) -> Unit = { it.close() } // test seam
+    internal fun cleanup() {
+        phases.quietly("ipc-close") { ipcServer?.close() }
         ipcServer = null
-        // gkrost/unidrive-cli#455: the provider's notification channel and HTTP client end with the daemon, not with the JVM:
-        // an in-process restart (and every test) would otherwise keep them open.
-        phases.phase("provider-close") { servingProvider?.let { provider -> runCatching { provider.close() }.onFailure { log.debug("closing the provider failed", it) } } }
+        // gkrost/unidrive-cli#455: the provider's notification channel and HTTP client end with the daemon, not with the JVM: an in-process restart (and every test) would otherwise keep them open.
+        phases.quietly("provider-close") { servingProvider?.close() }
         servingProvider = null
-        phases.phase("quota-persist") { runCatching { quotaMonitor.retryQuotaPersist(db) } }
-        phases.phase("database-close") { runCatching { db?.close() } }
+        phases.quietly("quota-persist") { quotaMonitor.retryQuotaPersist(db) }
+        phases.quietly("database-close") { db?.let(closeDatabase) }
         db = null
-        phases.phase("lock-release") { runCatching { lock?.unlock() } }
+        phases.quietly("lock-release") { lock?.unlock() }
         lock = null
     }
 

@@ -74,4 +74,34 @@ class ConsoleLogRotationTest {
         assertEquals("run-1", Files.readString(log))
         assertEquals(setOf("daemon-spawn.log"), names())
     }
+
+    @Test
+    fun `a log that cannot be moved leaves every kept generation unchanged`() {
+        for (i in 1..3) start("run-$i")
+        // run-3 is the head, .previous = run-2, .previous.2 = run-1; the head cannot be renamed (held open on Windows).
+        val refuseHead: (java.nio.file.Path, java.nio.file.Path) -> Unit = { from, to ->
+            if (from == log) throw java.nio.file.FileSystemException(from.toString())
+            Files.move(from, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+        preservePreviousConsoleLog(log, CONSOLE_LOG_GENERATIONS, refuseHead)
+        assertEquals("run-3", Files.readString(log))
+        assertEquals("run-2", Files.readString(dir.resolve("daemon-spawn.log.previous")))
+        assertEquals("run-1", Files.readString(dir.resolve("daemon-spawn.log.previous.2")))
+        assertEquals(setOf("daemon-spawn.log", "daemon-spawn.log.previous", "daemon-spawn.log.previous.2"), names())
+    }
+
+    @Test
+    fun `a head whose last move fails is put back under its own name`() {
+        start("run-1")
+        start("run-2")
+        val previous = dir.resolve("daemon-spawn.log.previous")
+        val refuseLast: (java.nio.file.Path, java.nio.file.Path) -> Unit = { from, to ->
+            if (to == previous) throw java.nio.file.FileSystemException(to.toString())
+            Files.move(from, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+        preservePreviousConsoleLog(log, CONSOLE_LOG_GENERATIONS, refuseLast)
+        assertEquals("run-2", Files.readString(log))
+        assertFalse(names().any { it.endsWith(".rotating") }, "no .rotating file is left behind")
+        assertEquals("run-1", Files.readString(dir.resolve("daemon-spawn.log.previous.2")))
+    }
 }

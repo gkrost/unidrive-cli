@@ -60,4 +60,29 @@ class ShutdownPhasesTest {
     fun `a phase returns its block's value`() {
         assertEquals(42, phases.phase("x") { 42 })
     }
+
+    @Test
+    fun `a swallowed failure is logged as failed and the next phase still runs`() {
+        var ran = false
+        phases.quietly("database-close") { advanceMs(4); error("boom") }
+        phases.quietly("lock-release") { ran = true }
+        assertEquals(true, ran)
+        assertEquals(
+            listOf(
+                "daemon: shutdown phase 'database-close' failed: IllegalStateException in 4 ms",
+                "daemon: shutdown phase 'lock-release' done in 0 ms",
+            ),
+            lines,
+        )
+    }
+
+    @Test
+    fun `a swallowed failure hands its throwable to the debug sink`() {
+        val seen = mutableListOf<Pair<String, Throwable>>()
+        val p = ShutdownPhases({ lines += it }, { nanos }, { m, t -> seen += m to t })
+        p.quietly("database-close") { error("busy") }
+        assertEquals(1, seen.size)
+        assertEquals("busy", seen[0].second.message)
+        assertEquals(true, "database-close" in seen[0].first)
+    }
 }
