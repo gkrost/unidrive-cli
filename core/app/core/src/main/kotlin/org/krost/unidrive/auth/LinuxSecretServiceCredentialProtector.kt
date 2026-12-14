@@ -46,19 +46,28 @@ class LinuxSecretServiceCredentialProtector(
     }
 
     /**
-     * Whether the Secret Service answers at all, by looking up an entry that cannot exist. "No such entry" is an answer;
-     * a missing `secret-tool`, no D-Bus session or a store that cannot be unlocked is not. Can take up to
-     * [timeoutSeconds] while a keyring waits for its unlock prompt.
+     * Whether the Secret Service takes a write, by the round trip [protect] makes: a throwaway entry (a random value,
+     * no credential) stored, read back and cleared. A lookup alone cannot tell (#1412): a locked gnome-keyring answers a
+     * search that has no match without unlocking anything, and only the write then fails. A missing `secret-tool`, no
+     * D-Bus session or a keyring that is locked is "no". Can take up to [timeoutSeconds] per step while a keyring waits
+     * for its unlock prompt.
      */
-    fun isReachable(): Boolean =
+    fun isReachable(): Boolean {
+        val key = keyFor(PROBE_ID)
+        val revision = UUID.randomUUID().toString()
         try {
-            lookup(keyFor(PROBE_ID), UUID.randomUUID().toString())
-            true
-        } catch (_: CredentialBackendUnavailableException) {
-            false
-        } catch (e: CredentialProtectionException) {
-            e.message == NO_ENTRY_MESSAGE
+            run(storeArgs(key, revision), revision)
+        } catch (_: CredentialProtectionException) {
+            return false
         }
+        return try {
+            lookup(key, revision) == revision
+        } catch (_: CredentialProtectionException) {
+            false
+        } finally {
+            runCatching { clear(key, revision) }
+        }
+    }
 
     private fun lookup(key: String, revision: String): String =
         run(listOf("lookup", "application", FrozenNames.SECRET_SERVICE_APPLICATION, "credential", key, "revision", revision), "")

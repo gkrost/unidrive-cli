@@ -38,11 +38,13 @@ What the code on the default branch does, so that a report can say what it chang
   on Windows (DPAPI) and macOS (Keychain) by default, and a `token.json` written earlier is protected the first time it
   is read; a front-end that embeds the engine can pass its own `CredentialProtector`. On Linux they go to the Secret
   Service where one answers (a plaintext `token.json` is moved there the next time it is read). Where none answers (a
-  headless daemon, no `secret-tool`, no D-Bus session), the token stays in `token.json` in the profile folder: written
-  atomically, owner-only (`0600` in a `0700` folder on POSIX), not encrypted; the engine logs that once, `unidrive
-  doctor` reports it as a warning, and a sign-in or `profile add` says so in its answer. Plain text is written only
-  where no store answered: a store that answered and then refuses a write fails the write, and a file already kept in
-  the store is not replaced by a plain copy while the store cannot be asked (a "no" is asked again after five minutes).
+  headless daemon, no `secret-tool`, no D-Bus session, a locked keyring), the token stays in `token.json` in the
+  profile folder: written atomically, owner-only (`0600` in a `0700` folder on POSIX), not encrypted; the engine logs
+  that once, `unidrive doctor` reports it as a warning, and a sign-in or `profile add` says so in its answer. Plain
+  text is written only where no store answered: a store that answered and then refuses a write fails the write, and a
+  file already kept in the store is not replaced by a plain copy while the store cannot be asked (a "no" is asked again
+  after five minutes). A plaintext `token.json` whose move into the store fails on read is still loaded as it is, made
+  owner-only, with one warning per read.
   A token or field kept in the Secret Service needs the user's session bus and an unlocked keyring to be read: a daemon
   started without them waits for a token (as for Internxt), and refuses a `config.toml` field with a retryable error
   naming the field. The provider secret fields of

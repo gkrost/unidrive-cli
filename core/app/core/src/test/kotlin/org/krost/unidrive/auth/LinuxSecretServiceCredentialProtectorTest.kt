@@ -186,7 +186,7 @@ class LinuxSecretServiceCredentialProtectorTest {
         assertTrue(error is CredentialBackendUnavailableException, "a timeout may pass: it is a temporary failure")
     }
 
-    // #1174: the Linux at-rest default asks this before it writes to the store; the probe reads and writes nothing.
+    // #1174: the Linux at-rest default asks this before it writes to the store; the probe leaves nothing behind (#1412).
     @Test
     fun `the reachability probe tells a store that answers from one that cannot be asked`() {
         assertTrue(LinuxSecretServiceCredentialProtector(executable.toString()).isReachable(), "no such entry is an answer")

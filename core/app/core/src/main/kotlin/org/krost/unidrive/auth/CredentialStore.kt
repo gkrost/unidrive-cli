@@ -56,7 +56,7 @@ public class CredentialStore<T>(
             if (migrate && decoded != null && !decoded.protected) {
                 // Protect even malformed legacy content before parsing it, so migration does not depend on valid
                 // JSON. The decoded text, not the raw file: a re-seal rewrites a value protected by another layer.
-                saveSerialized { decoded.plaintext }
+                upgradeOrKeepPlain(raw, decoded.plaintext)
             }
             val parsed = json.decodeFromString(serializer, decoded?.plaintext ?: raw)
             if (!validate(parsed)) {
@@ -83,6 +83,26 @@ public class CredentialStore<T>(
         } catch (e: Exception) {
             log.warn("Failed to load credentials from {}: {}", file, e.message)
             throw e
+        }
+    }
+
+    /**
+     * #1412: a plain file whose protection upgrade the backend refuses (a locked keyring that still answered the probe)
+     * loads as it is, made owner-only, with one WARN; the write never happened, so nothing is downgraded. Any other
+     * failure throws as before: a protected value whose rewrite fails, the vault-locked policy, a folder or file that
+     * cannot be made owner-only.
+     */
+    private fun upgradeOrKeepPlain(
+        raw: String,
+        plaintext: String,
+    ) {
+        try {
+            saveSerialized { plaintext }
+        } catch (e: CredentialBackendUnavailableException) {
+            if (AtRestProtection.of(raw) != AtRestProtection.PLAINTEXT) throw e
+            OwnerOnly.requireFile(file)
+            // The message, as the "Failed to load" line below logged it before; never the value.
+            log.warn("Credential file at {} stays unencrypted: protecting it failed ({}); loaded as it is", file, e.message)
         }
     }
 

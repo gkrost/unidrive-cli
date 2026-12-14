@@ -18,9 +18,10 @@ import java.nio.file.Path
  *   is not "signed out"). A value without the reference reads as unprotected while a store answers, so the
  *   rewrite moves it into the store; with no store it reads as protected, so it is not rewritten on every read.
  *
- * [reachable] (a `secret-tool` lookup, up to its timeout on a keyring waiting for an unlock prompt) is asked at
- * the first [protect], [decode] of a plain value or [delete]; "yes" is kept for the process, "no" for
- * [retryNoAfterMs], so a daemon started before the keyring was unlocked finds it later.
+ * [reachable] (a `secret-tool` store, lookup and clear round trip, so a locked keyring is a "no" (#1412); up to its
+ * timeout on a keyring waiting for an unlock prompt) is asked at the first [protect], [decode] of a plain value or
+ * [delete]; "yes" is kept for the process, "no" for [retryNoAfterMs], so a daemon started before the keyring was
+ * unlocked finds it later.
  */
 public class LinuxAtRestCredentialProtector(
     private val store: CredentialProtector = LinuxSecretServiceCredentialProtector(),
