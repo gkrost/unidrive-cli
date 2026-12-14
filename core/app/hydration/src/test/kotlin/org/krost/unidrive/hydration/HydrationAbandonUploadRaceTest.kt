@@ -30,6 +30,8 @@ import kotlin.test.assertNotNull
  *    new file at the old path is not deleted from under it: busy, nothing abandoned.
  * 2. Paused, the delete cancels the file's waiting upload (test drive 3) and waits for it to stop before the abandon, so a session
  *    create already on the wire is on record when the provider looks.
+ * 3. The wait for the cancelled upload is bounded: a cleanup that does not end (a stalled subscriber) answers busy, nothing is
+ *    abandoned, and the delete goes through when asked again after the upload stopped.
  */
 class HydrationAbandonUploadRaceTest {
     private class Recording(
@@ -39,6 +41,9 @@ class HydrationAbandonUploadRaceTest {
 
         // When set, an upload records its start, waits to be cancelled, and records its end only after a suspension.
         var holdUntilCancelled = false
+
+        // When set, the cancelled upload's cleanup waits for it (a stalled event subscriber behind the worker's last emit).
+        var cleanupGate: CompletableDeferred<Unit>? = null
 
         override suspend fun upload(
             localPath: Path,
@@ -53,6 +58,7 @@ class HydrationAbandonUploadRaceTest {
                 awaitCancellation()
             } finally {
                 withContext(NonCancellable) {
+                    cleanupGate?.await()
                     yield()
                     events += "upload ended at $remotePath"
                 }
@@ -142,5 +148,24 @@ class HydrationAbandonUploadRaceTest {
                 provider.events,
                 "the abandon looks only after the cancelled upload stopped",
             )
+        }
+
+    @Test
+    fun `a paused delete whose cancelled upload does not stop answers busy and abandons nothing`() =
+        runTest {
+            val provider = Recording().apply { holdUntilCancelled = true; cleanupGate = CompletableDeferred() }
+            val (hydration, db, engine) = env(provider)
+            hydration.writeNew("/new.bin")
+            runCurrent()
+            MountEngine.over(engine).pause.pause("test", auto = false)
+
+            assertEquals(UnlinkResult.Busy, hydration.unlink("/new.bin"), "the wait is bounded")
+            assertEquals(emptyList(), provider.events.filter { it.startsWith("abandon") }, "nothing is abandoned while the upload may still record its session")
+            assertNotNull(db.getEntry("/new.bin"))
+
+            provider.cleanupGate!!.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(UnlinkResult.Ok, hydration.unlink("/new.bin"), "asked again once the upload stopped")
+            assertEquals(listOf("abandon /new.bin"), provider.events.filter { it.startsWith("abandon") })
         }
 }

@@ -3181,7 +3181,7 @@ class HydrationImpl(
         if (entry.remoteId != null || !pause.isPaused) return false
         val workers = uploadSlots[entry.path]?.jobs?.toList().orEmpty()
         if (!cancelUpload(entry.path)) return false
-        workers.forEach { it.join() }
+        if (withTimeoutOrNull(5_000) { workers.forEach { it.join() } } == null) return false
         return true
     }
 
