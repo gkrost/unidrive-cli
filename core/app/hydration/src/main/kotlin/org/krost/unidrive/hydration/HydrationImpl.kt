@@ -365,8 +365,7 @@ class HydrationImpl(
         // (set before the failed event goes out, cleared when the backoff ends); null otherwise. Read by the status.
         @Volatile var retryAtMs: Long? = null
 
-        // gkrost/universal-drive-core#1385: the path the slot's running transfer attempt uploads to; a rename rekeys the slot, not
-        // the attempt. Null between attempts (one attempt at a time: the slot serializes them).
+        // gkrost/universal-drive-core#1385: the path the running attempt uploads to (a rename rekeys the slot, not it); null between.
         @Volatile var attemptPath: String? = null
 
         suspend fun <T> attempting(path: String, attempt: suspend () -> T): T {
@@ -3065,9 +3064,8 @@ class HydrationImpl(
 
     // archive#1199: a delete through this verb may come from the CLI (`unidrive rm`), not from the client that shows the
     // mount, and a provider whose listing lags a trash never reports it back. The subscribers learn of it here.
-    // The delete is done by now, so the announcement may wait for a subscriber, never the reply: the mount has no deadline on a
-    // request. It goes out at once while the buffer has room, as before the reply. While a subscriber keeps the buffer full it
-    // waits on the scope and goes out when the subscriber moves; it is not dropped (gkrost/unidrive-cli#746 finding 8).
+    // The delete is done, so the announcement may wait for a subscriber, never the reply (the mount has no deadline on a request):
+    // out at once while the buffer has room, else on the scope until a subscriber moves; never dropped (gkrost/unidrive-cli#746 f8).
     private fun announceRemoved(path: String) {
         val event = HydrationEvent.ViewInvalidated(paths = listOf(path.trimEnd('/').ifEmpty { "/" }))
         if (!stampingEvents.tryEmit(event)) recoveryUploadScope.launch { stampingEvents.emit(event) }
@@ -3185,8 +3183,7 @@ class HydrationImpl(
         if (entry.remoteId != null || !pause.isPaused) return false
         val workers = uploadSlots[entry.path]?.jobs?.toList().orEmpty()
         if (!cancelUpload(entry.path)) return false
-        if (withTimeoutOrNull(5_000) { workers.forEach { it.join() } } == null) return false
-        return true
+        return withTimeoutOrNull(5_000) { workers.forEach { it.join() } } != null
     }
 
     // gkrost/universal-drive-core#1385: whether a transfer attempt of any slot is running at [path] (see [UploadSlot.attemptPath]).
