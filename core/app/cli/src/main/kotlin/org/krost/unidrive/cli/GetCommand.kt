@@ -87,9 +87,7 @@ class GetCommand : Callable<Int> {
                     val prefix = if (normalizedPath.endsWith("/")) normalizedPath else "$normalizedPath/"
                     val candidates = db.getEntriesByPrefix(prefix).filterNot { it.isFolder }
                     val excludedCount = candidates.count { guard.isExcludedPath(it.path, false) }
-                    // #1450: a link or a directory at the path is left alone, as for a single file.
-                    val (blocked, wanted) =
-                        refuseOccupied(candidates.filterNot { guard.isExcludedPath(it.path, false) }, placeholder)
+                    val (blocked, wanted) = refuseOccupied(candidates, placeholder) { guard.isExcludedPath(it, false) }
                     exitCode = minOf(blocked, SKIPPED_EXIT)
                     val children =
                         wanted.filter { child ->
@@ -246,11 +244,14 @@ private fun occupiedByNonFile(local: java.nio.file.Path): Boolean =
     java.nio.file.Files.exists(local, java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
         !java.nio.file.Files.isRegularFile(local, java.nio.file.LinkOption.NOFOLLOW_LINKS)
 
+// #1450: a link or a directory at a child's path is left alone, as for a single file. Returns the refused count and the rest.
 private fun refuseOccupied(
     files: List<org.krost.unidrive.sync.model.SyncEntry>,
     placeholder: PlaceholderManager,
+    excluded: (String) -> Boolean,
 ): Pair<Int, List<org.krost.unidrive.sync.model.SyncEntry>> {
-    val (blocked, wanted) = files.partition { occupiedByNonFile(placeholder.resolveLocal(it.path)) }
+    val (blocked, wanted) =
+        files.filterNot { excluded(it.path) }.partition { occupiedByNonFile(placeholder.resolveLocal(it.path)) }
     blocked.forEach { refuseNonFile(it.path) }
     return blocked.size to wanted
 }
