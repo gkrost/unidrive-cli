@@ -54,16 +54,22 @@ private const val SHORT_REPLY_TIMEOUT_MS = 120_000L
 // trash, the backups. Their items are elsewhere in the drive, or not the drive's at all.
 private val NAMESPACE_ROOT_MEMBERS = listOf("view", "trash_root", "backups_root")
 
-private class MountHydration(
+internal class MountHydration(
     private val main: Main,
     private val verb: String,
 ) {
     private val profile = main.resolveCurrentProfile().name
     private val endpoint = IpcEndpoint(IpcServer.defaultSocketPath(profile), main.providerConfigDir(), profile)
-    private val nothing = if (verb == "free") "nothing was freed" else "nothing was downloaded"
+    private val nothing =
+        when (verb) {
+            "free" -> "nothing was freed"
+            "get" -> "nothing was downloaded"
+            "pin" -> "nothing was pinned"
+            else -> "nothing was changed"
+        }
 
     /** The daemon's answer to one request, or the exit code once the problem has been said. */
-    private sealed interface Answer {
+    sealed interface Answer {
         class Ok(val json: JsonObject) : Answer
 
         class Refused(val token: String, val message: String?) : Answer
@@ -81,6 +87,10 @@ private class MountHydration(
             }
         if (entry.flag("folder")) {
             System.err.println("free: '$path' is a folder; free frees one file at a time, and nothing was freed.")
+            return 1
+        }
+        pinningRule(main, path)?.let { rule ->
+            System.err.println("free: '$path' is pinned by rule '$rule'; unpin it first. Nothing was freed.")
             return 1
         }
         return when (val r = ask("hydration.dehydrate", path, SHORT_REPLY_TIMEOUT_MS)) {
@@ -214,7 +224,7 @@ private class MountHydration(
     }
 
     // archive#142: the first client starts the profile's daemon. Null when one serves; else the exit code, said already.
-    private fun startDaemon(): Int? =
+    fun startDaemon(): Int? =
         DaemonAutospawn.ensureDaemonRunning(
             profileName = profile,
             configDir = main.providerConfigDir(),
@@ -236,7 +246,7 @@ private class MountHydration(
         return ask("hydration.stat", path, SHORT_REPLY_TIMEOUT_MS)
     }
 
-    private fun ask(
+    fun ask(
         requestVerb: String,
         path: String,
         timeoutMs: Long,
@@ -277,7 +287,7 @@ private class MountHydration(
         return 1
     }
 
-    private fun refusal(
+    fun refusal(
         r: Answer.Refused,
         path: String,
     ): Int {

@@ -75,6 +75,9 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `not_parent_gone` | bare |
 | `too_many_ids` | bare |
 | `create_failed` | bare |
+| `missing_pattern` | bare |
+| `invalid_pattern` | bare |
+| `no_such_rule` | bare |
 | `provider_error` | bare |
 | `sweep_required` | bare |
 | `sweep_unknown` | bare |
