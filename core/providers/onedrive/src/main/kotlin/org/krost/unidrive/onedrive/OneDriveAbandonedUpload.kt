@@ -29,7 +29,8 @@ internal suspend fun GraphApiService.abandonNewUpload(remotePath: String) {
             if (e.statusCode == 404 || isTerminal(e)) return
             throw e
         }
-    if (item.id != reserved || item.isFolder || item.file == null || item.size != 0L || item.eTag == null) return
+    val emptyFile = !item.isFolder && item.file != null && item.size == 0L
+    if (item.id != reserved || !emptyFile || item.eTag == null) return
     try {
         deleteItem(item.id, item.eTag)
     } catch (e: GraphApiException) {
