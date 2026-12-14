@@ -9,6 +9,7 @@ internal class ShutdownPhases(
     private val info: (String) -> Unit,
     @PublishedApi internal val nowNanos: () -> Long = System::nanoTime,
 ) {
+    @Suppress("TooGenericExceptionCaught")
     inline fun <T> phase(
         name: String,
         block: () -> T,
