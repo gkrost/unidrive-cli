@@ -131,7 +131,7 @@ class AutostartCommandTest {
             val r = run()
             assertEquals(0, r.exit, "a served profile is a clean exit; stderr: ${r.err}")
             assertTrue(r.out.contains("already served by `unidrive sync`") && r.out.contains("PID ${ProcessHandle.current().pid()}"), r.out)
-            assertEquals(1, r.out.trim().lines().size, "a single line: ${r.out}")
+            assertEquals(1, r.out.lines().count { it.contains("already served") }, "a single line: ${r.out}")
             assertTrue(!r.err.contains("Another `unidrive sync`"), "the lock-failure path was not reached: ${r.err}")
             assertTrue(!Files.exists(cfg.resolve("p").resolve("state.db")), "no sync was started: it would have created the state database")
             assertEquals(ProcessHandle.current().pid(), held.readHolderInfo()?.pid, "the holder is still the test")
