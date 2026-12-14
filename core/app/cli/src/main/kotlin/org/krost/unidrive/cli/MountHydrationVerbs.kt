@@ -18,7 +18,8 @@ import java.io.IOException
  * daemon running they start it first, as `mount` and `refresh` do (owner decision 2026-12-14); a profile another
  * process holds starts nothing. `get <folder>` hydrates each file below it once; those copies stay evictable.
  * `free <folder>` is refused, as on a mirror profile. The daemon's own refusals apply: `dehydrate` answers `busy`
- * while a handle is open, a transfer runs, or the copy is the only one; `busy` exits [BUSY_EXIT] so a script can retry.
+ * while a handle is open, a transfer runs, or the copy holds changes the cloud has not received; `busy` exits [BUSY_EXIT]
+ * so a script can retry. `--concurrency` and `--delay-ms` of `get` apply to a folder's files as on a mirror profile.
  */
 internal fun Main.mountRouteOrMirror(
     verb: String,
@@ -32,19 +33,26 @@ internal fun Main.mountRouteOrMirror(
 internal fun mountGet(
     main: Main,
     rawPath: String,
-): Int = MountHydration(main, "get").get(LsCommand.normalizeLsPath(rawPath))
+    concurrency: Int,
+    delayMs: Long,
+): Int = MountHydration(main, "get").get(LsCommand.normalizeLsPath(rawPath), concurrency, delayMs)
 
 internal fun mountFree(
     main: Main,
     rawPath: String,
 ): Int = MountHydration(main, "free").free(LsCommand.normalizeLsPath(rawPath))
 
-/** A refusal that passes by itself (busy, paused): EX_TEMPFAIL. */
+/** A refusal that is worth retrying later (busy, paused): EX_TEMPFAIL. */
 internal const val BUSY_EXIT: Int = 75
 
-// How long a hydration.hydrate may take: a large file is a long download, and closing the connection cancels it.
-private const val HYDRATE_REPLY_TIMEOUT_MS = 24L * 60 * 60 * 1000
+// How long one hydration.hydrate is waited for. Closing the connection cancels the download, so this bounds a single
+// file's download; the daemon's own stall watchdog ends a download that stops moving long before it.
+private const val HYDRATE_REPLY_TIMEOUT_MS = 4L * 60 * 60 * 1000
 private const val SHORT_REPLY_TIMEOUT_MS = 120_000L
+
+// The list-entry members that mark the root of a namespace a folder walk does not enter: a view (Recents, Shared, ...), the
+// trash, the backups. Their items are elsewhere in the drive, or not the drive's at all.
+private val NAMESPACE_ROOT_MEMBERS = listOf("view", "trash_root", "backups_root")
 
 private class MountHydration(
     private val main: Main,
@@ -82,7 +90,11 @@ private class MountHydration(
         }
     }
 
-    fun get(path: String): Int {
+    fun get(
+        path: String,
+        concurrency: Int,
+        delayMs: Long,
+    ): Int {
         startDaemon()?.let { return it }
         val entry =
             if (path == "/") {
@@ -94,52 +106,109 @@ private class MountHydration(
                     is Answer.Stop -> return stat.exit
                 }
             }
-        if (path == "/" || entry.flag("folder")) return getFolder(path)
+        if (path == "/" || entry.flag("folder")) return getFolder(path, concurrency, delayMs)
         if (entry.flag("excluded")) {
             System.err.println("get: skipped excluded item: $path")
             return GetCommand.EXCLUDED_EXIT
         }
         return when (val r = ask("hydration.hydrate", path, HYDRATE_REPLY_TIMEOUT_MS)) {
-            is Answer.Ok -> 0.also { println("Downloaded $path") }
+            is Answer.Ok -> 0.also { println(if (entry.flag("hydrated")) "Already local: $path" else "Downloaded $path") }
             is Answer.Refused -> refusal(r, path)
             is Answer.Stop -> r.exit
         }
     }
 
-    // Each file below [folder] once, in the daemon's listing; one that fails is named and the rest go on.
-    private fun getFolder(folder: String): Int {
-        val files = mutableListOf<String>()
+    // Each file below [folder] once, in the daemon's listing, [concurrency] at a time and [delayMs] apart; one that fails is
+    // named and the rest go on. Only real folders are walked: a view's root (Recents, Shared, ...), the trash and the backups
+    // list items that live elsewhere or are not this drive's, and every entry must lie below the folder that listed it.
+    private fun getFolder(
+        folder: String,
+        concurrency: Int,
+        delayMs: Long,
+    ): Int {
+        val walk =
+            when (val w = walk(folder)) {
+                is Walk.Stop -> return w.exit
+                is Walk.Done -> w
+            }
+        val outcomes = hydrateAll(walk.files.map { it.first }, concurrency, delayMs)
+        outcomes.firstNotNullOfOrNull { (it as? Answer.Stop)?.exit }?.let { return it }
+        val failed = outcomes.count { it is Answer.Refused }
+        val local = walk.files.count { it.second }
+        val fetched = walk.files.size - failed - local
+        val listed = if (walk.incomplete.isEmpty()) "" else " listed so far"
+        println(
+            "Fetched $fetched of the ${walk.files.size} file(s)$listed under $folder into the daemon's cache " +
+                "($local already local, $failed skipped, ${walk.excluded} excluded); the cache keeps them until it needs the room.",
+        )
+        if (walk.incomplete.isNotEmpty()) {
+            System.err.println("get: the daemon's listing of ${walk.incomplete.joinToString()} is not complete yet (its first scan still runs); run get again later.")
+            return GetCommand.SKIPPED_EXIT
+        }
+        return if (failed > 0) GetCommand.SKIPPED_EXIT else 0
+    }
+
+    private sealed interface Walk {
+        class Done(val files: List<Pair<String, Boolean>>, val excluded: Int, val incomplete: List<String>) : Walk
+
+        class Stop(val exit: Int) : Walk
+    }
+
+    // The files below [folder] with whether each is local already, from the daemon's listings; each folder is listed once.
+    private fun walk(folder: String): Walk {
+        val files = mutableListOf<Pair<String, Boolean>>()
+        val incomplete = mutableListOf<String>()
         var excluded = 0
+        val visited = HashSet<String>()
         val pending = ArrayDeque(listOf(folder))
         while (pending.isNotEmpty()) {
             val prefix = pending.removeFirst()
-            val listing =
+            if (!visited.add(prefix)) continue
+            val reply =
                 when (val r = ask("hydration.list", prefix, SHORT_REPLY_TIMEOUT_MS, member = "prefix")) {
-                    is Answer.Ok -> LsCommand.parseListEntries(r.json)
-                    is Answer.Refused -> return refusal(r, prefix)
-                    is Answer.Stop -> return r.exit
+                    is Answer.Ok -> r.json
+                    is Answer.Refused -> return Walk.Stop(refusal(r, prefix))
+                    is Answer.Stop -> return Walk.Stop(r.exit)
                 }
-            for (e in listing) {
+            if ((reply["complete"] as? JsonPrimitive)?.content == "false") incomplete += prefix
+            val below = if (prefix == "/") "/" else "$prefix/"
+            for (e in (reply["entries"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { it as? JsonObject }) {
+                val path = e.text("path") ?: continue
+                if (!path.startsWith(below) || NAMESPACE_ROOT_MEMBERS.any { e.containsKey(it) && e[it] != JsonPrimitive(false) }) continue
                 when {
-                    e.excluded -> excluded++
-                    e.isFolder -> pending.addLast(e.path)
-                    else -> files += e.path
+                    e.flag("excluded") -> excluded++
+                    e.flag("folder") -> pending.addLast(path)
+                    else -> files += path to e.flag("hydrated")
                 }
             }
         }
-        var failed = 0
-        for (file in files) {
-            when (val r = ask("hydration.hydrate", file, HYDRATE_REPLY_TIMEOUT_MS)) {
-                is Answer.Ok -> println("  $file")
-                is Answer.Refused -> {
-                    failed++
-                    println("  $file... skipped (${r.token}${r.message?.let { ": $it" } ?: ""})")
+        return Walk.Done(files, excluded, incomplete)
+    }
+
+    private fun hydrateAll(
+        files: List<String>,
+        concurrency: Int,
+        delayMs: Long,
+    ): List<Answer> {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(concurrency.coerceAtMost(files.size.coerceAtLeast(1)))
+        try {
+            val futures =
+                files.mapIndexed { i, file ->
+                    if (i > 0 && delayMs > 0) Thread.sleep(delayMs) // --delay-ms: the pause between download starts
+                    pool.submit<Answer> {
+                        ask("hydration.hydrate", file, HYDRATE_REPLY_TIMEOUT_MS).also { r ->
+                            when (r) {
+                                is Answer.Ok -> println("  $file")
+                                is Answer.Refused -> println("  $file... skipped (${r.token}${r.message?.let { ": $it" } ?: ""})")
+                                is Answer.Stop -> Unit
+                            }
+                        }
+                    }
                 }
-                is Answer.Stop -> return r.exit
-            }
+            return futures.map { it.get() }
+        } finally {
+            pool.shutdownNow()
         }
-        println("Downloaded ${files.size - failed} of ${files.size} file(s) under $folder ($failed skipped, $excluded excluded)")
-        return if (failed > 0) GetCommand.SKIPPED_EXIT else 0
     }
 
     // archive#142: the first client starts the profile's daemon. Null when one serves; else the exit code, said already.
@@ -189,7 +258,10 @@ private class MountHydration(
             when (reply) {
                 is IpcReply.Line -> reply.text.asJsonObjectOrNull()
                 IpcReply.NotWritten -> return Answer.Stop(notAnswering())
-                IpcReply.Closed, IpcReply.TimedOut -> null
+                IpcReply.TimedOut -> return Answer.Stop(1).also {
+                    System.err.println("$verb: no answer from the daemon for '$path' within ${timeoutMs / 60_000} min; the request was given up. Run $verb again.")
+                }
+                IpcReply.Closed -> null
             } ?: run {
                 System.err.println("$verb: the daemon took the request for '$path' but did not answer; it may still finish.")
                 return Answer.Stop(1)
@@ -212,7 +284,7 @@ private class MountHydration(
                 "unknown_path" -> return 1.also { System.err.println("Not tracked: $path") }
                 "busy" ->
                     if (verb == "free") {
-                        "free: '$path' is open or transferring; nothing was freed. Close it and try again."
+                        "free: '$path' is open, transferring or has changes not yet uploaded; nothing was freed. Close it, or let the upload finish, and try again."
                     } else {
                         "get: '$path' is being moved or written; nothing was downloaded. Try again shortly."
                     }
