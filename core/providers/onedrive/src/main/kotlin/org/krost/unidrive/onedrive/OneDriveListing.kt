@@ -8,7 +8,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 internal class OneDriveListing(
-    private val includeShared: Boolean,
     private val log: Logger,
 ) {
     private val vaultSkips = AtomicLong()
@@ -24,19 +23,14 @@ internal class OneDriveListing(
         // The engine still needs tombstones for tracked items.
         if (item.deleted != null || item.removed != null) return item
         if (item.isRemoteItemOnly) {
-            if (!includeShared) {
-                remoteItemSkips.incrementAndGet()
-                val name = item.name ?: "(unnamed)"
-                if (loggedShortcut.compareAndSet(false, true)) {
-                    log.info("Skipping shortcut item (include_shared is off): {}", name)
-                } else {
-                    log.debug("Skipping shortcut item (include_shared is off): {}", name)
-                }
-                return null
+            remoteItemSkips.incrementAndGet()
+            val name = item.name ?: "(unnamed)"
+            if (loggedShortcut.compareAndSet(false, true)) {
+                log.info("Skipping shortcut item (facets only on remoteItem): {}", name)
+            } else {
+                log.debug("Skipping shortcut item (facets only on remoteItem): {}", name)
             }
-            val remote = checkNotNull(item.remoteItem)
-            // Use the target's facets and keep the shortcut's own identity and placement.
-            return item.copy(size = if (item.size == 0L) remote.size ?: 0L else item.size, folder = remote.folder, file = remote.file)
+            return null
         }
         if (item.isPersonalVault) {
             vaultSkips.incrementAndGet()

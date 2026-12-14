@@ -35,6 +35,8 @@ open class OneDriveProviderFactory(
 ) : ProviderFactory {
     override val id = "onedrive"
 
+    private val retiredKeyWarned = java.util.concurrent.atomic.AtomicBoolean()
+
     override fun describeConnection(
         properties: Map<String, String?>,
         profileDir: Path,
@@ -99,6 +101,13 @@ open class OneDriveProviderFactory(
         val authEndpoint = properties["authority_url"] ?: OneDriveConfig.DEFAULT_AUTH_ENDPOINT
         // archive#111: the socket.io change channel; absent = on, "false" keeps polling only.
         val remoteNotifications = properties["remote_notifications"]?.toBooleanStrictOrNull() ?: true
+        // #1247: include_shared is retired; the key is read only to say so, once, and changes nothing.
+        if (properties["include_shared"] != null && retiredKeyWarned.compareAndSet(false, true)) {
+            org.slf4j.LoggerFactory.getLogger(OneDriveProviderFactory::class.java).warn(
+                "include_shared is retired and has no effect: add a shortcut to My files in OneDrive to sync a shared item; " +
+                    "stored shared: rows stay held, and the local Shared folder can be removed by hand",
+            )
+        }
         val config =
             scopedConfig(tokenPath, authEndpoint, properties).copy(remoteNotifications = remoteNotifications)
         return OneDriveProvider(config)
@@ -450,7 +459,6 @@ open class OneDriveProviderFactory(
             applicationId = applicationIdOf(properties),
             tokenPath = tokenPath,
             authEndpoint = authEndpoint,
-            includeShared = properties["include_shared"]?.toBoolean() ?: false,
             webhookEnabled = properties["webhook"]?.toBoolean() ?: false,
             oauthRedirectHost = OneDriveConfig.resolveRedirectHost(properties[OneDriveConfig.REDIRECT_HOST_KEY]),
             credentialProtector = credentialProtector,

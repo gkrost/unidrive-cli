@@ -54,7 +54,12 @@ internal class UploadReservationStore(
         return reservation.itemId == itemId && Instant.parse(reservation.recordedAt).isAfter(now().minus(MAX_AGE))
     }
 
-    /** Drops the reservation of [remotePath]: an upload to it completed. */
+    /** The id of the item an upload session of this profile reserved at [remotePath], null when none is recorded. */
+    @Synchronized
+    fun reservedId(remotePath: String): String? =
+        store.load()[remotePath]?.takeIf { Instant.parse(it.recordedAt).isAfter(now().minus(MAX_AGE)) }?.itemId
+
+    /** Drops the reservation of [remotePath]: an upload to it completed, or its item was removed. */
     @Synchronized
     fun release(remotePath: String) {
         val map = store.load().toMutableMap()
