@@ -601,6 +601,9 @@ class DaemonRuntimeTest {
                     """{"verb":"trash.purge","ids":["startup-trash-id"]}""",
                     // gkrost/unidrive-cli#1104: answered (not_parent_gone: no row is refused here), never unknown_verb.
                     """{"verb":"uploads.parent_gone.resolve","folder":"/startup","action":"keep_local"}""",
+                    // gkrost/universal-drive-core#1450: the pin rules; an empty state, so the pin matches nothing and the unpin finds it.
+                    """{"verb":"hydration.pin","pattern":"startup/*"}""",
+                    """{"verb":"hydration.unpin","pattern":"startup/*"}""",
                     // issue#796: the vault verbs are registered on every daemon; this runtime has no
                     // vault.enc, so both answer vault_absent (still a reply).
                     """{"verb":"vault.unlock","passphrase":"x"}""",

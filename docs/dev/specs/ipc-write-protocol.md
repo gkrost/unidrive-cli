@@ -746,6 +746,27 @@ answers ok.
 {"ok":false,"error":"provider_error","message":"..."}   the delete failed; the copy stays
 ```
 
+**Pin rules (`hydration.pin`, `hydration.unpin`, write class, gkrost/universal-drive-core#1450).** A pin is a stored rule,
+applied eagerly: `hydration.pin` stores the glob in `pin_rules`, sets `is_pinned` on every file row it matches (the
+matcher and the first-match rule of a mirror profile's pins; folders are never pinned), and queues the download of the
+pinned files without a local copy, one at a time, after the reply. A file is queued once; a file unpinned before its turn
+is skipped; a pause holds the queue until the resume; a file whose download keeps failing is tried at most three times
+in a daemon run. Rows that arrive later (a listing, a poll, a file written through the mount) get the rules too, and a
+daemon start logs the stored rules and applies them before its cache sweep. A pinned row keeps its cache copy when its
+last handle closes, in the budget pass and in the start sweep. A pin that puts the pinned files past the cache budget
+still pins; the reply then names the budget and the overshoot. `hydration.unpin` removes the rule and clears
+`is_pinned` on the rows no other rule matches; their copies fall to the usual reclaim.
+
+```
+{"verb":"hydration.pin","pattern":"docs/*"}
+{"ok":true,"pinned":2,"pinned_bytes":1600}                                          files the rule matches; bytes of all pinned files
+{"ok":true,"pinned":2,"pinned_bytes":1600,"budget_bytes":1000,"over_by_bytes":600}  past the budget (a budget of 0 is unlimited)
+{"verb":"hydration.unpin","pattern":"docs/*"}
+{"ok":true,"unpinned":2}                                                            rows no rule keeps pinned any more
+{"ok":false,"error":"no_such_rule"}                                                 unpin: the rule is not stored
+{"ok":false,"error":"missing_pattern"}  /  "invalid_pattern"                        absent; empty, or not a glob the matcher reads
+```
+
 **Where an item is now (`hydration.locate`, read class, gkrost/unidrive-cli#632).** One answer per remote id, in request
 order. The state is what the provider answers by the id (an item another client moved is still `listed`); the `path` is
 what this daemon's rows hold, which can lag such a move until the next listing, and is `null` when no row names the id.
@@ -1258,6 +1279,8 @@ The token list, with each token's wire form, is generated from the engine's regi
 | `new_path_exists` | rename | destination exists and replace was not asked, or it was asked and the destination or the source is a folder (replace overwrites a file with a file only); also when the provider refuses the move with HTTP 409 (the name is taken in the cloud although no row stood at it), where an older engine answered the provider's free text |
 | `old_path_not_found` / `new_parent_not_found` | rename | row/parent missing |
 | `path_is_folder` / `path_is_file` | unlink/rmdir/open_write_begin | wrong kind |
+| `missing_pattern` / `invalid_pattern` | pin, unpin | no `pattern` member; an empty one, or a glob the matcher cannot build |
+| `no_such_rule` | unpin | no pin rule with that pattern is stored; nothing was changed |
 | `path_is_file` | mkdir with `parents`, create and rename with `create_parents` | a file is at the path or above it (mkdir), or at or above the parent of the new path (create, rename); nothing was made below it (section 3.8) |
 | `not_empty` | rmdir | folder still has children (plain), or a file below holds bytes only this computer has (recursive, archive#1035) |
 | `permanent_unsupported` | unlink, rmdir | `"permanent":true` was asked (section 3.7) and the provider cannot delete for good (no permanent-delete capability); nothing was touched |

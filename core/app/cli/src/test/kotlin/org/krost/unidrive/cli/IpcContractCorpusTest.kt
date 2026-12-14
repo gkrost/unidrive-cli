@@ -121,6 +121,8 @@ class IpcContractCorpusTest {
             "daemon.status", "daemon.pause", "daemon.resume",
             // gkrost/unidrive-cli#860: before any enumeration, so the effect of the narrowing is the empty state's.
             "scope.get", "scope.set",
+            // gkrost/universal-drive-core#1450: an empty state, so a pin matches nothing; before the vault lock.
+            "hydration.pin", "hydration.unpin",
             "metrics.query", "sync.subscribe", "refresh.run", "sync.enumerate",
             "history.list", "history.subscribe", "history.retry", "history.report", "ignore.explain", "share.create", "trash.restore", "trash.list", "trash.empty", "trash.purge",
             // auth.logout deletes the corpus daemon's (absent) credential files and is idempotent; it must
