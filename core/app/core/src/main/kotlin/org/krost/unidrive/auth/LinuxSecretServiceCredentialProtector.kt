@@ -86,28 +86,20 @@ class LinuxSecretServiceCredentialProtector(
             try {
                 run(storeArgs(key, revision, PROBE_LABEL), revision)
                 lookup(key, revision) == revision
-            } catch (e: CredentialProtectionException) {
-                if (e is SecretToolMissing) return SecretServiceState.NOT_INSTALLED
+            } catch (_: SecretToolMissing) {
+                return SecretServiceState.NOT_INSTALLED
+            } catch (_: CredentialProtectionException) {
                 false
             } finally {
                 runCatching { clear(key, revision) }
             }
         return when {
             answered -> SecretServiceState.OK
-            !hasSessionBus() -> SecretServiceState.NO_SESSION_BUS
-            isHeadless() -> SecretServiceState.HEADLESS
+            !hasSessionBus(env) -> SecretServiceState.NO_SESSION_BUS
+            isHeadless(env) -> SecretServiceState.HEADLESS
             else -> SecretServiceState.LOCKED
         }
     }
-
-    private fun hasSessionBus(): Boolean =
-        !env("DBUS_SESSION_BUS_ADDRESS").isNullOrBlank() ||
-            env("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }?.let { java.nio.file.Files.exists(java.nio.file.Path.of(it, "bus")) } == true
-
-    private fun isHeadless(): Boolean =
-        env("DISPLAY").isNullOrBlank() &&
-            env("WAYLAND_DISPLAY").isNullOrBlank() &&
-            env("XDG_SESSION_TYPE")?.lowercase() !in GRAPHICAL_SESSION_TYPES
 
     private fun lookup(key: String, revision: String): String =
         run(listOf("lookup", "application", FrozenNames.SECRET_SERVICE_APPLICATION, "credential", key, "revision", revision), "")
@@ -219,7 +211,6 @@ class LinuxSecretServiceCredentialProtector(
         const val STORED_PREFIX = FrozenNames.CREDENTIAL_PREFIX_SECRET_SERVICE
         private const val PROBE_ID = "unidrive-secret-service-probe"
         private val PROBE_LABEL = "${ProductNames.PRODUCT_NAME} reachability probe"
-        private val GRAPHICAL_SESSION_TYPES = setOf("x11", "wayland", "mir")
         private const val NO_ENTRY_MESSAGE = "Linux Secret Service has no entry for this credential (it was removed); sign in again"
     }
 }
@@ -230,3 +221,14 @@ private class SecretToolMissing(cause: Throwable) :
         "Linux Secret Service is unavailable or locked; install libsecret-tools, unlock the user keyring, and retry",
         cause,
     )
+
+private val GRAPHICAL_SESSION_TYPES = setOf("x11", "wayland", "mir")
+
+private fun hasSessionBus(env: (String) -> String?): Boolean =
+    !env("DBUS_SESSION_BUS_ADDRESS").isNullOrBlank() ||
+        env("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }?.let { java.nio.file.Files.exists(java.nio.file.Path.of(it, "bus")) } == true
+
+private fun isHeadless(env: (String) -> String?): Boolean =
+    env("DISPLAY").isNullOrBlank() &&
+        env("WAYLAND_DISPLAY").isNullOrBlank() &&
+        env("XDG_SESSION_TYPE")?.lowercase() !in GRAPHICAL_SESSION_TYPES
