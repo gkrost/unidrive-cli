@@ -16,24 +16,30 @@ import org.krost.unidrive.hydration.HydrationIpcHandler
  * request sees the unbound state: the socket binds after every handler is registered.
  */
 internal class DaemonHydrationLink {
-    private class Bound(val hydration: HydrationImpl, val ipc: HydrationIpcHandler)
+    private class Bound(val hydration: HydrationImpl, val ipc: HydrationIpcHandler, val pins: MountPins?)
 
     @Volatile private var bound: Bound? = null
 
     /** The bound hydration layer (the one the shutdown joins the uploads of), or null. */
     val hydration: HydrationImpl? get() = bound?.hydration
 
+    /** The pin rules' daemon side (#1450), or null (unbound, or no state database). */
+    val pins: MountPins? get() = bound?.pins
+
     fun bind(
         hydration: HydrationImpl,
         ipc: HydrationIpcHandler,
+        pins: MountPins? = null,
     ) {
         check(bound == null) { "the hydration link is bound once" }
-        bound = Bound(hydration, ipc)
+        bound = Bound(hydration, ipc, pins)
     }
 
     fun hasUploadSlot(path: String): Boolean = bound?.hydration?.hasUploadSlot(path) ?: false
 
     fun dispatchEvent(event: HydrationEvent) {
         bound?.ipc?.dispatchEvent(event)
+        // #1450: rows a pass added or changed get the stored pin rules (a pin is eager on rows that arrive later too).
+        bound?.pins?.onEvent(event)
     }
 }

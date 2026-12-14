@@ -262,6 +262,10 @@ class IpcContractLevelTest {
                 // download writes before `completed`; a read whose download starts over after bytes were visible ends `version_changed`,
                 // and `stream` that is not a flag, or is true without `async`, is refused `invalid_stream`.
                 setOf("capability:hydration.open_read_stream"),
+                // 37 (gkrost/universal-drive-core#1450): the pin rules of a mount profile, `hydration.pin` and `hydration.unpin`
+                // (write class): a stored rule that sets is_pinned and downloads what it matches; a pin past the cache budget names
+                // the budget and the overshoot in its reply.
+                setOf("verb:hydration.pin", "verb:hydration.unpin"),
             )
     }
 }

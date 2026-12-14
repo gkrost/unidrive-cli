@@ -498,7 +498,7 @@ class DaemonRuntime(
                 val sweeps = org.krost.unidrive.hydration.DeleteSweepAuthorizations(ipcTokenDir.resolve(org.krost.unidrive.hydration.DeleteSweepAuthorizations.FILE), deleteSweep = deleteSweep)
                 val hydrationIpc: HydrationIpcHandler? =
                     hydration?.let { h -> // gkrost/unidrive-cli#24: the name_clash guard's first spellings persist in state.db, so a restart keeps them
-                        HydrationIpcHandler(h, spellingsStore = db?.let { StateDbNameSpellingStore(it) }, deleteSweep = deleteSweep, sweeps = sweeps, markedDeleteNeedsSweep = presence.policy == org.krost.unidrive.sync.PresencePolicy.DESTRUCTIVE).also { hydrationLink.bind(h, it) }
+                        HydrationIpcHandler(h, spellingsStore = db?.let { StateDbNameSpellingStore(it) }, deleteSweep = deleteSweep, sweeps = sweeps, markedDeleteNeedsSweep = presence.policy == org.krost.unidrive.sync.PresencePolicy.DESTRUCTIVE).also { hydrationLink.bind(h, it, db?.let { d -> MountPins(d, { p -> h.hydrate(p) }, hydrationCacheMaxBytes, serveScope, pause) }) }
                     }
 
                 // The construction order from here on is explicit: every handler and the poller exist
@@ -557,20 +557,7 @@ class DaemonRuntime(
 
                 db?.let { serveScope.launch(startupIoDispatcher) { it.purgeTombstonesEvery(tombstoneRetentionDays) } } // #607: not at start only
                 if (hydration != null && hydrationIpc != null) {
-                    // archive#450: what a stopped daemon left in the hydration cache (staging temp files, the
-                    // copies of synced files read through the mount) is trimmed to the budget at start.
-                    serveScope.launch {
-                        // archive#678: blocking walk; off the event loop so it cannot delay a stop.
-                        withContext(startupIoDispatcher) {
-                            try {
-                                hydration.sweepCache()
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                log.warn("hydration cache sweep at start failed", e)
-                            }
-                        }
-                    }
+                    launchCacheStart(serveScope, startupIoDispatcher, { hydration.sweepCache() }, hydrationLink.pins) // archive#450, #1450
 
                     // archive#463: a download or upload that succeeded is a provider round trip that worked, so it cuts
                     // the poller's back-off short. A read served from the warm cache touched no network and does
@@ -578,6 +565,7 @@ class DaemonRuntime(
                     serveScope.launch {
                         hydration.events.collect {
                             hydrationIpc.dispatchEvent(it)
+                            hydrationLink.pins?.onEvent(it) // #1450: a file written through the mount meets the pin rules
                             if (it.provesProviderReachable()) poller?.providerReachable()
                         }
                     }
@@ -595,6 +583,7 @@ class DaemonRuntime(
                 // The mount wiring below (handlers, subscribe-hook, upload replay, poller)
                 // is mount-only; a mirror daemon keeps sync.subscribe, refresh.run (legacy reconcile)
                 // and daemon.status.
+                registerPinVerbs(server, hydrationLink.pins.takeIf { mountMode }, scopeWriteGate) // #1450
                 for (verb in HydrationIpcHandler.VERBS) {
                     if (!mountMode) {
                         server.registerHandler(verb) { _, _ -> wrongModeReply }
@@ -1217,7 +1206,7 @@ class DaemonRuntime(
         // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
         // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798; 34: trash.empty and trash.purge; 35: #1329's vault_locked, #1331's daemon.resume refused while locked, #1334's and #1348's invalid_reset for refresh.run and sync.enumerate).
-        const val IPC_CONTRACT_LEVEL: Int = 36
+        const val IPC_CONTRACT_LEVEL: Int = 37
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

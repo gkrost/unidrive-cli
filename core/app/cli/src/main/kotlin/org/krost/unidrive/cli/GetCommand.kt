@@ -52,7 +52,7 @@ class GetCommand : Callable<Int> {
                 "--delay-ms must be >= 0 (got $delayMs)",
             )
         }
-        parent.requireMirrorProfile("get")
+        parent.mountRouteOrMirror("get") { mountGet(it, path, concurrency, delayMs) }?.let { return it }
         val lock = parent.acquireProfileLock()
         val provider = parent.createProvider()
         val config = parent.loadSyncConfig()
