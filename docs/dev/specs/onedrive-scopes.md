@@ -1,6 +1,6 @@
 # OneDrive: the least Graph scopes per account type and feature
 
-**Status:** implemented (`OneDriveConfig.requestedGraphScopes()`); the spec stays a draft until the live checks under "Needs provider verification" are run. The successor to the retired `sharedWithMe` listing is #1247 (open).
+**Status:** implemented (`OneDriveConfig.requestedGraphScopes()`); the spec stays a draft until the live checks under "Needs provider verification" are run. `include_shared` and the retired `sharedWithMe` listing are gone (#1247: shortcuts in My files replace them).
 
 The engine signs in to Microsoft Graph as a delegated public client. This spec records the permission matrix
 behind what the sign-in requests (`OneDriveConfig.requestedGraphScopes()`), the grant lifecycle around it, and
@@ -12,11 +12,10 @@ anything not on this page as a quotation is either code (`file:line`) or marked 
 | Profile | Sign-in asks | Why |
 |---|---|---|
 | default (any account type) | `Files.ReadWrite` | the own-drive read/write scope covers every default-profile operation |
-| `include_shared = true` | `Files.ReadWrite` (nothing wider) | the listing it served is retired; owner decision, see below |
 | webhook on a personal authority | `Files.ReadWrite` | a personal webhook subscription needs `Files.Read` at least |
 | webhook on a work/school authority (`organizations`, a tenant, `common`, or anything that is not a `https://login.microsoftonline.com/{tenant}/oauth2/v2.0` authority) | `Files.ReadWrite` + `Files.Read.All` | what the subscription API names there |
 
-The profile keys `include_shared` and `webhook` reach both sign-in paths, the provider's and the device-code
+The profile key `webhook` reaches both sign-in paths, the provider's and the device-code
 one, through one builder (`OneDriveProviderFactory.scopedConfig`), so one profile asks one set.
 
 The OIDC scopes (`openid offline_access`) wrap the Graph ones in every authorize and device-code request
@@ -53,9 +52,8 @@ The permission matrix does not depend on `sharedWithMe`: the endpoint is retired
 after November 2026, per [its page](https://learn.microsoft.com/en-us/graph/api/drive-sharedwithme?view=graph-rest-1.0)),
 the successor direction is shortcuts in My files (#1247, owner decision), and the engine's guard already treats
 an unusable listing as unknown — held rows, never deletions (#1253, #1255). Owner decision (2026-12-06): an
-`include_shared` profile asks no wider form. The listing is past its retirement date, an empty answer and a 403
-end in the same held rows, so the all-files ask would buy the widest consent screen and no data. Its shared rows
-stay held until the successor lands; whoever builds the successor settles its row above.
+`include_shared` profile asks no wider form; the key is now retired (#1247, owner decision 2026-12-10), the listing is
+not called, and the stored `shared:` rows stay held (owner decision 2026-12-11).
 
 ## Grant lifecycle
 

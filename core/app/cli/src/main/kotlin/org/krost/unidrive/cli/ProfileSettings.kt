@@ -314,10 +314,14 @@ internal object ProfileSettings {
     fun specFor(key: String): Spec {
         byKey[key]?.let { return it }
         val settable = byKey.keys.joinToString(", ")
-        if (key in knownKeys) {
-            throw ProfileCommandError("key_not_settable", "'$key' cannot be changed with 'profile set'. Settable keys: $settable")
-        }
-        throw ProfileCommandError("unknown_key", "'$key' is not a profile key. Settable keys: $settable")
+        // #1247: include_shared is retired; the refusal names it as such.
+        val (code, text) =
+            when {
+                key == "include_shared" -> "key_retired" to "'include_shared' is retired: add a shortcut to My files in OneDrive to sync a shared item"
+                key in knownKeys -> "key_not_settable" to "'$key' cannot be changed with 'profile set'. Settable keys: $settable"
+                else -> "unknown_key" to "'$key' is not a profile key. Settable keys: $settable"
+            }
+        throw ProfileCommandError(code, text)
     }
 
     private fun nonNegative(
