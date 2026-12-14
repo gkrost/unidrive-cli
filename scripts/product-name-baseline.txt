@@ -1,7 +1,6 @@
 # Product-name strings per file, counted by scripts/check-product-name.sh (#1480). Only goes down:
 # rewrite it with scripts/check-product-name.sh --lower after a rename lowered the count.
 2 .gitleaks.toml
-1 SECURITY.md
 6 core/app/cli/build.gradle.kts
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/BackupCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/BuildInfoReport.kt
