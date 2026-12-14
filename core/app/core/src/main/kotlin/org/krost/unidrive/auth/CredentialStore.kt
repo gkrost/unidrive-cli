@@ -56,7 +56,7 @@ public class CredentialStore<T>(
             if (migrate && decoded != null && !decoded.protected) {
                 // Protect even malformed legacy content before parsing it, so migration does not depend on valid
                 // JSON. The decoded text, not the raw file: a re-seal rewrites a value protected by another layer.
-                upgradeOrKeepPlain(raw, decoded.plaintext)
+                keepPlainIfRefused(file, raw, log) { saveSerialized { decoded.plaintext } }
             }
             val parsed = json.decodeFromString(serializer, decoded?.plaintext ?: raw)
             if (!validate(parsed)) {
@@ -83,28 +83,6 @@ public class CredentialStore<T>(
         } catch (e: Exception) {
             log.warn("Failed to load credentials from {}: {}", file, e.message)
             throw e
-        }
-    }
-
-    /**
-     * #1412: a plain file whose protection upgrade the backend refuses (a locked keyring that still answered the probe)
-     * loads as it is, made owner-only, with one WARN; the write never happened, so nothing is downgraded. Any other
-     * failure throws as before: a protected value whose rewrite fails, the vault-locked policy, a folder or file that
-     * cannot be made owner-only.
-     */
-    private fun upgradeOrKeepPlain(
-        raw: String,
-        plaintext: String,
-    ) {
-        try {
-            saveSerialized { plaintext }
-        } catch (e: CredentialBackendUnavailableException) {
-            if (AtRestProtection.of(raw) != AtRestProtection.PLAINTEXT) throw e
-            OwnerOnly.requireFile(file)
-            // The message, as the "Failed to load" line below logged it before (it names no path here); never the value.
-            val named = org.krost.unidrive.io.LogPath.of(file)
-            log.warn("Credential file {} stays unencrypted: protecting it failed ({}); loaded as it is", named, e.message)
-            log.debug("Credential file {} is {}", named, file)
         }
     }
 
@@ -237,5 +215,26 @@ public class CredentialStore<T>(
             }
         }
         throw first ?: CredentialProtectionException("no credential identity for $file")
+    }
+}
+
+// #1412: a plain file whose upgrade the backend refuses (a locked keyring that still answered the probe) loads as it is,
+// owner-only, with one WARN; nothing was written, so nothing is downgraded. A protected value, the vault-locked policy
+// and a failed owner-only restriction still throw. The message is the one the "Failed to load" line logged before (it
+// names no path here); never the value.
+private fun keepPlainIfRefused(
+    file: Path,
+    raw: String,
+    log: org.slf4j.Logger,
+    upgrade: () -> Unit,
+) {
+    try {
+        upgrade()
+    } catch (e: CredentialBackendUnavailableException) {
+        if (AtRestProtection.of(raw) != AtRestProtection.PLAINTEXT) throw e
+        OwnerOnly.requireFile(file)
+        val named = org.krost.unidrive.io.LogPath.of(file)
+        log.warn("Credential file {} stays unencrypted: protecting it failed ({}); loaded as it is", named, e.message)
+        log.debug("Credential file {} is {}", named, file)
     }
 }
