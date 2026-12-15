@@ -618,7 +618,12 @@ class GraphApiService(
                                 response.status.value,
                             )
                         }
-                        assertNotHtml(response, contextMsg = "Download itemId=$itemId")
+                        assertNotHtml(
+                            response,
+                            contextMsg = "Download itemId=$itemId",
+                            expectHtml = org.krost.unidrive.http.isHtmlDocument(item.name, item.file?.mimeType),
+                            expectedSize = if (resumeFrom > 0L || item.size <= 0L) null else item.size,
+                        )
                         throttleBudget.recordSuccess()
                         val written =
                             writeOneDriveBody(response, destPath, item, itemId, resumeFrom)

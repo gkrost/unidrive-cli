@@ -159,4 +159,49 @@ class HtmlBodySniffGuardTest {
                 "snippet exceeds 200-char cap: length=${snippet.length}",
             )
         }
+
+    // #1550: a real .html file is served as text/html too.
+    private suspend fun htmlResponse(body: String) =
+        HttpClient(
+            MockEngine {
+                respond(
+                    content = body,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf("Content-Type" to listOf("text/html"), "Content-Length" to listOf(body.length.toString())),
+                )
+            },
+        ).get("https://example.invalid/page.html")
+
+    @Test
+    fun `expectHtml lets a text-html body through when its length matches the item size`() =
+        runTest {
+            val body = "<html><body>real page</body></html>"
+            assertNotHtml(htmlResponse(body), expectHtml = true, expectedSize = body.length.toLong())
+        }
+
+    @Test
+    fun `expectHtml still refuses a text-html body of another length than the item`() =
+        runTest {
+            assertFailsWith<HtmlInsteadOfContentException> {
+                assertNotHtml(htmlResponse("<html>throttled</html>"), expectHtml = true, expectedSize = 125_914L)
+            }
+        }
+
+    @Test
+    fun `without expectHtml a matching size does not let text-html through`() =
+        runTest {
+            val body = "<html>x</html>"
+            assertFailsWith<HtmlInsteadOfContentException> {
+                assertNotHtml(htmlResponse(body), expectedSize = body.length.toLong())
+            }
+        }
+
+    @Test
+    fun `isHtmlDocument knows html names and mime types`() {
+        assertTrue(isHtmlDocument("Cloud-Test_ heise Download.html", null))
+        assertTrue(isHtmlDocument("a.HTM", null))
+        assertTrue(isHtmlDocument("noext", "text/html; charset=utf-8"))
+        assertTrue(!isHtmlDocument("photo.jpg", "image/jpeg"))
+        assertTrue(!isHtmlDocument(null, null))
+    }
 }
