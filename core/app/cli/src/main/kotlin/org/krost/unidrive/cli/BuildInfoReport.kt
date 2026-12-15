@@ -43,18 +43,26 @@ object BuildInfoReport {
 
     /**
      * What `--version` prints: the [versionLine] first, unchanged, because readers of `--version` match it by its leading
-     * `unidrive <version>`, then the product name on a line of its own.
+     * `unidrive <version>`, then the product name on a line of its own, then the [CONTRACT_LEVEL_LINE]. A packager that
+     * must refuse an engine below a contract level reads the last one; an engine that prints no such line predates it.
      */
-    fun versionLines(): Array<String> = arrayOf(versionLine(), PRODUCT_LINE)
+    fun versionLines(): Array<String> = arrayOf(versionLine(), PRODUCT_LINE, CONTRACT_LEVEL_LINE)
 
     const val PRODUCT_LINE = "${org.krost.unidrive.ProductNames.PRODUCT_NAME} engine"
 
-    /** The `build` object of `doctor --json`: the version string, the channel and the commit. */
+    /**
+     * `IPC contract level <N>`: the number `daemon.status` reports as `contract_level`, readable without a daemon. Both
+     * are the one [DaemonRuntime.IPC_CONTRACT_LEVEL] constant, which the compiler inlines, so `--version` loads no daemon class.
+     */
+    const val CONTRACT_LEVEL_LINE = "IPC contract level ${DaemonRuntime.IPC_CONTRACT_LEVEL}"
+
+    /** The `build` object of `doctor --json`: the version string, the channel, the commit and the IPC contract level. */
     fun json(): JsonObject =
         buildJsonObject {
             put("version", JsonPrimitive(BuildInfo.versionString()))
             put("channel", JsonPrimitive(BuildInfo.CHANNEL))
             put("commit", JsonPrimitive(BuildInfo.COMMIT))
+            put("contract_level", JsonPrimitive(DaemonRuntime.IPC_CONTRACT_LEVEL))
         }
 
     fun buildTimeMs(): Long? = buildTimeMs(BuildInfo.BUILD_INSTANT)

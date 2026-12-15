@@ -21,7 +21,7 @@ class ProductNameTextsTest {
         val lines = printed.toString(Charsets.UTF_8).lines().filter { it.isNotBlank() }
         assertEquals(BuildInfoReport.versionLine(), lines.first(), "the version line comes first, unchanged")
         assertTrue(Regex("""^unidrive [^ ]+ [(]""").containsMatchIn(lines.first()), lines.first())
-        assertEquals(listOf("Universal Drive engine"), lines.drop(1))
+        assertEquals(listOf("Universal Drive engine", BuildInfoReport.CONTRACT_LEVEL_LINE), lines.drop(1))
     }
 
     @Test

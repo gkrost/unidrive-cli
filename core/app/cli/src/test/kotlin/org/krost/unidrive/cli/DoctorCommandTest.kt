@@ -334,6 +334,7 @@ class DoctorCommandTest {
         assertEquals(BuildInfo.CHANNEL, (build["channel"] as JsonPrimitive).content)
         assertEquals(BuildInfo.COMMIT, (build["commit"] as JsonPrimitive).content)
         assertEquals(BuildInfo.versionString(), (build["version"] as JsonPrimitive).content)
+        assertEquals(DaemonRuntime.IPC_CONTRACT_LEVEL.toString(), (build["contract_level"] as JsonPrimitive).content)
     }
 
     // ── --json output is well-formed ──────────────────────────────────────

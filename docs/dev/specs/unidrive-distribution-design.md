@@ -215,8 +215,10 @@ plus the git commit id as semver build metadata - `<major>.<minor>.<patch>+<comm
 Clients order on the release part and use the commit id only to identify the build. No
 packaging revision.
 
-`unidrive --version` (the engine) prints one line, the version string followed by the build
-instant: `unidrive 0.0.2+3870d00d (built 2026-10-22T12:31:05Z)`. The first token pair is what it
+`unidrive --version` (the engine) prints three lines. The first is the version string followed by the build
+instant: `unidrive 0.0.2+3870d00d (built 2026-10-22T12:31:05Z)`; the second is the product line (`Universal Drive engine`); the third is the IPC
+contract level, `IPC contract level <N>`, the number `daemon.status` reports as `contract_level`, so a packager reads it without a running daemon
+(`unidrive doctor --json` has it as `build.contract_level`). An engine whose `--version` has no such line is older than the line and has no level to compare. The first token pair is what it
 always was, so a reader that takes the second word keeps working; the suffix is left out when the
 instant is unknown. The same instant is `engine_build_time_ms` of `daemon.status` (§4.3 of the daemon design).
 The instant is reproducible: `-PbuildInstant=<ISO-8601 UTC>`, else `SOURCE_DATE_EPOCH`, else the commit
