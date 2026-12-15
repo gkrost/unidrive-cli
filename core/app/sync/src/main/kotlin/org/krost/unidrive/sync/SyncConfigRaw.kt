@@ -102,6 +102,9 @@ data class RawProvider(
     // archive#463: how often `daemon run` polls the cloud for changes made elsewhere, in seconds. 0 = off.
     // Absent = the default (60). `daemon run --poll-interval` overrides it.
     val daemon_poll_seconds: Int? = null,
+    // #1553: this profile's presence policy ("off" | "destructive" | "admin") over `[general] require_presence`; its own
+    // value wins, "off" included. Absent = the `[general]` value.
+    val require_presence: String? = null,
     // archive#660: also read `.gitignore` files as ignore rules (beside `.unidrive.ignore`). Absent = off.
     val honor_gitignore: Boolean? = null,
     // archive#660: the account's own ignore rules, git syntax, applied at the root (below every rule file, above the

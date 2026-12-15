@@ -185,6 +185,7 @@
             "description": "Whether a mount profile shows the read-only folder named by favorites_folder_name. A mirror profile never shows it. Only a provider that declares the view (Internxt) shows it; for any other there is no folder, whatever this says. Takes effect when the daemon starts. Default true.",
             "type": "boolean"
           },
+          "require_presence": { "type": "string", "enum": ["off", "destructive", "admin"], "description": "This profile's presence policy (see [general] require_presence). Its own value wins over [general], off included; absent = the [general] value. `profile set <name> require_presence <value>` writes it, `--unset` removes it." },
           "daemon_poll_seconds": {
             "description": "How often `unidrive daemon run` polls the cloud for changes made elsewhere (web UI, another device, another profile on the same account), in seconds. The first poll runs at daemon start; after a provider failure the interval backs off (up to 10 min). Each poll is an incremental delta from the stored cursor. 0 turns polling off. Default 60. `daemon run --poll-interval` overrides it.",
             "type": "integer",

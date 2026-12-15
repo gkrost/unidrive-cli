@@ -59,14 +59,27 @@ enum class PresencePolicy(
         }
 
     companion object {
-        /** The value of `require_presence`; unset is [OFF]. A value outside the three is refused, never read as off. */
-        fun parse(value: String?): PresencePolicy =
+        /** The value of `require_presence` in [section]; unset is [OFF]. A value outside the three is refused, never read as off. */
+        fun parse(
+            value: String?,
+            section: String = "[general]",
+        ): PresencePolicy =
             if (value == null) {
                 OFF
             } else {
                 entries.firstOrNull { it.wire == value }
-                    ?: throw ConfigValueException("[general] require_presence must be \"off\", \"destructive\" or \"admin\", got \"$value\"")
+                    ?: throw ConfigValueException("$section require_presence must be \"off\", \"destructive\" or \"admin\", got \"$value\"")
             }
+
+        /**
+         * #1553: the policy of [profile]: its own `[providers.<name>] require_presence` ([own]) when set, "off" included,
+         * else `[general]`'s ([general]).
+         */
+        fun effective(
+            general: String?,
+            own: String?,
+            profile: String,
+        ): PresencePolicy = if (own != null) parse(own, "[providers.$profile]") else parse(general)
     }
 }
 

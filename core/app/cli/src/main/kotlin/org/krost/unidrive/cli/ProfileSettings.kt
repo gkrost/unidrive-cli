@@ -55,6 +55,7 @@ internal object ProfileSettings {
     const val SYNC_PATH = "sync_path"
     const val HYDRATION_CACHE_MAX_BYTES = "hydration_cache_max_bytes"
     const val VERIFY_INTEGRITY = "verify_integrity"
+    const val REQUIRE_PRESENCE = "require_presence"
     const val DAEMON_POLL_SECONDS = "daemon_poll_seconds"
     const val MAX_CONCURRENT_TRANSFERS = "max_concurrent_transfers"
     const val MAX_CONCURRENT_LARGE_DOWNLOADS = "max_concurrent_large_downloads"
@@ -143,6 +144,14 @@ internal object ProfileSettings {
                 needsDaemonRestart = true,
                 toToml = { _, raw -> booleanToml(VERIFY_INTEGRITY, raw) },
                 read = { rp -> rp.verify_integrity?.let(::JsonPrimitive) ?: JsonNull },
+            ),
+            Spec(
+                key = REQUIRE_PRESENCE,
+                description = "presence proofs this profile's daemon asks for: off, destructive or admin. The profile's own value wins over " +
+                    "[general].require_presence, off included; an unset profile inherits [general], which defaults to off.",
+                needsDaemonRestart = true,
+                toToml = { _, raw -> requirePresenceToml(raw) },
+                read = { rp -> rp.require_presence?.let(::JsonPrimitive) ?: JsonNull },
             ),
             Spec(
                 key = MAX_CONCURRENT_TRANSFERS,
@@ -435,6 +444,13 @@ internal object ProfileSettings {
         }
     }
 
+    private fun requirePresenceToml(raw: String): String {
+        val policy =
+            org.krost.unidrive.sync.PresencePolicy.entries.firstOrNull { it.wire == raw.trim().lowercase() }
+                ?: throw ProfileCommandError("invalid_value", "$REQUIRE_PRESENCE must be off, destructive or admin, got '$raw'")
+        return "\"${policy.wire}\""
+    }
+
     private fun xtraAlgorithmToml(raw: String): String {
         val algorithm =
             XtraAlgorithm.named(raw.trim().lowercase()) ?: throw ProfileCommandError(
@@ -653,7 +669,7 @@ internal fun writeConfigAtomically(
 @Command(
     name = "set",
     description = [
-        "Change one documented key of a profile in config.toml (label, sync_path, hydration_cache_max_bytes, verify_integrity, " +
+        "Change one documented key of a profile in config.toml (label, sync_path, hydration_cache_max_bytes, verify_integrity, require_presence, " +
             "daemon_poll_seconds, max_concurrent_transfers, max_concurrent_large_downloads, max_pending_attempts, honor_gitignore, ignore_rules, trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, xtra_encryption, xtra_algorithm, xtra_name_encryption, authority_url, application_id). " +
             "ignore_rules takes its rules from standard input, " +
             "one per line (an empty input clears them), not from an argument. Credentials and fixed keys (type, mode, sync_root) are refused. " +
@@ -661,6 +677,8 @@ internal fun writeConfigAtomically(
             "A running daemon does not reload the config: restart it.",
         "verify_integrity checks downloaded files against the provider's recorded hash when available. " +
             "An unset profile inherits [general].verify_integrity, which defaults to false.",
+        "require_presence (off, destructive, admin) wins over [general].require_presence for this profile, off included; " +
+            "--unset makes the profile inherit [general] again.",
     ],
     mixinStandardHelpOptions = true,
 )

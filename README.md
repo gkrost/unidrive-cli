@@ -169,7 +169,8 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
   `[general] require_vault`). A locked daemon waits for `vault.unlock` over IPC, which releases the vault's secrets to
   it (the X-tra passphrase and a stored Internxt password among them). With a stored Internxt password the daemon signs an expired
   Internxt session in again by itself; an account with a two-factor code reports `totp_required` instead.
-  `[general] require_presence` (`off` by default, `destructive`, `admin`) makes the daemon ask for a presence proof, a
+  `[general] require_presence` (`off` by default, `destructive`, `admin`; a profile's own `require_presence`, set with
+  `profile set <name> require_presence <value>`, wins for that profile, `off` included) makes the daemon ask for a presence proof, a
   signature by the user's platform credential (Windows Hello), before guarded verbs run
   ([spec](docs/dev/specs/ipc-authentication.md), section 4a). The CLI has the unlock helper (`[general] unlock_helper`)
   sign a proof and attaches it to the guarded requests it sends; `profile remove`, `trash purge --remote`, the X-tra key

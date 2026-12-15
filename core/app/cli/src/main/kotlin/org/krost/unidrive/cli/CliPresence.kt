@@ -51,7 +51,7 @@ internal object CliPresence {
         anchorProfile: String? = null,
         beforePrompt: () -> Unit = {},
     ): Proof? {
-        if (policyOf(configDir) == PresencePolicy.OFF) return null
+        if (policyOf(configDir, profile) == PresencePolicy.OFF) return null
         beforePrompt()
         val name = profile()
         val nonce = IpcAuth.encode(CliPresenceHooks.nonces())
@@ -74,7 +74,7 @@ internal object CliPresence {
         // ADMIN guards every verb DESTRUCTIVE does, and more.
         if (!PresencePolicy.ADMIN.guards(verb)) return line
         val configDir = endpoint.tokenDir.toAbsolutePath().parent
-        if (!policyOf(configDir).guards(verb)) return line
+        if (!policyOf(configDir) { endpoint.profileName }.guards(verb)) return line
         return attachPresence(configDir, endpoint, request).toString()
     }
 
@@ -106,17 +106,29 @@ internal object CliPresence {
         return JsonObject(request + ("presence" to proof.toJson()))
     }
 
-    /** `[general] require_presence` of [configDir]'s config; one that cannot be read is refused, never read as off. */
+    /**
+     * The `require_presence` of [profile] in [configDir]'s config, as `daemon run` resolves it: the profile's own value
+     * (#1553) when set, else `[general]`'s. [profile] is asked only when some profile sets its own value. A value that
+     * cannot be read is refused, never read as off.
+     */
     @Suppress("TooGenericExceptionCaught")
-    internal fun policyOf(configDir: Path): PresencePolicy {
+    internal fun policyOf(
+        configDir: Path,
+        profile: () -> String,
+    ): PresencePolicy {
         val configFile = configDir.resolve("config.toml")
         if (!Files.exists(configFile)) return PresencePolicy.OFF
+        val raw =
+            try {
+                SyncConfig.parseRaw(Files.readString(configFile), configFile.toString())
+            } catch (e: Exception) {
+                throw LifecycleError("config_invalid", "config.toml could not be parsed; a destructive command cannot tell whether it needs a presence proof", e)
+            }
+        val name = if (raw.providers.values.any { it.require_presence != null }) profile() else ""
         return try {
-            PresencePolicy.parse(SyncConfig.parseRaw(Files.readString(configFile), configFile.toString()).general.require_presence)
+            PresencePolicy.effective(raw.general.require_presence, raw.providers[name]?.require_presence, name)
         } catch (e: ConfigValueException) {
-            throw LifecycleError("config_invalid", e.message ?: "[general] require_presence is invalid", e)
-        } catch (e: Exception) {
-            throw LifecycleError("config_invalid", "config.toml could not be parsed; a destructive command cannot tell whether it needs a presence proof", e)
+            throw LifecycleError("config_invalid", e.message ?: "require_presence is invalid", e)
         }
     }
 
@@ -169,5 +181,5 @@ internal object CliPresence {
         }
 
     private fun unavailable(why: String): Nothing =
-        throw LifecycleError("presence_unavailable", "this command needs a presence proof ([general] require_presence), and none can be had: $why")
+        throw LifecycleError("presence_unavailable", "this command needs a presence proof (require_presence), and none can be had: $why")
 }
