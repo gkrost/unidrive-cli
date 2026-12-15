@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Universal Drive CLI changelog up to v0.0.7, upgrade notes and measured performance.">
+<meta name="description" content="Universal Drive CLI changelog up to v0.0.8, upgrade notes and measured performance.">
 <meta property="og:title" content="Universal Drive CLI changelog">
-<meta property="og:description" content="Changelog and upgrade notes up to v0.0.7.">
+<meta property="og:description" content="Changelog and upgrade notes up to v0.0.8.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://unidrive.krost.org/releases/">
 <link rel="canonical" href="https://unidrive.krost.org/releases/">
@@ -38,14 +38,18 @@
   <div class="doc-head">
     <p class="kicker">Release notes</p>
     <h1>CLI changelog</h1>
-    <p class="lead">The latest signed download is v0.0.7, published on 14 December 2026. This page is one changelog, from the first public source snapshot to v0.0.7.</p>
-    <p><a href="../install/">Install and verify v0.0.7</a> · <a href="https://github.com/gkrost/universal-drive-core/releases/tag/v0.0.7">The release on GitHub</a></p>
+    <p class="lead">The latest signed download is v0.0.8, published on 15 December 2026. This page is one changelog, from the first public source snapshot to v0.0.8.</p>
+    <p><a href="../install/">Install and verify v0.0.8</a> · <a href="https://github.com/gkrost/universal-drive-core/releases/tag/v0.0.8">The release on GitHub</a></p>
   </div>
 
   <div class="doc-grid">
     <nav class="toc" aria-label="Contents of this page">
       <ol>
-        <li><a href="#v0.0.7">v0.0.7 · latest</a></li>
+        <li><a href="#v0.0.8">v0.0.8 · latest</a></li>
+        <li><a href="#v008-before-upgrading">Before upgrading to v0.0.8</a></li>
+        <li><a href="#v008-changes">What v0.0.8 changes</a></li>
+        <li><a href="#v008-client-authors">For client authors (v0.0.8)</a></li>
+        <li><a href="#v0.0.7">v0.0.7</a></li>
         <li><a href="#v007-before-upgrading">Before upgrading to v0.0.7</a></li>
         <li><a href="#v007-changes">What v0.0.7 changes</a></li>
         <li><a href="#v007-client-authors">For client authors (v0.0.7)</a></li>
@@ -58,10 +62,37 @@
     </nav>
 
     <div>
+      <article class="release" id="v0.0.8" aria-labelledby="v008-title">
+        <div class="release-head">
+          <h2 id="v008-title">v0.0.8</h2>
+          <span class="badge ok">Released · latest</span>
+        </div>
+        <dl class="meta">
+          <dt>Date</dt><dd>15 December 2026 (GitHub release; the tag is on the main commit of 15 December)</dd>
+          <dt>Assets</dt><dd><a href="https://github.com/gkrost/universal-drive-core/releases/tag/v0.0.8">GitHub release v0.0.8</a> · <a href="../install/">Verification instructions</a>
+            <ul class="assets"><li>unidrive-0.0.8.jar</li><li>unidrive-0.0.8.jar.asc</li><li>unidrive-0.0.8.jar.sha256</li><li>unidrive-0.0.8.jar.sha256.asc</li><li>unidrive-0.0.8.bom.json</li></ul></dd>
+          <dt>Changes</dt><dd><a href="https://github.com/gkrost/universal-drive-core/compare/v0.0.7...v0.0.8">v0.0.7 to v0.0.8</a>; the list below sums up the merged pull requests by topic</dd>
+        </dl>
+        <p>A small release, one day after v0.0.7: a download fix for OneDrive, presence per profile, and what the Windows client needs from the engine. It ships the same five files as v0.0.7.</p>
+
+        <h3 id="v008-before-upgrading">Before upgrading</h3>
+        <div class="note warn"><p><strong><code>--version</code> prints a third line.</strong> After the version line and the product line comes <code>IPC contract level &lt;N&gt;</code>. The first line is unchanged, so a script that reads the first line, or matches <code>unidrive &lt;version&gt;</code>, keeps working; one that expects exactly two lines does not. <a href="https://github.com/gkrost/universal-drive-core/pull/1552">#1552</a></p></div>
+
+        <h3 id="v008-changes">What v0.0.8 changes</h3>
+        <ul>
+          <li><strong>OneDrive downloads.</strong> A real HTML file downloads again. The guard against HTML error pages refused every download served as <code>text/html</code>, so files named <code>.html</code>, <code>.htm</code> or <code>.xhtml</code>, or with an HTML type, never hydrated and were retried on every run. Such a file is now accepted unless the length the server declares differs from the item's size; any other file served as HTML is still refused. Internxt downloads are unchanged. <a href="https://github.com/gkrost/universal-drive-core/pull/1551">#1551</a></li>
+          <li><strong>Presence per profile.</strong> A profile can set its own <code>require_presence</code> (<code>off</code>, <code>destructive</code> or <code>admin</code>) in <code>[providers.&lt;name&gt;]</code>, or with <code>profile set &lt;name&gt; require_presence &lt;value&gt;</code>. Its own value always wins over <code>[general] require_presence</code>, <code>off</code> included, so a profile can be weaker than the default; <code>profile set &lt;name&gt; require_presence --unset</code> makes it follow <code>[general]</code> again. The daemon reads the policy when it starts, so restart it after a change. A value that is not one of the three stops <code>daemon run</code> with exit 78, naming the profile's section, and a guarded CLI command refuses with <code>config_invalid</code>. <code>profile list --json</code> shows each profile's own value and the one in effect. <a href="https://github.com/gkrost/universal-drive-core/pull/1556">#1556</a></li>
+          <li><strong>The contract level without a daemon.</strong> <code>unidrive --version</code> prints the IPC contract level on its third line, and <code>doctor --json</code> carries it as <code>build.contract_level</code>; both are the number <code>daemon.status</code> reports. <a href="https://github.com/gkrost/universal-drive-core/pull/1552">#1552</a></li>
+        </ul>
+
+        <h3 id="v008-client-authors">For client authors</h3>
+        <p>IPC uses protocol 2 and advertises contract level 38. Level 38 adds the verb <code>quota.refresh</code> (read class) and the capability <code>quota.refresh:v1</code>. The verb reads the account's quota now instead of serving the snapshot <code>daemon.status</code> keeps for up to <code>quota_refresh_minutes</code>. It answers <code>quota</code>, the same object as <code>daemon.status</code>, and <code>from_cache</code>, which is false when the values come from a fetch made or joined for this request. Within 30 seconds of the last fetch attempt, failed or not, it makes no provider call and answers that attempt's result with <code>from_cache: true</code>. After a failed fetch the last values stay, with <code>stale: true</code> and the error named. A provider without an account quota answers <code>{"ok":true}</code>. The capability is listed only where the provider reports an account quota and <code>quota_refresh_minutes</code> is above 0. A client reads the level without a daemon from the third line of <code>--version</code> or from <code>doctor --json</code>. Per-profile <code>require_presence</code> raises no level: a client detects it by the key <code>require_presence_effective</code> in <code>profile list --json</code>, and <code>daemon.status</code> <code>presence.policy</code> reports the policy the daemon started with. <a href="https://github.com/gkrost/universal-drive-core/pull/1555">#1555</a> · <a href="https://github.com/gkrost/universal-drive-core/pull/1552">#1552</a> · <a href="https://github.com/gkrost/universal-drive-core/pull/1556">#1556</a> · <a href="https://github.com/gkrost/universal-drive-core/blob/v0.0.8/core/app/cli/src/test/kotlin/org/krost/unidrive/cli/IpcContractLevelTest.kt">Contract changes by level</a></p>
+      </article>
+
       <article class="release" id="v0.0.7" aria-labelledby="v007-title">
         <div class="release-head">
           <h2 id="v007-title">v0.0.7</h2>
-          <span class="badge ok">Released · latest</span>
+          <span class="badge ok">Released</span>
         </div>
         <dl class="meta">
           <dt>Date</dt><dd>14 December 2026 (GitHub release; the tag is on the main commit of 14 December)</dd>
