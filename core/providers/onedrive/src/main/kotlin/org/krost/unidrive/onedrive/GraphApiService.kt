@@ -648,10 +648,8 @@ class GraphApiService(
                         continue
                     }
                     is DownloadOutcome.ExpiredUrl -> {
-                        // archive#329: the tempauth token of the pre-authenticated downloadUrl
-                        // expired — not an account-auth problem. Re-resolve the item once
-                        // for a fresh URL (mirrors the HTML re-resolve arm below); only a
-                        // 401/403 on the fresh URL is surfaced as an authentication failure.
+                        // archive#329: a 401/403 on a pre-authenticated URL can mean its tempauth token expired.
+                        // Re-resolve once before surfacing a refusal from the fresh URL.
                         refuseExpiredUrl(outcome, itemId, authUrlReresolved)
                         authUrlReresolved = true
                         log.warn(
@@ -696,12 +694,8 @@ class GraphApiService(
             } catch (e: kotlinx.coroutines.CancellationException) {
                  throw e
             } catch (e: Exception) {
-                // assertNotHtml throws IOException when the CDN returned an HTML
-                // throttle/captive-portal page instead of file bytes. Re-GETting
-                // the same stale URL can never recover; re-resolve the download URL
-                // ONCE for a fresh CDN URL, then retry. A second HTML hit falls
-                // through to the generic flake-retry below (no loop), so a CDN stuck
-                // on HTML still terminates instead of spinning.
+                // An HTML error page can persist on the same CDN URL.
+                // Resolve a fresh URL once. Subsequent HTML failures use the bounded flake retry below.
                 if (isHtmlBodyFailure(e) && !htmlReresolved) {
                     htmlReresolved = true
                     log.warn(
