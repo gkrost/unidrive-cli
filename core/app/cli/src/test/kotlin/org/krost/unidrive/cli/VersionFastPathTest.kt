@@ -29,6 +29,16 @@ class VersionFastPathTest {
     }
 
     @Test
+    fun the_fast_path_prints_the_contract_level_as_its_third_line() {
+        for (flag in listOf("--version", "-V")) {
+            val lines = fast(flag).second.lines().filter { it.isNotEmpty() }
+            assertEquals(3, lines.size, "$flag prints three lines: $lines")
+            assertEquals(BuildInfoReport.versionLine(), lines[0])
+            assertEquals("IPC contract level ${DaemonRuntime.IPC_CONTRACT_LEVEL}", lines[2])
+        }
+    }
+
+    @Test
     fun any_other_argument_list_takes_the_normal_path_and_prints_nothing() {
         for (args in listOf(
             arrayOf("-c", "/tmp/x", "--version"),

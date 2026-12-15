@@ -1,5 +1,7 @@
 package org.krost.unidrive.cli
 
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import kotlin.test.*
 
@@ -131,6 +133,45 @@ class BuildInfoReportTest {
         assertEquals("unofficial build from source", BuildInfo.DEFAULT_CHANNEL)
         assertTrue(BuildInfo.CHANNEL.isNotBlank(), "BuildInfo.CHANNEL must not be blank")
         assertTrue(BuildInfoReport.versionLine().contains(BuildInfo.CHANNEL))
+    }
+
+    @Test
+    fun `--version prints the version line, the product line and the IPC contract level, in that order`() {
+        val lines = BuildInfoReport.versionLines().toList()
+        assertEquals(3, lines.size, "the version line, the product line, the contract level: $lines")
+        // Line 1 is what readers of --version matched before the level existed: unchanged, and still leading with "unidrive ".
+        assertEquals(BuildInfoReport.versionLine(), lines[0])
+        assertTrue(Regex("""^unidrive\s""").containsMatchIn(lines[0]), "line 1 leads with 'unidrive ': ${lines[0]}")
+        assertEquals("${org.krost.unidrive.ProductNames.PRODUCT_NAME} engine", lines[1])
+        assertEquals("IPC contract level ${DaemonRuntime.IPC_CONTRACT_LEVEL}", lines[2])
+    }
+
+    @Test
+    fun `the contract level line is one integer a packager can parse without a daemon`() {
+        val line = BuildInfoReport.versionLines().last()
+        val level = Regex("""^IPC contract level (\d+)$""").matchEntire(line)?.groupValues?.get(1)?.toInt()
+        assertEquals(DaemonRuntime.IPC_CONTRACT_LEVEL, level, "the last --version line is '$line'")
+    }
+
+    @Test
+    fun `the report reads the contract level as an inlined constant and never loads the daemon`() {
+        // A const val is inlined by the compiler: the class file of the report must not name DaemonRuntime, or --version
+        // (which answers before logback, picocli's model or any extension) would load the daemon's class graph.
+        val bytes =
+            checkNotNull(BuildInfoReport::class.java.getResourceAsStream("BuildInfoReport.class")) { "BuildInfoReport.class" }
+                .use { it.readBytes() }
+        assertFalse(String(bytes, Charsets.ISO_8859_1).contains("DaemonRuntime"), "BuildInfoReport must not reference DaemonRuntime")
+    }
+
+    @Test
+    fun `the build object of doctor json carries the contract level as an integer`() {
+        val build = BuildInfoReport.json()
+        assertEquals(DaemonRuntime.IPC_CONTRACT_LEVEL, build["contract_level"]?.jsonPrimitive?.int)
+        assertFalse(build["contract_level"]!!.jsonPrimitive.isString, "an integer, not a string")
+        // The members that were there stay.
+        assertEquals(BuildInfo.versionString(), build["version"]?.jsonPrimitive?.content)
+        assertEquals(BuildInfo.CHANNEL, build["channel"]?.jsonPrimitive?.content)
+        assertEquals(BuildInfo.COMMIT, build["commit"]?.jsonPrimitive?.content)
     }
 
     @Test
