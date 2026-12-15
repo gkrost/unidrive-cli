@@ -14,7 +14,7 @@ import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-/** #1319: `quota.refresh` fetches from the provider only when the last successful fetch is at least this old. */
+/** #1319: `quota.refresh` fetches from the provider only when the last fetch attempt, failed or not, is at least this old. */
 internal const val QUOTA_REFRESH_FLOOR_MS: Long = 30_000L
 
 /** #1319: what `quota.refresh` answers: the snapshot, and whether it is the cached one (no fetch made or joined succeeded). */
@@ -75,10 +75,11 @@ internal class QuotaSnapshotMonitor(
     // quota.refresh (#1319) waits for it instead of answering the snapshot from before it.
     private val inFlight = AtomicReference<CompletableDeferred<Boolean>?>(null)
 
-    // #1319: when the last fetch from the provider succeeded (this monitor's clock); null before the first. The floor of
-    // quota.refresh counts from here: a seeded cache value or a refusal's reconcile is not a fetch.
+    // #1319: when the last fetch from the provider ended, failed or not (this monitor's clock); null before the first. The
+    // floor of quota.refresh counts from here (owner decision: a failing provider is asked at most once per floor too). A
+    // seeded cache value or a refusal's reconcile is not a fetch; a cancelled one did not end.
     @Volatile
-    private var lastFetchOkAtMs: Long? = null
+    private var lastFetchAtMs: Long? = null
 
     private fun claimFetch(): CompletableDeferred<Boolean>? = CompletableDeferred<Boolean>().takeIf { inFlight.compareAndSet(null, it) }
 
@@ -197,8 +198,8 @@ internal class QuotaSnapshotMonitor(
     }
 
     /**
-     * #1319, `quota.refresh`: the quota read now. Inside the floor ([QUOTA_REFRESH_FLOOR_MS] since the last successful
-     * fetch) it answers the snapshot; otherwise it fetches on [scope] (the daemon's serve scope, so a caller that hangs up
+     * #1319, `quota.refresh`: the quota read now. Inside the floor ([QUOTA_REFRESH_FLOOR_MS] since the last fetch
+     * attempt, failed or not) it answers the snapshot, after a failure the cached values flagged stale with the error named; otherwise it fetches on [scope] (the daemon's serve scope, so a caller that hangs up
      * does not cancel the fetch others wait for), or joins the fetch already in flight, and answers what it left: the fresh
      * values, or after a failure the last ones flagged stale with the error named. `fromCache` is true unless a fetch made or
      * joined here succeeded. With the facility off (`quota_refresh_minutes = 0`) or before the provider is built it answers
@@ -207,7 +208,7 @@ internal class QuotaSnapshotMonitor(
     suspend fun refreshOnDemand(scope: CoroutineScope): QuotaRefreshRead {
         val cached = QuotaRefreshRead(quotaSnapshot, fromCache = true)
         if (quotaRefreshMs <= 0) return cached
-        val last = lastFetchOkAtMs
+        val last = lastFetchAtMs
         if (last != null && clock() - last < QUOTA_REFRESH_FLOOR_MS) return cached
         val provider = provider() ?: return cached
         val fetch =
@@ -272,7 +273,7 @@ internal class QuotaSnapshotMonitor(
         return quotaSnapshot
     }
 
-    // The fetch itself; true when it succeeded (#1319: the floor of quota.refresh counts from a success).
+    // The fetch itself; true when it succeeded. Either way it starts the floor of quota.refresh (#1319).
     private suspend fun fetchFrom(provider: CloudProvider): Boolean {
         try {
             provider.checkCredentials()
@@ -288,7 +289,7 @@ internal class QuotaSnapshotMonitor(
                     error = null,
                 )
             quotaSnapshot = snapshot
-            lastFetchOkAtMs = now
+            lastFetchAtMs = now
             persistQuotaSnapshot(db(), snapshot)
             noteNearFull(snapshot)
             return true
@@ -300,6 +301,7 @@ internal class QuotaSnapshotMonitor(
                 stale = true,
                 error = "${e.javaClass.simpleName}: ${e.message ?: "quota fetch failed"}",
             )
+            lastFetchAtMs = clock()
             log.warn("quota refresh failed; serving the last snapshot flagged stale: {}", e.message)
             return false
         }

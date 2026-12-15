@@ -24,8 +24,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * #1319: the on-demand quota read behind `quota.refresh`. It fetches now unless the last successful fetch is younger than
- * the floor ([QUOTA_REFRESH_FLOOR_MS]); concurrent reads share one fetch; a fetched value is the snapshot `daemon.status`
+ * #1319: the on-demand quota read behind `quota.refresh`. It fetches now unless the last fetch attempt, failed or not, is
+ * younger than the floor ([QUOTA_REFRESH_FLOOR_MS]); concurrent reads share one fetch; a fetched value is the snapshot `daemon.status`
  * serves; a failed fetch answers the cached values flagged stale with the error named. All on an injected clock.
  */
 class QuotaRefreshOnDemandTest {
@@ -192,18 +192,44 @@ class QuotaRefreshOnDemandTest {
             assertEquals(true, read.snapshot?.stale)
         }
 
+    // Owner decision on #1319: a failed attempt starts the floor too, so a failing provider is asked at most once per 30 s.
     @Test
-    fun the_floor_counts_successful_fetches_only() =
+    fun a_failed_fetch_starts_the_floor_too() =
         runBlocking {
             val monitor = monitor()
             provider.failure = ProviderException("down")
             monitor.refreshOnDemand(this)
             now.addAndGet(10_000)
             provider.failure = null
+            val inside = monitor.refreshOnDemand(this)
+
+            assertEquals(1, provider.quotaCalls.get(), "10 s after a failed fetch: no provider call")
+            assertEquals(true, inside.fromCache)
+            assertEquals(true, inside.snapshot?.stale)
+            assertEquals("ProviderException: down", inside.snapshot?.error, "the failure stays named")
+
+            now.addAndGet(21_000)
+            val past = monitor.refreshOnDemand(this)
+
+            assertEquals(2, provider.quotaCalls.get(), "31 s after the failed fetch it fetches again")
+            assertEquals(false, past.fromCache)
+            assertEquals(false, past.snapshot?.stale)
+            assertNull(past.snapshot?.error)
+        }
+
+    @Test
+    fun a_failed_status_triggered_fetch_starts_the_floor_too() =
+        runBlocking {
+            val monitor = monitor()
+            provider.failure = ProviderException("down")
+            monitor.maybeTriggerQuotaRefresh(clientCount = 1, scope = this)
+            withTimeout(5_000) { while (provider.quotaCalls.get() == 0 || monitor.quotaSnapshot?.error == null) delay(5) }
+            now.addAndGet(10_000)
+            provider.failure = null
             val read = monitor.refreshOnDemand(this)
 
-            assertEquals(2, provider.quotaCalls.get(), "a failed fetch does not start the floor")
-            assertEquals(false, read.fromCache)
+            assertEquals(1, provider.quotaCalls.get(), "the floor counts the status refresh's failed attempt")
+            assertEquals(true, read.fromCache)
         }
 
     @Test

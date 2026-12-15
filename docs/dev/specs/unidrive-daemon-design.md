@@ -976,14 +976,15 @@ person opens the view (an account card, a settings page), where `daemon.status` 
 - `quota` is `daemon.status`'s `quota` object (section 4.3): `used_bytes`, `total_bytes`, `fetched_at_ms`, `stale`,
   `error`, and `near_full` while at or above 95 %. A fetched value replaces the snapshot `daemon.status` serves and is
   written to the cache `unidrive quota --json` reads.
-- The daemon fetches from the provider now, unless its last successful fetch is younger than 30 s (the floor); then it
+- The daemon fetches from the provider now, unless its last fetch attempt, failed or not, is younger than 30 s (the floor); then it
   answers the snapshot, `from_cache` true. A fetch already in flight (another `quota.refresh`, a status request's TTL
   refresh, the quota hold's) is joined, not repeated: the reply waits for it, so many clients asking at once cost one
-  provider call. Only a successful fetch starts the floor.
+  provider call. A failed fetch starts the floor too, so a failing provider is asked at most once per 30 s.
 - A failed fetch answers the last fetched values with `stale` true and `error` naming the failure, `from_cache` true;
   before any successful fetch the values are null, never zero. `fetched_at_ms` stays the time of the last successful fetch.
 - `from_cache` false: this reply's values come from a fetch made for it or joined by it. True: the snapshot as it was
-  (inside the floor, after a failed fetch, with the quota facility off, or before the provider is built).
+  (inside the floor, after a failed fetch, with the quota facility off, or before the provider is built). Inside the floor
+  after a failure the reply is that failure's: the cached values, `stale` true, `error` naming it.
 - A profile whose quota facility is off (`quota_refresh_minutes = 0`) answers the cached snapshot and makes no provider
   call, as after a `trash.empty`. The fetch runs while the daemon is paused, as the quota hold's does.
 - A provider without an account quota (`ProviderMetadata.hasQuota` false, e.g. localfs) gets what `daemon.status` gives it:

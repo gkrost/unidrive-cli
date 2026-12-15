@@ -266,7 +266,7 @@ class IpcContractLevelTest {
                 // (write class): a stored rule that sets is_pinned and downloads what it matches; a pin past the cache budget names
                 // the budget and the overshoot in its reply.
                 setOf("verb:hydration.pin", "verb:hydration.unpin"),
-                // 38 (#1319): `quota.refresh` (read class) fetches the account quota now, unless the last successful fetch is
+                // 38 (#1319): `quota.refresh` (read class) fetches the account quota now, unless the last fetch attempt is
                 // younger than 30 s, and answers daemon.status's `quota` object with `from_cache`; the snapshot it fetches is the
                 // one daemon.status serves. The capability is listed where the provider reports an account quota.
                 setOf("verb:quota.refresh", "capability:quota.refresh:v1"),

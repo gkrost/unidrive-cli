@@ -51,7 +51,7 @@ sides show an HMAC over nonces from both sides instead.
   | `scope.get {list_excluded:true}` | one listing of the cloud root | the handler's 10 s cache, unchanged and never counted |
   | `hydration.list` of a view's folder, `view.page` | a view's listing | the view's cache: one request in flight per view, no new one within its TTL (section 4) |
   | `daemon.status` | a quota fetch when its monitor is cold | the monitor is single-flight and TTL-bound |
-| `quota.refresh` | a quota fetch now | the monitor's floor: no fetch within 30 s of the last successful one, single-flight with `daemon.status`'s; never counted |
+| `quota.refresh` | a quota fetch now | the monitor's floor: no fetch within 30 s of the last attempt, failed or not, single-flight with `daemon.status`'s; never counted |
   | every other read verb | none | they answer from local state (state.db, history, metrics, ignore rules, handles, events) |
 
   600 and 30 are the security plan's defaults (decision D2) and wait for the owner's recorded decision; the
