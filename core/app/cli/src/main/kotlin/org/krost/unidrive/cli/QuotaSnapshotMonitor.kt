@@ -1,5 +1,8 @@
 package org.krost.unidrive.cli
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -10,6 +13,15 @@ import org.krost.unidrive.sync.StateDatabase
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+
+/** #1319: `quota.refresh` fetches from the provider only when the last fetch attempt, failed or not, is at least this old. */
+internal const val QUOTA_REFRESH_FLOOR_MS: Long = 30_000L
+
+/** #1319: what `quota.refresh` answers: the snapshot, and whether it is the cached one (no fetch made or joined succeeded). */
+internal data class QuotaRefreshRead(
+    val snapshot: QuotaSnapshot?,
+    val fromCache: Boolean,
+)
 
 // archive#655: the last quota snapshot served in daemon.status (`quota`); null = nothing fetched yet.
 internal data class QuotaSnapshot(
@@ -49,6 +61,8 @@ internal class QuotaSnapshotMonitor(
     private val provider: () -> CloudProvider?,
     // The daemon's state database, read at every use: it opens on the daemon's lifecycle and closes on its cleanup.
     private val db: () -> StateDatabase?,
+    // #1319: the clock of the snapshot's instants, the TTL and the on-demand floor; a test injects its own.
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val log = LoggerFactory.getLogger(QuotaSnapshotMonitor::class.java)
 
@@ -56,7 +70,26 @@ internal class QuotaSnapshotMonitor(
     var quotaSnapshot: QuotaSnapshot? = null
         private set
 
-    private val quotaRefreshInFlight = AtomicBoolean(false)
+    // The fetch in flight, whichever path started it (a status request's TTL refresh, the quota hold, quota.refresh); it
+    // completes with whether the fetch succeeded. Single-flight: a path that finds one running starts no other, and
+    // quota.refresh (#1319) waits for it instead of answering the snapshot from before it.
+    private val inFlight = AtomicReference<CompletableDeferred<Boolean>?>(null)
+
+    // #1319: when the last fetch from the provider ended, failed or not (this monitor's clock); null before the first. The
+    // floor of quota.refresh counts from here (owner decision: a failing provider is asked at most once per floor too). A
+    // seeded cache value or a refusal's reconcile is not a fetch; a cancelled one did not end.
+    @Volatile
+    private var lastFetchAtMs: Long? = null
+
+    private fun claimFetch(): CompletableDeferred<Boolean>? = CompletableDeferred<Boolean>().takeIf { inFlight.compareAndSet(null, it) }
+
+    private fun releaseFetch(
+        fetch: CompletableDeferred<Boolean>,
+        ok: Boolean,
+    ) {
+        inFlight.compareAndSet(fetch, null)
+        fetch.complete(ok)
+    }
 
     // #1073: the ≥95 % warning went out for the current crossing (a reading that dropped below resets it).
     private val nearFullWarned = AtomicBoolean(false)
@@ -73,7 +106,7 @@ internal class QuotaSnapshotMonitor(
         val total = cached.total ?: return
         val remaining = cached.remaining
         val fetchedAt = cached.fetchedAt ?: return
-        val age = System.currentTimeMillis() - fetchedAt.toEpochMilli()
+        val age = clock() - fetchedAt.toEpochMilli()
         val snapshot = QuotaSnapshot(
             usedBytes = used,
             totalBytes = total,
@@ -128,25 +161,83 @@ internal class QuotaSnapshotMonitor(
         if (clientCount <= 0 && !quotaHold) return
         val snap = quotaSnapshot
         val expired = snap == null || snap.fetchedAtMs == null ||
-            System.currentTimeMillis() - snap.fetchedAtMs >= quotaRefreshMs
+            clock() - snap.fetchedAtMs >= quotaRefreshMs
         if (snap != null && !expired && !snap.stale) return
-        if (snap != null && !snap.stale && expired && !quotaRefreshInFlight.get()) {
+        if (snap?.stale == false && expired && inFlight.get() == null) {
             // Mark the served snapshot stale at once: a client must not read a TTL-expired
             // value as fresh while the refetch is in flight.
             quotaSnapshot = snap.copy(stale = true)
         }
         if (paused && !quotaHold) return
-        if (!quotaRefreshInFlight.compareAndSet(false, true)) return
-        scope.launch {
-            try {
-                retryQuotaPersist(db())
-                provider()?.let { refreshQuotaSnapshotWith(it) }
-            } catch (e: Exception) {
-                log.warn("quota refresh crashed: {}", e.message)
-            } finally {
-                quotaRefreshInFlight.set(false)
+        val fetch = claimFetch() ?: return
+        launchFetch(scope, fetch) { provider() }
+    }
+
+    // Runs one claimed fetch on [scope] and releases it, also when the coroutine is cancelled before it starts.
+    private fun launchFetch(
+        scope: CoroutineScope,
+        fetch: CompletableDeferred<Boolean>,
+        fetchProvider: () -> CloudProvider?,
+    ): Job {
+        var ok = false
+        val job =
+            scope.launch {
+                try {
+                    retryQuotaPersist(db())
+                    ok = fetchProvider()?.let { fetchFrom(it) } ?: false
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log.warn("quota refresh crashed: {}", e.message)
+                } finally {
+                    releaseFetch(fetch, ok)
+                }
             }
+        job.invokeOnCompletion { releaseFetch(fetch, false) }
+        return job
+    }
+
+    private val insideFloor: Boolean
+        get() = lastFetchAtMs?.let { clock() - it < QUOTA_REFRESH_FLOOR_MS } == true
+
+    // A fetch that ended between the floor check and the claim has started the floor again (review of #1555): release the
+    // claim instead of fetching right after it. Null when released; the claim launched otherwise.
+    private fun startOwnFetch(
+        scope: CoroutineScope,
+        own: CompletableDeferred<Boolean>,
+        provider: CloudProvider,
+    ): CompletableDeferred<Boolean>? {
+        if (insideFloor) {
+            releaseFetch(own, false)
+            return null
         }
+        launchFetch(scope, own) { provider }
+        return own
+    }
+
+    /**
+     * #1319, `quota.refresh`: the quota read now. Inside the floor ([QUOTA_REFRESH_FLOOR_MS] since the last fetch attempt,
+     * failed or not) it answers the snapshot, after a failure the cached values flagged stale with the error named. Otherwise
+     * it fetches on [scope] (the daemon's serve scope, so a caller that hangs up does not cancel the fetch others wait for),
+     * or joins the fetch already in flight, and answers what it left: the fresh values, or after a failure the last ones
+     * flagged stale with the error named. `fromCache` is true unless a fetch made or joined here succeeded. With the facility
+     * off (`quota_refresh_minutes = 0`) or before the provider is built it answers the cache and makes no provider call, as
+     * the refresh after a trash empty does not. Pause-immune, like the hold's fetch.
+     */
+    suspend fun refreshOnDemand(scope: CoroutineScope): QuotaRefreshRead {
+        val cached = QuotaRefreshRead(quotaSnapshot, fromCache = true)
+        if (quotaRefreshMs <= 0) return cached
+        if (insideFloor) return cached
+        val provider = provider() ?: return cached
+        // Join the fetch in flight, or claim one; a claim lost to a racing claimer joins that one instead.
+        val claimed = claimFetch()
+        val fetch =
+            when {
+                claimed != null -> startOwnFetch(scope, claimed, provider) ?: return QuotaRefreshRead(quotaSnapshot, fromCache = true)
+                else -> inFlight.get() ?: return cached
+            }
+        val ok = fetch.await()
+        return QuotaRefreshRead(quotaSnapshot, fromCache = !ok)
     }
 
     /**
@@ -156,12 +247,14 @@ internal class QuotaSnapshotMonitor(
      */
     suspend fun refreshForQuotaHold(provider: CloudProvider?): QuotaSnapshot? {
         provider ?: return quotaSnapshot
-        if (!quotaRefreshInFlight.compareAndSet(false, true)) return quotaSnapshot
+        val fetch = claimFetch() ?: return quotaSnapshot
+        var ok = false
         try {
             retryQuotaPersist(db())
-            return refreshQuotaSnapshotWith(provider)
+            ok = fetchFrom(provider)
+            return quotaSnapshot
         } finally {
-            quotaRefreshInFlight.set(false)
+            releaseFetch(fetch, ok)
         }
     }
 
@@ -173,7 +266,7 @@ internal class QuotaSnapshotMonitor(
      * total there is nothing to reconcile (a provider without a quota concept relies on the refusal alone).
      * Returns whether the snapshot was reconciled.
      */
-    fun markFullFromRefusal(nowMs: Long = System.currentTimeMillis()): Boolean {
+    fun markFullFromRefusal(nowMs: Long = clock()): Boolean {
         val total = quotaSnapshot?.totalBytes ?: return false
         val snapshot =
             QuotaSnapshot(
@@ -199,10 +292,16 @@ internal class QuotaSnapshotMonitor(
      * caller. Returns the snapshot it left (the fresh one, or the last one flagged stale).
      */
     suspend fun refreshQuotaSnapshotWith(provider: CloudProvider): QuotaSnapshot? {
+        fetchFrom(provider)
+        return quotaSnapshot
+    }
+
+    // The fetch itself; true when it succeeded. Either way it starts the floor of quota.refresh (#1319).
+    private suspend fun fetchFrom(provider: CloudProvider): Boolean {
         try {
             provider.checkCredentials()
             val quota = provider.quota()
-            val now = System.currentTimeMillis()
+            val now = clock()
             val snapshot =
                 QuotaSnapshot(
                     usedBytes = quota.used,
@@ -213,8 +312,10 @@ internal class QuotaSnapshotMonitor(
                     error = null,
                 )
             quotaSnapshot = snapshot
+            lastFetchAtMs = now
             persistQuotaSnapshot(db(), snapshot)
             noteNearFull(snapshot)
+            return true
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -223,9 +324,10 @@ internal class QuotaSnapshotMonitor(
                 stale = true,
                 error = "${e.javaClass.simpleName}: ${e.message ?: "quota fetch failed"}",
             )
+            lastFetchAtMs = clock()
             log.warn("quota refresh failed; serving the last snapshot flagged stale: {}", e.message)
+            return false
         }
-        return quotaSnapshot
     }
 
     // Written through the daemon's own database. A second StateDatabase on the same file ran initialize() (schema

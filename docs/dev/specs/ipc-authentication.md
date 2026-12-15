@@ -51,6 +51,7 @@ sides show an HMAC over nonces from both sides instead.
   | `scope.get {list_excluded:true}` | one listing of the cloud root | the handler's 10 s cache, unchanged and never counted |
   | `hydration.list` of a view's folder, `view.page` | a view's listing | the view's cache: one request in flight per view, no new one within its TTL (section 4) |
   | `daemon.status` | a quota fetch when its monitor is cold | the monitor is single-flight and TTL-bound |
+| `quota.refresh` | a quota fetch now | the monitor's floor: no fetch within 30 s of the last attempt, failed or not, single-flight with `daemon.status`'s; never counted |
   | every other read verb | none | they answer from local state (state.db, history, metrics, ignore rules, handles, events) |
 
   600 and 30 are the security plan's defaults (decision D2) and wait for the owner's recorded decision; the
@@ -133,7 +134,7 @@ Classified by the exact wire string; a verb that is not listed is `admin` (defau
 
 | Class | Verbs |
 |---|---|
-| read | `hydration.close_read`, `daemon.status`, `hydration.list`, `hydration.stat`, `hydration.locate`, `hydration.handle_status`, `hydration.last_synced`, `hydration.subscribe`, `sync.subscribe`, `hydration.open_read`, `history.list`, `history.subscribe`, `metrics.query`, `ignore.explain`, `view.page`, `scope.get`, `trash.list` |
+| read | `hydration.close_read`, `daemon.status`, `hydration.list`, `hydration.stat`, `hydration.locate`, `hydration.handle_status`, `hydration.last_synced`, `hydration.subscribe`, `sync.subscribe`, `hydration.open_read`, `history.list`, `history.subscribe`, `metrics.query`, `ignore.explain`, `view.page`, `scope.get`, `trash.list`, `quota.refresh` |
 | write | `hydration.hydrate`, `hydration.dehydrate`, `hydration.create`, `hydration.open_write`, `hydration.open_write_begin`, `hydration.close_handle`, `hydration.mkdir`, `hydration.unlink`, `hydration.rmdir`, `hydration.rename`, `hydration.cancel`, `sync.enumerate`, `hydration.matches_local`, `hydration.refuse_name`, `share.create`, `history.retry`, `history.report`, `trash.restore`, `uploads.parent_gone.resolve`, `hydration.pin`, `hydration.unpin` |
 | admin | `daemon.shutdown`, `daemon.pause`, `daemon.resume`, `refresh.run`, `auth.logout`, `auth.begin`, `auth.complete`, `auth.login`, `auth.check`, `vault.unlock`, `vault.lock`, `vault.internxt_password.set`, `vault.internxt_password.clear`, `scope.set`, `presence.enroll`, `presence.challenge`, `deletes.sweep_begin`, `deletes.sweep_add`, `deletes.sweep_cancel`, `trash.empty`, `trash.purge` |
 
@@ -153,6 +154,7 @@ each; and `trash.list` lists the provider's whole trash per request — all thre
 most 30 `open_read`, 600 `locate` ids and 30 `trash.list` a minute per read connection and per read token, past
 them `rate_limited` with `retry_after_ms`). The other read verbs (`daemon.status`, `hydration.list`,
 `hydration.stat`, `hydration.handle_status`, `hydration.last_synced`, `sync.subscribe`, `metrics.query`, `ignore.explain`) answer from state the daemon already holds.
+`quota.refresh` asks the provider for the account's quota, at most once per 30 s however many clients ask (section 1a).
 Two may ask the provider for a view's list (ipc-write-protocol.md section 4.2): `hydration.list` of a view's folder and
 `view.page`. Both are bounded by the view's cache: one request in flight per view, and no new request within its time to live
 for a list no longer than one already asked for (`view.page` rounds its size up to a multiple of 50, at most 1,000 references),

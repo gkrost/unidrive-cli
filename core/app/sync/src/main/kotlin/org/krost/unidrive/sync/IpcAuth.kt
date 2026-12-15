@@ -268,6 +268,8 @@ class IpcAuth(
                 ).forEach { put(it, VerbClass.READ) }
                 // gkrost/unidrive-cli#860: scope.get answers from memory (and, asked, one bounded listing of the cloud root).
                 put("scope.get", VerbClass.READ)
+                // #1319: quota.refresh reads the account's quota now; at most one provider fetch per 30 s daemon-wide (its floor).
+                put("quota.refresh", VerbClass.READ)
                 listOf(
                     "hydration.hydrate", "hydration.dehydrate", "hydration.create", "hydration.open_write",
                     "hydration.open_write_begin", "hydration.close_handle", "hydration.mkdir", "hydration.unlink",

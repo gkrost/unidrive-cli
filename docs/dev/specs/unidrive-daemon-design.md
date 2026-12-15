@@ -963,6 +963,38 @@ ADMIN class (full scope), both profile modes, presence-guarded (`IpcAuth.PRESENC
 - After a purge that purged at least one item, a daemon whose provider reports a quota and whose quota facility is on refreshes its quota snapshot off the reply.
 - Refusal tokens: `unsupported` (the provider declares no `Capability.RemoteTrash`, checked first, or its SPI refuses with `UnsupportedCapabilityException`), `missing_ids` (absent, not an array, or empty), `invalid_ids` (a member that is not a non-empty string), `not_in_trash`, `provider_error` (redacted). `daemon.status` lists the capability `trash.purge` where the provider declares `Capability.RemoteTrash`. A daemon older than contract level 34 answers `unknown_verb`.
 
+### 4.19 `quota.refresh`
+
+READ class, both profile modes (#1319; `contract_level` 38). The account's quota read now, for a client that shows it when a
+person opens the view (an account card, a settings page), where `daemon.status` serves a snapshot up to its TTL old
+(`quota_refresh_minutes`, default 15).
+
+| verb | request body | reply |
+|---|---|---|
+| `quota.refresh` | none (members are ignored) | `{"ok":true,"quota":{…},"from_cache":true\|false}`, or `{"ok":true}` for a provider without an account quota |
+
+- `quota` is `daemon.status`'s `quota` object (section 4.3): `used_bytes`, `total_bytes`, `fetched_at_ms`, `stale`,
+  `error`, and `near_full` while at or above 95 %. A fetched value replaces the snapshot `daemon.status` serves and is
+  written to the cache `unidrive quota --json` reads.
+- The daemon fetches from the provider now, unless its last fetch attempt, failed or not, is younger than 30 s (the floor); then it
+  answers the snapshot, `from_cache` true. A fetch already in flight (another `quota.refresh`, a status request's TTL
+  refresh, the quota hold's) is joined, not repeated: the reply waits for it, so many clients asking at once cost one
+  provider call. A failed fetch starts the floor too, so a failing provider is asked at most once per 30 s. A joined
+  fetch that the quota hold or a `trash.empty`/`trash.purge` runs in its own request ends without a result when that
+  request is cancelled (its connection dropped); a `quota.refresh` that joined it then answers the snapshot, `from_cache` true.
+- A failed fetch answers the last fetched values with `stale` true and `error` naming the failure, `from_cache` true;
+  before any successful fetch the values are null, never zero. `fetched_at_ms` stays the time of the last successful fetch.
+- `from_cache` false: this reply's values come from a fetch made for it or joined by it. True: the snapshot as it was
+  (inside the floor, after a failed fetch, with the quota facility off, or before the provider is built). Inside the floor
+  after a failure the reply is that failure's: the cached values, `stale` true, `error` naming it.
+- A profile whose quota facility is off (`quota_refresh_minutes = 0`) answers the cached snapshot and makes no provider
+  call, as after a `trash.empty`. The fetch runs while the daemon is paused, as the quota hold's does.
+- A provider without an account quota (`ProviderMetadata.hasQuota` false, e.g. localfs) gets what `daemon.status` gives it:
+  no `quota` member, so the reply is `{"ok":true}`. `daemon.status` lists the capability `quota.refresh:v1` only where
+  the provider reports an account quota and the quota facility is on: with it off the verb still answers the cache, but a
+  client is not offered a refresh that cannot happen. A daemon older than contract level 38 answers `unknown_verb`.
+- Not counted by the read scope's provider budget (ipc-authentication.md section 1a): the floor bounds it daemon-wide.
+
 ## 5. Invariants and failure modes
 
 ### 5.1 Invariants
