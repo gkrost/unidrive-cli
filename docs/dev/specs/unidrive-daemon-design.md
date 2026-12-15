@@ -979,7 +979,9 @@ person opens the view (an account card, a settings page), where `daemon.status` 
 - The daemon fetches from the provider now, unless its last fetch attempt, failed or not, is younger than 30 s (the floor); then it
   answers the snapshot, `from_cache` true. A fetch already in flight (another `quota.refresh`, a status request's TTL
   refresh, the quota hold's) is joined, not repeated: the reply waits for it, so many clients asking at once cost one
-  provider call. A failed fetch starts the floor too, so a failing provider is asked at most once per 30 s.
+  provider call. A failed fetch starts the floor too, so a failing provider is asked at most once per 30 s. A joined
+  fetch that the quota hold or a `trash.empty`/`trash.purge` runs in its own request ends without a result when that
+  request is cancelled (its connection dropped); a `quota.refresh` that joined it then answers the snapshot, `from_cache` true.
 - A failed fetch answers the last fetched values with `stale` true and `error` naming the failure, `from_cache` true;
   before any successful fetch the values are null, never zero. `fetched_at_ms` stays the time of the last successful fetch.
 - `from_cache` false: this reply's values come from a fetch made for it or joined by it. True: the snapshot as it was
@@ -989,7 +991,8 @@ person opens the view (an account card, a settings page), where `daemon.status` 
   call, as after a `trash.empty`. The fetch runs while the daemon is paused, as the quota hold's does.
 - A provider without an account quota (`ProviderMetadata.hasQuota` false, e.g. localfs) gets what `daemon.status` gives it:
   no `quota` member, so the reply is `{"ok":true}`. `daemon.status` lists the capability `quota.refresh:v1` only where
-  the provider reports an account quota. A daemon older than contract level 38 answers `unknown_verb`.
+  the provider reports an account quota and the quota facility is on: with it off the verb still answers the cache, but a
+  client is not offered a refresh that cannot happen. A daemon older than contract level 38 answers `unknown_verb`.
 - Not counted by the read scope's provider budget (ipc-authentication.md section 1a): the floor bounds it daemon-wide.
 
 ## 5. Invariants and failure modes

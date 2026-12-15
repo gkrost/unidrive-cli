@@ -58,11 +58,11 @@ class QuotaRefreshRpcHandlerTest {
             val handler = handler(Provider(), scope = this)
             assertEquals(
                 """{"ok":true,"quota":{"used_bytes":990,"total_bytes":1000,"fetched_at_ms":1800000000000,"stale":false,"error":null,"near_full":true},"from_cache":false}""",
-                handler.handle("""{"verb":"quota.refresh"}"""),
+                handler.handle(),
             )
             assertEquals(
                 """{"ok":true,"quota":{"used_bytes":990,"total_bytes":1000,"fetched_at_ms":1800000000000,"stale":false,"error":null,"near_full":true},"from_cache":true}""",
-                handler.handle("""{"verb":"quota.refresh","extra":1}"""),
+                handler.handle(),
             )
         }
 
@@ -71,14 +71,14 @@ class QuotaRefreshRpcHandlerTest {
         runBlocking {
             assertEquals(
                 """{"ok":true,"quota":{"used_bytes":null,"total_bytes":null,"fetched_at_ms":null,"stale":true,"error":"IllegalStateException: quota failed"},"from_cache":true}""",
-                handler(Provider(fail = true), scope = this).handle("""{"verb":"quota.refresh"}"""),
+                handler(Provider(fail = true), scope = this).handle(),
             )
         }
 
     @Test
     fun a_provider_without_an_account_quota() =
         runBlocking {
-            assertEquals("""{"ok":true}""", handler(Provider(), providerHasQuota = false, scope = this).handle("""{"verb":"quota.refresh"}"""))
+            assertEquals("""{"ok":true}""", handler(Provider(), providerHasQuota = false, scope = this).handle())
         }
 
     @Test

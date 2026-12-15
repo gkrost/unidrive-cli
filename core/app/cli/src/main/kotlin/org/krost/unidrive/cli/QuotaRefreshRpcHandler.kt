@@ -20,8 +20,8 @@ internal class QuotaRefreshRpcHandler(
     // Where a fetch runs: the daemon's serve scope, so a caller that hangs up does not cancel the fetch other callers wait for.
     private val scope: CoroutineScope,
 ) {
-    @Suppress("UNUSED_PARAMETER") // the verb takes no members; the signature is every handler's
-    suspend fun handle(jsonRequest: String): String {
+    // The verb takes no members.
+    suspend fun handle(): String {
         if (!providerHasQuota) return QuotaRefreshReply().encode()
         val read = monitor.refreshOnDemand(scope)
         return QuotaRefreshReply(quota = quotaStatusJson(read.snapshot), fromCache = read.fromCache).encode()
@@ -31,22 +31,27 @@ internal class QuotaRefreshRpcHandler(
         /** The verb. */
         const val VERB = "quota.refresh"
 
-        /** The `daemon.status` capability that says the daemon answers [VERB], listed where the provider reports an account quota. */
+        /**
+         * The `daemon.status` capability that says the daemon answers [VERB] with a fetch: listed where the provider reports an
+         * account quota and the quota facility is on (`quota_refresh_minutes` above 0).
+         */
         const val CAPABILITY = "quota.refresh:v1"
     }
 }
 
 /**
  * Registers `quota.refresh` on [server] for every provider and answers the capabilities `daemon.status` lists for it: the
- * capability where the provider reports an account quota ([providerHasQuota]).
+ * capability where the provider reports an account quota ([providerHasQuota]) and the quota facility is on ([facilityOn]).
+ * With the facility off the verb still answers the cached snapshot, but a client is not offered a refresh that cannot happen.
  */
 internal fun registerQuotaRefreshVerb(
     server: IpcServer,
     monitor: QuotaSnapshotMonitor,
     providerHasQuota: Boolean,
+    facilityOn: Boolean,
     serveScope: CoroutineScope,
 ): List<String> {
     val handler = QuotaRefreshRpcHandler(monitor, providerHasQuota, serveScope)
-    server.registerHandler(QuotaRefreshRpcHandler.VERB) { _, json -> handler.handle(json) }
-    return listOfNotNull(QuotaRefreshRpcHandler.CAPABILITY.takeIf { providerHasQuota })
+    server.registerHandler(QuotaRefreshRpcHandler.VERB) { _, _ -> handler.handle() }
+    return listOfNotNull(QuotaRefreshRpcHandler.CAPABILITY.takeIf { providerHasQuota && facilityOn })
 }

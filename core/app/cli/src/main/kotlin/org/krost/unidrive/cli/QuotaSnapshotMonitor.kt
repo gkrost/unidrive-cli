@@ -197,22 +197,45 @@ internal class QuotaSnapshotMonitor(
         return job
     }
 
+    private val insideFloor: Boolean
+        get() = lastFetchAtMs?.let { clock() - it < QUOTA_REFRESH_FLOOR_MS } == true
+
+    // A fetch that ended between the floor check and the claim has started the floor again (review of #1555): release the
+    // claim instead of fetching right after it. Null when released; the claim launched otherwise.
+    private fun startOwnFetch(
+        scope: CoroutineScope,
+        own: CompletableDeferred<Boolean>,
+        provider: CloudProvider,
+    ): CompletableDeferred<Boolean>? {
+        if (insideFloor) {
+            releaseFetch(own, false)
+            return null
+        }
+        launchFetch(scope, own) { provider }
+        return own
+    }
+
     /**
-     * #1319, `quota.refresh`: the quota read now. Inside the floor ([QUOTA_REFRESH_FLOOR_MS] since the last fetch
-     * attempt, failed or not) it answers the snapshot, after a failure the cached values flagged stale with the error named; otherwise it fetches on [scope] (the daemon's serve scope, so a caller that hangs up
-     * does not cancel the fetch others wait for), or joins the fetch already in flight, and answers what it left: the fresh
-     * values, or after a failure the last ones flagged stale with the error named. `fromCache` is true unless a fetch made or
-     * joined here succeeded. With the facility off (`quota_refresh_minutes = 0`) or before the provider is built it answers
-     * the cache and makes no provider call, as the refresh after a trash empty does not. Pause-immune, like the hold's fetch.
+     * #1319, `quota.refresh`: the quota read now. Inside the floor ([QUOTA_REFRESH_FLOOR_MS] since the last fetch attempt,
+     * failed or not) it answers the snapshot, after a failure the cached values flagged stale with the error named. Otherwise
+     * it fetches on [scope] (the daemon's serve scope, so a caller that hangs up does not cancel the fetch others wait for),
+     * or joins the fetch already in flight, and answers what it left: the fresh values, or after a failure the last ones
+     * flagged stale with the error named. `fromCache` is true unless a fetch made or joined here succeeded. With the facility
+     * off (`quota_refresh_minutes = 0`) or before the provider is built it answers the cache and makes no provider call, as
+     * the refresh after a trash empty does not. Pause-immune, like the hold's fetch.
      */
     suspend fun refreshOnDemand(scope: CoroutineScope): QuotaRefreshRead {
         val cached = QuotaRefreshRead(quotaSnapshot, fromCache = true)
         if (quotaRefreshMs <= 0) return cached
-        val last = lastFetchAtMs
-        if (last != null && clock() - last < QUOTA_REFRESH_FLOOR_MS) return cached
+        if (insideFloor) return cached
         val provider = provider() ?: return cached
+        // Join the fetch in flight, or claim one; a claim lost to a racing claimer joins that one instead.
+        val claimed = claimFetch()
         val fetch =
-            inFlight.get() ?: claimFetch()?.also { launchFetch(scope, it) { provider } } ?: inFlight.get() ?: return cached
+            when {
+                claimed != null -> startOwnFetch(scope, claimed, provider) ?: return QuotaRefreshRead(quotaSnapshot, fromCache = true)
+                else -> inFlight.get() ?: return cached
+            }
         val ok = fetch.await()
         return QuotaRefreshRead(quotaSnapshot, fromCache = !ok)
     }

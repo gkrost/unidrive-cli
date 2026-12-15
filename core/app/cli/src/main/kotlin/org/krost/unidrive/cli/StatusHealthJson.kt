@@ -485,7 +485,8 @@ internal fun ipcStatusJson(requestCounts: Map<String, Long>): JsonObject =
  * `trash.list` (the same issue): it lists its own trash by original path.
  * `trash.empty` (presence-destructive-verbs-design.md section 3.2): it empties its own trash for good, presence-guarded;
  * `trash.purge`: it deletes named items of its own trash for good (where the provider's API can do that safely).
- * `quota.refresh:v1` (#1319): the daemon reads the account's quota now on request; listed where the provider reports one.
+ * `quota.refresh:v1` (#1319): the daemon reads the account's quota now on request; listed where the provider reports one
+ * and the quota facility is on.
  */
 @Suppress("LongParameterList") // one flag per optional capability group
 internal fun daemonCapabilities(
@@ -506,7 +507,7 @@ internal fun daemonCapabilities(
     // gkrost/unidrive-cli#664: the capabilities of the provider's own trash: trash.restore (it restores an item), trash.list (it lists its
     // trash by path), trash.empty (it empties the whole trash) and trash.purge (it purges named items).
     trashVerbs: List<String> = emptyList(),
-    // #1319: quota.refresh's capability where the provider reports an account quota.
+    // #1319: quota.refresh's capability where the provider reports an account quota and the quota facility is on.
     quotaVerbs: List<String> = emptyList(),
 ): List<String> =
     profileMode.capabilities + NOTIFICATIONS_STATUS_CAPABILITY + ERROR_TOKENS_CAPABILITY +

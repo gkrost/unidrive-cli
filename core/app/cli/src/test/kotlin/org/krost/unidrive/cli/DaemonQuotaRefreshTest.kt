@@ -101,11 +101,26 @@ class DaemonQuotaRefreshTest {
         assertEquals(0, provider.quotaCalls.get())
     }
 
+    // Review of #1555: with the quota facility off (quota_refresh_minutes = 0) the verb never fetches, so the daemon does not
+    // offer it; the verb still answers the cached snapshot (none here: nulls), from_cache true, without a provider call.
+    @Test
+    fun with_the_quota_facility_off_the_capability_is_not_listed_and_the_verb_answers_the_cache() {
+        val provider = Provider()
+        withDaemon(provider, providerHasQuota = true, quotaRefreshMs = 0L) { send ->
+            val read = send("""{"verb":"quota.refresh"}""")
+            assertEquals("true", read.getValue("from_cache").jsonPrimitive.content)
+            val status = send("""{"verb":"daemon.status"}""")
+            assertFalse("quota.refresh:v1" in status.getValue("capabilities").jsonArray.map { it.jsonPrimitive.content })
+        }
+        assertEquals(0, provider.quotaCalls.get(), "the facility is off: no provider call")
+    }
+
     // A mount daemon on [provider]; [body] sends requests on one full-scope connection. The daemon is stopped (and its
     // serve scope joined) before this returns.
     private fun withDaemon(
         provider: Provider,
         providerHasQuota: Boolean,
+        quotaRefreshMs: Long = 15 * 60_000L,
         body: suspend (send: suspend (String) -> JsonObject) -> Unit,
     ) = runBlocking {
         val tempDir = TestScratch.directory("daemon-quota-refresh")
@@ -119,7 +134,7 @@ class DaemonQuotaRefreshTest {
                 syncRoot = tempDir,
                 socketPath = socketPath,
                 providerFactory = { provider },
-                quotaRefreshMs = 15 * 60_000L,
+                quotaRefreshMs = quotaRefreshMs,
                 providerHasQuota = providerHasQuota,
             )
         val daemonJob = launch { runtime.start() }
