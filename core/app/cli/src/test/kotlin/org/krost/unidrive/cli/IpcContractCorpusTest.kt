@@ -125,6 +125,8 @@ class IpcContractCorpusTest {
             "hydration.pin", "hydration.unpin",
             "metrics.query", "sync.subscribe", "refresh.run", "sync.enumerate",
             "history.list", "history.subscribe", "history.retry", "history.report", "ignore.explain", "share.create", "trash.restore", "trash.list", "trash.empty", "trash.purge",
+            // #1319: the corpus daemon reports no account quota, so quota.refresh answers what daemon.status gives it: no `quota`.
+            "quota.refresh",
             // auth.logout deletes the corpus daemon's (absent) credential files and is idempotent; it must
             // run before daemon.shutdown, which stops the daemon the other verbs are replayed against.
             "auth.logout",
@@ -241,7 +243,7 @@ class IpcContractCorpusTest {
                 if (verb == "daemon.status") replies += "${file.fileName}:${i + 2}" to lines[i + 1]
             }
         }
-        assertEquals(34, replies.size, "every daemon.status request in the corpus pins its reply")
+        assertEquals(35, replies.size, "every daemon.status request in the corpus pins its reply")
         val preAuth = replies.filter { "contract_level" !in it.second }
         assertEquals(2, preAuth.size, "the IpcAuth pre-auth minimal replies, a hand-built shape of their own: ${preAuth.map { it.first }}")
         // gkrost/unidrive-cli#1329: the locked start's shape (lockedDaemonStatusJson, no provider members) is hand-built too,
@@ -1042,9 +1044,33 @@ class IpcContractCorpusTest {
         }
     }
 
+    /**
+     * `sessions/quota-refresh.ndjson` (#1319): `quota.refresh` on a live mount daemon whose provider reports an account quota,
+     * on a fixed clock: the first read fetches (`from_cache` false), a second one inside the 30 s floor answers the snapshot
+     * (`from_cache` true), and `daemon.status` then serves that snapshot as `quota` and lists the `quota.refresh:v1`
+     * capability. `sessions/quota-refresh-error.ndjson`: a provider whose quota fetch fails answers the cached values (none
+     * yet: null, never zero) flagged stale with the error named, `from_cache` true. The shape for a provider without an
+     * account quota is `quota.refresh.ndjson`.
+     */
+    @Test
+    fun quota_refresh_session_matches_corpus_over_live_socket() = runBlocking {
+        replayOneConnectionSession("quota-refresh", "ipc-contract-quota-refresh", quota = true) {
+            StubProvider(quotaAnswer = { QuotaInfo(total = 1_000_000L, used = 432_000L, remaining = 568_000L) })
+        }
+    }
+
+    @Test
+    fun quota_refresh_error_session_matches_corpus_over_live_socket() = runBlocking {
+        replayOneConnectionSession("quota-refresh-error", "ipc-contract-quota-refresh-error", quota = true) {
+            StubProvider(quotaAnswer = { throw org.krost.unidrive.ProviderException("the stub's quota endpoint failed") })
+        }
+    }
+
     private suspend fun replayOneConnectionSession(
         session: String,
         scratch: String,
+        // #1319: a provider that reports an account quota, on a fixed quota clock, so `fetched_at_ms` is the corpus's.
+        quota: Boolean = false,
         provider: () -> StubProvider,
     ) = coroutineScope {
         val pairs = loadSession(session)
@@ -1058,7 +1084,8 @@ class IpcContractCorpusTest {
             syncRoot = tempDir,
             socketPath = socketPath,
             providerFactory = { provider() },
-            providerHasQuota = false,
+            providerHasQuota = quota,
+            quotaClock = { CORPUS_QUOTA_CLOCK_MS },
         )
         val daemonJob = launch { runtime.start() }
         try {
@@ -2749,6 +2776,8 @@ class IpcContractCorpusTest {
         // gkrost/unidrive-cli#664: the provider's own trash, restorable (Capability.RemoteTrashRestore); null is a provider
         // without it. An item whose name is `taken` answers a taken name.
         private val trashItems: List<TrashItem>? = null,
+        // #1319: what `quota()` answers or throws; with it the stub has a credential check, as the quota fetch asks one.
+        private val quotaAnswer: (suspend () -> QuotaInfo)? = null,
     ) : CloudProvider {
         // A drive of unique names (#268: the interface default is now twins possible).
         override val allowsDuplicateNames = false
@@ -2850,7 +2879,10 @@ class IpcContractCorpusTest {
             scanContext: org.krost.unidrive.ScanContext?,
         ): DeltaPage = DeltaPage(items = listing, cursor = "x", hasMore = false)
 
-        override suspend fun quota(): QuotaInfo = QuotaInfo(total = 0L, used = 0L, remaining = 0L)
+        override suspend fun quota(): QuotaInfo = quotaAnswer?.invoke() ?: QuotaInfo(total = 0L, used = 0L, remaining = 0L)
+
+        override suspend fun checkCredentials(): org.krost.unidrive.CredentialProof =
+            if (quotaAnswer != null) org.krost.unidrive.CredentialProof("Stub") else super.checkCredentials()
     }
 
     companion object {
@@ -2933,3 +2965,6 @@ private val VOLATILE_FIELDS = setOf("timestamp", "cache_path", "uptime_ms", "cli
 // The passphrase the scripted vault attempts of the corpus daemons accept (issue#796); the wrong one
 // answers vault_bad_passphrase.
 private const val CORPUS_VAULT_PASSPHRASE = "fixture-vault-pass-1"
+
+// #1319: the quota clock of the corpus daemons, so a fetched snapshot's `fetched_at_ms` is the one the corpus spells.
+private const val CORPUS_QUOTA_CLOCK_MS = 1_800_000_000_000L

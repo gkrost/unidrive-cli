@@ -9,7 +9,8 @@ import kotlinx.serialization.json.JsonObject
  * the profile's credentials on a client's say-so: `hydration.locate` (every remote id of a request is a provider call,
  * up to 5,000 of them), `hydration.open_read` (a download into the cache), `trash.list` (a request lists the provider's
  * whole trash and resolves its folders, whatever its `limit` says) and `scope.get {list_excluded:true}` — the last
- * already bounded by its handler to one root listing per 10 s, and never counted here. A read scope past its budget is
+ * already bounded by its handler to one root listing per 10 s, and never counted here. `quota.refresh` (#1319) is bounded the
+ * same way, by its monitor's floor (one fetch per 30 s for the whole daemon), and is not counted either. A read scope past its budget is
  * refused `rate_limited` with the `retry_after_ms` it should wait; a full-scope connection (the mount, `daemon stop`)
  * is never counted. The windows are held twice (decision D2, per connection and per token): once on the connection,
  * once on the daemon's read token — so a client that drops the socket and re-handshakes buys no fresh budget, and the

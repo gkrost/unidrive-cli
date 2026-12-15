@@ -137,6 +137,8 @@ class DaemonRuntime(
     // archive#655: whether the provider's quota() reports the account's storage plan (ProviderMetadata
     // hasQuota). False — e.g. localfs — keeps the `quota` field ABSENT from daemon.status.
     private val providerHasQuota: Boolean = true,
+    // #1319: the quota snapshot's clock (its instants, the TTL and quota.refresh's floor); the corpus fixes it.
+    private val quotaClock: () -> Long = System::currentTimeMillis,
     // archive#586: the offline credential check behind `credential_health` in daemon.status (`daemon run` passes the provider
     // factory's), re-run at most once per TTL and never inside a status request. Null = no check can run: the field then
     // reports `unknown`.
@@ -267,7 +269,7 @@ class DaemonRuntime(
     // archive#655: the daemon's quota snapshot for daemon.status (`quota`). It reads the cache and persists
     // through this runtime's database — the one the lifecycle opens and cleanup closes — and shares the
     // provider factory.
-    private val quotaMonitor = QuotaSnapshotMonitor(quotaRefreshMs = quotaRefreshMs, provider = { servingProvider }, db = { db })
+    private val quotaMonitor = QuotaSnapshotMonitor(quotaRefreshMs = quotaRefreshMs, provider = { servingProvider }, db = { db }, clock = quotaClock)
 
     private var ipcServer: IpcServer? = null
     private val closeSignal = CompletableDeferred<Unit>()
@@ -771,9 +773,10 @@ class DaemonRuntime(
                 // gkrost/unidrive-cli#860: scope.get / scope.set; a mount daemon swaps its scope live, a mirror's stays as started.
                 val scopeRpc = registerScopeVerbs(server, engine.mountWiring.takeIf { mountMode }, scopeWriteGate, syncPaths, scopeConfig, cloud, { trash.contains(it) || backups.contains(it) || viewNamespaces.contains(it) }, { event -> try { server.emit(serialiseHydrationEvent(event)) } catch (_: Exception) { /* subscriber gone; the in-process dispatch below still runs (an Error must propagate: the encode-site gate, gkrost/unidrive-cli#1332) */ } ; hydrationIpc?.dispatchEvent(event) }, serveScope, if (mountMode) ({ enumerateHandler.runGuarded(reset = false) }) else null)
                 val trashVerbs = registerTrashRestoreVerb(server, provider, serveScope, { event -> try { server.emit(serialiseHydrationEvent(event)) } catch (_: Exception) { /* subscriber gone; the in-process dispatch below still runs (an Error must propagate: the encode-site gate, gkrost/unidrive-cli#1332) */ } ; hydrationIpc?.dispatchEvent(event) }, if (mountMode) ({ enumerateHandler.runGuarded(reset = false)?.let { it.ok && !it.skipped } == true }) else null, afterTrashDeleted = { if (providerHasQuota && quotaRefreshMs > 0) quotaMonitor.refreshForQuotaHold(servingProvider) }) // #664; trash.empty/trash.purge refresh the quota (facility on)
+                val quotaVerbs = registerQuotaRefreshVerb(server, quotaMonitor, providerHasQuota, serveScope) // #1319: quota.refresh
                 // The history verbs' capabilities (gkrost/unidrive-cli#848) serve only where a history is open.
                 val capabilities =
-                    daemonCapabilities(profileMode, hydration != null, engine.uploadIgnore != null, viewNamespaces, shareCapable, historyOpen = transferHistory != null, vaultUnlockable = vault != null, scopeSettable = scopeRpc.isSettable, internxtPassword = vault?.internxtProfile != null, trashVerbs = trashVerbs)
+                    daemonCapabilities(profileMode, hydration != null, engine.uploadIgnore != null, viewNamespaces, shareCapable, historyOpen = transferHistory != null, vaultUnlockable = vault != null, scopeSettable = scopeRpc.isSettable, internxtPassword = vault?.internxtProfile != null, trashVerbs = trashVerbs, quotaVerbs = quotaVerbs)
 
                 // daemon.status verb (spec §4.3). protocol_version is the
                 // additive cross-repo handshake field (IPC_PROTOCOL_VERSION):
@@ -1205,8 +1208,8 @@ class DaemonRuntime(
         // contract_level (gkrost/unidrive-cli#445): an integer raised by one with every additive IPC change (a new
         // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
-        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798; 34: trash.empty and trash.purge; 35: #1329's vault_locked, #1331's daemon.resume refused while locked, #1334's and #1348's invalid_reset for refresh.run and sync.enumerate).
-        const val IPC_CONTRACT_LEVEL: Int = 37
+        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798; 34: trash.empty and trash.purge; 35: #1329's vault_locked, #1331's daemon.resume refused while locked, #1334's and #1348's invalid_reset for refresh.run and sync.enumerate; 38: #1319's quota.refresh).
+        const val IPC_CONTRACT_LEVEL: Int = 38
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

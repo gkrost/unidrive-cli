@@ -109,6 +109,18 @@ class HandlerReplyRoundTripTest {
         assertEquals("""{"ok":false,"error":"not_in_trash","ids":["a"]}""", TrashNotInTrashReply(ids = listOf("a")).encode())
     }
 
+    // #1319: quota.refresh answers daemon.status's `quota` object and `from_cache`, or only `ok` for a provider without an account quota.
+    @Test
+    fun quota_refresh_replies_round_trip_byte_for_byte() {
+        val typed = roundTrip("quota.refresh") { QuotaRefreshReply.serializer() }
+        assertTrue(typed >= 4)
+        assertEquals("""{"ok":true}""", QuotaRefreshReply().encode())
+        assertEquals(
+            """{"ok":true,"quota":{"used_bytes":1},"from_cache":false}""",
+            QuotaRefreshReply(quota = IpcWire.json.parseToJsonElement("""{"used_bytes":1}"""), fromCache = false).encode(),
+        )
+    }
+
     @Test
     fun scope_get_and_set_replies_round_trip_byte_for_byte() {
         roundTrip("scope.get") { plainRefusal(it) ?: ScopeGetReply.serializer() }

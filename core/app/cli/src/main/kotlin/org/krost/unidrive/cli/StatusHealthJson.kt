@@ -485,6 +485,7 @@ internal fun ipcStatusJson(requestCounts: Map<String, Long>): JsonObject =
  * `trash.list` (the same issue): it lists its own trash by original path.
  * `trash.empty` (presence-destructive-verbs-design.md section 3.2): it empties its own trash for good, presence-guarded;
  * `trash.purge`: it deletes named items of its own trash for good (where the provider's API can do that safely).
+ * `quota.refresh:v1` (#1319): the daemon reads the account's quota now on request; listed where the provider reports one.
  */
 @Suppress("LongParameterList") // one flag per optional capability group
 internal fun daemonCapabilities(
@@ -505,6 +506,8 @@ internal fun daemonCapabilities(
     // gkrost/unidrive-cli#664: the capabilities of the provider's own trash: trash.restore (it restores an item), trash.list (it lists its
     // trash by path), trash.empty (it empties the whole trash) and trash.purge (it purges named items).
     trashVerbs: List<String> = emptyList(),
+    // #1319: quota.refresh's capability where the provider reports an account quota.
+    quotaVerbs: List<String> = emptyList(),
 ): List<String> =
     profileMode.capabilities + NOTIFICATIONS_STATUS_CAPABILITY + ERROR_TOKENS_CAPABILITY +
         (if (hydration) listOf(RUNNING_UPLOADS_CAPABILITY, MATCHES_LOCAL_CAPABILITY, REFUSE_NAME_CAPABILITY, LIST_LIVE_CAPABILITY, LIST_CONTENT_ID_CAPABILITY, HYDRATION_STAT_CAPABILITY, CANCEL_READ_CAPABILITY, HANDLE_STATUS_CAPABILITY, HYDRATION_LOCATE_CAPABILITY, SUBSCRIBE_REPLAY_CAPABILITY, LIST_COMPLETE_CAPABILITY, RMDIR_DISCARD_LOCAL_CAPABILITY, OPEN_READ_ETAG_CAPABILITY, RMDIR_NOT_EMPTY_REASON_CAPABILITY, LIST_CHANGED_BY_CAPABILITY, SWEEP_PROGRESS_CAPABILITY, OPEN_WRITE_MTIME_CAPABILITY, CREATE_PARENTS_CAPABILITY, OPEN_READ_SIZE_CAPABILITY, LIST_PAGING_CAPABILITY, PARENT_GONE_CAPABILITY, org.krost.unidrive.hydration.HydrationIpcHandler.PARENT_GONE_RESOLVE, QUEUED_HANDLE_CAPABILITY, OPEN_READ_ASYNC_CAPABILITY, OPEN_READ_STREAM_CAPABILITY, CACHE_STATS_CAPABILITY, DELETES_SWEEP_GUARD_CAPABILITY) else emptyList()) +
@@ -512,7 +515,7 @@ internal fun daemonCapabilities(
         (if (uploadIgnore) listOf(IGNORE_EXPLAIN_BATCH_CAPABILITY) else emptyList()) +
         (if (viewNamespaces.isEmpty()) emptyList() else listOf("views", "view_page")) +
         (if (shareCapable) listOf(SHARE_CREATE_CAPABILITY) else emptyList()) +
-        trashVerbs +
+        trashVerbs + quotaVerbs +
         listOf(ScopeRpcHandler.GET) + (if (scopeSettable) listOf(ScopeRpcHandler.SET) else emptyList()) +
         (if (vaultUnlockable) listOf(VAULT_UNLOCK_CAPABILITY, VAULT_XTRA_CAPABILITY, VAULT_LOCKED_CAPABILITY) else emptyList()) +
         (if (vaultUnlockable && internxtPassword) listOf(VAULT_INTERNXT_PASSWORD_CAPABILITY) else emptyList())
