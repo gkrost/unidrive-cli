@@ -297,4 +297,44 @@ class DownloadContentTypeGuardTest {
             runCatching { Files.deleteIfExists(destPath) }
             runCatching { Files.deleteIfExists(tempDir) }
         }
+
+    // #1550: a genuine .html file is served as text/html and must download.
+    @Test
+    fun `a real html file downloads although the CDN serves it as text html`() =
+        runTest {
+            val cdnUrl = "https://fake-cdn.sharepoint.com/page-html"
+            val payload = "<!DOCTYPE html><html><body>Cloud-Test</body></html>".toByteArray()
+            val engine =
+                MockEngine { request ->
+                    val url = request.url.toString()
+                    if (url.contains("/drive/items/test-id") && !url.endsWith("/content")) {
+                        respond(
+                            content = """{"id":"test-id","name":"page.html","size":${payload.size},"@microsoft.graph.downloadUrl":"$cdnUrl"}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    } else {
+                        respond(
+                            content = payload,
+                            status = HttpStatusCode.OK,
+                            headers =
+                                headersOf(
+                                    HttpHeaders.ContentType to listOf("text/html; charset=utf-8"),
+                                    HttpHeaders.ContentLength to listOf(payload.size.toString()),
+                                ),
+                        )
+                    }
+                }
+
+            val service = newService(engine)
+            val tempDir = TestScratch.directory("od1550-")
+            val destPath = tempDir.resolve("page.html")
+
+            service.downloadFile("test-id", destPath)
+
+            assertTrue(payload.contentEquals(Files.readAllBytes(destPath)), "the html bytes must be written verbatim")
+            service.close()
+            runCatching { Files.deleteIfExists(destPath) }
+            runCatching { Files.deleteIfExists(tempDir) }
+        }
 }
