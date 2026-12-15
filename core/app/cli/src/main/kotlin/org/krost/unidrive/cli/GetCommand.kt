@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import org.krost.unidrive.AuthenticationException
+import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.sync.PlaceholderManager
 import org.krost.unidrive.sync.StateDatabase
 import picocli.CommandLine
@@ -175,43 +176,7 @@ class GetCommand : Callable<Int> {
                         exitCode = SKIPPED_EXIT
                     }
                 } else {
-                    val localPath = placeholder.resolveLocal(normalizedPath)
-                    if (occupiedByNonFile(localPath)) {
-                        exitCode = refuseNonFile(normalizedPath)
-                        return@runBlocking
-                    }
-                    if (entry?.isHydrated == true && placeholder.holdsFullCopy(localPath, entry.remoteSize)) {
-                        println("Already hydrated: $normalizedPath")
-                        return@runBlocking
-                    }
-
-                    println("Downloading $normalizedPath...")
-                    val entryRemoteId = entry?.remoteId
-                    val bytes =
-                        if (entryRemoteId != null) {
-                            provider.downloadById(entryRemoteId, normalizedPath, localPath)
-                        } else {
-                            provider.download(normalizedPath, localPath)
-                        }
-                    val modified = entry?.remoteModified ?: provider.getMetadata(normalizedPath).modified
-                    placeholder.restoreMtime(normalizedPath, modified)
-
-                    if (entry != null) {
-                        db.upsertEntry(
-                            entry.copy(
-                                isHydrated = true,
-                                localMtime =
-                                    java.nio.file.Files
-                                        .getLastModifiedTime(localPath)
-                                        .toMillis(),
-                                localSize =
-                                    java.nio.file.Files
-                                        .size(localPath),
-                                lastSynced = Instant.now(),
-                            ),
-                        )
-                    }
-                    println("Downloaded ${CliProgressReporter.formatSize(bytes)}")
+                    exitCode = getFile(provider, db, placeholder, normalizedPath, entry)
                 }
             }
         } catch (e: AuthenticationException) {
@@ -221,6 +186,51 @@ class GetCommand : Callable<Int> {
             lock.unlock()
         }
         return exitCode
+    }
+
+    // One file on a mirror profile; answers the exit code.
+    private suspend fun getFile(
+        provider: CloudProvider,
+        db: StateDatabase,
+        placeholder: PlaceholderManager,
+        normalizedPath: String,
+        entry: org.krost.unidrive.sync.model.SyncEntry?,
+    ): Int {
+        val localPath = placeholder.resolveLocal(normalizedPath)
+        if (occupiedByNonFile(localPath)) return refuseNonFile(normalizedPath)
+        if (entry?.isHydrated == true && placeholder.holdsFullCopy(localPath, entry.remoteSize)) {
+            println("Already hydrated: $normalizedPath")
+            return 0
+        }
+
+        println("Downloading $normalizedPath...")
+        val entryRemoteId = entry?.remoteId
+        val bytes =
+            if (entryRemoteId != null) {
+                provider.downloadById(entryRemoteId, normalizedPath, localPath)
+            } else {
+                provider.download(normalizedPath, localPath)
+            }
+        val modified = entry?.remoteModified ?: provider.getMetadata(normalizedPath).modified
+        placeholder.restoreMtime(normalizedPath, modified)
+
+        if (entry != null) {
+            db.upsertEntry(
+                entry.copy(
+                    isHydrated = true,
+                    localMtime =
+                        java.nio.file.Files
+                            .getLastModifiedTime(localPath)
+                            .toMillis(),
+                    localSize =
+                        java.nio.file.Files
+                            .size(localPath),
+                    lastSynced = Instant.now(),
+                ),
+            )
+        }
+        println("Downloaded ${CliProgressReporter.formatSize(bytes)}")
+        return 0
     }
 
     companion object {
