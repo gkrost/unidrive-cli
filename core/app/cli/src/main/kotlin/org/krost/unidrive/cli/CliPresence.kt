@@ -181,5 +181,5 @@ internal object CliPresence {
         }
 
     private fun unavailable(why: String): Nothing =
-        throw LifecycleError("presence_unavailable", "this command needs a presence proof ([general] require_presence), and none can be had: $why")
+        throw LifecycleError("presence_unavailable", "this command needs a presence proof (require_presence), and none can be had: $why")
 }
