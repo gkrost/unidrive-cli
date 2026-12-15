@@ -428,7 +428,8 @@ class ProfileListCommand : Callable<Int> {
             "Print the profiles as one JSON object: {\"default_profile\":...,\"profiles\":[{name, type, mode, label, " +
                 "sync_root, sync_path, hydration_cache_max_bytes, daemon_poll_seconds, honor_gitignore, ignore_rules, " +
                 "trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, authority_url, application_id, xtra_algorithm_stored, xtra_name_encryption, " +
-                "xtra_name_encryption_acknowledged, xtra_name_encryption_available, xtra_name_disclaimer_version, auth}]}. " +
+                "xtra_name_encryption_acknowledged, xtra_name_encryption_available, xtra_name_disclaimer_version, " +
+                "require_presence (the profile's own value), require_presence_effective (own, else [general], else off), auth}]}. " +
                 "Read-only; unknown values are null, never a made-up default (honor_gitignore, ignore_rules and " +
                 "shared_view, recents_view, recents_limit and favorites_view report their effective default, false, [], true, true, 50 and true, when unset).",
         ],
@@ -523,6 +524,14 @@ class ProfileListCommand : Callable<Int> {
                             // #65 P9: a mount profile's root under its mount name; sync_root stays for one contract version.
                             if (rp.mode == "mount") put("mount_root", root)
                             for (spec in ProfileSettings.SPECS) put(spec.key, spec.read(rp))
+                            // #1553: the policy the profile's daemon runs with (its own value, else [general]'s); null when
+                            // either value is not one of the three, never a made-up one.
+                            put(
+                                "require_presence_effective",
+                                runCatching {
+                                    org.krost.unidrive.sync.PresencePolicy.effective(raw.general.require_presence, rp.require_presence, name).wire
+                                }.getOrNull(),
+                            )
                             put("xtra_algorithm_stored", ProfileSettings.storedXtraAlgorithm(rp) != null)
                             // #1007: the accepted disclaimer version (null when none), whether this engine implements
                             // name encryption at all, and the version a turn-on must acknowledge now.

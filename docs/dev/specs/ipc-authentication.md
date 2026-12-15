@@ -171,7 +171,7 @@ for a **presence proof** before it runs a dangerous verb: a signature, made by t
 Windows Hello keyring of the tray or the unlock helper), over a nonce the daemon issued for exactly that request. The
 daemon only verifies; it never prompts and never talks to a platform API.
 
-**Policy.** `[general] require_presence` in config.toml, read at daemon start:
+**Policy.** `require_presence` in config.toml, read at daemon start. A profile's own `[providers.<name>] require_presence` wins, `off` included (gkrost/universal-drive-core#1553); a profile without one uses `[general] require_presence`:
 
 | Value | Guarded verbs |
 |---|---|

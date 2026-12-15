@@ -16,7 +16,9 @@ import org.krost.unidrive.sync.IpcServer
 import org.krost.unidrive.sync.PresencePolicy
 import org.krost.unidrive.sync.PresenceProofs
 import org.krost.unidrive.sync.ProfileMode
+import org.krost.unidrive.sync.ProfileInfo
 import org.krost.unidrive.sync.RawGeneral
+import org.krost.unidrive.sync.RawProvider
 import org.krost.unidrive.telemetry.TransferHistory
 import org.slf4j.LoggerFactory
 
@@ -51,9 +53,12 @@ internal class PreProviderIpc(
  * gkrost/unidrive-cli#798: `[general] require_presence` of a `daemon run`. A value outside the three is a config error
  * (exit 78 with the value named), never read as off.
  */
-internal fun presenceSettings(main: Main): PresenceSettings =
+internal fun presenceSettings(
+    main: Main,
+    profile: ProfileInfo,
+): PresenceSettings =
     try {
-        PresenceSettings.of(main.rawGeneral())
+        PresenceSettings.of(main.rawGeneral(), profile.rawProvider, profile.name)
     } catch (e: ConfigValueException) {
         System.err.println("Error: ${e.message}")
         kotlin.system.exitProcess(main.MODE_REFUSAL_EXIT)
@@ -69,8 +74,15 @@ internal class PresenceSettings(
     val nowNanos: () -> Long = System::nanoTime,
 ) {
     companion object {
-        /** The settings of [general]; a `require_presence` outside the three throws [ConfigValueException]. */
-        fun of(general: RawGeneral): PresenceSettings = PresenceSettings(PresencePolicy.parse(general.require_presence))
+        /**
+         * The settings of [profile]: its own `require_presence` in [provider] when set (#1553), else [general]'s; a value
+         * outside the three throws [ConfigValueException].
+         */
+        fun of(
+            general: RawGeneral,
+            provider: RawProvider? = null,
+            profile: String = "",
+        ): PresenceSettings = PresenceSettings(PresencePolicy.effective(general.require_presence, provider?.require_presence, profile))
     }
 }
 
