@@ -82,17 +82,19 @@ class GetCommandHydrationStatsTest {
     }
 
     /** The `hydration_stats` row a downloaded path must have gained: kind and count, as the store keeps them. */
-    private fun statsRow(profileDir: Path, path: String): Pair<Long, String>? {
-        DriverManager.getConnection("jdbc:sqlite:${profileDir.resolve("state.db")}").use { c ->
-            c.prepareStatement("SELECT count, last_type FROM hydration_stats WHERE path = ?").use { stmt ->
-                stmt.setString(1, path)
-                stmt.executeQuery().use { rs ->
-                    if (!rs.next()) return null
-                    return rs.getLong(1) to rs.getString(2)
-                }
+    private fun statsRow(profileDir: Path, path: String): Pair<Long, String>? =
+        DriverManager.getConnection("jdbc:sqlite:${profileDir.resolve("state.db")}").use { c -> statsRowOf(c, path) }
+
+    private fun statsRowOf(
+        c: java.sql.Connection,
+        path: String,
+    ): Pair<Long, String>? =
+        c.prepareStatement("SELECT count, last_type FROM hydration_stats WHERE path = ?").use { stmt ->
+            stmt.setString(1, path)
+            stmt.executeQuery().use { rs ->
+                if (!rs.next()) null else rs.getLong(1) to rs.getString(2)
             }
         }
-    }
 
     private fun row(
         path: String,

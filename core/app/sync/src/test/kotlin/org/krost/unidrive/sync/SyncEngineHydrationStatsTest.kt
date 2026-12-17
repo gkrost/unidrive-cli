@@ -62,17 +62,19 @@ class SyncEngineHydrationStatsTest {
         val last: Long,
     )
 
-    private fun statsRow(path: String): StatsRow? {
-        DriverManager.getConnection("jdbc:sqlite:$dbPath").use { c ->
-            c.prepareStatement("SELECT count, last_type, first, last FROM hydration_stats WHERE path = ?").use { stmt ->
-                stmt.setString(1, path)
-                stmt.executeQuery().use { rs ->
-                    if (!rs.next()) return null
-                    return StatsRow(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getLong(4))
-                }
+    private fun statsRow(path: String): StatsRow? =
+        DriverManager.getConnection("jdbc:sqlite:$dbPath").use { c -> statsRowOf(c, path) }
+
+    private fun statsRowOf(
+        c: java.sql.Connection,
+        path: String,
+    ): StatsRow? =
+        c.prepareStatement("SELECT count, last_type, first, last FROM hydration_stats WHERE path = ?").use { stmt ->
+            stmt.setString(1, path)
+            stmt.executeQuery().use { rs ->
+                if (!rs.next()) null else StatsRow(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getLong(4))
             }
         }
-    }
 
     private fun cloudItem(
         path: String,
