@@ -134,15 +134,15 @@ jobs:
             bash "$base_script" --base FETCH_HEAD
           fi
 
-  # Docs-only changes (Markdown and docs/) must not start a Gradle build. `check` is a REQUIRED status check (repository
+  # Docs-only changes (Markdown, docs/ and site/, which pages.yml builds and tests) must not start a Gradle build. `check` is a REQUIRED status check (repository
   # ruleset), so the workflow itself cannot be path-filtered: a workflow that never starts leaves the required check
   # pending forever. Instead the heavy jobs are skipped; a skipped job satisfies a required check.
   # A docs file that a test reads is code (archive#1075): a PR that edits only it must run that test, or main goes red after
   # the merge. `docs_read_by_tests` below names them: SyncConfigScopeTest and ConfigExampleLockstepTest read
   # docs/config-schema/ (the whole folder is listed), IpcAuthTest reads docs/dev/specs/ipc-authentication.md,
   # IpcProgressReporterSpecTest reads docs/dev/specs/sync-progress-events.md, and (gkrost/unidrive-cli#1379)
-  # Jdk27NotesDocTest reads docs/dev/findings/jdk27-notes.md; a test that starts reading another file under docs/ adds its
-  # path there.
+  # Jdk27NotesDocTest reads docs/dev/findings/jdk27-notes.md, and ReleaseVerificationDocsTest reads site/install/index.html;
+  # a test that starts reading another file under docs/ or site/ adds its path there.
   #
   # `full` decides the two second runs of the whole suite, check-windows and check-runtime-jdk (gkrost/unidrive-cli#596).
   # In 74 runs neither caught anything `check` missed except one flaky test, and together they were 42 % of the runner
@@ -172,7 +172,8 @@ jobs:
           BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
         run: |
-          # Anything that is not Markdown or under docs/ is code, and so is a docs file a test reads. Manual runs always
+          # Anything that is not Markdown, under docs/ or under site/ is code, and so is a docs or site file a test reads
+          # (site/ is built and tested by pages.yml; every .html file is under it). Manual runs always
           # build, in full; so does a push whose file list cannot be trusted: a new branch, a forced push (`before` is no
           # ancestor of the new head), a list the API may have cut short, or a failed call.
           full_build() { printf 'code=true\nfull=true\nruntime_image=true\ns3=true\nignore_oracle=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
@@ -192,14 +193,14 @@ jobs:
               ;;
             *) full_build ;;
           esac
-          docs_read_by_tests='^docs/config-schema/|^docs/dev/specs/ipc-authentication\.md$|^docs/dev/specs/sync-progress-events\.md$|^docs/dev/findings/jdk27-notes\.md$'
-          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qvE '(^docs/|\.md$)' || printf '%s\n' "$files" | grep -qE "$docs_read_by_tests"; then
+          docs_read_by_tests='^docs/config-schema/|^docs/dev/specs/ipc-authentication\.md$|^docs/dev/specs/sync-progress-events\.md$|^docs/dev/findings/jdk27-notes\.md$|^site/install/index\.html$'
+          if [ -z "$files" ] || printf '%s\n' "$files" | grep -qvE '(^docs/|^site/|\.md$)' || printf '%s\n' "$files" | grep -qE "$docs_read_by_tests"; then
             # A push to main with code runs every leg, as before; only a pull request picks legs by path.
             [ "$EVENT" != push ] || full_build
             echo code=true >> "$GITHUB_OUTPUT"
           else
             echo code=false >> "$GITHUB_OUTPUT"
-            echo "Docs-only change: Gradle jobs skipped."
+            echo "Docs- or site-only change: Gradle jobs skipped."
           fi
           # gkrost/unidrive-cli#596: runtime-image, s3-minio and ignore-oracle run on a pull request only when a path they
           # build or test changes (or the build itself); a push to main follows its own file list, a manual run
