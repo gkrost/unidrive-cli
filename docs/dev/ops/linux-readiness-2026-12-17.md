@@ -123,14 +123,14 @@ Local branches in worktrees; nothing is pushed until the owner asks. One row per
 | Lane | Issue | Worktree, branch | State |
 |---|---|---|---|
 | L1 | #1392, the vault skip of a one-shot command | `.wt/linux-1392`, `perf/1392-one-shot-vault-skip` | started |
-| L2 | #1548, `pin` lists the rules | `.wt/linux-1548`, `feat/1548-pin-lists-rules` | started |
-| L7 | mount #150, streamed cold reads | mount `.wt/linux-150`, `feat/150-streamed-open-read` | started |
+| L2 | #1548, `pin` lists the rules | `.wt/linux-1548`, `feat/1548-pin-lists-rules` | green: `d616b922f`, `50f16cd1d`. `pin` without a pattern lists the stored rules in stored order, a negated rule as `!pattern`; no `--json`, the family has none. A mirror profile is listed too, because `pin <pattern>` serves it: the first commit refused it, a review found that, the second corrected it. Five named tests. The lane's gate: 2967 CLI tests, detekt and the size ratchet, exit 0. |
+| L7 | mount #150, streamed cold reads | mount `.wt/linux-150`, `feat/150-streamed-open-read` | running |
 | L4 | mount #135, items 2 to 4 | mount `.wt/linux-135`, `fix/135-ipc-client-robustness` | green: six commits, tip `e40a82f`. Retry loop stops after five attempts with backoff; `MAX_INBOUND_LINE_BYTES` is the engine's 64 MiB (`IpcLineClient.DEFAULT_MAX_LINE_BYTES`), settable for tests; a malformed reply is cut to 256 characters; the handshake checks `step` and `scope` (R5). Eleven named tests. Re-run by the main session: `cargo test --all-targets` exit 0, 40 suites, 241 tests. Not an independent review. Known: a reply of exactly the limit is refused where the engine's reader takes it (one byte, pinned as it was). |
 | L5 | mount #101, the quota refresh's connection | mount `.wt/linux-101`, `fix/101-quota-refresh-connection` | green: `85eb647`, `5e13ea3`. The refresh opens, handshakes and drops its own connection when `run.rs` sets the endpoint; five named tests in `statfs_quota.rs`. Re-run by the main session: `cargo test --all-targets` exit 0. Not an independent review. |
-| M1 | #1549's three questions and the S0 run of #1521 | `.wt/linux-readiness-2026-12-17/scratch-run/` (measurement only) | started |
-| L3 | #1549, the engine changes | after M1 | queued |
-| L6 | mount #70, the contract corpus | after wave 1 | queued |
-| L8 | mount #151, the pin test | after wave 1 | queued |
+| M1 | #1549's three questions and the S0 run of #1521 | `.wt/linux-readiness-2026-12-17/scratch-run/` (`REPORT.md`, measurement only) | done on a scratch `localfs` stack; the live mount and its services were untouched before and after. #1549: the copies are replayed at every start; a copy hydrated by a cold read takes the same path; 16 to 22 ms per copy on the mount's critical path. #1521: 622 entries in 5.97 s through the mount (104 a second), `unlink` median 7.7 ms, exactly one verb per entry. Both results are posted on their issues. The machine was loaded (load 4.8 to 6.9), so the numbers are upper bounds, and `localfs` carries no provider latency. |
+| L3 | #1549, the engine changes | `.wt/linux-1549`, `fix/1549-engine-copies-past-the-watermark` | started after M1: the fix covers every copy the engine writes (`get`, a cold `open_read`, a `pin` download), because the verb answers the row's `localMtime` and a copy keeps the source mtime |
+| L6 | mount #70, the contract corpus | mount `.wt/linux-70`, `test/70-ipc-contract-corpus` | green: `cb704dc`, `b41ec8e`. The engine's corpus at `0f635156e` is vendored under `mount/tests/fixtures/ipc-contract/` (145 files) with the commit beside it and `scripts/vendor-ipc-corpus.sh` to refresh it. Four tests: the manifest; every verb the mount sends is covered, with a list of gaps that can only shrink; 101 corpus replies are parsed by the mount's client (24 pairs skipped under named rules); the contract level is 38. `mount/src` is untouched. Re-run by the main session: exit 0, 39 suites, 236 tests. Gap in the engine's corpus: `hydration.close_handle` and `hydration.last_synced` have no session. |
+| L8 | mount #151, the pin test | mount `.wt/linux-151`, `test/151-frozen-names-pin` | green: `abd875b`. Three tests pin `unidrive-ipc-v2`, the client name, the scope and the fsname, which became `FUSE_FSNAME` in `run.rs`; each value matches the engine's `FrozenNames.kt`. Re-run by the main session: exit 0, 38 suites, 235 tests. |
 
 ### Still with the owner
 
@@ -138,3 +138,4 @@ Local branches in worktrees; nothing is pushed until the owner asks. One row per
 - Contract level 39 (Q5, Q12): #1324 with #968, and #1413. They share one level bump, so they are one lane or a sequence, after the lanes above.
 - The real-session upgrade check of #1484, in a throwaway user account.
 - mount #139 (the jfuse spike), after the ready lanes.
+- Two follow-ups the lanes found, not filed: the engine's contract corpus has no session for `hydration.close_handle` and `hydration.last_synced` (mount #70 pins the gap), and the per-entry delete route has no number with a cloud provider (#1521: the `localfs` run is the stack's own cost).
