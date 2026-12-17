@@ -126,7 +126,7 @@ Local branches in worktrees; nothing is pushed until the owner asks. One row per
 | L2 | #1548, `pin` lists the rules | `.wt/linux-1548`, `feat/1548-pin-lists-rules` | started |
 | L7 | mount #150, streamed cold reads | mount `.wt/linux-150`, `feat/150-streamed-open-read` | started |
 | L4 | mount #135, items 2 to 4 | mount `.wt/linux-135`, `fix/135-ipc-client-robustness` | started |
-| L5 | mount #101, the quota refresh's connection | mount `.wt/linux-101`, `fix/101-quota-refresh-connection` | started |
+| L5 | mount #101, the quota refresh's connection | mount `.wt/linux-101`, `fix/101-quota-refresh-connection` | green: `85eb647`, `5e13ea3`. The refresh opens, handshakes and drops its own connection when `run.rs` sets the endpoint; five named tests in `statfs_quota.rs`. Re-run by the main session: `cargo test --all-targets` exit 0. Not an independent review. |
 | M1 | #1549's three questions and the S0 run of #1521 | `.wt/linux-readiness-2026-12-17/scratch-run/` (measurement only) | started |
 | L3 | #1549, the engine changes | after M1 | queued |
 | L6 | mount #70, the contract corpus | after wave 1 | queued |
