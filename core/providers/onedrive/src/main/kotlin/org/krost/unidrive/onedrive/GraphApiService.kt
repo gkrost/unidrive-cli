@@ -99,6 +99,9 @@ class GraphApiService(
         )
 
     internal val json = org.krost.unidrive.UnidriveJson
+
+    // #1415 R2: the profile's recent download rates and the floor a download stream is re-dialled under (off unless the profile asks).
+    internal val slowStreams = org.krost.unidrive.http.SlowStreams(config.slowStreamRedial)
     private val sessionStore = UploadSessionStore(config.tokenPath)
     internal val uploadReservations = UploadReservationStore(config.tokenPath)
 
@@ -582,6 +585,7 @@ class GraphApiService(
         var authUrlReresolved = false
         // #845: a refused Range is not repeated; the next attempt asks for the whole object, and a second refusal ends the call.
         var rangeRefusals = 0
+        val slowRedial = OneDriveSlowRedial(slowStreams, destPath, itemId) // #1415 R2: bounded re-dials of a slow stream
         // The token a 401 refused, until the replay that answers it takes it (#215): a forced refresh is for that
         // replay alone, so a throttle of the replayed request does not make the next attempt rotate again.
         var sentToken: String? = null
@@ -635,7 +639,7 @@ class GraphApiService(
                         )
                         throttleBudget.recordSuccess()
                         val written =
-                            writeOneDriveBody(response, destPath, item, itemId, resumeFrom)
+                            writeOneDriveBody(response, destPath, item, itemId, resumeFrom, slowRedial.takeIf { rangeRefusals == 0 })
                                 ?: return@execute DownloadOutcome.RangeRefused.also { rangeRefusals++ }
                         downloadedBytes = written
                         DownloadOutcome.Done
@@ -691,6 +695,9 @@ class GraphApiService(
                 throw e
             } catch (e: PermanentDownloadFailureException) {
                 throw e
+            } catch (e: org.krost.unidrive.http.SlowStreamException) {
+                slowRedial.redialled(e, item) // what arrived is in the partial and recorded: the next request asks for the rest
+                continue
             } catch (e: GraphApiException) {
                 // HTTP-status failures (403/404/etc) aren't short-read flakes; don't retry.
                 if (e.statusCode == HttpStatusCode.Forbidden.value && isMalwareDetected(e.message)) {

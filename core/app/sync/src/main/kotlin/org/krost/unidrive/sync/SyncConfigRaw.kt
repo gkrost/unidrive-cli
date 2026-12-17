@@ -224,6 +224,8 @@ data class RawProvider(
     val upload_cutoff_mb: Int? = null,
     // OneDrive only: the MiB of one upload-session fragment (multiple of 5, 5..50; default 10). The factory validates it.
     val upload_fragment_mb: Int? = null,
+    // OneDrive only: re-dial a download stream that stays far below the profile's usual rate, resuming with Range (default off).
+    val download_slow_redial: Boolean? = null,
     // issue#72: the daemon's transfer budget (sync pass + mount uploads together); absent = the provider's audited
     // cap, clamped to it at the engine's guard, never past the audit. `unidrive sync` keeps the audited cap.
     val max_concurrent_transfers: Int? = null,
