@@ -191,6 +191,30 @@ class MountEngineLocalHashTest {
             assertNull(row.localHash)
         }
 
+    // gkrost/unidrive-cli#1406 item 1, engine half: the provider's item names the SHA-256 of the bytes it read to send (S3's
+    // digest pass, X-tra's seal), and the mount wiring (MountEngine's withSentHash call, `result.sentSha256`) records it for
+    // the row, so a write-back of a large file is not hashed a second time. The marker is no hash of the bytes, so a read by
+    // the engine would show as the real SHA-256 in the row. Its red check is the mutation at the wiring itself: passing null
+    // for `result.sentSha256` there fails this test and nothing else (the provider half's pin lives in :providers:s3, whose
+    // module edge keeps a red-checkable S3 mutation out of this suite).
+    @Test
+    fun `a write-back whose provider reports the sent hash records it without another read of the cache copy`() =
+        runTest {
+            provider.reportSentSha256 = { bytes -> "marker-${bytes.size}" }
+            val eng = engine()
+            provider.deltaItems = emptyList()
+            eng.syncOnce()
+            seedLocalOnlyRow("/local.txt")
+            val cacheCopy = TestScratch.directory("ud-1406-wb").resolve("local.txt")
+            Files.writeString(cacheCopy, "written through the mount, hashed only as it was sent")
+
+            eng.uploadFromCache("/local.txt", cacheCopy)
+
+            val row = assertNotNull(db.getEntry("/local.txt"))
+            assertEquals("marker-${Files.size(cacheCopy)}", row.localHash, "the row took the provider's digest, not a second read's")
+            assertEquals(1, provider.uploadSourceReads.get(), "one read of the cache copy: the provider's, as it sent")
+        }
+
     // gkrost/unidrive-cli#438: withDownloadedHash takes the hash read from the staged file before the swap lock only while the
     // placed copy has the stats the staged file had; the cases below pin that guard and the streamed-wins rule directly.
     private fun placedCopy(content: ByteArray): Triple<Path, SyncEntry, Pair<Long, Long>> {
