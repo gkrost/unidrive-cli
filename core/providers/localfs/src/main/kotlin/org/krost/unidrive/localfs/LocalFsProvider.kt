@@ -40,14 +40,11 @@ import org.krost.unidrive.io.withLocalIoRetry
 /** The [ContentProof.method] of a localfs answer: both files were read and compared byte for byte. */
 internal const val METHOD_BYTE_COMPARE = "byte_compare"
 
-/**
- * A staging file whose mtime is older than this has no writer: it is the orphan of an engine killed
- * mid-upload (#1560). Safe because an upload in flight touches its staging file continuously — every
- * write of the copy refreshes the mtime, and [LocalFsProvider] stamps a fresh one for the flush,
- * keeping the source's possibly-years-old mtime only for the stamp-and-place pair right before the
- * move. An hour of silence cannot be a live upload on the local storage localfs is for; it can only
- * be a kill.
- */
+// A staging file whose mtime is older than this has no writer: it is the orphan of an engine killed
+// mid-upload (#1560). Safe because an upload in flight touches its staging file continuously — every
+// write of the copy refreshes the mtime, and writeDurably stamps a fresh one for the flush, keeping
+// the source's possibly-years-old mtime only for the stamp-and-place pair right before the move. An
+// hour of silence cannot be a live upload on the local storage localfs is for; it can only be a kill.
 private const val STALE_STAGING_MAX_AGE_MS = 60L * 60 * 1000
 
 /**
@@ -283,12 +280,10 @@ class LocalFsProvider(
 
     // ── stale staging sweep (#1560) ────────────────────────────────────────
 
-    /**
-     * Removes one staging file that no upload in flight owns: a true staging name ([StagingName.kt] — a
-     * bare `x.unidrive-tmp` is a user file and stays), a regular file (a link is never followed, never
-     * removed), untouched for [STALE_STAGING_MAX_AGE_MS]. Best effort: a file that cannot be removed (its
-     * writer came back, a scanner holds it, another process swept it first) stays for the next sweep.
-     */
+    // Removes one staging file that no upload in flight owns: a true staging name (StagingName.kt — a
+    // bare `x.unidrive-tmp` is a user file and stays), a regular file (a link is never followed, never
+    // removed), untouched for STALE_STAGING_MAX_AGE_MS. Best effort: a file that cannot be removed (its
+    // writer came back, a scanner holds it, another process swept it first) stays for the next sweep.
     private fun dropIfStaleStaging(
         file: Path,
         attrs: BasicFileAttributes,
@@ -303,11 +298,9 @@ class LocalFsProvider(
         }
     }
 
-    /**
-     * The next start's sweep: the whole root, one walk, every stale staging file gone. The walk's own
-     * attributes describe each entry, so the sweep costs no system call per entry; a part of the tree
-     * that cannot be read is skipped and left for the next start, like the delta walk skips it.
-     */
+    // The next start's sweep: the whole root, one walk, every stale staging file gone. The walk's own
+    // attributes describe each entry, so the sweep costs no system call per entry; a part of the tree
+    // that cannot be read is skipped and left for the next start, like the delta walk skips it.
     private fun sweepStaleStagingUnderRoot() {
         try {
             Files.walkFileTree(
@@ -332,30 +325,34 @@ class LocalFsProvider(
         }
     }
 
-    /**
-     * The next upload's sweep: one pass over the destination's folder, stale staging siblings of any name
-     * gone (the short form is a sibling of this destination, the `.ud-` form of a long-named one into this
-     * folder). Only a staging-shaped name is asked for its attributes, so a folder without leftovers pays
-     * one directory read for the whole pass — and the uploads pay it, never the listings (#1172).
-     */
+    // The next upload's sweep: one pass over the destination's folder, stale staging siblings of any
+    // name gone (the short form is a sibling of this destination, the `.ud-` form of a long-named one
+    // into this folder). Only a staging-shaped name is asked for its attributes, so a folder without
+    // leftovers pays one directory read for the whole pass — and the uploads pay it, never the
+    // listings (#1172).
     private fun sweepStaleStagingBeside(dest: Path) {
         val dir = dest.parent ?: return
         try {
             Files.newDirectoryStream(dir).use { stream ->
-                for (entry in stream) {
-                    if (!isUploadStagingName(entry.fileName.toString())) continue
-                    val attrs =
-                        try {
-                            Files.readAttributes(entry, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-                        } catch (_: java.nio.file.NoSuchFileException) {
-                            continue // raced a placement or another sweep; it is gone either way
-                        }
-                    dropIfStaleStaging(entry, attrs)
-                }
+                for (entry in stream) dropIfStaleStagingSibling(entry)
             }
         } catch (e: IOException) {
             log.debug("localfs: cannot sweep stale staging beside {}: {}", LogPath.of(dest), e.toString())
         }
+    }
+
+    // One entry of the upload sweep's pass: a staging-shaped name only (the shape check is a plain
+    // string compare, the folder pays no stat for it); the attribute read races a placement or another
+    // sweep, and a gone file is gone either way.
+    private fun dropIfStaleStagingSibling(entry: Path) {
+        if (!isUploadStagingName(entry.fileName.toString())) return
+        val attrs =
+            try {
+                Files.readAttributes(entry, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            } catch (_: java.nio.file.NoSuchFileException) {
+                return
+            }
+        dropIfStaleStaging(entry, attrs)
     }
 
     override suspend fun getMetadata(path: String): CloudItem =
@@ -466,10 +463,8 @@ class LocalFsProvider(
             Files.copy(from, staging, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
         }
 
-    /**
-     * [copyDurably] for any writer of the staging sibling: [fill] writes the staging file, [finalMtime] is the
-     * modified time the placed file carries, the rest is the same.
-     */
+    // [copyDurably] for any writer of the staging sibling: fill writes the staging file, finalMtime is
+    // the modified time the placed file carries, the rest is the same.
     @Suppress("TooGenericExceptionCaught") // whatever fails, the staging file goes and the failure is rethrown unchanged
     private fun writeDurably(
         to: Path,
