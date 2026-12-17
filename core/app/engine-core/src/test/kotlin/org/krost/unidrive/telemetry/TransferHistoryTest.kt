@@ -394,9 +394,10 @@ class TransferHistoryTest {
 
     // gkrost/unidrive-cli#390: the burst stalled twice on Windows CI (issue #390's first record, then PR #423's
     // run of 2026-11-06) without a related change either time — the writer froze at ~43k/46k of 50k written for
-    // 60 s. It was quarantined until the stall said why, then passed every quarantined run on Windows CI; it gates
-    // again. The stall message says whether the writer died (its Error) or is alive, with its thread state and top
-    // frames, so a recurrence decides the cause.
+    // 60 s. While quarantined it passed 77 Windows CI runs on main (2026-11-06 to 2026-11-17; the Windows CI job has
+    // been skipped on main since) and 5 local Windows runs on 2026-12-17, so it gates again. The stall message says
+    // whether the writer died (its Error) or is alive, with its thread state and top frames, so a recurrence decides
+    // the cause.
     @Test
     fun `a burst of 50000 rows goes through the queue without dropping`() {
         val total = 50_000
