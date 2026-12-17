@@ -67,7 +67,7 @@ class SharedAccountTest {
         signedIn("od-b", "Pat Example")
         signedIn("od-c", "Sam Other")
 
-        val result = assertNotNull(sharedAccountCheck(dir))
+        val result = assertNotNull(sharedAccountCheck(dir, "od-a"))
 
         assertEquals("shared_account", result.check)
         assertEquals(DoctorCommand.Severity.WARN, result.severity)
@@ -84,7 +84,9 @@ class SharedAccountTest {
         signedIn("od-b", "Sam Other")
         signedIn("ix", "Pat Example")
 
-        assertNull(sharedAccountCheck(dir), "the same name under another provider type is another account")
+        for (profile in listOf("od-a", "od-b", "ix")) {
+            assertNull(sharedAccountCheck(dir, profile), "the same name under another provider type is another account")
+        }
     }
 
     @Test
@@ -93,7 +95,7 @@ class SharedAccountTest {
         signedIn("od-a", null)
         signedIn("od-b", null)
 
-        assertNull(sharedAccountCheck(dir))
+        for (profile in listOf("s3a", "od-a")) assertNull(sharedAccountCheck(dir, profile))
     }
 
     @Test
@@ -102,19 +104,41 @@ class SharedAccountTest {
         signedIn("ix1", "Me@Example.test")
         signedIn("ix2", "  me@example.test ")
 
-        assertTrue("ix1" in assertNotNull(sharedAccountCheck(dir)).summary)
+        assertTrue("ix1" in assertNotNull(sharedAccountCheck(dir, "ix2")).summary)
     }
 
     @Test
-    fun `two accounts each shared are both named`() {
+    fun `only the checked profile's own account is named when two accounts are each shared`() {
         config("a1" to "onedrive", "a2" to "onedrive", "b1" to "internxt", "b2" to "internxt")
         signedIn("a1", "x")
         signedIn("a2", "x")
         signedIn("b1", "y")
         signedIn("b2", "y")
 
-        val summary = assertNotNull(sharedAccountCheck(dir)).summary
-        for (name in listOf("a1", "a2", "b1", "b2")) assertTrue(name in summary, summary)
+        val summary = assertNotNull(sharedAccountCheck(dir, "a1")).summary
+        assertTrue("a1" in summary && "a2" in summary, summary)
+        assertFalse("b1" in summary || "b2" in summary, "the other pair is not this profile's business: $summary")
+    }
+
+    @Test
+    fun `a pair of profiles elsewhere in the config is silent for a profile that is not in it`() {
+        config("od-a" to "onedrive", "od-b" to "onedrive", "od-c" to "onedrive", "ix" to "internxt")
+        signedIn("od-a", "Pat Example")
+        signedIn("od-b", "Pat Example")
+        signedIn("od-c", "Sam Other")
+        signedIn("ix", "Pat Example")
+
+        for (profile in listOf("od-c", "ix")) assertNull(sharedAccountCheck(dir, profile), profile)
+    }
+
+    @Test
+    fun `a profile that is not in the config or has no sign-in gets no check`() {
+        config("od-a" to "onedrive", "od-b" to "onedrive")
+        signedIn("od-a", "Pat Example")
+        signedIn("od-b", "Pat Example")
+
+        assertNull(sharedAccountCheck(dir, "missing"))
+        assertNull(sharedAccountCheck(dir, ""))
     }
 
     @Test
@@ -122,7 +146,7 @@ class SharedAccountTest {
         config("od-a" to "onedrive", "od-b" to "onedrive")
         signedIn("od-a", "Pat Example")
         signedIn("od-b", "Pat Example")
-        val checks = listOfNotNull(sharedAccountCheck(dir))
+        val checks = listOfNotNull(sharedAccountCheck(dir, "od-a"))
 
         val json = Json.parseToJsonElement(DoctorCommand().renderJson(checks)).jsonObject
         assertEquals(1, json.getValue("warn_count").jsonPrimitive.content.toInt())
@@ -137,9 +161,9 @@ class SharedAccountTest {
 
     @Test
     fun `a missing or wedged config gives no shared_account check instead of failing doctor`() {
-        assertNull(sharedAccountCheck(dir))
+        assertNull(sharedAccountCheck(dir, "od-a"))
         Files.writeString(dir.resolve("config.toml"), "this is = = not toml [[[")
-        assertNull(sharedAccountCheck(dir))
+        assertNull(sharedAccountCheck(dir, "od-a"))
     }
 
     @Test

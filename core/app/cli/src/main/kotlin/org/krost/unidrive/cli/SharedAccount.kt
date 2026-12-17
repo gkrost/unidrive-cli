@@ -35,17 +35,20 @@ private fun readRaw(configDir: Path): RawSyncConfig? =
 private fun List<String>.quoted(): String = joinToString(", ") { "'$it'" }
 
 /**
- * `doctor`'s `shared_account` check: a WARN naming the profiles that are signed in to one account, from the account name
- * files alone (no provider is asked). Null — no line — when no two profiles share one, or the config cannot be read:
- * doctor must still run on a wedged config.
+ * `doctor`'s `shared_account` check for [profile], the profile being checked: a WARN naming it and the other profiles
+ * signed in to the same account, from the account name files alone (no provider is asked). Null — no line — when
+ * [profile] shares its account with no one (a pair elsewhere in the config is not its business), has no account name
+ * yet, or the config cannot be read: doctor must still run on a wedged config.
  */
-internal fun sharedAccountCheck(configDir: Path): DoctorCommand.CheckResult? {
-    val groups = readRaw(configDir)?.let { sharedAccountGroups(configDir, it) }.orEmpty()
-    if (groups.isEmpty()) return null
+internal fun sharedAccountCheck(
+    configDir: Path,
+    profile: String,
+): DoctorCommand.CheckResult? {
+    val group = readRaw(configDir)?.let { sharedAccountGroups(configDir, it) }.orEmpty().firstOrNull { profile in it.second } ?: return null
     return DoctorCommand.CheckResult(
         "shared_account",
         DoctorCommand.Severity.WARN,
-        groups.joinToString("; ") { (type, names) -> "profiles ${names.quoted()} are signed in to the same $type account" },
+        "profiles ${group.second.quoted()} are signed in to the same ${group.first} account",
         listOf(
             "each of them runs its own daemon over that one drive: twice the listing calls, twice the state and cache, and what one mount writes is a remote change for the other",
             "a second profile of one account is legitimate (a mirror and a mount of the same account); this only says it is there",
@@ -65,7 +68,7 @@ internal fun sharedAccountNote(
         readRaw(configDir)?.let { sharedAccountGroups(configDir, it) }.orEmpty()
             .firstOrNull { profile in it.second }?.second?.filter { it != profile }
             ?: return null
-    return "profile '$profile' is signed in to the same account as ${others.quoted()}; each runs its own daemon over that one drive (`unidrive doctor` lists such profiles)"
+    return "profile '$profile' is signed in to the same account as ${others.quoted()}; each runs its own daemon over that one drive (`unidrive doctor` names them)"
 }
 
 /** Prints [sharedAccountNote] on stderr as one `Note:` line: a warning, never a refusal; stdout and `--json` stay as they are. */
