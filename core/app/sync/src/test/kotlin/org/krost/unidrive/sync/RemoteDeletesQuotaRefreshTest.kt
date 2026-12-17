@@ -94,6 +94,26 @@ class RemoteDeletesQuotaRefreshTest {
             assertTrue(provider.deletedPaths.containsAll(files), "the cloud holds none of the files any more")
         }
 
+    // #1319: the deletes a stopped pass sent changed the account's usage all the same — the hook fires from the
+    // pass's stop path too (a cancelled pass fires nothing).
+    @Test
+    fun `a pass that sent deletes and then stopped still calls the quota refresh`() =
+        runTest {
+            val files = listOf("/d/a.txt", "/d/b.txt", "/d/c.txt")
+            trackedThenDeletedLocally(files)
+            provider.deleteThrowByPath["/d/b.txt"] = org.krost.unidrive.AuthenticationException("token expired")
+            val calls = mutableListOf<Int>()
+
+            val failure =
+                kotlin.test.assertFailsWith<org.krost.unidrive.AuthenticationException> {
+                    engine { calls += 1 }.syncOnce(forceDelete = true)
+                }
+
+            assertEquals("token expired", failure.message, "the auth failure stops the pass")
+            assertEquals(listOf(1), calls, "one call, made after the deletes that were sent")
+            assertEquals(listOf("/d/a.txt"), provider.deletedPaths, "the first delete had reached the cloud")
+        }
+
     @Test
     fun `a pass without remote deletes makes no quota call`() =
         runTest {

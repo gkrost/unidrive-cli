@@ -50,6 +50,7 @@ class DaemonRefreshRunQuotaTest {
 
         /** The drive the delta reports; every `delete` records here. */
         var deltaItems: List<CloudItem> = emptyList()
+        var deltaFail = false
         val deletedPaths = CopyOnWriteArrayList<String>()
 
         override fun capabilities(): Set<Capability> = emptySet()
@@ -85,8 +86,10 @@ class DaemonRefreshRunQuotaTest {
         override suspend fun createFolder(path: String): CloudItem = error("not used")
         override suspend fun move(fromPath: String, toPath: String): CloudItem = error("not used")
 
-        override suspend fun delta(cursor: String?, onPageProgress: ((Int) -> Unit)?, scanContext: ScanContext?): DeltaPage =
-            DeltaPage(items = deltaItems, cursor = "c1", hasMore = false)
+        override suspend fun delta(cursor: String?, onPageProgress: ((Int) -> Unit)?, scanContext: ScanContext?): DeltaPage {
+            if (deltaFail) throw org.krost.unidrive.ProviderException("delta is down (test)")
+            return DeltaPage(items = deltaItems, cursor = "c1", hasMore = false)
+        }
     }
 
     /** One connection per role: requests go on [send]'s channel, the daemon's events arrive on the subscriber's. */
@@ -127,6 +130,20 @@ class DaemonRefreshRunQuotaTest {
             assertEquals(listOf("/d.txt"), provider.deletedPaths, "the pass deleted the file remotely")
         }
         assertEquals(2, provider.quotaCalls.size, "one fetch from the pass's delete hook, one from the run's")
+    }
+
+    // #1319: the follow-up rides a run that happened; a run whose enumerate failed fetches nothing (RefreshRpcHandler
+    // gates the follow-up on the ok terminal event).
+    @Test
+    fun refresh_run_that_failed_makes_no_quota_call() {
+        val provider = Provider()
+        provider.deltaFail = true // every enumerate fails, the run's own included (the start poll failing is harmless)
+        withDaemon(provider, quotaRefreshMs = 15 * 60_000L) { c ->
+            assertEquals("true", c.send("""{"verb":"refresh.run"}""").str("ok"))
+            assertTrue("\"ok\":false" in c.nextEvent("refresh.done"), "the run failed")
+            delay(1_000) // a wrongly wired follow-up fires right after the terminal event
+        }
+        assertEquals(emptyList(), provider.quotaCalls, "a failed run makes no quota call")
     }
 
     @Test
