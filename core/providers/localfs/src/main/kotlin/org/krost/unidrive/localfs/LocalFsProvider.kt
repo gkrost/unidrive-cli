@@ -41,10 +41,11 @@ import org.krost.unidrive.io.withLocalIoRetry
 internal const val METHOD_BYTE_COMPARE = "byte_compare"
 
 // A staging file whose mtime is older than this has no writer: it is the orphan of an engine killed
-// mid-upload (#1560). Safe because an upload in flight touches its staging file continuously — every
-// write of the copy refreshes the mtime, and writeDurably stamps a fresh one for the flush, keeping
-// the source's possibly-years-old mtime only for the stamp-and-place pair right before the move. An
-// hour of silence cannot be a live upload on the local storage localfs is for; it can only be a kill.
+// mid-upload (#1560). Safe because an upload in flight touches its staging file's mtime continuously —
+// every write of the copy refreshes it, and nothing else ever sets it: the source's possibly-years-old
+// mtime goes onto the placed file after the placement, never onto the staging file. A live staging file
+// reads fresh at every moment, however long the scheduler parks its writer between two calls; an hour
+// of silence cannot be a live upload on the local storage localfs is for, it can only be a kill.
 private const val STALE_STAGING_MAX_AGE_MS = 60L * 60 * 1000
 
 /**
@@ -447,12 +448,11 @@ class LocalFsProvider(
     }
 
     /**
-     * Copies keeping the source mtime (the JDK stamps "now" on Linux otherwise) and flushes the copy to disk, through
-     * a staging sibling that is moved over [to] only when it is complete (archive#1057): a copy that fails (the source is
-     * held open by another process, unreadable, the disk is full) leaves an existing [to] as it was, where
-     * `Files.copy(REPLACE_EXISTING)` deletes it first. The copy is made writable: `COPY_ATTRIBUTES` carries the
-     * read-only attribute of the source along, and a read-only copy can be neither flushed here nor replaced by the
-     * next copy.
+     * Copies keeping the source mtime (stamped onto the placed file after the placement) and flushes the copy to
+     * disk, through a staging sibling that is moved over [to] only when it is complete (archive#1057): a copy that
+     * fails (the source is held open by another process, unreadable, the disk is full) leaves an existing [to] as
+     * it was, where `Files.copy(REPLACE_EXISTING)` deletes it first. The copy is made writable before the flush:
+     * a read-only copy can be neither flushed here nor replaced by the next copy.
      */
     private fun copyDurably(
         from: Path,
@@ -460,7 +460,10 @@ class LocalFsProvider(
         create: Boolean = false,
     ) =
         writeDurably(to, create, Files.getLastModifiedTime(from)) { staging ->
-            Files.copy(from, staging, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+            // No COPY_ATTRIBUTES: it stamps the source's — possibly years old — mtime onto the staging file
+            // at the end of the copy, and the stale-staging sweep judges by mtime age. The source's mtime
+            // goes onto the placed file after the placement (writeDurably), never onto the staging file.
+            Files.copy(from, staging, StandardCopyOption.REPLACE_EXISTING)
         }
 
     // [copyDurably] for any writer of the staging sibling: fill writes the staging file, finalMtime is
@@ -476,15 +479,12 @@ class LocalFsProvider(
         try {
             fill(staging)
             staging.toFile().setWritable(true)
-            // Fresh mtime for the flush: the fill may already have put the source's — possibly years old — mtime on
-            // the staging file (COPY_ATTRIBUTES stamps it at the end of the copy), and the stale-staging sweep
-            // judges by mtime age. A staging file an upload is still flushing must never read as stale.
-            Files.setLastModifiedTime(staging, FileTime.fromMillis(System.currentTimeMillis()))
             FileChannel.open(staging, StandardOpenOption.WRITE).use { it.force(true) }
-            // The source's mtime goes on last, right before the placement: the only moment a live staging file
-            // reads as stale-looking is the stamp-and-place pair, two adjacent calls.
-            Files.setLastModifiedTime(staging, finalMtime)
             if (create) placeWithoutReplacing(staging, to) else Files.move(staging, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            // The source's mtime goes onto the placed file, after the placement: the staging file carries
+            // only write-refreshed mtimes from its creation to its removal, so the sweep can never mistake
+            // a live one for an orphan, however long the scheduler parks this thread between two calls.
+            Files.setLastModifiedTime(to, finalMtime)
         } catch (e: Exception) {
             val held = runCatching { Files.size(staging) > 0L }.getOrDefault(false)
             try {
