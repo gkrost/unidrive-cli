@@ -103,6 +103,12 @@ sync_root = "~/Internxt"
 # 5 to 50 (Graph wants multiples of 320 KiB). Larger = fewer requests, more bytes resent when one fails.
 # upload_fragment_mb = 10
 
+# OneDrive only: re-dial a download stream that stays far below this profile's usual rate. When one stream's rate over the
+# last 20 s is under 25 % of the median of the profile's recent downloads, the connection is closed and the rest is asked for
+# with Range from the bytes already on disk, at most 3 times per download. No floor for objects under 32 MiB or before 3
+# downloads of at least 16 MiB were seen since the daemon started. Default false; other providers ignore it.
+# download_slow_redial = false
+
 # OneDrive and Dropbox only: the host of the sign-in redirect URI (http://<host>:<port>/callback). Default 127.0.0.1;
 # "localhost" for an app registered with a localhost redirect URI. Other providers ignore it.
 # oauth_redirect_host = "127.0.0.1"

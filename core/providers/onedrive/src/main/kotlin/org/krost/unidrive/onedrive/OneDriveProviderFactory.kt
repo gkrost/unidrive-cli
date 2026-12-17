@@ -16,6 +16,7 @@ import org.krost.unidrive.auth.CredentialProtectors
 import org.krost.unidrive.auth.CredentialStore
 import org.krost.unidrive.auth.JwtExtractor
 import org.krost.unidrive.auth.KeyedCredentialProtector
+import org.krost.unidrive.http.SlowStreamPolicy
 import org.krost.unidrive.onedrive.model.Drive
 import org.krost.unidrive.onedrive.model.Token
 import java.nio.file.Files
@@ -463,6 +464,7 @@ open class OneDriveProviderFactory(
             oauthRedirectHost = OneDriveConfig.resolveRedirectHost(properties[OneDriveConfig.REDIRECT_HOST_KEY]),
             credentialProtector = credentialProtector,
             uploadFragmentMib = OneDriveConfig.resolveUploadFragmentMib(properties[OneDriveConfig.UPLOAD_FRAGMENT_KEY]),
+            slowStreamRedial = SlowStreamPolicy.resolve(properties[SlowStreamPolicy.KEY]),
         )
 
     private fun applicationIdOf(properties: Map<String, String?>): String {

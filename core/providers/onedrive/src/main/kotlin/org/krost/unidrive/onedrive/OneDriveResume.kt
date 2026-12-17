@@ -9,6 +9,7 @@ import org.krost.unidrive.RemoteIncompleteDownloadException
 import org.krost.unidrive.http.RangeAnswer
 import org.krost.unidrive.http.ResumableStaging
 import org.krost.unidrive.http.ResumeIdentity
+import org.krost.unidrive.http.StreamGauge
 import org.krost.unidrive.http.writeStagedDownload
 import org.krost.unidrive.onedrive.model.DriveItem
 import org.slf4j.LoggerFactory
@@ -48,6 +49,11 @@ internal fun oneDriveResumeOffset(
  * Null: the answer to the Range request cannot be used (a 206 for another range); the prefix is dropped and the caller asks
  * again without Range. With no partial to use (another download holds it, a name with no room, no version known) it is the
  * plain staged download of [writeStagedDownload].
+ *
+ * [slowRedial] measures the body for the slow-stream re-dial (#1415 R2). Only a body that continues a kept partial can be
+ * re-dialled without starting over; such a body may end with [org.krost.unidrive.http.SlowStreamException] after the bytes so
+ * far were put in the file and recorded; never when not [redialAllowed] (after a refused Range every request asks from zero, so
+ * a re-dial would start over). Every measured body counts as an open download stream until it ends.
  */
 @Suppress("ThrowsCount") // each refusal is its own typed failure
 internal suspend fun writeOneDriveBody(
@@ -56,11 +62,14 @@ internal suspend fun writeOneDriveBody(
     item: DriveItem,
     itemId: String,
     requestedFrom: Long,
+    slowRedial: OneDriveSlowRedial? = null,
+    redialAllowed: Boolean = true,
 ): Long? {
     val what = "download itemId=$itemId"
     val partial =
         oneDriveResumeIdentity(item, itemId)?.let { ResumableStaging.open(destination, it, expectedOffset = requestedFrom) }
-            ?: return if (requestedFrom > 0L) null else writeStagedDownload(response.bodyAsChannel(), destination, response.contentLength(), what)
+            ?: return if (requestedFrom > 0L) null else writePlain(response, destination, what, slowRedial?.gauge(item, item.size, resumable = false))
+    var pace: StreamGauge? = null
     try {
         val start = partial.offset
         val answer = partial.answerFor(response.status.value, response.headers[HttpHeaders.ContentRange])
@@ -75,7 +84,17 @@ internal suspend fun writeOneDriveBody(
         // Only a resumed body is checked whole. The kept prefix is replayed before the append (while offset is still the
         // prefix) and the rest is hashed as it streams, so the check reads the prefix once, not the whole file again.
         val hash = if (resumedFrom > 0L && expected != null) prefixHash(partial) else null
-        partial.append(response.bodyAsChannel(), hash?.let { h -> { buffer, length -> h.update(buffer, 0, length) } })
+        val gauge = slowRedial?.gauge(item, item.size - resumedFrom, resumable = redialAllowed).also { pace = it }
+        val onChunk: ((ByteArray, Int) -> Unit)? =
+            if (hash == null && gauge == null) {
+                null
+            } else {
+                { buffer, length ->
+                    hash?.update(buffer, 0, length)
+                    gauge?.onBytes(length) // a slow stream ends here; append's checkpoint records what the file holds
+                }
+            }
+        partial.append(response.bodyAsChannel(), onChunk)
         val written = partial.offset
         if (declared != null && written != declared) {
             partial.discard()
@@ -85,12 +104,27 @@ internal suspend fun writeOneDriveBody(
             partial.discard()
             throw IOException("The resumed $what does not match the item's quickXorHash; the kept prefix is dropped, the retry starts from zero")
         }
+        gauge?.completed()
         partial.commit(destination)
         return written
     } finally {
+        pace?.close() // a body that ended any other way no longer counts as an open stream
         partial.release()
     }
 }
+
+// A body with no partial to keep: never re-dialled (that would start over), only measured for the history.
+private suspend fun writePlain(
+    response: HttpResponse,
+    destination: Path,
+    what: String,
+    gauge: StreamGauge?,
+): Long =
+    try {
+        writeStagedDownload(response.bodyAsChannel(), destination, response.contentLength(), what).also { gauge?.completed(it) }
+    } finally {
+        gauge?.close()
+    }
 
 /**
  * A quickXorHash fed with the kept prefix, read through the staging's own channel (as Internxt's resume replays its

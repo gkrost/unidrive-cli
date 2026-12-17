@@ -1,6 +1,7 @@
 package org.krost.unidrive.onedrive
 
 import org.krost.unidrive.auth.CredentialProtector
+import org.krost.unidrive.http.SlowStreamPolicy
 import org.krost.unidrive.io.defaultTokenPath
 import java.nio.file.Path
 
@@ -23,6 +24,8 @@ data class OneDriveConfig(
     val drivePath: String = DRIVE_PATH,
     // Size of one upload-session fragment, in MiB (profile key upload_fragment_mb); see [resolveUploadFragmentMib].
     val uploadFragmentMib: Int = DEFAULT_UPLOAD_FRAGMENT_MIB,
+    // #1415 R2: re-dial a download stream that stays far below this profile's usual rate (profile key download_slow_redial; off by default).
+    val slowStreamRedial: SlowStreamPolicy = SlowStreamPolicy(),
 ) {
     init {
         requireUploadFragmentMib(uploadFragmentMib) // a direct construction or copy is held to what the profile key is
