@@ -571,6 +571,7 @@ jobs:
             --tests 'org.krost.unidrive.auth.CredentialStoreTest' \
             --tests 'org.krost.unidrive.auth.KeyedCredentialProtector*' \
             --tests 'org.krost.unidrive.auth.WindowsDpapiCredentialProtectorTest' \
+            --tests 'org.krost.unidrive.auth.PlainTokenUpgradeFailureTest' \
             --tests 'org.krost.unidrive.io.OwnerOnlyTest' \
             --tests 'org.krost.unidrive.io.OwnerOnlyGrantsTest' \
             --tests 'org.krost.unidrive.io.LocalIoRetryTest' \

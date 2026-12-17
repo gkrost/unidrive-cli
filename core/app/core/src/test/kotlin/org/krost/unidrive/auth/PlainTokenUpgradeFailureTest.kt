@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.serializer
 import org.junit.Assume.assumeTrue
+import org.krost.unidrive.io.WindowsAclProbe
 import org.krost.unidrive.testing.FakeSecretService
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
@@ -56,9 +57,10 @@ class PlainTokenUpgradeFailureTest {
         store.locked = true
     }
 
+    // The save leaves the file owner-only on every platform; only a POSIX file system takes a mode (Windows: an ACL).
     private fun writePlainToken(mode: String = "rw-------") {
         tokenStore(OwnerOnlyFileProtector).save(token)
-        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString(mode))
+        if (posix()) Files.setPosixFilePermissions(file, PosixFilePermissions.fromString(mode))
     }
 
     private fun mode(path: Path) = PosixFilePermissions.toString(Files.getPosixFilePermissions(path))
@@ -82,7 +84,24 @@ class PlainTokenUpgradeFailureTest {
             e.formattedMessage + generateSequence(e.throwableProxy) { it.cause }.joinToString { it.message.orEmpty() }
         }
 
-    private fun assumePosix() = assumeTrue("POSIX permissions", Files.getFileStore(dir).supportsFileAttributeView("posix"))
+    private fun posix() = Files.getFileStore(dir).supportsFileAttributeView("posix")
+
+    private fun assumePosix() = assumeTrue("POSIX permissions", posix())
+
+    private fun assumeWindows() = assumeTrue("Windows ACLs only", WindowsAclProbe.isWindows)
+
+    /** Windows: lets Users read [path], so a case can see the owner-only ACL come back. */
+    private fun grantUsersRead(path: Path) {
+        WindowsAclProbe.grantRead(path, WindowsAclProbe.USERS_SID)
+        assertTrue(";BU)" in WindowsAclProbe.dacl(path), "precondition: Users can read the file")
+    }
+
+    /** Windows: [path] has a protected DACL for the user, SYSTEM and Administrators only, the form of a POSIX `rw-------`. */
+    private fun assertOwnerOnlyAcl(path: Path) {
+        val dacl = WindowsAclProbe.dacl(path)
+        assertTrue(dacl.startsWith("D:P"), "protected: $dacl")
+        assertEquals(setOf(WindowsAclProbe.userSddlSid, "SY", "BA"), WindowsAclProbe.aces(dacl).map { it.substringAfterLast(';') }.toSet(), dacl)
+    }
 
     @Test
     fun `a readable owner-only plain token loads when its protection upgrade fails`() {
@@ -145,6 +164,19 @@ class PlainTokenUpgradeFailureTest {
         assertEquals("rw-------", mode(file))
     }
 
+    // The Windows form of the case above: the kept file gets the owner-only ACL back.
+    @Test
+    fun `on Windows a plain token kept after a failed upgrade gets an owner-only ACL`() {
+        assumeWindows()
+        writePlainToken()
+        grantUsersRead(file)
+        lockKeyring()
+
+        assertEquals(token, tokenStore().load())
+
+        assertOwnerOnlyAcl(file)
+    }
+
     // F1: the #1412 host itself (no store at all) read the plain token as protected: no WARN, the file left as it was.
     @Test
     fun `on a host with no store a plain token is made owner-only and named in one WARN`() {
@@ -156,6 +188,21 @@ class PlainTokenUpgradeFailureTest {
 
         assertEquals(token, loaded.getOrThrow())
         assertEquals("rw-------", mode(file))
+        assertEquals(1, warned.size, text(warned))
+    }
+
+    // The Windows form of the case above.
+    @Test
+    fun `on Windows on a host with no store a plain token gets an owner-only ACL and is named in one WARN`() {
+        assumeWindows()
+        writePlainToken()
+        grantUsersRead(file)
+        store.reachable = false
+
+        val (loaded, warned) = warnings { tokenStore().load() }
+
+        assertEquals(token, loaded.getOrThrow())
+        assertOwnerOnlyAcl(file)
         assertEquals(1, warned.size, text(warned))
     }
 
@@ -197,6 +244,23 @@ class PlainTokenUpgradeFailureTest {
 
         assertEquals(AtRestProtection.PLAINTEXT, AtRestProtection.ofFile(file))
         assertEquals("rw-------", mode(file))
+        assertEquals(refreshed, tokenStore().load())
+        assertTrue(store.secrets.isEmpty())
+    }
+
+    // The Windows form of the case above.
+    @Test
+    fun `on Windows under a locked keyring the refresh of a plain token stays plain with an owner-only ACL`() {
+        assumeWindows()
+        writePlainToken()
+        grantUsersRead(file)
+        lockKeyring()
+        val refreshed = token.copy(access = "access-after-refresh")
+
+        tokenStore().save(refreshed)
+
+        assertEquals(AtRestProtection.PLAINTEXT, AtRestProtection.ofFile(file))
+        assertOwnerOnlyAcl(file)
         assertEquals(refreshed, tokenStore().load())
         assertTrue(store.secrets.isEmpty())
     }
