@@ -212,9 +212,9 @@ class OneDriveSlowStreamParallelTest {
             }
         val policy = SlowStreamPolicy(enabled = true, windowMs = WINDOW_MS, minObjectBytes = 0L, minSampleBytes = 0L)
         val config = OneDriveConfig(tokenPath = dir.resolve("token"), slowStreamRedial = policy)
-        return GraphApiService(config = config, httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" }).also { service ->
-            val history = DownloadRates().apply { repeat(3) { record(SEEDED_MEDIAN) } }
-            service.slowStreams = SlowStreams(policy, history) { line.clock.value }
+        val history = DownloadRates().apply { repeat(3) { record(SEEDED_MEDIAN) } }
+        val slowStreams = SlowStreams(policy, history) { line.clock.value }
+        return GraphApiService(config = config, httpClient = HttpClient(engine), slowStreams = slowStreams, tokenProvider = { _, _ -> "test-token" }).also { service ->
             service.onSlowStreamGauge = { destination, gauge -> gauges[destination.toAbsolutePath()] = gauge }
         }
     }
@@ -235,7 +235,7 @@ class OneDriveSlowStreamParallelTest {
         for (id in ids) assertContentEquals(content(id), Files.readAllBytes(dir.resolve("$id.bin")), id)
         assertEquals(ids.map { it to null }.toSet(), requests.toSet(), "one request per download, no re-dial: $requests")
         assertEquals(0, service.slowStreams.openStreams, "every stream closed its count")
-        assertEquals(4, service.slowStreams.rates.size - 3, "each completed stream left its line rate")
+        assertEquals(0, service.slowStreams.rates.size - 3, "streams that ran four-up leave no rate: a four-up rate is not what one stream gets")
         service.close()
     }
 

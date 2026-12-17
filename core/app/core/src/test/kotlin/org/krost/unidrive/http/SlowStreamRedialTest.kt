@@ -146,7 +146,7 @@ class SlowStreamRedialTest {
     }
 
     @Test
-    fun `a completed stream that shared the line leaves the line rate`() {
+    fun `a completed stream that shared the line leaves no rate`() {
         val s = streams(history = emptyList())
         val a = s.gauge(GIB, GIB, 0, true)
         val b = s.gauge(GIB, GIB, 0, true)
@@ -155,8 +155,19 @@ class SlowStreamRedialTest {
         a.completed()
         b.completed()
 
-        assertEquals(2, s.rates.size)
-        assertEquals(40e6, s.rates.median(2)!!, 1e5)
+        assertEquals(0, s.rates.size, "two-up rates describe the line, not what one stream gets")
+    }
+
+    @Test
+    fun `a stream-time reading taken before a later open counts no negative span`() {
+        val s = streams(history = emptyList())
+        s.gauge(GIB, GIB, 0, true) // one stream open from 0
+        now = 10_000_000_000L
+        s.gauge(GIB, GIB, 0, true) // a second opens at 10 s
+        now = 15_000_000_000L
+
+        assertEquals(20e9, s.streamTime(now), "10 s alone and 5 s as one of two")
+        assertEquals(10e9, s.streamTime(4_000_000_000L), "a reading whose clock was taken at 4 s, before the second open: nothing after it, nothing taken back")
     }
 
     @Test

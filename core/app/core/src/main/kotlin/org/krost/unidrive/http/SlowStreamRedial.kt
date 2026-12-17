@@ -111,22 +111,28 @@ class SlowStreams(
     val openStreams: Int
         @Synchronized get() = open
 
-    /** The integral of the open-stream count up to [now]: the difference of two readings over their span is the average count. */
+    /**
+     * The integral of the open-stream count up to [now]: the difference of two readings over their span is the average count. A
+     * [now] read before the last open or close (another thread's, under the lock) counts no span after that change, never a negative one.
+     */
     @Synchronized
-    internal fun streamTime(now: Long): Double = openNanos + open.toDouble() * (now - changedAt)
+    internal fun streamTime(now: Long): Double = openNanos + open.toDouble() * maxOf(0L, now - changedAt)
 
+    /** One more stream is open from now: answers now (read under the lock, so opens and closes stay in clock order) and the integral then. */
     @Synchronized
-    internal fun opened(now: Long): Double {
+    internal fun opened(): Pair<Long, Double> {
+        val now = clock()
         openNanos = streamTime(now)
-        changedAt = now
+        changedAt = maxOf(changedAt, now)
         open++
-        return openNanos
+        return now to openNanos
     }
 
     @Synchronized
-    internal fun closed(now: Long) {
+    internal fun closed() {
+        val now = clock()
         openNanos = streamTime(now)
-        changedAt = now
+        changedAt = maxOf(changedAt, now)
         open = maxOf(0, open - 1)
     }
 
@@ -166,8 +172,15 @@ class StreamGauge internal constructor(
     private val floor = medianBytesPerSecond?.let { it * policy.floorPercent / PERCENT }
     private val windowNanos = policy.windowMs * NANOS_PER_MILLI
     private val sampleNanos = maxOf(1L, windowNanos / SAMPLES_PER_WINDOW)
-    private val start = clock()
-    private val startStreamTime = streams.opened(start)
+    private val start: Long
+    private val startStreamTime: Double
+
+    init {
+        val (now, streamTime) = streams.opened()
+        start = now
+        startStreamTime = streamTime
+    }
+
     private var closed = false
 
     // (time, bytes so far, stream time), oldest first; the rate over the last window is measured from the newest sample at least a window old.
@@ -201,6 +214,7 @@ class StreamGauge internal constructor(
         val span = now - sampleTimes.first()
         if (span <= 0L) return
         val rate = (bytes - sampleBytes.first()) * NANOS_PER_SECOND / span
+        if (rate >= limit) return // at the floor on its own: no need to ask how many share the line
         val sharing = averageStreams(sampleStreamTimes.first(), streams.streamTime(now), span)
         if (rate * sharing >= limit) return
         // What is left arrives within one more window at this rate: a new connection would not pay for itself.
@@ -214,7 +228,7 @@ class StreamGauge internal constructor(
         val span = now - start
         if (!closed && span > 0L) {
             val sharing = averageStreams(startStreamTime, streams.streamTime(now), span)
-            onCompleted(total * NANOS_PER_SECOND / span * sharing, total)
+            if (sharing <= SOLO_SHARING) onCompleted(total * NANOS_PER_SECOND / span, total)
         }
         close()
     }
@@ -222,7 +236,7 @@ class StreamGauge internal constructor(
     override fun close() {
         if (closed) return
         closed = true
-        streams.closed(clock())
+        streams.closed()
     }
 
     // The average count of open streams over [span]; at least 1, this stream itself.
@@ -237,6 +251,7 @@ class StreamGauge internal constructor(
         const val NANOS_PER_MILLI = 1_000_000L
         const val NANOS_PER_SECOND = 1e9
         const val SAMPLES_PER_WINDOW = 10L
+        private const val SOLO_SHARING = 1.1 // above this life-average count of streams a completed one leaves no rate
     }
 }
 
@@ -249,6 +264,7 @@ class SlowStreamException(
     val medianBytesPerSecond: Double,
     val streams: Double = 1.0,
 ) : IOException(
-        "the download stream stayed under the slow-stream floor (${bytesPerSecond.toLong()} B/s, ${streams.toLong()} streams open, " +
+        "the download stream stayed under the slow-stream floor (${bytesPerSecond.toLong()} B/s, " +
+            "${String.format(java.util.Locale.ROOT, "%.1f", streams)} streams open, " +
             "against a median of ${medianBytesPerSecond.toLong()} B/s)",
     )
