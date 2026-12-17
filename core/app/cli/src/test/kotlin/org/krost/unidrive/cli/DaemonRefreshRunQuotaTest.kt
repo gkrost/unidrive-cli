@@ -18,19 +18,25 @@ import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcAuthClient
 import org.krost.unidrive.sync.IpcEndpoint
 import org.krost.unidrive.sync.ProfileMode
+import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
+import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * #1319: a completed `refresh.run` refreshes the daemon's quota snapshot once, off the terminal event — the second
+ * #1319: a completed `refresh.run` refreshes the daemon's quota snapshot, off the terminal event — the second
  * usage-changing event besides the trash empty (#1321). A refusal that starts nothing (`paused`) makes no quota call,
- * and a profile whose quota facility is off (`quota_refresh_minutes = 0`) makes none either.
+ * and a profile whose quota facility is off (`quota_refresh_minutes = 0`) makes none either. A refresh whose pass
+ * deleted remote files is one fetch more: the engine's pass hook fires through the daemon's wiring, so the run lands
+ * two fetches — the pass's and the run's.
  */
 class DaemonRefreshRunQuotaTest {
     /** A provider whose `quota()` records one entry per call, so the tests can count and order the fetches. */
@@ -41,6 +47,10 @@ class DaemonRefreshRunQuotaTest {
 
         /** One entry per `quota()` call. */
         val quotaCalls = CopyOnWriteArrayList<Int>()
+
+        /** The drive the delta reports; every `delete` records here. */
+        var deltaItems: List<CloudItem> = emptyList()
+        val deletedPaths = CopyOnWriteArrayList<String>()
 
         override fun capabilities(): Set<Capability> = emptySet()
 
@@ -53,8 +63,17 @@ class DaemonRefreshRunQuotaTest {
 
         override suspend fun authenticate() {}
         override suspend fun listChildren(path: String): List<CloudItem> = emptyList()
-        override suspend fun getMetadata(path: String): CloudItem = error("not used")
-        override suspend fun download(remotePath: String, destination: Path): Long = error("not used")
+        override suspend fun getMetadata(path: String): CloudItem = deltaItems.first { it.path == path }
+        override suspend fun delete(remotePath: String, ifMatchETag: String?) {
+            deletedPaths += remotePath
+        }
+
+        // the daemon serves deletes through the read-only-trash wrapper, which lands here (a path may name a twin,
+        // so the interface default would refuse)
+        override suspend fun deleteById(remoteId: String, remotePath: String) {
+            delete(remotePath)
+        }
+
         override suspend fun upload(
             localPath: Path,
             remotePath: String,
@@ -62,11 +81,12 @@ class DaemonRefreshRunQuotaTest {
             ifMatchETag: String?,
             onProgress: ((Long, Long) -> Unit)?,
         ): CloudItem = error("not used")
-        override suspend fun delete(remotePath: String, ifMatchETag: String?) = error("not used")
+        override suspend fun download(remotePath: String, destination: Path): Long = error("not used")
         override suspend fun createFolder(path: String): CloudItem = error("not used")
         override suspend fun move(fromPath: String, toPath: String): CloudItem = error("not used")
+
         override suspend fun delta(cursor: String?, onPageProgress: ((Int) -> Unit)?, scanContext: ScanContext?): DeltaPage =
-            DeltaPage(items = emptyList(), cursor = "x", hasMore = false)
+            DeltaPage(items = deltaItems, cursor = "c1", hasMore = false)
     }
 
     /** One connection per role: requests go on [send]'s channel, the daemon's events arrive on the subscriber's. */
@@ -84,6 +104,29 @@ class DaemonRefreshRunQuotaTest {
             withTimeout(IPC_STEP_BUDGET_MS) { while (provider.quotaCalls.isEmpty()) delay(10) }
         }
         assertEquals(listOf(1), provider.quotaCalls, "one quota call, made after the refresh ran")
+    }
+
+    @Test
+    fun refresh_run_whose_pass_deleted_remotely_refreshes_the_quota_from_the_pass_and_from_the_run() {
+        val provider = Provider()
+        lateinit var syncRoot: Path
+        withDaemon(
+            provider,
+            quotaRefreshMs = 15 * 60_000L,
+            profileMode = ProfileMode.MIRROR,
+            prepare = { dir ->
+                syncRoot = dir
+                seedBaseline(dir, provider)
+            },
+        ) { c ->
+            Files.delete(syncRoot.resolve("d.txt")) // the local copy gone: the pass plans a remote delete
+            assertEquals("true", c.send("""{"verb":"refresh.run"}""").str("ok"))
+            assertTrue(c.nextEvent("refresh.done").contains("\"ok\":true"), "the refresh ran")
+            withTimeout(IPC_STEP_BUDGET_MS) { while (provider.quotaCalls.isEmpty()) delay(10) }
+            delay(1_000) // the run's own follow-up fires right after the terminal event
+            assertEquals(listOf("/d.txt"), provider.deletedPaths, "the pass deleted the file remotely")
+        }
+        assertEquals(2, provider.quotaCalls.size, "one fetch from the pass's delete hook, one from the run's")
     }
 
     @Test
@@ -109,21 +152,75 @@ class DaemonRefreshRunQuotaTest {
         assertEquals(emptyList(), provider.quotaCalls, "the quota facility is off: no fetch after the refresh")
     }
 
+    /**
+     * Four baselined files on both sides: rows with remote ids and hydrated local copies in state.db, the same
+     * files on disk, the same drive in the delta. A baseline a refresh.run's legacy pass can reconcile against.
+     */
+    private fun seedBaseline(
+        dir: Path,
+        provider: Provider,
+    ) {
+        val modified = Instant.parse("2026-03-28T12:00:00Z")
+        val db = StateDatabase(dir.resolve("state.db"))
+        db.initialize()
+        try {
+            for (name in listOf("a.txt", "b.txt", "c.txt", "d.txt")) {
+                val path = "/$name"
+                Files.write(dir.resolve(name), ByteArray(100))
+                val mtime = Files.getLastModifiedTime(dir.resolve(name)).toMillis()
+                db.upsertEntry(
+                    SyncEntry(
+                        path = path,
+                        remoteId = "id-$path",
+                        remoteHash = "h-$name",
+                        remoteSize = 100,
+                        remoteModified = modified,
+                        localMtime = mtime,
+                        localSize = 100,
+                        isFolder = false,
+                        isPinned = false,
+                        isHydrated = true,
+                        lastSynced = Instant.now(),
+                    ),
+                )
+            }
+        } finally {
+            db.close()
+        }
+        provider.deltaItems =
+            listOf("a.txt", "b.txt", "c.txt", "d.txt").map { name ->
+                CloudItem(
+                    id = "id-/$name",
+                    name = name,
+                    path = "/$name",
+                    size = 100,
+                    isFolder = false,
+                    modified = modified,
+                    created = modified,
+                    hash = "h-$name",
+                    mimeType = null,
+                )
+            }
+    }
+
     private fun JsonObject.str(name: String): String? = get(name)?.jsonPrimitive?.content
 
-    // A mount daemon on [provider] with a quota-reporting provider; [body] sends requests on one full-scope
-    // connection and reads the daemon's pushed events on a subscribed second one. The daemon is stopped (and its
-    // serve scope joined) before this returns.
+    // A daemon on [provider] with a quota-reporting provider; [body] sends requests on one full-scope connection and
+    // reads the daemon's pushed events on a subscribed second one. [prepare] stages the profile folder before the
+    // start (a seeded state.db and sync root). The daemon is stopped (and its serve scope joined) before this returns.
     private fun withDaemon(
         provider: Provider,
         quotaRefreshMs: Long,
+        profileMode: ProfileMode = ProfileMode.MOUNT,
+        prepare: (Path) -> Unit = {},
         body: suspend (Connections) -> Unit,
     ) = runBlocking {
         val tempDir = TestScratch.directory("daemon-refresh-quota")
         val socketPath = tempDir.resolve("daemon.sock")
+        prepare(tempDir)
         val runtime =
             DaemonRuntime(
-                profileMode = ProfileMode.MOUNT,
+                profileMode = profileMode,
                 profileName = "refresh_quota",
                 lockFile = tempDir.resolve(".lock"),
                 dbPath = tempDir.resolve("state.db"),
