@@ -337,20 +337,20 @@ class S3Provider(
                 }
             }
         }
-        // A single-part body is verified by S3 itself: it carries the Content-MD5 of the bytes the digest pass read and S3 stores
-        // nothing for others (BadDigest), so a second read to hash it again proves nothing more (#748 finding 7). The parts of a
-        // multipart upload are each checked against an MD5 taken in the digest pass; the re-hash still proves the whole file did not change.
+        // The stored object is the digest pass's bytes; no re-read proves it again. A single-part body carries the Content-MD5 of
+        // those bytes and S3 stores nothing for others (BadDigest, #748 finding 7), and every part body carries the MD5 its slice
+        // got in that pass. That the source still holds them is the stats check, size and mtime re-read after the send
+        // (gkrost/unidrive-cli#1406: the full re-hash read another 1.7 GB only to catch a same-size, same-mtime rewrite).
         ensureSourceUnchanged(source, "'$remotePath' changed while it was uploaded")
-        if (!singlePart && sha256Of(source) != digest) {
-            throw ProviderException("'$remotePath' changed while it was uploaded")
-        }
         onProgress?.invoke(size, size)
+        // The digest describes the bytes just sent (the stats check above passed), so the item carries it as `sentSha256` and the
+        // engines record the row's local hash without reading the file a third time (gkrost/unidrive-cli#393, #1406).
         // Profile key `s3_no_head` (#574): a single-part upload's item comes from the PUT's answer and the local file, no HEAD.
-        if (config.noHead && put != null) return putItem(key, size, mtime, put)
+        if (config.noHead && put != null) return putItem(key, size, mtime, put).copy(sentSha256 = digest)
         // The HEAD stays (#574): the engine records this item's `modified` and compares it with the listing's LastModified in whole
         // seconds (#82 D), and no PUT or CompleteMultipartUpload answer carries that time (the `Date` header is the answer's time,
         // not the object's); the HEAD also tells the encryption kind that decides whether the ETag is an MD5 (`fileItem`).
-        return fileItem(api.head(key) ?: throw ProviderException("S3 does not show '$key' right after its upload"))
+        return fileItem(api.head(key) ?: throw ProviderException("S3 does not show '$key' right after its upload")).copy(sentSha256 = digest)
     }
 
     /**
