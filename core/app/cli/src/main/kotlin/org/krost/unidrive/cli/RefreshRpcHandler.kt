@@ -63,6 +63,9 @@ class RefreshRpcHandler(
     private val paused: () -> Boolean = { false },
     // Terminal-event sink. Defaults to the broadcast channel; injectable for tests.
     private val emit: (String) -> Unit = ipcServer::emit,
+    // #1319: the follow-up of a refresh that ran (its enumerate may have carried remote changes): the daemon's quota
+    // snapshot is fetched there. A refusal or a failed run makes no fetch.
+    private val afterRun: suspend () -> Unit = {},
 ) {
     private val log = LoggerFactory.getLogger(RefreshRpcHandler::class.java)
 
@@ -151,6 +154,9 @@ class RefreshRpcHandler(
                     // Only now is the slot free: a request accepted between the two would have its client read this
                     // refresh's refresh.done as its own (gkrost/unidrive-cli#442).
                     inFlight.set(null)
+                    // #1319: the quota snapshot follows the refresh that ran; a refusal or a failed run fetches nothing.
+                    // Launched on [scope], so the fetch runs after the terminal event without holding the slot.
+                    if (terminalEvent.asJsonObjectOrNull()?.isTrue("ok") == true) scope.launch { afterRun() }
                 }
             } catch (t: Throwable) {
                 // launch itself failed (e.g. scope already cancelled): release the

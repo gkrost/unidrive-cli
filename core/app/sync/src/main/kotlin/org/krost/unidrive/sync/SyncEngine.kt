@@ -215,6 +215,8 @@ open class SyncEngine(
     // policy (caseFolds).
     private val localFoldsCase: Boolean = NameKey.localFoldsCase(syncRoot),
     private val maxPendingAttempts: Int = PendingLocal.MAX_ATTEMPTS,
+    // #1319: called once after a pass applied its remote deletes (usage changed) so the daemon can refresh its quota snapshot; no-op default keeps engine-only callers and tests unaffected.
+    private val afterRemoteDeletes: suspend () -> Unit = {},
 ) : MountHost,
     EnumerationEntryPoint {
     private val log = LoggerFactory.getLogger(SyncEngine::class.java)
@@ -1663,17 +1665,15 @@ open class SyncEngine(
             // The failed action's own writes are no different from those of a failure the pass continues past.
             // gkrost/unidrive-cli#1402: the stop leaves dispatched answers unreplayed — the provider already deleted those
             // files; settle each through the single-item path, into the transaction the commit below keeps.
-            runCatching { batchedDeletes.settlePending(sequentialActions, ::settleDispatchedDelete) }
-                .onFailure { e.addSuppressed(it) }
-            runCatching { db.commitBatch() }
-                .onSuccess { batchCommitted = true }
-                .onFailure { e.addSuppressed(it) }
+            runCatching { batchedDeletes.settlePending(sequentialActions, ::settleDispatchedDelete) }.onFailure { e.addSuppressed(it) }
+            runCatching { db.commitBatch() }.onSuccess { batchCommitted = true }.onFailure { e.addSuppressed(it) }
             throw e
         } finally {
             // An Error (out of memory, stack overflow), or a commit that failed, rolls the transaction back.
             if (!batchCommitted) db.rollbackBatch()
             batchedDeletes.endPass() // gkrost/unidrive-cli#1402: no pass's apply list or cached answers outlive it, batching provider or not
         }
+        if (remoteDeletedPaths.isNotEmpty()) afterRemoteDeletes() // #1319: the pass's remote deletes changed the account's usage; the daemon refreshes its snapshot
 
         // UD-236: refresh-mode short-circuit. Pass 1 (metadata) is done; transfers
         // remain pending in the DB as remoteId=null / isHydrated=false rows. The

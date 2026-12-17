@@ -430,6 +430,7 @@ class DaemonRuntime(
                         }
                         hydrationLink.dispatchEvent(event)
                     },
+                    afterRemoteDeletes = { if (providerHasQuota && quotaRefreshMs > 0) quotaMonitor.refreshForQuotaHold(servingProvider) }, // #1319: the pass's remote deletes refresh the quota (facility on)
                 )
                 // archive#560 U3: the mount operations (hydration, uploads, remote folder/delete/rename and
                 // the enumeration) run on MountEngine, over this engine's shared core (guard, gather,
@@ -533,6 +534,7 @@ class DaemonRuntime(
                         // A reset keeps the rows of uploads still under way (same hook the enumeration's reap uses).
                         uploadInFlight = { path -> hydration?.hasUploadSlot(path) ?: false },
                         paused = { pause.isPaused },
+                        afterRun = { if (providerHasQuota && quotaRefreshMs > 0) quotaMonitor.refreshForQuotaHold(servingProvider) }, // #1319: a completed refresh.run refreshes the quota (facility on)
                     )
 
                 // The remote poll (archive#463), mount-only; built here, started below (see there). The backoff
