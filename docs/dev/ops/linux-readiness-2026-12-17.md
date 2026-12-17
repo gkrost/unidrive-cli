@@ -1,16 +1,18 @@
 # Linux issues: development readiness (2026-12-17)
 
-Read-only on GitHub: every close, comment, label and new issue below is a proposal for the maintainer. The questionnaire of this file is answered by the owner; the answers go on each issue as `Owner decision <date>`.
+**Owner answers 2026-12-17, later the same day:** all twenty questions were answered with the recommendation, and every action was allowed. What was applied is in the last section.
+
+Written first as a proposal for the maintainer: every close, comment, label and new issue below.
 
 - Base: `universal-drive-core` at `origin/main` `0f635156e` (IPC contract level 38) and `unidrive-mount-linux` at `origin/main` `097d632`. Every "done" claim was read in the code or in `git log`, not in issue text. The local `main` checkouts are behind (`94c6ef564`, `0abd8b5`); nothing was read from them.
-- Input: the 68 open issues of the engine with all comments, the 14 open issues of the mount with all comments, the merged pull requests that name them, and one read-only look at the live install on sg5.
+- Input: the 63 open issues of the engine with all comments, the 14 open issues of the mount with all comments, the merged pull requests that name them, and one read-only look at the live install on sg5.
 - "Linux-specific" has no label in either repository. Taken: issues whose code or host is Linux (Secret Service, glibc, systemd, the FUSE co-daemon), and issues whose open part is the Linux mount stack. Not taken: issues only measured on Linux whose code is shared and whose open part is not Linux (#1028, #1172, #1544, #1560).
 
 ## Summary counts
 
 | | Engine | Mount |
 |---|---|---|
-| Open issues | 68 | 14 |
+| Open issues | 63 | 14 |
 | Linux-specific, taken here | 14 (#1412, #1413, #1392, #1441, #1484, #1455, #1407, #1409, #1549, #1548, #1521, #1324, #1415, #1480) | 14 |
 | Fixed on `main` and closable without a decision | 0 (each has a leftover that needs a word) | 6: #91, #112, #123, #124, #65, #77 |
 | Agent-ready now | 2 slices: the decided vault skip of #1392, #1548 once its form is chosen | 1: #135 items 2 to 4 |
@@ -62,7 +64,7 @@ Local state worth knowing: the mount checkout holds an untracked `DEVELOPMENT_OR
 
 ## Decision table
 
-Recommendation first. "Ready after" is what an agent can start once the owner answers.
+Recommendation first, and the owner's answer: all twenty were chosen as recommended, with no note. "Ready after" is what an agent can start once the owner answers.
 
 | Q | Issue | Question | Recommendation | Ready after |
 |---|---|---|---|---|
@@ -99,3 +101,40 @@ Recommendation first. "Ready after" is what an agent can start once the owner an
 - No test was run and no mount was started; the mount-side statements come from reading `origin/main`.
 - Whether the two review cases of 2026-12-13 on streaming (liveness against flushed bytes, a partial that regrows) are pinned by the merged PRs was not read.
 - #1319 was seen on `main` only through its commits; its issue text was not compared with the code.
+
+## Applied (2026-12-17)
+
+### On GitHub
+
+| Action | Where |
+|---|---|
+| Filed | #1572 (`secret_service` setting, post-MVP, from Q1); mount #150 (streamed cold reads, from Q8); mount #151 (the frozen-names pin test, from Q8) |
+| `Owner decision 2026-12-17` comments | Engine: #1441, #1409, #1392, #1413, #1484, #1407, #1480, #1549, #1548, #1521, #1324, #968, #1415. Mount: #101, #135, #70, #139, #69 |
+| Closed as completed | #1412 (Q1), #1455 (Q7); mount #91, #112, #123, #65 (Q13) |
+| Closed as not planned | mount #124 (superseded), #77 (stale), #128 (overtaken), #121 (Q16), #41 (Q18) |
+| Open afterwards | Engine 62, mount 7: #101, #135, #70, #139, #69, #150, #151 |
+
+Two wordings of the comments differ from the decision table, after a check of the code: the refusal of #1413 points at the mount point of `unidrive mount --mount`, because no option sets a "mount root"; and the `required` value of #1572 is written as a proposal to be settled there.
+
+### Lanes
+
+Local branches in worktrees; nothing is pushed until the owner asks. One row per lane, filled as it reports.
+
+| Lane | Issue | Worktree, branch | State |
+|---|---|---|---|
+| L1 | #1392, the vault skip of a one-shot command | `.wt/linux-1392`, `perf/1392-one-shot-vault-skip` | started |
+| L2 | #1548, `pin` lists the rules | `.wt/linux-1548`, `feat/1548-pin-lists-rules` | started |
+| L7 | mount #150, streamed cold reads | mount `.wt/linux-150`, `feat/150-streamed-open-read` | started |
+| L4 | mount #135, items 2 to 4 | mount `.wt/linux-135`, `fix/135-ipc-client-robustness` | started |
+| L5 | mount #101, the quota refresh's connection | mount `.wt/linux-101`, `fix/101-quota-refresh-connection` | started |
+| M1 | #1549's three questions and the S0 run of #1521 | `.wt/linux-readiness-2026-12-17/scratch-run/` (measurement only) | started |
+| L3 | #1549, the engine changes | after M1 | queued |
+| L6 | mount #70, the contract corpus | after wave 1 | queued |
+| L8 | mount #151, the pin test | after wave 1 | queued |
+
+### Still with the owner
+
+- The bench-host session of Q2 and Q3: #1441's six cells with and without `MALLOC_ARENA_MAX=4`, then #1409 and R6 and U4 of #1415 as riders. The restart needs the vault passphrase.
+- Contract level 39 (Q5, Q12): #1324 with #968, and #1413. They share one level bump, so they are one lane or a sequence, after the lanes above.
+- The real-session upgrade check of #1484, in a throwaway user account.
+- mount #139 (the jfuse spike), after the ready lanes.
