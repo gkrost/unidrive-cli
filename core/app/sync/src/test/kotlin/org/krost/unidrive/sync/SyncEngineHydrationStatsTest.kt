@@ -2,6 +2,7 @@ package org.krost.unidrive.sync
 
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.ProviderException
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
@@ -186,5 +187,23 @@ class SyncEngineHydrationStatsTest {
             engine.applyTouchMetadata(SyncAction.TouchMetadata("/notes.md", touched))
 
             assertNull(statsRow("/notes.md"), "no transfer, no row")
+        }
+
+    @Test
+    fun `a failed upload records no access`() =
+        runTest {
+            seedSyncedRow("/doc.txt", 12)
+            Files.writeString(syncRoot.resolve("doc.txt"), "a local edit")
+            Files.setLastModifiedTime(
+                syncRoot.resolve("doc.txt"),
+                FileTime.from(Instant.parse("2026-03-28T13:00:00Z")),
+            )
+            provider.uploadThrowByPath["/doc.txt"] = ProviderException("the provider refused")
+
+            runCatching { engine.syncOnce() } // the failed upload may end the pass; either way it wrote no access
+
+            assertTrue("/doc.txt" in provider.uploadAttempts, "the pass attempted the upload")
+            assertTrue("/doc.txt" !in provider.uploadedPaths, "the upload did not complete")
+            assertNull(statsRow("/doc.txt"), "no placement was ever made and the failed upload recorded no access")
         }
 }

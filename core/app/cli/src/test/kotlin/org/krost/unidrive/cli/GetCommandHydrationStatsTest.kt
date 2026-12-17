@@ -13,6 +13,7 @@ import java.time.Instant
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * gkrost/universal-drive-core#1250: `get` is the mirror hydrate verb, and its downloads are placements:
@@ -136,6 +137,40 @@ class GetCommandHydrationStatsTest {
             assertEquals(1L to "hydrate", statsRow(profileDir, "/d/a.bin"))
             assertEquals(1L to "hydrate", statsRow(profileDir, "/d/b.bin"))
             assertEquals(null, statsRow(profileDir, "/d"), "the folder itself was never placed")
+        }
+    }
+
+    @Test
+    fun `get on a folder records nothing for a child whose download failed`() {
+        withProfile(
+            mapOf(
+                "d/a.bin" to ByteArray(10) { 1 },
+                "d/b.bin" to ByteArray(20) { 2 },
+                "d/gone.bin" to ByteArray(30) { 3 },
+            ),
+        ) { profileDir ->
+            // The row says the child exists, the provider no longer has it: that download fails and is skipped.
+            Files.delete(configDir.resolve("remote/d/gone.bin"))
+            val run = run("/d")
+            assertEquals(GetCommand.SKIPPED_EXIT, run.exit, run.out + run.err)
+            assertTrue(run.out.contains("skipped"), run.out)
+            assertEquals(1L to "hydrate", statsRow(profileDir, "/d/a.bin"), "the downloaded child recorded")
+            assertEquals(1L to "hydrate", statsRow(profileDir, "/d/b.bin"), "the downloaded child recorded")
+            assertEquals(null, statsRow(profileDir, "/d/gone.bin"), "a download that did not happen records nothing")
+        }
+    }
+
+    @Test
+    fun `get of a path with no sync_entries row records no placement`() {
+        // The store's stale-row contract ties a hydration_stats row to an alive sync_entries row
+        // (the tombstone purge drops the orphans): the verb writes no row the purge would delete.
+        withProfile(emptyMap()) { profileDir ->
+            Files.write(configDir.resolve("remote/untracked.bin"), ByteArray(100) { 7 })
+            val run = run("/untracked.bin")
+            assertEquals(0, run.exit, run.out + run.err)
+            assertTrue(run.out.contains("Downloaded"), run.out)
+            assertTrue(Files.exists(configDir.resolve("local/untracked.bin")), "the file was downloaded")
+            assertEquals(null, statsRow(profileDir, "/untracked.bin"), "no row without its sync_entries counterpart")
         }
     }
 }

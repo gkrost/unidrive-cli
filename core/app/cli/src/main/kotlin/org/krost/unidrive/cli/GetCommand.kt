@@ -216,9 +216,12 @@ class GetCommand : Callable<Int> {
             }
         val modified = entry?.remoteModified ?: provider.getMetadata(normalizedPath).modified
         placeholder.restoreMtime(normalizedPath, modified)
-        db.recordHydrationPlacement(normalizedPath, PLACED_BY_HYDRATE) // gkrost/universal-drive-core#1250: the verb's download placed the content
 
         if (entry != null) {
+            // gkrost/universal-drive-core#1250: the verb's download placed the content. Only beside its row: a
+            // hydration_stats row without an alive sync_entries row is stale by the store's contract, and the
+            // tombstone purge would take it back.
+            db.recordHydrationPlacement(normalizedPath, PLACED_BY_HYDRATE)
             db.upsertEntry(
                 entry.copy(
                     isHydrated = true,
