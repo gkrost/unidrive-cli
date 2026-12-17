@@ -444,6 +444,27 @@ internal fun requestDaemonStatus(
 
 internal const val DAEMON_STATUS_TIMEOUT_MS = 10_000L
 
+/**
+ * One `quota.refresh` round trip over a read-scope connection (#1319): the reply line —
+ * `{"ok":true,"quota":{…},"from_cache":true|false}` — or null when the daemon answers no line. The verb may fetch
+ * from the provider first (its 30 s floor permitting), so unlike [requestDaemonStatus] its default timeout leaves a
+ * fetch's worth of room. Throws [IpcAuthException] and [java.io.IOException] like [requestDaemonStatus] does.
+ */
+internal fun requestQuotaRefresh(
+    endpoint: IpcEndpoint,
+    timeoutMs: Long = QUOTA_REFRESH_TIMEOUT_MS,
+): String? =
+    // quota.refresh is a read verb: a read-scope connection (docs/dev/specs/ipc-authentication.md).
+    when (val reply = ipcRequest(endpoint, IpcAuth.Scope.READ, """{"verb":"quota.refresh"}""", timeoutMs)) {
+        is IpcReply.Line -> reply.text
+        IpcReply.Closed -> null
+        IpcReply.TimedOut -> throw IpcTimeoutException(timeoutMs)
+        // The request never left this process, so the daemon is not shown to be stuck: say the write failed.
+        IpcReply.NotWritten -> throw java.io.IOException("the quota.refresh request could not be written to the daemon socket")
+    }
+
+internal const val QUOTA_REFRESH_TIMEOUT_MS = 30_000L
+
 // ── daemon stop ──────────────────────────────────────────────────────────────
 
 @Command(name = "stop", description = ["Ask the running daemon to shut down over IPC (falling back to terminating it) and wait for it to exit"], mixinStandardHelpOptions = true)

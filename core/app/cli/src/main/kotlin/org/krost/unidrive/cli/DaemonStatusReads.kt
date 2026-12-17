@@ -66,19 +66,21 @@ internal fun printDaemonPending(
 /**
  * Prints the `quota` block from a `daemon.status` [reply]; false when the reply carries no usable account quota (the caller asks the
  * provider). A snapshot the daemon could not refresh (`stale`, with the failed refresh's `error`) is labelled cached and dated, as
- * the offline path of `quota` does: its numbers are the last good ones, not a live reading.
+ * the offline path of `quota` does: its numbers are the last good ones, not a live reading. Also takes a `quota.refresh` reply
+ * (#1319), which carries no `provider_name`; [name] is the account name shown then.
  */
 internal fun printDaemonQuota(
     reply: String,
     out: PrintStream = System.out,
     err: PrintStream = System.err,
     nowMs: Long = System.currentTimeMillis(),
+    name: String? = null,
 ): Boolean {
     val root = runCatching { Json.parseToJsonElement(reply) as? JsonObject }.getOrNull() ?: return false
     val quota = root["quota"] as? JsonObject ?: return false
     val used = quota.long("used_bytes") ?: return false
     val total = quota.long("total_bytes") ?: return false
-    val name = (root["provider_name"] as? JsonPrimitive)?.content ?: "daemon"
+    val accountName = (root["provider_name"] as? JsonPrimitive)?.content ?: name ?: "daemon"
     val stale = (quota["stale"] as? JsonPrimitive)?.content == "true"
     val fetchedAt = quota.long("fetched_at_ms")
     if (stale) {
@@ -86,7 +88,7 @@ internal fun printDaemonQuota(
         val ago = fetchedAt?.let { "${((nowMs - it).coerceAtLeast(0)) / 60_000}m ago" } ?: "an unknown time"
         err.println("Warning: live quota unavailable${why?.let { " ($it)" } ?: ""}; showing the daemon's cached value as of $ago.")
     }
-    out.println("Storage Quota ($name${if (stale) ", cached" else ""}):")
+    out.println("Storage Quota ($accountName${if (stale) ", cached" else ""}):")
     out.println("  Used:      ${CliProgressReporter.formatSize(used)}")
     out.println("  Total:     ${CliProgressReporter.formatSize(total)}")
     out.println("  Remaining: ${CliProgressReporter.formatSize((total - used).coerceAtLeast(0))}")
