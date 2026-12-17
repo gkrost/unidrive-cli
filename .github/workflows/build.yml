@@ -344,7 +344,11 @@ jobs:
         working-directory: core
         continue-on-error: true
         timeout-minutes: 15
-        run: ./gradlew flakyTest --continue --no-daemon
+        # checkFlakyQuarantine (part of `check` above) writes the quarantine list; an empty list means nothing to run, so
+        # skip the Gradle start. A missing list (check stopped before that task) still runs flakyTest.
+        run: |
+          if [ -f build/flaky/quarantine.tsv ] && [ ! -s build/flaky/quarantine.tsv ]; then echo "No test is quarantined."; exit 0; fi
+          ./gradlew flakyTest --continue --no-daemon
 
       - name: Upload flaky test reports
         if: ${{ !cancelled() && steps.flaky.outcome != 'skipped' }}
@@ -432,7 +436,11 @@ jobs:
         working-directory: core
         continue-on-error: true
         timeout-minutes: 15
-        run: ./gradlew flakyTest --continue --no-daemon -PunidriveTestJvm=27
+        # checkFlakyQuarantine (part of `check` above) writes the quarantine list; an empty list means nothing to run, so
+        # skip the Gradle start. A missing list (check stopped before that task) still runs flakyTest.
+        run: |
+          if [ -f build/flaky/quarantine.tsv ] && [ ! -s build/flaky/quarantine.tsv ]; then echo "No test is quarantined."; exit 0; fi
+          ./gradlew flakyTest --continue --no-daemon -PunidriveTestJvm=27
 
       - name: Upload flaky test reports
         if: ${{ !cancelled() && steps.flaky.outcome != 'skipped' }}
@@ -637,7 +645,11 @@ jobs:
         shell: bash
         continue-on-error: true
         timeout-minutes: 15
-        run: ./gradlew flakyTest --continue --no-daemon
+        # checkFlakyQuarantine (part of `check` above) writes the quarantine list; an empty list means nothing to run, so
+        # skip the Gradle start. A missing list (check stopped before that task) still runs flakyTest.
+        run: |
+          if [ -f build/flaky/quarantine.tsv ] && [ ! -s build/flaky/quarantine.tsv ]; then echo "No test is quarantined."; exit 0; fi
+          ./gradlew flakyTest --continue --no-daemon
 
       - name: Upload flaky test reports
         if: ${{ !cancelled() && steps.flaky.outcome != 'skipped' }}
