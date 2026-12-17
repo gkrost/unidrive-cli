@@ -28,7 +28,7 @@ The Universal Drive engine: a multi-platform cloud-sync core. Pure JVM, zero tel
 
 ## Releases
 
-[Install and verify the signed CLI](https://unidrive.krost.org/install/) or read the [release history, candidate upgrade notes and benchmark results](https://unidrive.krost.org/releases/). The release key and its fingerprint are also in [`SECURITY.md`](SECURITY.md#verifying-a-release); only builds that verify against that key are Universal Drive releases, so do not sign in to cloud accounts with a build you cannot verify.
+[Install and verify the signed CLI](https://unidrive.krost.org/install/) or read the [latest release, its upgrade notes, benchmark results and what comes next](https://unidrive.krost.org/releases/). The release key and its fingerprint are also in [`SECURITY.md`](SECURITY.md#verifying-a-release); only builds that verify against that key are Universal Drive releases, so do not sign in to cloud accounts with a build you cannot verify.
 
 ## Build
 
