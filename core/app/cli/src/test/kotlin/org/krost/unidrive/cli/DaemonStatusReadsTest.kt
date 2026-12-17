@@ -105,6 +105,34 @@ class DaemonStatusReadsTest {
         }
     }
 
+    // Invariant (#1319): a `quota.refresh` reply prints as the fresh reading under the name the CLI supplies —
+    // the reply carries no provider_name of its own, so the fallback names the account.
+    @Test
+    fun `a quota refresh reply prints as the fresh reading under the name the CLI supplies`() {
+        val fresh = """{"ok":true,"quota":{"used_bytes":1024,"total_bytes":4096,"fetched_at_ms":1700000000000,"stale":false,"error":null},"from_cache":false}"""
+        val errBuf = ByteArrayOutputStream()
+        val (ok, text) = capture { printDaemonQuota(fresh, it, PrintStream(errBuf, true, Charsets.UTF_8), name = "Fake Drive") }
+        assertTrue(ok)
+        assertTrue(text.startsWith("Storage Quota (Fake Drive):"), text)
+        assertTrue("Used:      ${CliProgressReporter.formatSize(1024)}" in text, text)
+        assertFalse("cached" in text || "As of" in text, text)
+        assertEquals("", errBuf.toString(Charsets.UTF_8))
+    }
+
+    // Invariant (#1319): a `quota.refresh` reply whose fetch failed (from_cache with the stale mark) is labelled
+    // cached, dated and carries the failure — the labelled fallback the plain `quota` shows then.
+    @Test
+    fun `a quota refresh reply whose fetch failed is labelled cached with its time and failure`() {
+        val failed = """{"ok":true,"quota":{"used_bytes":1024,"total_bytes":4096,"fetched_at_ms":1700000000000,"stale":true,"error":"HTTP 503"},"from_cache":true}"""
+        val errBuf = ByteArrayOutputStream()
+        val (ok, text) = capture { printDaemonQuota(failed, it, PrintStream(errBuf, true, Charsets.UTF_8), nowMs = 1_700_000_000_000L + 7 * 60_000, name = "Fake Drive") }
+        assertTrue(ok)
+        assertTrue(text.startsWith("Storage Quota (Fake Drive, cached):"), text)
+        assertTrue("As of:" in text, text)
+        val warning = errBuf.toString(Charsets.UTF_8)
+        assertTrue("HTTP 503" in warning && "7m ago" in warning, warning)
+    }
+
     // Invariant: only a daemon holder is asked; no daemon (or another holder) means no IPC and the local path.
     @Test
     fun `only a daemon holder is asked`() {

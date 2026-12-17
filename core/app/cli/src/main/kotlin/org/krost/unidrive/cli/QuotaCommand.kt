@@ -5,6 +5,7 @@ import org.krost.unidrive.http.Priority
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.krost.unidrive.AuthenticationException
+import org.krost.unidrive.ProviderRegistry
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.engine.QuotaState
 import org.krost.unidrive.sync.IpcAuth
@@ -45,8 +46,10 @@ class QuotaCommand : Runnable {
             return
         }
         // gkrost/unidrive-cli#706: a running daemon already holds the quota; a second sign-in beside it is the slow part.
+        // #1319: it is asked for a fresh read first (`quota.refresh`), so the freed space shows at once; the daemon's
+        // cached snapshot (labelled) is the fallback for a fresh read that failed, and the provider path stands under both.
         val daemonProfile = parent.resolveCurrentProfile()
-        if (runningDaemonStatusReply(daemonProfile.name, parent.configBaseDir().resolve(daemonProfile.name))?.let(::printDaemonQuota) == true) return
+        if (printFromDaemon(daemonProfile.name, parent.configBaseDir().resolve(daemonProfile.name), ProviderRegistry.getMetadata(daemonProfile.type)?.displayName)) return
         val provider = parent.createProvider()
         // UD-214: cache last-seen quota in state.db so an offline `unidrive quota`
         // run can still surface a useful number with "as of T" instead of failing
@@ -86,6 +89,26 @@ class QuotaCommand : Runnable {
             }
             throw e
         }
+    }
+
+    /**
+     * #1319: the daemon part of plain `quota`. Asks the daemon holding [profileName]'s lock for a fresh read
+     * (`quota.refresh`) and prints it; when that fails — an older daemon refuses the verb, or none answers — prints
+     * the daemon's cached snapshot (labelled where it is stale) from `daemon.status`. Returns false when neither
+     * printed (no usable account quota, or no daemon): the caller asks the provider, as before. [displayName] names
+     * the account for a fresh reply, which carries no provider_name; [refresh] and [status] are the two round trips,
+     * injectable so a test can record the order.
+     */
+    internal fun printFromDaemon(
+        profileName: String,
+        configDir: Path,
+        displayName: String?,
+        holder: ProfileLockHolder = profileLockHolder(configDir),
+        refresh: (IpcEndpoint) -> String? = ::requestQuotaRefresh,
+        status: (IpcEndpoint) -> String? = ::requestDaemonStatus,
+    ): Boolean {
+        if (runningDaemonStatusReply(profileName, configDir, holder, refresh)?.let { printDaemonQuota(it, name = displayName) } == true) return true
+        return runningDaemonStatusReply(profileName, configDir, holder, status)?.let(::printDaemonQuota) == true
     }
 
     private fun cacheQuota(

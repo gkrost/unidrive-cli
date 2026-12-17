@@ -34,8 +34,8 @@ class IpcHandBuiltJsonGuardTest {
                 "client request line daemon.status",
             ),
             "cli/src/main/kotlin/org/krost/unidrive/cli/DaemonCommand.kt" to Allowed(
-                2,
-                "client request lines daemon.status and daemon.shutdown",
+                3,
+                "client request lines daemon.status, daemon.shutdown and quota.refresh",
             ),
             "cli/src/main/kotlin/org/krost/unidrive/cli/RefreshCommand.kt" to Allowed(
                 2,
