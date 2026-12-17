@@ -53,8 +53,9 @@ class HydrationStats(
 
     /** The kinds a placement names, for the table's `last_type`: the download the placement rode in on. */
     companion object {
-        internal const val PLACED_BY_READ = "read" // a cold open_read's download
-        internal const val PLACED_BY_HYDRATE = "hydrate" // the hydrate verb's download
+        // The kinds live with the table's semantics (org.krost.unidrive.sync); these keep the mount's names.
+        internal const val PLACED_BY_READ = org.krost.unidrive.sync.PLACED_BY_READ // a cold open_read's download
+        internal const val PLACED_BY_HYDRATE = org.krost.unidrive.sync.PLACED_BY_HYDRATE // the hydrate verb's download
 
         /** The production sweep interval: one flush a minute, the precision the access time is kept at. */
         const val DEFAULT_FLUSH_MS = ACCESS_TIME_PRECISION_MS
