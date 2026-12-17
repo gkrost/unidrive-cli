@@ -15,8 +15,8 @@ import java.sql.Statement
  *  - `last` — the last reported access (an open, a read serve or a write through the mount; epoch ms, minute
  *    precision). Owned by the access path only: a placement does not move it.
  *  - `count` — how many placements the engine made at the path (reads update nothing of the count).
- *  - `last_type` — the kind of the last placement the engine made (`read`: a cold open_read's download;
- *    `hydrate`: the hydrate verb's download). Empty for a path only accessed, never placed by this table's writer.
+ *  - `last_type` — the kind of the last placement the engine made (the `PLACED_BY_*` constants below). Empty
+ *    for a path only accessed, never placed by this table's writer.
  *
  * A row without an alive `sync_entries` row is stale (the item left by a purge or a reset): the tombstone purge
  * takes the rows of its purged paths with it ([pruneOrphanHydrationStats], called from the purge).
@@ -41,6 +41,15 @@ internal const val CREATE_HYDRATION_STATS_TABLE =
 internal fun createHydrationStatsTable(stmt: Statement) {
     stmt.executeUpdate(CREATE_HYDRATION_STATS_TABLE)
 }
+
+/**
+ * The kind a placement names in `last_type`: the download the placement rode in on. Every writer of the
+ * table names its placements from here (gkrost/universal-drive-core#1250): the mount front-end's cold read
+ * and hydrate verb, the mirror engine's reconcile download, and the hydrate verb of a mirror profile (`get`).
+ */
+const val PLACED_BY_READ = "read" // a cold open_read's download
+const val PLACED_BY_HYDRATE = "hydrate" // the hydrate verb's download, the mount verb or `get`
+const val PLACED_BY_SYNC = "sync" // the mirror engine's reconcile download
 
 /** The hydration and access statistics of one cache path, as the table holds them. */
 data class HydrationStatsSummary(

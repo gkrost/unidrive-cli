@@ -10,8 +10,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.sync.PLACED_BY_HYDRATE
 import org.krost.unidrive.sync.PlaceholderManager
 import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.sync.recordHydrationPlacement
 import picocli.CommandLine
 import picocli.CommandLine.Command
 import picocli.CommandLine.Model.CommandSpec
@@ -133,6 +135,7 @@ class GetCommand : Callable<Int> {
                                             return@withPermit
                                         }
                                     placeholder.restoreMtime(child.path, child.remoteModified)
+                                    db.recordHydrationPlacement(child.path, PLACED_BY_HYDRATE) // gkrost/universal-drive-core#1250: the download placed the content
                                     dbMutex.withLock {
                                         db.upsertEntry(
                                             child.copy(
@@ -215,6 +218,10 @@ class GetCommand : Callable<Int> {
         placeholder.restoreMtime(normalizedPath, modified)
 
         if (entry != null) {
+            // gkrost/universal-drive-core#1250: the verb's download placed the content. Only beside its row: a
+            // hydration_stats row without an alive sync_entries row is stale by the store's contract, and the
+            // tombstone purge would take it back.
+            db.recordHydrationPlacement(normalizedPath, PLACED_BY_HYDRATE)
             db.upsertEntry(
                 entry.copy(
                     isHydrated = true,

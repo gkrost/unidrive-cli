@@ -2794,7 +2794,7 @@ open class SyncEngine(
                     // archive#491: in the provider's own spelling, which a name that is not NFC keeps at the provider.
                     val (receipt, keptAtPlacement) =
                         downloadByIdOrPathWithHash(item, remoteGather.cloudPathOf(item), localPath, item.modified?.toEpochMilli(), placementGuard, before?.uploadDigest)
-                    downloadReceipt = receipt
+                    downloadReceipt = receipt; db.recordHydrationPlacement(action.path, PLACED_BY_SYNC) // gkrost/universal-drive-core#1250: the download placed the content
                     keptLocalEdit = keptAtPlacement
                     downloadedHash = stagedLocalHash(localPath, receipt)
                     if (!receipt.mtimeAppliedBeforePlacement) placeholder.restoreMtime(action.path, item.modified)
@@ -2839,7 +2839,7 @@ open class SyncEngine(
                     // archive#115: remote source = item.path (canonical); dest = real-local.
                     val localPath = placeholder.resolveLocal(action.path)
                     val receipt = downloadByIdOrPathWithHash(item, remoteGather.cloudPathOf(item), localPath, item.modified?.toEpochMilli(), uploadDigest = before?.uploadDigest).first
-                    downloadReceipt = receipt
+                    downloadReceipt = receipt; db.recordHydrationPlacement(action.path, PLACED_BY_SYNC) // gkrost/universal-drive-core#1250: the download placed the content
                     downloadedHash = stagedLocalHash(localPath, receipt)
                     if (!receipt.mtimeAppliedBeforePlacement) placeholder.restoreMtime(action.path, item.modified)
                 } catch (e: Exception) {
@@ -3022,7 +3022,7 @@ open class SyncEngine(
                     guard = preTransferGuard,
                     uploadDigest = before?.uploadDigest,
                 )
-                downloadReceipt = receipt
+                downloadReceipt = receipt; db.recordHydrationPlacement(action.path, PLACED_BY_SYNC) // gkrost/universal-drive-core#1250: the download placed the content
                 // A provider that reports no bytes while it downloads is charged once, for what it wrote.
                 currentTransferMeter()?.movedTotal(receipt.bytesWritten)
                 downloadedHash = stagedLocalHash(localPath, receipt)
@@ -3287,7 +3287,7 @@ open class SyncEngine(
             tally = fileTally,
             extra = remoteTag,
         )
-        fileTally.noteSuccess(action.path)
+        fileTally.noteSuccess(action.path); db.noteHydrationAccesses(mapOf(action.path to System.currentTimeMillis())) // gkrost/universal-drive-core#1250: the upload carried a write: it is the access
         // The eventually-consistent delta feed may not list this just-written remote
         // item on the next full enumeration; mark it so the absence sweep defers its
         // deletion verdict instead of reaping + re-uploading in a loop. Marked by
