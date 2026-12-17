@@ -95,10 +95,37 @@ jobs:
           distribution: temurin
           java-version: '25'
 
+      # --continue: one red module no longer hides the others, so every nightly measures the whole suite on Windows.
       - name: Gradle check (Windows)
         working-directory: core
         shell: bash
-        run: ./gradlew check --no-daemon
+        run: ./gradlew check --continue --no-daemon
+
+      # Advisory, as in build.yml's check-windows: the quarantined tests, which `check` does not run. It runs after a red
+      # check too, so each nightly is one Windows run of every quarantined test on current code (#390's hold counts them).
+      - name: Flaky tests (advisory)
+        id: flaky
+        if: ${{ !cancelled() }}
+        working-directory: core
+        shell: bash
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          if [ -f build/flaky/quarantine.tsv ] && [ ! -s build/flaky/quarantine.tsv ]; then echo "No test is quarantined."; exit 0; fi
+          ./gradlew flakyTest --continue --no-daemon
+
+      - name: Upload flaky test reports
+        if: ${{ !cancelled() && steps.flaky.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flaky-test-reports-windows
+          path: |
+            core/app/*/build/reports/tests/flakyTest
+            core/app/*/build/test-results/flakyTest
+            core/providers/*/build/reports/tests/flakyTest
+            core/providers/*/build/test-results/flakyTest
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload test reports on failure
         if: ${{ failure() }}
