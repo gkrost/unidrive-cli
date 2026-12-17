@@ -94,6 +94,71 @@ class SlowStreamRedialTest {
         assertEquals(40e6, s.rates.median(1)!!, 1.0)
     }
 
+    // Feeds each gauge its rate for [ms] in 100 ms steps, the clock moving once per step; answers the gauges that ended.
+    private fun feedTogether(
+        gauges: List<Pair<StreamGauge, Long>>,
+        ms: Long,
+    ): Set<Int> {
+        val ended = mutableSetOf<Int>()
+        repeat((ms / STEP_MS).toInt()) {
+            now += STEP_MS * 1_000_000
+            gauges.forEachIndexed { i, (gauge, bytesPerSecond) ->
+                if (i in ended) return@forEachIndexed
+                try {
+                    gauge.onBytes((bytesPerSecond * STEP_MS / 1000).toInt())
+                } catch (_: SlowStreamException) {
+                    ended += i
+                    gauge.close()
+                }
+            }
+        }
+        return ended
+    }
+
+    @Test
+    fun `four streams sharing the line at a quarter of the solo rate each are left alone`() {
+        val s = streams()
+        val gauges = List(4) { s.gauge(GIB, GIB, 0, true) to 20_000_000L } // 20 MB/s each, under 25 MB/s alone, 80 MB/s per line
+
+        assertEquals(emptySet(), feedTogether(gauges, 60_000))
+        assertEquals(4, s.openStreams)
+        gauges.forEach { it.first.completed() }
+        assertEquals(0, s.openStreams)
+    }
+
+    @Test
+    fun `one of four streams far below its share ends`() {
+        val s = streams()
+        val gauges = List(3) { s.gauge(GIB, GIB, 0, true) to 30_000_000L } + (s.gauge(GIB, GIB, 0, true) to 2_000_000L) // 8 MB/s per line
+
+        assertEquals(setOf(3), feedTogether(gauges, 30_000))
+        assertEquals(3, s.openStreams, "the ended stream no longer counts")
+    }
+
+    @Test
+    fun `streams that closed count only for the part of the window they were open`() {
+        val s = streams()
+        val others = List(3) { s.gauge(GIB, GIB, 0, true) }
+        val gauge = s.gauge(GIB, GIB, 0, true)
+        others.forEach(StreamGauge::close) // the line is this stream's alone from now on
+
+        assertFailsWith<SlowStreamException> { gauge.feed(20_000_000, 30_000) } // 20 MB/s, alone, under 25 MB/s
+    }
+
+    @Test
+    fun `a completed stream that shared the line leaves the line rate`() {
+        val s = streams(history = emptyList())
+        val a = s.gauge(GIB, GIB, 0, true)
+        val b = s.gauge(GIB, GIB, 0, true)
+
+        feedTogether(listOf(a to 20_000_000L, b to 20_000_000L), 1_000)
+        a.completed()
+        b.completed()
+
+        assertEquals(2, s.rates.size)
+        assertEquals(40e6, s.rates.median(2)!!, 1e5)
+    }
+
     @Test
     fun `the median is that of the newest streams and needs enough of them`() {
         val rates = DownloadRates(capacity = 3)

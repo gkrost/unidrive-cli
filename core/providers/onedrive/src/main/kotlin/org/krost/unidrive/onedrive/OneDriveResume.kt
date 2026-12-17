@@ -52,7 +52,8 @@ internal fun oneDriveResumeOffset(
  *
  * [slowRedial] measures the body for the slow-stream re-dial (#1415 R2). Only a body that continues a kept partial can be
  * re-dialled without starting over; such a body may end with [org.krost.unidrive.http.SlowStreamException] after the bytes so
- * far were put in the file and recorded. Null (after a refused Range, when every request asks from zero): not measured.
+ * far were put in the file and recorded; never when not [redialAllowed] (after a refused Range every request asks from zero, so
+ * a re-dial would start over). Every measured body counts as an open download stream until it ends.
  */
 @Suppress("ThrowsCount") // each refusal is its own typed failure
 internal suspend fun writeOneDriveBody(
@@ -62,11 +63,13 @@ internal suspend fun writeOneDriveBody(
     itemId: String,
     requestedFrom: Long,
     slowRedial: OneDriveSlowRedial? = null,
+    redialAllowed: Boolean = true,
 ): Long? {
     val what = "download itemId=$itemId"
     val partial =
         oneDriveResumeIdentity(item, itemId)?.let { ResumableStaging.open(destination, it, expectedOffset = requestedFrom) }
             ?: return if (requestedFrom > 0L) null else writePlain(response, destination, what, slowRedial?.gauge(item, item.size, resumable = false))
+    var pace: StreamGauge? = null
     try {
         val start = partial.offset
         val answer = partial.answerFor(response.status.value, response.headers[HttpHeaders.ContentRange])
@@ -81,14 +84,14 @@ internal suspend fun writeOneDriveBody(
         // Only a resumed body is checked whole. The kept prefix is replayed before the append (while offset is still the
         // prefix) and the rest is hashed as it streams, so the check reads the prefix once, not the whole file again.
         val hash = if (resumedFrom > 0L && expected != null) prefixHash(partial) else null
-        val pace = slowRedial?.gauge(item, item.size - resumedFrom, resumable = true)
+        val gauge = slowRedial?.gauge(item, item.size - resumedFrom, resumable = redialAllowed).also { pace = it }
         val onChunk: ((ByteArray, Int) -> Unit)? =
-            if (hash == null && pace == null) {
+            if (hash == null && gauge == null) {
                 null
             } else {
                 { buffer, length ->
                     hash?.update(buffer, 0, length)
-                    pace?.onBytes(length) // a slow stream ends here; append's checkpoint records what the file holds
+                    gauge?.onBytes(length) // a slow stream ends here; append's checkpoint records what the file holds
                 }
             }
         partial.append(response.bodyAsChannel(), onChunk)
@@ -101,10 +104,11 @@ internal suspend fun writeOneDriveBody(
             partial.discard()
             throw IOException("The resumed $what does not match the item's quickXorHash; the kept prefix is dropped, the retry starts from zero")
         }
-        pace?.completed()
+        gauge?.completed()
         partial.commit(destination)
         return written
     } finally {
+        pace?.close() // a body that ended any other way no longer counts as an open stream
         partial.release()
     }
 }
@@ -115,7 +119,12 @@ private suspend fun writePlain(
     destination: Path,
     what: String,
     gauge: StreamGauge?,
-): Long = writeStagedDownload(response.bodyAsChannel(), destination, response.contentLength(), what).also { gauge?.completed(it) }
+): Long =
+    try {
+        writeStagedDownload(response.bodyAsChannel(), destination, response.contentLength(), what).also { gauge?.completed(it) }
+    } finally {
+        gauge?.close()
+    }
 
 /**
  * A quickXorHash fed with the kept prefix, read through the staging's own channel (as Internxt's resume replays its

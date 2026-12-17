@@ -20,6 +20,7 @@ internal class OneDriveSlowRedial(
     private val streams: SlowStreams,
     private val destination: Path,
     private val itemId: String,
+    private val onGauge: ((Path, StreamGauge) -> Unit)? = null,
 ) {
     private var redials = 0
 
@@ -27,7 +28,7 @@ internal class OneDriveSlowRedial(
         item: DriveItem,
         remaining: Long,
         resumable: Boolean,
-    ): StreamGauge = streams.gauge(item.size, remaining, redials, resumable)
+    ): StreamGauge = streams.gauge(item.size, remaining, redials, resumable).also { onGauge?.invoke(destination, it) }
 
     /** Counts the re-dial [e] asked for and logs it (one INFO line, the path hashed). */
     fun redialled(
@@ -36,12 +37,14 @@ internal class OneDriveSlowRedial(
     ) {
         redials++
         log.info(
-            "Download of {} stayed under the slow-stream floor: {} MiB/s over the last {} s against a median of {} MiB/s; " +
+            "Download of {} stayed under the slow-stream floor: {} MiB/s over the last {} s with {} download streams open, " +
+                "against a median of {} MiB/s per line; " +
                 "re-dialling from byte {} (re-dial {}/{})",
             LogPath.of(destination),
-            oneDecimal(e.bytesPerSecond / BYTES_PER_MIB),
+            twoDecimals(e.bytesPerSecond / BYTES_PER_MIB),
             oneDecimal(streams.policy.windowMs / MILLIS_PER_SECOND),
-            oneDecimal(e.medianBytesPerSecond / BYTES_PER_MIB),
+            oneDecimal(e.streams),
+            twoDecimals(e.medianBytesPerSecond / BYTES_PER_MIB),
             oneDriveResumeOffset(item, itemId, destination),
             redials,
             streams.policy.maxRedials,
@@ -49,6 +52,8 @@ internal class OneDriveSlowRedial(
     }
 
     private fun oneDecimal(value: Double): String = String.format(Locale.ROOT, "%.1f", value)
+
+    private fun twoDecimals(value: Double): String = String.format(Locale.ROOT, "%.2f", value)
 
     private companion object {
         const val BYTES_PER_MIB = 1024.0 * 1024.0
