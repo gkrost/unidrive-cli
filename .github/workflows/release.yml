@@ -24,6 +24,14 @@ name: release
 #   3. Never move or delete a published tag, not even after a failed run:
 #      consumers may have fetched it, and a moved tag names two commits. Bump
 #      the version and tag the next patch instead.
+#   4. Push the tag, then list the runs waiting on the `release` environment's
+#      required reviewer (the build job's summary and a comment on the tag's
+#      commit name the waiting run, #1479):
+#        gh run list --workflow release --status waiting
+#      Rule: a tag that stays tag-only (no release on the site) gets its run
+#      cancelled the same day (`gh run cancel <run id>`), so an old release is
+#      never approved after a newer one is already out. This file's structural
+#      tests: `bash scripts/release/test-release-workflow.sh`.
 on:
   push:
     tags:
@@ -46,7 +54,8 @@ concurrency:
 jobs:
   # Builds and tests the tag with a read-only, non-persisted token: any build
   # plugin, test dependency or test code that runs during `check` cannot read
-  # a write token or push anything. Only the publish job below can write.
+  # a write token or push anything. Only the notify and publish jobs below
+  # can write; neither hands a write token to build code.
   build:
     runs-on: ubuntu-24.04
     permissions:
@@ -141,8 +150,48 @@ jobs:
           path: release-staging/
           if-no-files-found: error
 
+      # The publish job below stops at the `release` environment's required
+      # reviewer and can sit there unseen (v0.0.6 waited 1 h 39 min, #1479).
+      # This summary is the run page's visible line. It must never fail the
+      # build: a red last step would stop the release before publish starts.
+      - name: Point at the waiting publish approval
+        continue-on-error: true
+        run: |
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          {
+            echo "## Publish waits for approval"
+            echo
+            echo "publish needs the \`release\` environment's required reviewer before it"
+            echo "signs and publishes ${GITHUB_REF_NAME}. Approve or cancel the run:"
+            echo
+            echo "$run_url"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # #1479: the publish job below stops at the `release` environment's required
+  # reviewer and can sit there for hours unnoticed. This job only comments on
+  # the tag's commit while it waits. It runs outside the environment, holds no
+  # secret beyond the run token, and its failure is not the release's failure.
+  # It runs no `uses:` step: no third-party action code executes under its
+  # write token, which no reviewer gates.
+  # On a tag push GITHUB_SHA is the commit the tag points to, not the tag
+  # object, so the comment lands on the tag's commit.
+  notify:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write  # a commit comment needs write access to contents
+    steps:
+      - name: Comment on the tag's commit that publish waits
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" \
+            -f body="publish waits for approval: ${RUN_URL}"
+
   # Signs and publishes the artefacts the build job uploaded. This is the only
-  # job with write access; it runs no Gradle, so nothing from the dependency
+  # job with the signing secrets; it runs no Gradle, so nothing from the dependency
   # tree executes with the write token. The `release` environment holds the signing
   # access secrets (TS_OAUTH_*, BASTION_DEPLOY_KEY, SIGNER_DEPLOY_KEY, GPG_PUBLIC_KEY,
   # GPG_KEY_FINGERPRINT): scope them to this environment, protected by a required reviewer.
