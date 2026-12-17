@@ -30,6 +30,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import org.krost.unidrive.io.LinkedEntries
 import org.krost.unidrive.io.engineKey
 import org.krost.unidrive.io.moveFile
@@ -38,6 +39,16 @@ import org.krost.unidrive.io.withLocalIoRetry
 
 /** The [ContentProof.method] of a localfs answer: both files were read and compared byte for byte. */
 internal const val METHOD_BYTE_COMPARE = "byte_compare"
+
+/**
+ * A staging file whose mtime is older than this has no writer: it is the orphan of an engine killed
+ * mid-upload (#1560). Safe because an upload in flight touches its staging file continuously — every
+ * write of the copy refreshes the mtime, and [LocalFsProvider] stamps a fresh one for the flush,
+ * keeping the source's possibly-years-old mtime only for the stamp-and-place pair right before the
+ * move. An hour of silence cannot be a live upload on the local storage localfs is for; it can only
+ * be a kill.
+ */
+private const val STALE_STAGING_MAX_AGE_MS = 60L * 60 * 1000
 
 /**
  * A no-auth, local-filesystem [CloudProvider]. Treats one local directory
@@ -84,6 +95,9 @@ class LocalFsProvider(
             if (token != null) {
                 throw ProviderException("localfs $token: $rootNorm is not usable as a sync root")
             }
+            // #1560: the start is the moment the root is owed its sweep of staging files left by a killed
+            // engine — before any upload of this process can stage one of its own.
+            sweepStaleStagingUnderRoot()
         }
         rootSeenMarker?.let { rememberRoot(it) }
         isAuthenticated = true
@@ -267,6 +281,83 @@ class LocalFsProvider(
         }
     }
 
+    // ── stale staging sweep (#1560) ────────────────────────────────────────
+
+    /**
+     * Removes one staging file that no upload in flight owns: a true staging name ([StagingName.kt] — a
+     * bare `x.unidrive-tmp` is a user file and stays), a regular file (a link is never followed, never
+     * removed), untouched for [STALE_STAGING_MAX_AGE_MS]. Best effort: a file that cannot be removed (its
+     * writer came back, a scanner holds it, another process swept it first) stays for the next sweep.
+     */
+    private fun dropIfStaleStaging(
+        file: Path,
+        attrs: BasicFileAttributes,
+    ) {
+        if (!isUploadStagingName(file.fileName.toString()) || !attrs.isRegularFile) return
+        if (System.currentTimeMillis() - attrs.lastModifiedTime().toMillis() <= STALE_STAGING_MAX_AGE_MS) return
+        try {
+            Files.deleteIfExists(file)
+            log.debug("localfs: removed the stale staging file {} (untouched for over an hour)", file.fileName)
+        } catch (e: IOException) {
+            log.debug("localfs: cannot remove the stale staging file {}: {}", file.fileName, e.toString())
+        }
+    }
+
+    /**
+     * The next start's sweep: the whole root, one walk, every stale staging file gone. The walk's own
+     * attributes describe each entry, so the sweep costs no system call per entry; a part of the tree
+     * that cannot be read is skipped and left for the next start, like the delta walk skips it.
+     */
+    private fun sweepStaleStagingUnderRoot() {
+        try {
+            Files.walkFileTree(
+                rootNorm,
+                object : SimpleFileVisitor<Path>() {
+                    override fun visitFile(
+                        file: Path,
+                        attrs: BasicFileAttributes,
+                    ): FileVisitResult {
+                        dropIfStaleStaging(file, attrs)
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun visitFileFailed(
+                        file: Path,
+                        e: IOException,
+                    ): FileVisitResult = FileVisitResult.CONTINUE
+                },
+            )
+        } catch (e: IOException) {
+            log.debug("localfs: cannot sweep stale staging under {}: {}", rootNorm, e.toString())
+        }
+    }
+
+    /**
+     * The next upload's sweep: one pass over the destination's folder, stale staging siblings of any name
+     * gone (the short form is a sibling of this destination, the `.ud-` form of a long-named one into this
+     * folder). Only a staging-shaped name is asked for its attributes, so a folder without leftovers pays
+     * one directory read for the whole pass — and the uploads pay it, never the listings (#1172).
+     */
+    private fun sweepStaleStagingBeside(dest: Path) {
+        val dir = dest.parent ?: return
+        try {
+            Files.newDirectoryStream(dir).use { stream ->
+                for (entry in stream) {
+                    if (!isUploadStagingName(entry.fileName.toString())) continue
+                    val attrs =
+                        try {
+                            Files.readAttributes(entry, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                        } catch (_: java.nio.file.NoSuchFileException) {
+                            continue // raced a placement or another sweep; it is gone either way
+                        }
+                    dropIfStaleStaging(entry, attrs)
+                }
+            }
+        } catch (e: IOException) {
+            log.debug("localfs: cannot sweep stale staging beside {}: {}", LogPath.of(dest), e.toString())
+        }
+    }
+
     override suspend fun getMetadata(path: String): CloudItem =
         withContext(Dispatchers.IO) {
             val p = toLocal(path)
@@ -320,6 +411,7 @@ class LocalFsProvider(
             refuseStagingName(dest, "upload to")
             refuseVanishedRoot()
             dest.parent?.let { Files.createDirectories(it) }
+            sweepStaleStagingBeside(dest)
             // A create (no id, no token) never replaces: a file that appeared at the name since the plan is somebody's data.
             val create = existingRemoteId == null && ifMatchETag == null
             withLocalIoRetry { copyDurably(localPath, dest, create) }
@@ -343,12 +435,12 @@ class LocalFsProvider(
             refuseStagingName(dest, "upload to")
             refuseVanishedRoot()
             dest.parent?.let { Files.createDirectories(it) }
+            sweepStaleStagingBeside(dest)
             val create = existingRemoteId == null && ifMatchETag == null
             withLocalIoRetry {
-                writeDurably(dest, create) { staging ->
+                writeDurably(dest, create, FileTime.fromMillis(source.modifiedMillis)) { staging ->
                     source.open(0).use { input -> Files.copy(input, staging, StandardCopyOption.REPLACE_EXISTING) }
                     source.ensureUnchanged()
-                    Files.setLastModifiedTime(staging, java.nio.file.attribute.FileTime.fromMillis(source.modifiedMillis))
                 }
             }
             val size = Files.size(dest)
@@ -369,20 +461,34 @@ class LocalFsProvider(
         from: Path,
         to: Path,
         create: Boolean = false,
-    ) = writeDurably(to, create) { staging -> Files.copy(from, staging, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES) }
+    ) =
+        writeDurably(to, create, Files.getLastModifiedTime(from)) { staging ->
+            Files.copy(from, staging, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+        }
 
-    /** [copyDurably] for any writer of the staging sibling: [fill] writes the staging file, the rest is the same. */
+    /**
+     * [copyDurably] for any writer of the staging sibling: [fill] writes the staging file, [finalMtime] is the
+     * modified time the placed file carries, the rest is the same.
+     */
     @Suppress("TooGenericExceptionCaught") // whatever fails, the staging file goes and the failure is rethrown unchanged
     private fun writeDurably(
         to: Path,
         create: Boolean,
+        finalMtime: FileTime,
         fill: (Path) -> Unit,
     ) {
         val staging = to.resolveSibling(stagingSiblingName(to.fileName.toString(), ".${java.util.UUID.randomUUID().toString().take(8)}${FrozenNames.STAGING_SUFFIX}"))
         try {
             fill(staging)
             staging.toFile().setWritable(true)
+            // Fresh mtime for the flush: the fill may already have put the source's — possibly years old — mtime on
+            // the staging file (COPY_ATTRIBUTES stamps it at the end of the copy), and the stale-staging sweep
+            // judges by mtime age. A staging file an upload is still flushing must never read as stale.
+            Files.setLastModifiedTime(staging, FileTime.fromMillis(System.currentTimeMillis()))
             FileChannel.open(staging, StandardOpenOption.WRITE).use { it.force(true) }
+            // The source's mtime goes on last, right before the placement: the only moment a live staging file
+            // reads as stale-looking is the stamp-and-place pair, two adjacent calls.
+            Files.setLastModifiedTime(staging, finalMtime)
             if (create) placeWithoutReplacing(staging, to) else Files.move(staging, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } catch (e: Exception) {
             val held = runCatching { Files.size(staging) > 0L }.getOrDefault(false)
