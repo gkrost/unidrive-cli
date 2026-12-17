@@ -71,6 +71,7 @@
 
         <h3 id="v009-new">New in v0.0.9</h3>
         <ul>
+          <li><strong>A fresh quota, without the wait.</strong> <code>unidrive quota</code> asks a running daemon for a fresh reading first and labels it cached only when that fetch failed. The daemon also reads the quota again after a sync pass has sent its deletes to the cloud and after an explicit <code>refresh</code>, so freed space shows up at once. <a href="https://github.com/gkrost/universal-drive-core/issues/1319">#1319</a></li>
           <li><strong>OneDrive: slow downloads can be re-dialled.</strong> One OneDrive download rides one connection, and the rate differs a lot from stream to stream. With <code>download_slow_redial = true</code> in the profile, a stream whose rate over 20 seconds stays under a quarter of the recent streams' median is closed and asked again from the bytes already on disk, at most 3 times per download. Off by default.</li>
           <li><strong>Two profiles, one account.</strong> <code>doctor</code> has a <code>shared_account</code> check, an INFO line that names the profiles signed in to the same account (profile names only; the exit code does not change). <code>auth login</code>, <code>auth complete</code> and <code>profile add</code> print the same fact as one note on stderr, and in the <code>warnings</code> array of their JSON reply.</li>
           <li><strong><code>ls --live</code> says that it can lag.</strong> A provider's listing does not show your own writes at once; OneDrive and Internxt trailed by minutes in a six-drive test. The command now prints one note on stderr; stdout stays the listing alone.</li>
@@ -129,7 +130,6 @@
         <h2 id="next-title">Coming next</h2>
         <p>Open issues that are ready for development. They are not tied to a release yet.</p>
         <ul>
-          <li><strong>Quota on demand everywhere.</strong> <code>unidrive quota</code> asks a running daemon for a fresh value, and the quota is read again after a batch of deletes and after <code>refresh</code>. <a href="https://github.com/gkrost/universal-drive-core/issues/1319">#1319</a></li>
           <li><strong>Linux daemon memory.</strong> Bound glibc's malloc arenas, which keep freed native memory, and measure the resident size; the periodic native-heap trim on Linux is in the releases already. <a href="https://github.com/gkrost/universal-drive-core/issues/1441">#1441</a></li>
           <li><strong>Faster CLI cold start.</strong> Less work before a one-shot command's first request, and no vault unlock for a profile with no vaulted fields. <a href="https://github.com/gkrost/universal-drive-core/issues/1392">#1392</a></li>
           <li><strong>Internxt uploads.</strong> Less CPU for the PBKDF2 key derivation each upload runs to encrypt the file name. <a href="https://github.com/gkrost/universal-drive-core/issues/1440">#1440</a></li>
