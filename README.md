@@ -180,7 +180,7 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
 - `migrate` — one-time conversion of a legacy profile to a fixed mirror or mount mode ([independent-profiles](docs/adr/independent-profiles.md)): `inventory` (read-only dry run), `convert --mode mount|mirror`, and `upload-quarantined` for the files a mount conversion set aside
 
 ### Storage
-- `ls` — list a remote folder (no recursion; `--live` forces a provider query)
+- `ls` — list a remote folder (no recursion; `--live` forces a provider query, which can lag behind recent writes: see [Which view does `ls` show?](#which-view-does-ls-show))
 - `get` — download file content (hydrate). On a mount profile the daemon fetches it into its cache (started first if it is not running); `get <folder>` fetches each file below it once
 - `pin / unpin` — add or remove an eager-download rule (glob pattern). On a mount profile the daemon keeps the matching files in its cache and downloads them at once (started first if it is not running); a pin past the cache budget warns. `unpin` with no daemon running removes the rule without starting one
 - `free` — dehydrate to sparse markers. On a mount profile the daemon drops its cache copy; a file that is open or transferring exits 75 and keeps it
@@ -320,6 +320,23 @@ If OneDrive Personal refused large uploads with “Invalid request” before the
 can still be deferred on restart for up to six hours. After updating, use the mount client's upload-queue retry to
 resubmit the cached file without changing it. A new client `hydration.open_write` submission clears the old refusal
 for that file. The transfer-history retry keeps the refusal in force until it expires.
+
+### Which view does `ls` show?
+
+- **Default:** what the mount serves. While a daemon runs for the profile, `ls` reads the daemon's own state, so it agrees with the mount at once. It prints one note on stderr (`ls: (daemon view; --live asks the cloud)`).
+- **`ls --live`:** what the provider's folder listing answers at that moment. It prints one note on stderr (`ls: (live listing from the provider; …)`); stdout stays the listing alone, so scripts are not affected.
+
+A cloud listing is not read-your-writes. OneDrive's `children` route and Internxt's folder-content route answer from a state that trails writes by seconds to minutes. Right after the mount wrote, renamed or deleted something in a folder, `ls --live` can still show the old names, miss a new file, or list the folder as empty. A script or an agent that takes `ls --live` for the truth right after a write can be misled; for the state the mount serves, use `ls` without `--live`. `ls --live` does not wait or retry: the lag is minutes long, and the command does not block on it.
+
+Measured in a smoke drive of six mount profiles (four on two OneDrive accounts, two on two Internxt accounts) that uploaded a 1 MiB file into a sub-folder, renamed it out, removed the empty sub-folder and deleted a small file, then polled both views about every 5 s:
+
+| Provider | Drives | `ls --live` showed the renamed file again |
+|---|---|---|
+| OneDrive | 2 | after about 120 s and about 130 s |
+| OneDrive | 2 | not within 60 polls (about 283 s and 303 s) |
+| Internxt | 2 | not within 60 polls (about 318 s and 285 s) |
+
+The default `ls` showed the new name at once in all six drives. In a replay on a OneDrive test account, the rename alone was listed at once (checked up to 91 s), but after the sub-folder was removed and a second file deleted, the folder's live listing came back empty for at least 15 s, with the daemon running and again after it was stopped. These figures are orientation, not bounds.
 
 ## Pipeline log measurements
 

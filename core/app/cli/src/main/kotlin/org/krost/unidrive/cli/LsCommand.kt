@@ -99,6 +99,8 @@ class LsCommand : Callable<Int> {
             } finally {
                 provider.close()
             }
+        // #1457: the provider's folder listings are not read-your-writes; stdout stays the listing alone for scripts.
+        if (live) System.err.println(LIVE_LISTING_NOTE)
         if (listing == null) return noSuchPath(normalized)
         // The daemon's own guard (exclude patterns and, for a mount profile, the ignore rules), so the live
         // listing marks what the daemon's listing marks.
@@ -225,6 +227,10 @@ class LsCommand : Callable<Int> {
     companion object {
         /** The stderr note of a listing served from the daemon's state.db view (#825). */
         internal const val DAEMON_VIEW_NOTE = "ls: (daemon view; --live asks the cloud)"
+
+        /** The stderr note of `--live` (#1457): the cloud's folder listing can trail what the mount just wrote. */
+        internal const val LIVE_LISTING_NOTE =
+            "ls: (live listing from the provider; right after a write or a delete it can lag minutes behind what the mount shows)"
 
         /**
          * Root-absolute, trailing-slash-free form of the user-supplied [path].

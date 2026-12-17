@@ -203,6 +203,62 @@ class LsGroundTruthTest {
         assertFalse(err.toString(Charsets.UTF_8).contains("Error:"), err.toString(Charsets.UTF_8))
     }
 
+    private fun writeLiveProfile(): Path {
+        val remote = TestScratch.directory("ls-ground-truth-remote")
+        Files.writeString(
+            dir.resolve("config.toml"),
+            """
+            |[providers.lstest]
+            |type = "localfs"
+            |sync_root = "${dir.resolve("root").toString().replace('\\', '/')}"
+            |root_path = "${remote.toString().replace('\\', '/')}"
+            """.trimMargin(),
+        )
+        return remote
+    }
+
+    // #1457 item 1: the live listing looks like the daemon view's, which says where it comes from; this one says it can lag.
+    @Test
+    fun `ls --live prints the lag note once on stderr and nothing else there`() {
+        Files.writeString(writeLiveProfile().resolve("a.txt"), "hi")
+        val code = CommandLine(Main()).execute("-c", dir.toString(), "-p", "lstest", "ls", "--live", "/")
+        assertEquals(0, code, err.toString(Charsets.UTF_8))
+        assertEquals(LsCommand.LIVE_LISTING_NOTE, err.toString(Charsets.UTF_8).trim())
+        assertEquals(1, err.toString(Charsets.UTF_8).lines().count { it.isNotBlank() })
+    }
+
+    @Test
+    fun `ls --live keeps stdout to the listing`() {
+        Files.writeString(writeLiveProfile().resolve("a.txt"), "hi")
+        assertEquals(0, CommandLine(Main()).execute("-c", dir.toString(), "-p", "lstest", "ls", "--live", "/"))
+        val stdout = out.toString(Charsets.UTF_8)
+        assertEquals(1, stdout.lines().count { it.isNotBlank() }, stdout)
+        assertTrue(stdout.startsWith("a.txt"), stdout)
+        assertFalse(stdout.contains("lag"), stdout)
+    }
+
+    @Test
+    fun `ls --live on a missing path carries the lag note too, once`() {
+        writeLiveProfile()
+        assertEquals(1, CommandLine(Main()).execute("-c", dir.toString(), "-p", "lstest", "ls", "--live", "/missing"))
+        val stderr = err.toString(Charsets.UTF_8)
+        assertEquals(1, Regex(Regex.escape(LsCommand.LIVE_LISTING_NOTE)).findAll(stderr).count(), stderr)
+        assertTrue(stderr.contains("ls: no such remote path: /missing"), stderr)
+    }
+
+    @Test
+    fun `ls without --live and without a daemon prints no lag note`() {
+        Files.writeString(writeLiveProfile().resolve("a.txt"), "hi")
+        assertEquals(0, CommandLine(Main()).execute("-c", dir.toString(), "-p", "lstest", "ls", "/"))
+        assertEquals("", err.toString(Charsets.UTF_8))
+    }
+
+    @Test
+    fun `the live note says the listing can lag and names no path`() {
+        assertTrue(LsCommand.LIVE_LISTING_NOTE.startsWith("ls: (live listing from the provider"), LsCommand.LIVE_LISTING_NOTE)
+        assertTrue(LsCommand.LIVE_LISTING_NOTE.contains("lag"), LsCommand.LIVE_LISTING_NOTE)
+    }
+
     @Test
     fun `the daemon-view note goes to stderr only`() {
         val view = DaemonLsView.Listing(listOf(ViewEntryParsed("/a.txt", 5, 1000, isFolder = false)))
