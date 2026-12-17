@@ -235,7 +235,7 @@ class OneDriveSlowStreamParallelTest {
         for (id in ids) assertContentEquals(content(id), Files.readAllBytes(dir.resolve("$id.bin")), id)
         assertEquals(ids.map { it to null }.toSet(), requests.toSet(), "one request per download, no re-dial: $requests")
         assertEquals(0, service.slowStreams.openStreams, "every stream closed its count")
-        assertEquals(4, service.slowStreams.rates.size - 3, "each completed stream left its line rate")
+        assertEquals(0, service.slowStreams.rates.size - 3, "streams that ran four-up leave no rate: a four-up rate is not what one stream gets")
         service.close()
     }
 

@@ -12,15 +12,22 @@ import io.ktor.utils.io.cancel
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writer
 import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.krost.unidrive.QuickXorHash
+import org.krost.unidrive.http.ResumableStaging
 import org.krost.unidrive.http.StreamGauge
 import org.krost.unidrive.testing.TestScratch
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Properties
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -66,6 +73,11 @@ class OneDriveSlowStreamReleaseTest {
 
     private fun status(from: Int) = if (from > 0) HttpStatusCode.PartialContent else HttpStatusCode.OK
 
+    private val sidecar: Path get() = destination.resolveSibling(destination.fileName.toString() + ResumableStaging.SIDECAR_SUFFIX)
+
+    private fun recordedBytes(): Long? =
+        runCatching { Properties().apply { Files.newBufferedReader(sidecar).use { load(it) } }.getProperty("bytes")?.toLong() }.getOrNull()
+
     private fun MockRequestHandleScope.whole(
         from: Int,
         bytes: ByteArray = content,
@@ -87,6 +99,19 @@ class OneDriveSlowStreamReleaseTest {
                     }
                     delay(20)
                     channel.cancel(IOException("connection reset"))
+                }.channel
+        return respond(body, status(from), headers(from))
+    }
+
+    /** 8 KiB of the body, then nothing more until the reader hangs up (its download was cancelled). */
+    @OptIn(DelicateCoroutinesApi::class)
+    private fun MockRequestHandleScope.stall(from: Int): HttpResponseData {
+        val body =
+            GlobalScope
+                .writer(autoFlush = true) {
+                    channel.writeFully(content, from, from + CUT_AFTER)
+                    val deadline = System.currentTimeMillis() + 30_000
+                    while (!channel.isClosedForWrite && System.currentTimeMillis() < deadline) delay(5)
                 }.channel
         return respond(body, status(from), headers(from))
     }
@@ -170,6 +195,23 @@ class OneDriveSlowStreamReleaseTest {
             assertNull(contentRequests[2], "after the refused hash the retry starts from zero")
             assertEquals(3, gauges.size)
             assertEquals(0, service.slowStreams.openStreams, "neither the cut-off body nor the refused one left a count")
+            service.close()
+        }
+
+    @Test
+    fun `a download cancelled while its body is under way no longer counts as open`() =
+        runTest(timeout = 60.seconds) {
+            onContent = { n, from -> if (n == 0) stall(from) else whole(from) }
+            val service = newService()
+            val download = launch(Dispatchers.IO) { service.downloadFile(itemId, destination) }
+            withContext(Dispatchers.IO) {
+                withTimeout(30_000) { while ((gauges.getOrNull(0)?.bytes ?: 0L) < CUT_AFTER) delay(5) } // real time: the body runs on real threads
+            }
+
+            download.cancelAndJoin()
+
+            assertEquals(0, service.slowStreams.openStreams, "the cancelled body closed its count")
+            assertEquals(CUT_AFTER.toLong(), recordedBytes(), "and what had arrived is a recorded prefix for the next attempt")
             service.close()
         }
 

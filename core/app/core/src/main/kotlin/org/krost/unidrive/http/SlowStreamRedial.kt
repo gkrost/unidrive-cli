@@ -228,7 +228,7 @@ class StreamGauge internal constructor(
         val span = now - start
         if (!closed && span > 0L) {
             val sharing = averageStreams(startStreamTime, streams.streamTime(now), span)
-            onCompleted(total * NANOS_PER_SECOND / span * sharing, total)
+            if (sharing <= SOLO_SHARING) onCompleted(total * NANOS_PER_SECOND / span, total)
         }
         close()
     }
@@ -251,6 +251,7 @@ class StreamGauge internal constructor(
         const val NANOS_PER_MILLI = 1_000_000L
         const val NANOS_PER_SECOND = 1e9
         const val SAMPLES_PER_WINDOW = 10L
+        private const val SOLO_SHARING = 1.1 // above this life-average count of streams a completed one leaves no rate
     }
 }
 
