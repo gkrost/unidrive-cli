@@ -45,6 +45,7 @@ import java.net.URLEncoder
 import java.nio.file.Path
 import org.krost.unidrive.io.LogPath
 
+@Suppress("LongParameterList") // all but the config and the token provider are tests' seams with production defaults
 class GraphApiService(
     private val config: OneDriveConfig,
     private val throttleBudget: HttpRetryBudget = HttpRetryBudget(maxConcurrency = 8),
@@ -60,6 +61,8 @@ class GraphApiService(
     private val downloadUrls: DownloadUrlCache = DownloadUrlCache(System::currentTimeMillis),
     // Tests hand in the clock behind delta_last_seen; production uses the wall clock.
     deltaSeenNow: () -> java.time.Instant = java.time.Instant::now,
+    // #1415 R2: tests hand in the slow-stream re-dial on their own clock and history; production builds it from the profile.
+    slowStreams: org.krost.unidrive.http.SlowStreams? = null,
     // [rejectedToken] names the token the refused request carried on a forced refresh (#215), so the
     // token manager can take a stored token that already differs from it as fresh instead of rotating again.
     private val tokenProvider: suspend (forceRefresh: Boolean, rejectedToken: String?) -> String,
@@ -101,7 +104,7 @@ class GraphApiService(
     internal val json = org.krost.unidrive.UnidriveJson
 
     // #1415 R2: the profile's recent download rates and the floor a download stream is re-dialled under (off unless the profile asks).
-    internal var slowStreams = org.krost.unidrive.http.SlowStreams(config.slowStreamRedial) // tests hand in a clock
+    internal val slowStreams = slowStreams ?: org.krost.unidrive.http.SlowStreams(config.slowStreamRedial)
 
     // Tests watch the gauge of each download body (its destination and gauge) to pace a fake line by what the reader took.
     internal var onSlowStreamGauge: ((java.nio.file.Path, org.krost.unidrive.http.StreamGauge) -> Unit)? = null

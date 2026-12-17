@@ -212,9 +212,9 @@ class OneDriveSlowStreamParallelTest {
             }
         val policy = SlowStreamPolicy(enabled = true, windowMs = WINDOW_MS, minObjectBytes = 0L, minSampleBytes = 0L)
         val config = OneDriveConfig(tokenPath = dir.resolve("token"), slowStreamRedial = policy)
-        return GraphApiService(config = config, httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" }).also { service ->
-            val history = DownloadRates().apply { repeat(3) { record(SEEDED_MEDIAN) } }
-            service.slowStreams = SlowStreams(policy, history) { line.clock.value }
+        val history = DownloadRates().apply { repeat(3) { record(SEEDED_MEDIAN) } }
+        val slowStreams = SlowStreams(policy, history) { line.clock.value }
+        return GraphApiService(config = config, httpClient = HttpClient(engine), slowStreams = slowStreams, tokenProvider = { _, _ -> "test-token" }).also { service ->
             service.onSlowStreamGauge = { destination, gauge -> gauges[destination.toAbsolutePath()] = gauge }
         }
     }
