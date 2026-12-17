@@ -10,9 +10,11 @@
 #   the_summary_step_cannot_fail_the_build_job
 #   the_commit_comment_is_posted_by_a_separate_job_outside_the_release_environment
 #   the_write_token_sits_with_the_comment_job_not_the_build
+#   the_comment_job_runs_no_third_party_action
 #   a_failing_comment_does_not_fail_the_run
 #   the_publish_job_still_waits_in_the_release_environment
 #   the_tagging_checklist_lists_the_waiting_runs_and_the_cancel_same_day_rule
+#   the_workflow_header_names_its_test_suite
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -110,6 +112,10 @@ havent "$build" 'contents: write'
 have "$notify" 'contents: write'
 finish
 
+begin "the_comment_job_runs_no_third_party_action"
+havent "$notify" '^[[:space:]]*(-[[:space:]]*)?uses:'   # no action code executes under a write token no reviewer gates
+finish
+
 begin "a_failing_comment_does_not_fail_the_run"
 have "$notify" 'continue-on-error: true'
 have "$publish" '    needs: build'
@@ -129,6 +135,10 @@ begin "the_tagging_checklist_lists_the_waiting_runs_and_the_cancel_same_day_rule
 have "$whole" 'gh run list --workflow release --status waiting'
 have "$whole" 'stays tag-only'
 have "$whole" 'cancelled the same day'
+finish
+
+begin "the_workflow_header_names_its_test_suite"
+have "$whole" 'bash scripts/release/test-release-workflow.sh'
 finish
 
 echo "$pass passed, $fail failed"

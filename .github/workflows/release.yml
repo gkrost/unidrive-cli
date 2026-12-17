@@ -30,7 +30,8 @@ name: release
 #        gh run list --workflow release --status waiting
 #      Rule: a tag that stays tag-only (no release on the site) gets its run
 #      cancelled the same day (`gh run cancel <run id>`), so an old release is
-#      never approved after a newer one is already out.
+#      never approved after a newer one is already out. This file's structural
+#      tests: `bash scripts/release/test-release-workflow.sh`.
 on:
   push:
     tags:
@@ -170,6 +171,8 @@ jobs:
   # reviewer and can sit there for hours unnoticed. This job only comments on
   # the tag's commit while it waits. It runs outside the environment, holds no
   # secret beyond the run token, and its failure is not the release's failure.
+  # It runs no `uses:` step: no third-party action code executes under its
+  # write token, which no reviewer gates.
   # On a tag push GITHUB_SHA is the commit the tag points to, not the tag
   # object, so the comment lands on the tag's commit.
   notify:
