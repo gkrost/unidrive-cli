@@ -37,6 +37,7 @@ class AuthCommand : Runnable {
                 }
             }
             println("Authenticated to ${provider.displayName}")
+            warnSharedAccount(parent.configBaseDir(), parent.resolveCurrentProfile().name)
         } catch (e: AuthenticationException) {
             parent.handleAuthError(e, provider)
         } finally {

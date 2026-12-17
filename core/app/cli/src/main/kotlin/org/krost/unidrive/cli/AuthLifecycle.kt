@@ -128,7 +128,7 @@ class AuthCompleteCommand : Callable<Int> {
                 authCmd.parent.signInSealed(target) {
                     pollUntilDone(secret) { runBlocking(Priority.Foreground) { completeSignInOnce(target, factory, handle, secret) } }
                 }
-            }
+            }.also { warnAfterSignIn(authCmd.parent, target, it) }
         }
 
     private fun readCode(): String {
@@ -228,7 +228,7 @@ class AuthLoginCommand : Callable<Int> {
                 },
             ) {
                 authCmd.parent.signInSealed(target) { runBlocking(Priority.Foreground) { loginInternxt(target, account, password, code) } }
-            }
+            }.also { warnAfterSignIn(authCmd.parent, target, it) }
         }
 
     /**

@@ -537,6 +537,33 @@ class AuthLifecycleTest {
         }
     }
 
+    // #1458: a second profile of one account is legitimate, so the sign-in succeeds and says so once on stderr, with the
+    // other profile's name and never the account; stdout stays the one JSON line.
+    @Test
+    fun `login to an account another profile uses succeeds and notes the other profile on stderr`() {
+        Files.writeString(dir.resolve("config.toml"), Files.readString(dir.resolve("config.toml")) + "\n[providers.ix2]\ntype = \"internxt\"\nmode = \"mount\"\n")
+        Files.createDirectories(dir.resolve("ix2"))
+        org.krost.unidrive.AccountName.write(dir.resolve("ix2"), "Me@Example.test")
+        fakeLogin(mutableListOf())
+
+        val code = run("auth", "login", "--profile", "ix", "--email", "me@example.test", "--password-stdin", "--json", stdin = "pw\n")
+
+        assertEquals(0, code, err.toString())
+        assertEquals("authenticated", json().getValue("status").jsonPrimitive.content)
+        val note = err.toString(Charsets.UTF_8)
+        assertEquals(1, note.lines().count { it.isNotBlank() }, note)
+        assertTrue("ix" in note && "ix2" in note, note)
+        assertFalse("example.test" in note.lowercase(), "the account is never printed: $note")
+    }
+
+    @Test
+    fun `login to an account no other profile uses prints no note`() {
+        fakeLogin(mutableListOf())
+
+        assertEquals(0, run("auth", "login", "--profile", "ix", "--email", "me@example.test", "--password-stdin", "--json", stdin = "pw\n"), err.toString())
+        assertEquals("", err.toString(Charsets.UTF_8))
+    }
+
     /** A fake terminal: counts the masked reads and answers with [typed] (null: end of input). */
     private class FakeTerminal(
         private val typed: String?,

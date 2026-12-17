@@ -116,6 +116,8 @@ class ProfileAddCommand : Callable<Int> {
                 println("Profile '${nameOption?.takeIf { it.isNotBlank() } ?: t}' added.")
                 printProtectionNotes(result)
             }
+            // #1458: a warning, never a refusal; known here only when the profile folder kept an earlier sign-in.
+            warnSharedAccount(main.configBaseDir(), nameOption?.takeIf { it.isNotBlank() } ?: t)
             0
         } catch (e: LifecycleError) {
             if (json) emitJson(lifecycleErrorJson(e)) else System.err.println("Error: ${e.message}")
@@ -324,6 +326,8 @@ class ProfileAddCommand : Callable<Int> {
             if (opening != null) {
                 configSecretNotes(configPath, name, profileCmd.parent.sealingExpected(), opening).forEach { System.err.println("Note: $it") }
             }
+            // #1458: a warning, never a refusal; known here only when the profile folder kept an earlier sign-in.
+            warnSharedAccount(configPath.parent, name)
             if (makeDefault) "default" else "added"
         }
 
