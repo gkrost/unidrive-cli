@@ -2,7 +2,6 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:LocalFsProvider.kt$LocalFsProvider$@Suppress("TooGenericExceptionCaught") // whatever fails, the staging file goes and the failure is rethrown unchanged private fun writeDurably( to: Path, create: Boolean, fill: (Path) -&gt; Unit, )</ID>
     <ID>CommentOverPrivateFunction:LocalFsProvider.kt$LocalFsProvider$private fun copyDurably( from: Path, to: Path, create: Boolean = false, )</ID>
     <ID>CommentOverPrivateFunction:LocalFsProvider.kt$LocalFsProvider$private fun deleteRecursivelyNoFollow(path: Path)</ID>
     <ID>CommentOverPrivateFunction:LocalFsProvider.kt$LocalFsProvider$private fun isStagingFile(p: Path): Boolean</ID>
