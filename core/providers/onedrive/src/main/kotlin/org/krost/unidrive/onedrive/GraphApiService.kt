@@ -537,6 +537,15 @@ class GraphApiService(
         }
     }
 
+    // A fresh read of the item for a download whose URL went stale (archive#329) or served an HTML page, published to the URL
+    // cache unless something observed the id anew meanwhile.
+    private suspend fun reresolvedItem(itemId: String): DriveItem {
+        val expected = downloadUrls.revision(itemId)
+        val fresh = fetchItem(itemId).also { refuseIfMalware(it, itemId) }
+        downloadUrls.put(listOf(fresh), mapOf(itemId to expected))
+        return fresh
+    }
+
     /** What a download brought: the bytes written, and the item metadata those bytes were read by. */
     data class DownloadedFile(val bytes: Long, val item: DriveItem)
 
@@ -657,12 +666,9 @@ class GraphApiService(
                             outcome.statusCode,
                             itemId,
                         )
-                        val expected = downloadUrls.revision(itemId)
-                        val fresh = fetchItem(itemId).also { refuseIfMalware(it, itemId) }
-                        downloadUrls.put(listOf(fresh), mapOf(itemId to expected))
-                        item = fresh
-                        url = fresh.downloadUrl ?: "${itemUrl(itemId)}/content"
-                        authNeeded = fresh.downloadUrl == null
+                        item = reresolvedItem(itemId)
+                        url = item.downloadUrl ?: "${itemUrl(itemId)}/content"
+                        authNeeded = item.downloadUrl == null
                         continue
                     }
                     is DownloadOutcome.Throttle -> {
@@ -704,12 +710,9 @@ class GraphApiService(
                         itemId,
                         e.message,
                     )
-                    val expected = downloadUrls.revision(itemId)
-                    val fresh = fetchItem(itemId).also { refuseIfMalware(it, itemId) }
-                    downloadUrls.put(listOf(fresh), mapOf(itemId to expected))
-                    item = fresh
-                    url = fresh.downloadUrl ?: "${itemUrl(itemId)}/content"
-                    authNeeded = fresh.downloadUrl == null
+                    item = reresolvedItem(itemId)
+                    url = item.downloadUrl ?: "${itemUrl(itemId)}/content"
+                    authNeeded = item.downloadUrl == null
                     continue
                 }
                 flakeAttempts++
