@@ -89,6 +89,20 @@ class InteractiveProfileAddCommandTest {
         assertTrue("[providers.work]" in Files.readString(config))
     }
 
+    // #1458: the account of a kept profile folder is the only one known at add time; the note warns and never refuses.
+    @Test
+    fun `interactive profile add warns and still adds when the kept folder of the name holds an account another profile uses`() {
+        writeBaseConfig()
+        org.krost.unidrive.AccountOwner.record(dir.resolve("other"), "id-pat")
+        org.krost.unidrive.AccountOwner.record(dir.resolve("work"), "id-pat")
+
+        assertEquals(0, interactiveAdd {}, stderr())
+
+        assertTrue("[providers.work]" in Files.readString(config))
+        assertTrue("Note: profile 'work' is signed in to the same account as 'other'" in stderr(), stderr())
+        assertTrue("id-pat" !in stderr(), "the account id is not printed")
+    }
+
     @Test
     fun `interactive profile add exits 1 when the config became unparseable before the write`() {
         writeBaseConfig()

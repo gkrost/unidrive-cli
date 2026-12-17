@@ -160,7 +160,7 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
 - `scope` — show or change the sync scope (`sync_path`) of a profile: `show`, `set <paths...>`, `clear`. `set` and `clear` edit config.toml, apply the scope transition to `state.db` (rows outside the new scope stop being tracked; files stay), replace the scoped history with the new scope, and print what the next run does; after `clear` the next bidirectional sync reconciles the whole drive without `--full-tree`. Refused while a daemon or sync holds the profile; `--json` for front-ends
 - `conflicts` — show recent conflicts; restore or clear conflict backups (`list`, `restore`, `clear`)
 - `verify` — report-only audit of the sync root, `state.db` and a live remote listing (exit 0 converged, 1 divergence, 2 could not audit)
-- `doctor` — read-only diagnostics: drift, staleness, destructive activity, scope, hydration
+- `doctor` — read-only diagnostics: drift, staleness, destructive activity, scope, hydration; a `shared_account` INFO line, which never changes the exit code, names the profiles signed in to the checked profile's account, by the account id each sign-in keeps (profile names only, never the account; a pair elsewhere in the config stays silent; a signed-out profile keeps its id until its state is deleted). `profile add` and `auth` print the same note as one `Note:` line on stderr; `profile add --json`, `auth login` and `auth complete` carry it in the reply's `warnings` array. None of them refuses: a mirror and a mount of one account is legitimate
 - `log` — show recent sync activity
 
 ### Daemon & Mount

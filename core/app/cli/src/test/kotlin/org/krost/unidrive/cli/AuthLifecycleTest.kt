@@ -1,9 +1,11 @@
 package org.krost.unidrive.cli
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -535,6 +537,73 @@ class AuthLifecycleTest {
         for (secret in listOf("pass word 1", "123456", "JWT-SECRET", "MNEMONIC-SECRET")) {
             assertFalse(secret in seen, "'$secret' must not appear in stdout or stderr")
         }
+    }
+
+    // #1458: a second profile of one account is legitimate, so the sign-in succeeds and says so once, in the reply's
+    // `warnings` (stdout stays the one JSON line, stderr stays clean), with the other profile's name and never the account.
+    private fun secondProfileOf(
+        profile: String,
+        type: String,
+    ) {
+        Files.writeString(dir.resolve("config.toml"), Files.readString(dir.resolve("config.toml")) + "\n[providers.${profile}2]\ntype = \"$type\"\nmode = \"mount\"\n")
+        org.krost.unidrive.AccountOwner.record(dir.resolve(profile), "User-Id-1")
+        org.krost.unidrive.AccountOwner.record(dir.resolve("${profile}2"), "user-id-1")
+    }
+
+    private fun sharedAccountWarnings(reply: JsonObject): List<String> =
+        (reply["warnings"]?.jsonArray ?: JsonArray(emptyList())).map { it.jsonPrimitive.content }.filter { "same account" in it }
+
+    @Test
+    fun `login to an account another profile uses succeeds and names the other profile in the reply's warnings`() {
+        secondProfileOf("ix", "internxt")
+        fakeLogin(mutableListOf())
+
+        val code = run("auth", "login", "--profile", "ix", "--email", "me@example.test", "--password-stdin", "--json", stdin = "pw\n")
+
+        assertEquals(0, code, err.toString())
+        val reply = json()
+        assertEquals("authenticated", reply.getValue("status").jsonPrimitive.content)
+        val note = sharedAccountWarnings(reply).single()
+        assertTrue("profile 'ix'" in note && "'ix2'" in note, note)
+        assertFalse("user-id-1" in note.lowercase(), "the account is never printed: $note")
+        assertEquals("", err.toString(Charsets.UTF_8), "the note travels in the reply")
+    }
+
+    @Test
+    fun `login to an account no other profile uses carries no shared-account warning`() {
+        fakeLogin(mutableListOf())
+
+        assertEquals(0, run("auth", "login", "--profile", "ix", "--email", "me@example.test", "--password-stdin", "--json", stdin = "pw\n"), err.toString())
+        assertEquals(emptyList(), sharedAccountWarnings(json()))
+        assertEquals("", err.toString(Charsets.UTF_8))
+    }
+
+    // Review P3: the `authenticated` gate of auth complete, both halves.
+    @Test
+    fun `complete that signs in to an account another profile uses names the other profile in its warnings`() {
+        secondProfileOf("od", "onedrive")
+        LifecycleHooks.factoryFor = { DeviceFactory(ArrayDeque(listOf(CompleteAuthResult.Success("Ada Lovelace")))) }
+
+        assertEquals(0, run("auth", "complete", "--profile", "od", "--handle", "handle-1", "--json"), err.toString())
+
+        val reply = json()
+        assertEquals("authenticated", reply.getValue("status").jsonPrimitive.content)
+        val note = sharedAccountWarnings(reply).single()
+        assertTrue("profile 'od'" in note && "'od2'" in note, note)
+        assertFalse("Ada" in note, "the account name is never printed: $note")
+    }
+
+    @Test
+    fun `a pending complete carries no shared-account warning`() {
+        secondProfileOf("od", "onedrive")
+        LifecycleHooks.factoryFor = { DeviceFactory(ArrayDeque(listOf(CompleteAuthResult.Pending(5)))) }
+
+        assertEquals(0, run("auth", "complete", "--profile", "od", "--handle", "handle-1", "--json"), err.toString())
+
+        val reply = json()
+        assertEquals("pending", reply.getValue("status").jsonPrimitive.content)
+        assertEquals(emptyList(), sharedAccountWarnings(reply))
+        assertEquals("", err.toString(Charsets.UTF_8))
     }
 
     /** A fake terminal: counts the masked reads and answers with [typed] (null: end of input). */

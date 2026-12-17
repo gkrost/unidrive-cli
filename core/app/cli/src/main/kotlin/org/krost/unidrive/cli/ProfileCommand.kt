@@ -110,11 +110,15 @@ class ProfileAddCommand : Callable<Int> {
                     main.configBaseDir(),
                     NewProfile(t, nameOption, modeOption, syncRootOption, labelOption, options, makeDefault, secretStdin),
                 ).withProtectionNotes(main.configBaseDir().resolve("config.toml"), main.sealingExpected(), opening)
+            val added = nameOption?.takeIf { it.isNotBlank() } ?: t
+            // #1458: a warning, never a refusal; known here only when the profile folder kept an earlier sign-in. With
+            // --json it is one more entry of the reply's `warnings`, the way the protection notes travel.
             if (json) {
-                emitJson(result)
+                emitJson(withSharedAccountWarning(main.configBaseDir(), added, result))
             } else {
-                println("Profile '${nameOption?.takeIf { it.isNotBlank() } ?: t}' added.")
+                println("Profile '$added' added.")
                 printProtectionNotes(result)
+                warnSharedAccount(main.configBaseDir(), added)
             }
             0
         } catch (e: LifecycleError) {
@@ -324,6 +328,8 @@ class ProfileAddCommand : Callable<Int> {
             if (opening != null) {
                 configSecretNotes(configPath, name, profileCmd.parent.sealingExpected(), opening).forEach { System.err.println("Note: $it") }
             }
+            // #1458: a warning, never a refusal; known here only when the profile folder kept an earlier sign-in.
+            warnSharedAccount(configPath.parent, name)
             if (makeDefault) "default" else "added"
         }
 
