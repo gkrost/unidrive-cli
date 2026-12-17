@@ -55,7 +55,7 @@ import java.time.ZoneOffset
  * tests verify each check writes nothing to state.db.
  *
  * **Exit codes** reflect worst severity across all checks:
- *   - `0` — all checks OK
+ *   - `0` — all checks OK (or INFO, a fact that is not a problem)
  *   - `1` — at least one warning
  *   - `2` — at least one error
  *
@@ -804,6 +804,7 @@ class DoctorCommand : Runnable {
             for (c in checks) {
                 val glyph = when (c.severity) {
                     Severity.OK -> "OK "
+                    Severity.INFO -> "INFO"
                     Severity.WARN -> "WARN"
                     Severity.ERR -> "ERR "
                 }
@@ -858,8 +859,10 @@ class DoctorCommand : Runnable {
         val detail: List<String>,
     )
 
+    // INFO (#1458): a fact worth a line that is not a problem; like OK it leaves the exit code and both counts alone.
     internal enum class Severity(val rank: Int) {
         OK(0),
+        INFO(0),
         WARN(1),
         ERR(2),
     }
