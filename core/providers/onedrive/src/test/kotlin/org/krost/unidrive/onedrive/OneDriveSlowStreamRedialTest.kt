@@ -21,6 +21,7 @@ import org.krost.unidrive.http.ResumableStaging
 import org.krost.unidrive.http.SlowStreamPolicy
 import org.krost.unidrive.http.StagingDrops
 import org.krost.unidrive.testing.TestScratch
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
@@ -97,6 +98,11 @@ class OneDriveSlowStreamRedialTest {
 
     private fun MockRequestHandleScope.fast(from: Int): HttpResponseData = respond(content.copyOfRange(from, content.size), statusFor(from), headers(from, statusFor(from)))
 
+    /** A connection the server reset before a byte of its body: the transport flake the download loop retries with a back-off. */
+    @OptIn(DelicateCoroutinesApi::class)
+    private fun MockRequestHandleScope.reset(from: Int): HttpResponseData =
+        respond(GlobalScope.writer(autoFlush = true) { channel.cancel(IOException("connection reset")) }.channel, statusFor(from), headers(from, statusFor(from)))
+
     private fun itemJson(): String =
         """{"id":"$itemId","name":"big.bin","size":${content.size},"eTag":"etag-A","@microsoft.graph.downloadUrl":"$cdnUrl",""" +
             """"file":{"hashes":{"quickXorHash":"${QuickXorHash.of(content.inputStream())}"}}}"""
@@ -167,6 +173,26 @@ class OneDriveSlowStreamRedialTest {
             service.close()
         }
 
+    /** A re-dial is not a flake: after three of them a transport failure still has the download's flake retries. */
+    @Test
+    fun `re-dials leave the download its flake retries`() =
+        runTest(timeout = 60.seconds) {
+            onContent = { n, from ->
+                when (n) {
+                    in 0..2 -> slow(from) // three slow connections: the bound
+                    3, 4 -> reset(from)
+                    else -> fast(from)
+                }
+            }
+            val service = newService()
+
+            service.downloadFile(itemId, destination)
+
+            assertContentEquals(content, Files.readAllBytes(destination))
+            assertEquals(6, contentRequests.size, "three slow connections, two resets that were retried, then the rest: $contentRequests")
+            service.close()
+        }
+
     @Test
     fun `with the key off a slow stream is never re-dialled`() =
         runTest(timeout = 60.seconds) {
@@ -191,14 +217,15 @@ class OneDriveSlowStreamRedialTest {
             service.close()
         }
 
+    /** After a refused Range every request asks from zero, so a re-dial of that body would only start over: it is not re-dialled. */
     @Test
-    fun `a refused Range on the re-dial falls back to the whole object as before`() =
+    fun `a refused Range on the re-dial falls back to the whole object as before, and that body is not re-dialled either`() =
         runTest(timeout = 60.seconds) {
             onContent = { n, from ->
                 when (n) {
                     0 -> slow(from)
                     1 -> respond("", HttpStatusCode.RequestedRangeNotSatisfiable)
-                    else -> fast(from)
+                    else -> slow(from) // slow as well: a re-dial would throw the object away and start over again
                 }
             }
             val service = newService()
@@ -206,7 +233,7 @@ class OneDriveSlowStreamRedialTest {
             service.downloadFile(itemId, destination)
 
             assertContentEquals(content, Files.readAllBytes(destination))
-            assertEquals(3, contentRequests.size, "slow, re-dial refused, whole object: $contentRequests")
+            assertEquals(3, contentRequests.size, "slow, re-dial refused, whole object to its slow end: $contentRequests")
             assertTrue(rangeStart(contentRequests[1]) > 0L)
             assertNull(contentRequests[2], "after the 416 the next request carries no Range")
             assertEquals(listOf("big.bin"), Files.list(dir).use { s -> s.map { it.fileName.toString() }.sorted().toList() }, "no partial left")
@@ -263,6 +290,20 @@ class OneDriveSlowStreamRedialTest {
             }
 
             assertEquals(3, service.slowStreams.rates.size, "each completed stream left its rate")
+            service.close()
+        }
+
+    /** A connection the floor ended says nothing about the line: its rate must not pull the median down and disarm the floor. */
+    @Test
+    fun `a connection that was re-dialled leaves no rate in the history`() =
+        runTest(timeout = 60.seconds) {
+            onContent = { n, from -> if (n == 0) slow(from) else fast(from) }
+            val service = newService(seededRates = 3)
+
+            service.downloadFile(itemId, destination)
+
+            assertEquals(2, contentRequests.size, "the download did re-dial: $contentRequests")
+            assertEquals(4, service.slowStreams.rates.size, "the three seeded rates and the one connection that finished; the slow one left nothing")
             service.close()
         }
 
