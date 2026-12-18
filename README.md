@@ -175,7 +175,8 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
   ([spec](docs/dev/specs/ipc-authentication.md), section 4a). The CLI has the unlock helper (`[general] unlock_helper`)
   sign a proof and attaches it to the guarded requests it sends; `profile remove`, `trash purge --remote`, the X-tra key
   exports, `relocate --delete-source` and `vault change-passphrase` ask for one under either setting. Without a proof the command is
-  refused (`presence_unavailable`, `presence_declined` or `presence_invalid`) and nothing is sent.
+  refused (`presence_unavailable`, `presence_declined` or `presence_invalid`) and nothing is sent; a profile with no presence
+  anchor enrolled is refused `presence_not_enrolled` instead (set one up, or turn `require_presence` off).
 - `mount` — start the Linux FUSE co-daemon for a profile ([`unidrive-mount-linux`](https://github.com/gkrost/unidrive-mount-linux)); needs a running `daemon run`
 - `migrate` — one-time conversion of a legacy profile to a fixed mirror or mount mode ([independent-profiles](docs/adr/independent-profiles.md)): `inventory` (read-only dry run), `convert --mode mount|mirror`, and `upload-quarantined` for the files a mount conversion set aside
 

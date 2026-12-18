@@ -5,7 +5,10 @@ policy (PR #944), and, of section 6's answers, the held-delete sweep token of se
 `feat/798-held-delete-sweep-token`, the stored sweep of Q7 included). The CLI-side guards of (B) are implemented too
 (#1013: `profile remove`, `trash purge --remote --all`, `xtra export-key` and `export-age`, the sync-root refusal of both exports, and the
 live-mount refusal of `profile remove --stop`; the refusal tokens are `presence_declined`, `presence_unavailable`,
-`presence_invalid`, `inside_sync_root` and `mount_live`), and so is the CLI's own proof for the guarded IPC verbs it
+`presence_invalid`, `inside_sync_root` and `mount_live`; #1557 adds `presence_not_enrolled` for the no-anchor refusal —
+one state one name with the daemon's `presence_required` + `"enrolled":false`, chosen over reusing `presence_required`
+because that token already names two daemon states (a guarded verb with no usable proof; no anchor), told apart only by
+the wire `enrolled` member the CLI's refusal does not carry), and so is the CLI's own proof for the guarded IPC verbs it
 sends to a running daemon (#1013 item 1: `CliPresence.attachIfGuarded`, called once in `ipcRequest` and by `refresh`).
 Section 3.2's `trash.empty` IPC verb is implemented as well
 (owner decision 2026-12-07: a bench empties the Internxt test account's trash through the tray-unlocked daemon, where a
