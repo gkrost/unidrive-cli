@@ -2017,7 +2017,7 @@ class MountEngine private constructor(
             log = log,
             remotePathOf = { path, row -> remotePathOf(path, row) },
             neverOnDrive = { path -> isNameBlocked(path) || isExcludedPath(path, isDir = true) },
-            lastWholeListing = { folder -> liveFolders.lastWholeListing(folder) },
+            folders = liveFolders,
         )
 
     /**
