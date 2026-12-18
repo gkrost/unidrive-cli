@@ -95,10 +95,6 @@ class AuditLogTest {
         log.emit("Upload", "/x.txt", result = "success")
     }
 
-    // The WARN is followed by a DEBUG line with the clear path (#1161); only the WARNs are the episodes.
-    private fun warnings(appender: ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>) =
-        appender.list.count { it.level == ch.qos.logback.classic.Level.WARN }
-
     // #780: an unwritable audit log used to warn on EVERY emit (a full disk floods the log with one WARN per
     // event, the flood the failure journal's helper of #778 does not make). One WARN per failure episode of the
     // day file: the next write errors are silent until a write succeeds again, and the episode after a recovery
@@ -115,20 +111,17 @@ class AuditLogTest {
 
             Files.createDirectories(auditFile) // a directory where the file belongs
             repeat(5) { log.emit("Upload", "/x.txt", result = "success") }
-            assertEquals(1, warnings(appender), appender.list.joinToString { it.formattedMessage })
+            assertEquals(1, appender.list.size, appender.list.joinToString { it.formattedMessage })
 
             Files.delete(auditFile) // the log is writable again
             log.emit("Upload", "/x.txt", result = "success")
-            assertEquals(1, warnings(appender), "the recovery is silent and the file is written")
+            assertEquals(1, appender.list.size, "the recovery is silent and the file is written")
             assertEquals(1, Files.readAllLines(auditFile).size)
 
             Files.delete(auditFile)
             Files.createDirectories(auditFile) // a new failure after a recovery: a new episode
             repeat(3) { log.emit("Upload", "/x.txt", result = "success") }
-            assertEquals(2, warnings(appender), appender.list.joinToString { it.formattedMessage })
-            val warn = appender.list.first { it.level == ch.qos.logback.classic.Level.WARN }.formattedMessage
-            assertFalse(auditFile.fileName.toString() in warn, "the WARN names the file by hash: $warn")
-            assertTrue(org.krost.unidrive.io.LogPath.of(auditFile) in warn, warn)
+            assertEquals(2, appender.list.size, appender.list.joinToString { it.formattedMessage })
         } finally {
             logger.detachAppender(appender)
             appender.stop()

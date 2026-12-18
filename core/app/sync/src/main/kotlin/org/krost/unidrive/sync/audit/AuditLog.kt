@@ -4,7 +4,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.krost.unidrive.http.UrlRedaction
-import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -107,10 +106,11 @@ class AuditLog(
             throw e // a cancelled pass stops; a diary write must not keep it alive (the #778 helper's rule)
         } catch (e: Exception) {
             if (writeErrorWarned.add(auditFile)) {
-                LogPath.warn(
-                    log, "UD-113: the audit log {} cannot be written ({}); further write errors on it are not reported until it recovers",
-                    LogPath.hashed(auditFile),
-                    LogPath.atDebug(e.toString()),
+                // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
+                log.warn(
+                    "UD-113: the audit log {} cannot be written ({}); further write errors on it are not reported until it recovers",
+                    auditFile,
+                    e.toString(),
                 )
             }
         }

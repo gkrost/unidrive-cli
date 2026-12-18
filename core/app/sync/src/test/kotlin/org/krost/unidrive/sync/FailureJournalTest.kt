@@ -5,7 +5,6 @@ import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncEntry
-import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
@@ -90,9 +89,8 @@ class FailureJournalTest {
             warnsDuring {
                 repeat(5) { appendJournalLine(journal, "{}", "failure journal") }
             }
-        val mine = warns.filter { "failure journal" in it && LogPath.of(journal) in it }
+        val mine = warns.filter { "failure journal" in it && journal.toString() in it }
         assertEquals(1, mine.size, "$warns")
-        assertTrue(warns.none { journal.toString() in it }, "the WARN names the journal by hash only: $warns")
     }
 
     @Test
@@ -119,7 +117,7 @@ class FailureJournalTest {
                 Files.createDirectories(journal)
                 repeat(3) { appendJournalLine(journal, "b", "failure journal") } // episode 2
             }
-        assertEquals(2, warns.count { LogPath.of(journal) in it }, "$warns")
+        assertEquals(2, warns.count { journal.toString() in it }, "$warns")
     }
 
     @Test
@@ -132,7 +130,7 @@ class FailureJournalTest {
                 }.exceptionOrNull()
             }
         assertTrue(thrown is java.util.concurrent.CancellationException, "$thrown")
-        assertTrue(warns.none { LogPath.of(journal) in it }, "$warns")
+        assertTrue(warns.none { journal.toString() in it }, "$warns")
     }
 
     @Test
@@ -144,7 +142,7 @@ class FailureJournalTest {
                     appendJournalLine(journal, "x", "failure journal") { _, _ -> throw IllegalArgumentException("bad path") }
                 }
             }
-        assertEquals(1, warns.count { LogPath.of(journal) in it }, "$warns")
+        assertEquals(1, warns.count { journal.toString() in it }, "$warns")
     }
 
     @Test

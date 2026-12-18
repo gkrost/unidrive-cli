@@ -59,10 +59,10 @@ public class CredentialStore<T>(
             if (migrate && decoded != null) upgradeOrKeep(file, raw, decoded.protected, log) { saveSerialized(keepPlain = false) { decoded.plaintext } }
             val parsed = json.decodeFromString(serializer, decoded?.plaintext ?: raw)
             if (!validate(parsed)) {
-                LogPath.warn(
-                    log,
+                // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
+                log.warn(
                     "Credential file at {} failed the validate() guard — discarding so caller refreshes",
-                    LogPath.hashed(file),
+                    file,
                 )
                 return null
             }
@@ -71,15 +71,16 @@ public class CredentialStore<T>(
             throw e
         } catch (e: kotlinx.serialization.SerializationException) {
             // A decode error's message quotes the JSON it choked on, which here is the secret; name the shape instead.
-            LogPath.warn(
-                log,
+            // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
+            log.warn(
                 "Credential file at {} is not readable ({}); discarding so the caller refreshes",
-                LogPath.hashed(file),
+                file,
                 describeDecodeError(e),
             )
             null
         } catch (e: NoSuchFileException) {
-            LogPath.warn(log, "Credential file at {} vanished while it was read; treating as signed out", LogPath.hashed(file), LogPath.atDebug(e))
+            // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
+            log.warn("Credential file at {} vanished while it was read; treating as signed out", file, e)
             null
         } catch (e: Exception) {
             // The message of an I/O failure names the path in clear; the WARN names the file by LogPath and the kind.
@@ -170,7 +171,8 @@ public class CredentialStore<T>(
         val live = runCatching { Files.readString(file) }.getOrNull()
         superseded.settle(previousReference, live) { reference ->
             val attempts = candidateIds().map { id -> runCatching { backend.discard(id, reference) } }
-            attempts.all { it.isSuccess }.also { if (!it) LogPath.warn(log, "Could not remove a superseded protected credential version for {}", LogPath.hashed(file)) }
+            // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
+            attempts.all { it.isSuccess }.also { if (!it) log.warn("Could not remove a superseded protected credential version for {}", file) }
         }
     }
 

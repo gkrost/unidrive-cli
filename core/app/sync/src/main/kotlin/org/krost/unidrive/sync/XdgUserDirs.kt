@@ -1,6 +1,5 @@
 package org.krost.unidrive.sync
 
-import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -115,7 +114,8 @@ fun parseUserDirsFile(path: Path): Map<String, String> {
                 key to basename
             }.toMap()
     } catch (e: Exception) {
-        LogPath.warn(LoggerFactory.getLogger("XdgUserDirs"), "Could not parse user-dirs file {}: {}", LogPath.hashed(path), LogPath.atDebug(e.message))
+        // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
+        LoggerFactory.getLogger("XdgUserDirs").warn("Could not parse user-dirs file {}: {}", path, e.message)
         emptyMap()
     }
 }

@@ -1,6 +1,5 @@
 package org.krost.unidrive.sync
 
-import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.model.SyncAction
 import org.slf4j.LoggerFactory
 import java.io.IOException
@@ -65,7 +64,8 @@ private fun warnOnce(
     e: Exception,
 ) {
     if (journalWarned.add(journalKey(path))) {
-        LogPath.warn(journalLog, "#742: the {} {} cannot be written ({}); further write errors on it are not reported until it recovers", what, LogPath.hashed(path), LogPath.atDebug(e.toString()))
+        // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
+        journalLog.warn("#742: the {} {} cannot be written ({}); further write errors on it are not reported until it recovers", what, path, e.toString())
     }
 }
 
