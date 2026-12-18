@@ -6,23 +6,27 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.ProcessLock
+import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.ignore.IgnoreSettings
 import org.krost.unidrive.sync.ignore.UploadIgnore
+import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import picocli.CommandLine
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
  * `unidrive ignore check <path> [--json]` (#36, IG-6): the verdict of the profile's ignore rules for one path, in the
- * reply's own shape (`IgnoreRpcHandler.verdictOf`). The daemonless tests run against a localfs mirror profile whose rule
- * files lie in its sync root — what a mirror reads them from — so the answer needs no daemon; the daemon route is pinned
- * against a real authenticated [org.krost.unidrive.sync.IpcServer] in the daemon test.
+ * reply's own shape (`IgnoreRpcHandler.verdictOf`). The daemonless tests run against localfs profiles — a mirror whose
+ * rule files lie in its sync root, a mount whose rule file lies in its hydration cache — so the answer needs no daemon;
+ * the daemon route is pinned against a real authenticated [org.krost.unidrive.sync.IpcServer] in the daemon test.
  */
 class IgnoreCommandTest {
     private class Run(
@@ -68,13 +72,14 @@ class IgnoreCommandTest {
     }
 
     private fun withProfile(
-        modeless: Boolean = false,
+        mode: String = "mirror",
+        extraConfig: String = "",
         body: (Profile) -> Unit,
     ) {
         val configDir = TestScratch.directory("ignore-check-config")
         val root = Files.createDirectories(configDir.resolve("local"))
         val remote = Files.createDirectories(configDir.resolve("remote"))
-        val modeLine = if (modeless) "" else "mode = \"mirror\"\n"
+        val modeLine = if (mode.isEmpty()) "" else "mode = \"$mode\"\n"
         Files.writeString(
             configDir.resolve("config.toml"),
             """
@@ -82,6 +87,7 @@ class IgnoreCommandTest {
             type = "localfs"
             ${modeLine}sync_root = "${root.toString().replace('\\', '/')}"
             root_path = "${remote.toString().replace('\\', '/')}"
+            $extraConfig
             """.trimIndent() + "\n",
         )
         try {
@@ -196,11 +202,110 @@ class IgnoreCommandTest {
 
     @Test
     fun `ignore check on a modeless profile is refused like every command`() {
-        withProfile(modeless = true) { p ->
+        withProfile(mode = "") { p ->
             val file = Files.writeString(p.root.resolve("a.txt"), "x")
             val json = p.run(file.toString(), "--json")
             assertEquals(78, json.exit, "the hosting-contract refusal, as every mode-bound command answers it")
             assertEquals("mode_missing", verdict(json).str("error"))
+        }
+    }
+
+    @Test
+    fun `ignore check answers a built-in default as the default layer and never as an exclude pattern`() {
+        withProfile { p ->
+            Files.createDirectories(p.root.resolve("notes"))
+            val file = Files.writeString(p.root.resolve("notes/.a.swp"), "x")
+            val json = p.run(file.toString(), "--json")
+            assertEquals(0, json.exit, json.err)
+            val v = verdict(json)
+            assertEquals("true", v.str("excluded"))
+            assertEquals("default", v.str("layer"), "*.swp is a built-in content default")
+            assertEquals(null, v.str("exclude_pattern"), "the built-in defaults belong to the default layer, not to exclude_patterns")
+            assertEquals(null, v.str("file"))
+        }
+    }
+
+    @Test
+    fun `ignore check answers a configured exclude_patterns entry as the exclude pattern`() {
+        withProfile(extraConfig = "exclude_patterns = [\"*.private\"]") { p ->
+            Files.createDirectories(p.root.resolve("conf"))
+            val file = Files.writeString(p.root.resolve("conf/app.private"), "x")
+            val json = p.run(file.toString(), "--json")
+            assertEquals(0, json.exit, json.err)
+            val v = verdict(json)
+            assertEquals("true", v.str("excluded"))
+            assertEquals("false", v.str("ignored"), "an exclude_patterns entry is not an ignore rule")
+            assertEquals(null, v.str("layer"))
+            assertEquals("*.private", v.str("exclude_pattern"))
+        }
+    }
+
+    // A mirror answers from its sync root beside its state.db rows: the row that says a rule file's bytes are not
+    // on this computer holds its folder back, as the daemon's ruleFileNotDownloaded does before its download.
+    @Test
+    fun `ignore check on a mirror holds a cloud-only rule file's folder back`() {
+        withProfile { p ->
+            Files.createDirectories(p.root.resolve("proj"))
+            val file = Files.writeString(p.root.resolve("proj/app.log"), "x")
+            val db = StateDatabase(Files.createDirectories(p.configDir.resolve("test")).resolve("state.db"))
+            db.initialize()
+            try {
+                db.upsertEntry(cloudOnlyRow("/proj/.unidrive.ignore"))
+            } finally {
+                db.close()
+            }
+            val json = p.run(file.toString(), "--json")
+            assertEquals(0, json.exit, json.err)
+            val v = verdict(json)
+            assertEquals("true", v.str("ignored"), "the rule file's bytes are not here and are not downloaded here")
+            assertEquals("unreadable", v.str("layer"))
+            assertEquals("/proj/.unidrive.ignore", v.str("file"))
+            assertEquals(null, v.str("line"))
+            assertEquals(null, v.str("pattern"))
+            assertTrue(v.str("reason")!!.contains("not downloaded"), v.str("reason"))
+        }
+    }
+
+    // What the rows say of a file the cloud holds that this computer has not downloaded.
+    private fun cloudOnlyRow(path: String) =
+        SyncEntry(
+            path = path,
+            remoteId = "r-$path",
+            remoteHash = null,
+            remoteSize = 5,
+            remoteModified = null,
+            localMtime = null,
+            localSize = null,
+            isFolder = false,
+            isPinned = false,
+            isHydrated = false,
+            lastSynced = Instant.now(),
+        )
+
+    // A mount reads its rule files from the hydration cache, not from the root: the rule file exists only there,
+    // so the verdict can come from nowhere else. No state.db: the cache copy is read as it lies.
+    @Test
+    fun `ignore check on a mount profile reads its rules from the hydration cache`() {
+        withProfile(mode = "mount") { p ->
+            Files.createDirectories(p.root.resolve("proj"))
+            val cacheRoot = TestScratch.directory("ignore-check-cache")
+            val previousCacheRoot = IgnoreCommand.Hooks.cacheRoot
+            IgnoreCommand.Hooks.cacheRoot = { cacheRoot }
+            try {
+                val cacheDir = SyncEngine.hydrationCacheRoot(cacheRoot, "test")
+                Files.createDirectories(cacheDir)
+                Files.writeString(cacheDir.resolve(".unidrive.ignore"), "*.log\n")
+                val json = p.run(p.root.resolve("proj/app.log").toString(), "--json")
+                assertEquals(0, json.exit, json.err)
+                val v = verdict(json)
+                assertEquals("true", v.str("ignored"), "the rule file lies in the hydration cache, not in the root")
+                assertEquals("unidrive_ignore", v.str("layer"))
+                assertEquals("/.unidrive.ignore", v.str("file"))
+                assertEquals("*.log", v.str("pattern"))
+            } finally {
+                IgnoreCommand.Hooks.cacheRoot = previousCacheRoot
+                cacheRoot.toFile().deleteRecursively()
+            }
         }
     }
 

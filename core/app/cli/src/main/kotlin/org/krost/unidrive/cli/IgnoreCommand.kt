@@ -1,6 +1,5 @@
 package org.krost.unidrive.cli
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -100,6 +99,9 @@ class IgnoreCommand {
     internal object Hooks {
         /** The IPC socket of a profile. */
         var socketPath: (String) -> Path = { IpcServer.defaultSocketPath(it) }
+
+        /** The root the hydration and ignore-rule caches hang off; a mount reads its rule files from there. */
+        var cacheRoot: () -> Path = { SyncEngine.defaultHydrationCacheRoot() }
 
         /** How long a daemon may take to answer a read. */
         var daemonReplyTimeoutMs: Long = 120_000
@@ -232,10 +234,11 @@ private fun throwHandlerRefusal(json: JsonObject): Nothing =
 
 // No daemon: the same handler the daemon's verb runs, over the rules where this profile keeps them — a mirror reads
 // them from its sync root, a mount from its hydration cache and kept copies, with state.db saying which rule files the
-// cloud holds and which never-uploaded file lost its cache copy, as the one-shot `get` and `ls` read them. A rule file
-// only the cloud holds is not downloaded here: its folder is held back (`unreadable`), fail-closed as without a daemon
-// always. The exclude patterns are asked the way the daemon asks them: without the built-in defaults, which the ignore
-// rules carry as their own layer.
+// cloud holds and which never-uploaded file lost its cache copy. A rule file only the cloud holds is not downloaded
+// here: a mount holds its folder back (`unreadable`, there is no download without a daemon), a mirror from the row
+// that says its bytes are not on this computer — the daemon's ruleFileNotDownloaded without its live listing, whose
+// stale-copy branch needs that listing and cannot fire here. The exclude patterns are asked the way the daemon asks
+// them: without the built-in defaults, which the ignore rules carry as their own layer.
 private fun verdictFromLocalRules(
     main: Main,
     profile: ProfileInfo,
@@ -244,8 +247,8 @@ private fun verdictFromLocalRules(
 ): JsonObject {
     val config = main.loadSyncConfig()
     val settings = config.ignoreSettings(profile.name)
-    val cacheRoot = SyncEngine.defaultHydrationCacheRoot()
-    val db = if (profile.mode == ProfileMode.MOUNT) openReadOnlyStateDb(main) else null
+    val cacheRoot = IgnoreCommand.Hooks.cacheRoot()
+    val db = openReadOnlyStateDb(main)
     try {
         val source =
             if (profile.mode == ProfileMode.MOUNT) {
@@ -258,7 +261,11 @@ private fun verdictFromLocalRules(
                     inCloud = { path -> db?.getEntry(path)?.let { !it.isFolder && it.remoteId != null } == true },
                 )
             } else {
-                SyncRootIgnoreSource(profile.syncRoot, notDownloaded = { false }, listingPending = { false })
+                SyncRootIgnoreSource(
+                    profile.syncRoot,
+                    notDownloaded = { path -> db?.getEntry(path)?.let { !it.isFolder && it.remoteId != null && !it.isHydrated } == true },
+                    listingPending = { false },
+                )
             }
         val patterns = config.effectiveExcludePatterns(profile.name).filterNot { it in SyncConfig.DEFAULT_EXCLUDE_PATTERNS }
         val handler =
