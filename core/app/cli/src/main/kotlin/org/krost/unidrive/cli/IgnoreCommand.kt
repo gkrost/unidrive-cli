@@ -76,7 +76,7 @@ class IgnoreCommand {
             if (json) {
                 @Suppress("TooGenericExceptionCaught")
                 return try {
-                    emitJson(checkPath(parent.parent, path).json())
+                    emitJson(ignoreCheckAnswer(parent.parent, path).json())
                     0
                 } catch (e: LifecycleError) {
                     emitJson(lifecycleErrorJson(e))
@@ -87,7 +87,7 @@ class IgnoreCommand {
                 }
             }
             return try {
-                println(checkPath(parent.parent, path).consoleLine())
+                println(ignoreCheckAnswer(parent.parent, path).consoleLine())
                 0
             } catch (e: LifecycleError) {
                 System.err.println("ignore check: ${e.message}")
@@ -107,21 +107,14 @@ class IgnoreCommand {
 }
 
 /** A usage error exits 2 (as picocli's own usage errors do). */
-private const val USAGE_EXIT: Int = 2
+internal const val USAGE_EXIT: Int = 2
 
-/** The checked path as the engine asks it: the logical form (`/a/b`) of a path inside the profile's root. */
-private class CheckedPath(
-    val logical: String,
-)
-
-/**
- * [rawPath] inside [root] as the engine's logical path. A path outside the profile's root is a usage refusal: the
- * command answers for one profile only, and a verdict for another tree would be about rules the profile never reads.
- */
-private fun checkedPath(
+// [rawPath] under [root] as the engine's logical path; outside the root is a usage refusal, for the command answers
+// one profile only and a verdict for another tree would be about rules the profile never reads.
+private fun logicalPathInsideProfileRoot(
     root: Path,
     rawPath: String,
-): CheckedPath {
+): String {
     val base = root.toAbsolutePath().normalize()
     val local = Paths.get(rawPath).toAbsolutePath().normalize()
     if (!local.startsWith(base)) {
@@ -132,7 +125,7 @@ private fun checkedPath(
         )
     }
     val relative = base.relativize(local).toString().replace('\\', '/')
-    return CheckedPath(logical = if (relative.isEmpty()) "/" else "/$relative")
+    return if (relative.isEmpty()) "/" else "/$relative"
 }
 
 /**
@@ -146,15 +139,15 @@ internal class IgnoreCheckAnswer(
 
     /** One console line: the verdict, with the rule that decided it named. */
     fun consoleLine(): String {
-        val path = verdict.member("path") ?: "?"
-        val pattern = verdict.member("pattern")
-        val file = verdict.member("file")
-        val line = verdict.primitive("line")
-        val excluded = verdict.member("excluded") == "true"
-        val reason = verdict.member("reason")
+        val path = verdict.textMember("path") ?: "?"
+        val pattern = verdict.textMember("pattern")
+        val file = verdict.textMember("file")
+        val line = verdict.literalMember("line")
+        val excluded = verdict.textMember("excluded") == "true"
+        val reason = verdict.textMember("reason")
         val where =
             when {
-                file == null -> verdict.member("layer")?.let { "the $it layer" }
+                file == null -> verdict.textMember("layer")?.let { "the $it layer" }
                 line == null -> file
                 else -> "$file:$line"
             }
@@ -163,16 +156,16 @@ internal class IgnoreCheckAnswer(
             !excluded -> "$path: not ignored (\"$pattern\" in $where decides)"
             reason != null -> "$path: kept local (the rule file $file cannot be read: $reason)"
             pattern != null -> {
-                val matched = verdict.member("decided_at")?.takeIf { it != path }?.let { ", matched $it" } ?: ""
+                val matched = verdict.textMember("decided_at")?.takeIf { it != path }?.let { ", matched $it" } ?: ""
                 "$path: ignored by \"$pattern\" ($where$matched)"
             }
-            else -> "$path: kept local by the exclude pattern \"${verdict.member("exclude_pattern")}\""
+            else -> "$path: kept local by the exclude pattern \"${verdict.textMember("exclude_pattern")}\""
         }
     }
 }
 
-/** What `ignore check` came to. Throws [LifecycleError] for every refusal; nothing here exits the JVM. */
-private fun checkPath(
+// What `ignore check` came to; every refusal is a LifecycleError, nothing here exits the JVM.
+private fun ignoreCheckAnswer(
     main: Main,
     rawPath: String,
 ): IgnoreCheckAnswer {
@@ -184,21 +177,19 @@ private fun checkPath(
             exitCode = main.MODE_REFUSAL_EXIT,
         )
     }
-    val logical = checkedPath(profile.syncRoot, rawPath).logical
+    val logical = logicalPathInsideProfileRoot(profile.syncRoot, rawPath)
     // A path that exists on disk says what it is; a missing one is asked as a file (the verb's default).
     val isDir = Files.isDirectory(Paths.get(rawPath).toAbsolutePath().normalize())
     val socket = IgnoreCommand.Hooks.socketPath(profile.name)
     if (daemonHoldsLock(main.providerConfigDir()) && Files.exists(socket)) {
-        return viaDaemon(IpcEndpoint(socket, main.providerConfigDir(), profile.name), profile.name, logical, isDir)
+        return verdictFromDaemon(IpcEndpoint(socket, main.providerConfigDir(), profile.name), profile.name, logical, isDir)
     }
-    return IgnoreCheckAnswer(viaLocal(main, profile, logical, isDir))
+    return IgnoreCheckAnswer(verdictFromLocalRules(main, profile, logical, isDir))
 }
 
-/**
- * The daemon answers: `ignore.explain`, a read verb, from the rules it reads at the same moment, so the verdict is what
- * its upload path decides. The reply is taken as it came — its shape is the handler's own.
- */
-private fun viaDaemon(
+// The daemon answers: `ignore.explain`, a read verb, from the rules it reads at the same moment, so the verdict is
+// what its upload path decides. The reply is taken as it came — its shape is the handler's own.
+private fun verdictFromDaemon(
     endpoint: IpcEndpoint,
     profileName: String,
     logical: String,
@@ -221,7 +212,7 @@ private fun viaDaemon(
             is IpcReply.Line -> reply.text.asJsonObjectOrNull()
             IpcReply.Closed, IpcReply.TimedOut, IpcReply.NotWritten -> null
         } ?: throw notAnswering(profileName)
-    if (json.member("ok") != "true") refusedByHandler(json)
+    if (json.textMember("ok") != "true") throwHandlerRefusal(json)
     return IgnoreCheckAnswer(json)
 }
 
@@ -231,23 +222,21 @@ private fun notAnswering(profileName: String): LifecycleError =
         "the profile's daemon holds the profile but does not answer; check it with `unidrive -p $profileName daemon status`",
     )
 
-/** A refusal of the verdict handler (`invalid_path`, ...): a path the engine cannot ask about. A usage error. */
-private fun refusedByHandler(json: JsonObject): Nothing =
+// A refusal of the verdict handler (invalid_path, ...): a path the engine cannot ask about — a usage error.
+private fun throwHandlerRefusal(json: JsonObject): Nothing =
     throw LifecycleError(
-        json.member("error") ?: "unknown",
-        "the path cannot be asked about: ${json.member("error")}",
+        json.textMember("error") ?: "unknown",
+        "the path cannot be asked about: ${json.textMember("error")}",
         exitCode = USAGE_EXIT,
     )
 
-/**
- * No daemon: the same handler the daemon's verb runs, over the rules where this profile keeps them — a mirror reads
- * them from its sync root, a mount from its hydration cache and kept copies, with state.db saying which rule files the
- * cloud holds and which never-uploaded file lost its cache copy, as the one-shot `get` and `ls` read them. A rule file
- * only the cloud holds is not downloaded here: its folder is held back (`unreadable`), fail-closed as without a daemon
- * always. The exclude patterns are asked the way the daemon asks them: without the built-in defaults, which the ignore
- * rules carry as their own layer.
- */
-private fun viaLocal(
+// No daemon: the same handler the daemon's verb runs, over the rules where this profile keeps them — a mirror reads
+// them from its sync root, a mount from its hydration cache and kept copies, with state.db saying which rule files the
+// cloud holds and which never-uploaded file lost its cache copy, as the one-shot `get` and `ls` read them. A rule file
+// only the cloud holds is not downloaded here: its folder is held back (`unreadable`), fail-closed as without a daemon
+// always. The exclude patterns are asked the way the daemon asks them: without the built-in defaults, which the ignore
+// rules carry as their own layer.
+private fun verdictFromLocalRules(
     main: Main,
     profile: ProfileInfo,
     logical: String,
@@ -256,7 +245,7 @@ private fun viaLocal(
     val config = main.loadSyncConfig()
     val settings = config.ignoreSettings(profile.name)
     val cacheRoot = SyncEngine.defaultHydrationCacheRoot()
-    val db = if (profile.mode == ProfileMode.MOUNT) readStateDb(main) else null
+    val db = if (profile.mode == ProfileMode.MOUNT) openReadOnlyStateDb(main) else null
     try {
         val source =
             if (profile.mode == ProfileMode.MOUNT) {
@@ -282,24 +271,24 @@ private fun viaLocal(
         val json =
             handler.explain(request).asJsonObjectOrNull()
                 ?: throw LifecycleError("ignore_check_failed", "the verdict was not an object")
-        if (json.member("ok") != "true") refusedByHandler(json)
+        if (json.textMember("ok") != "true") throwHandlerRefusal(json)
         return json
     } finally {
         db?.close()
     }
 }
 
-/** Read-only state.db, or null when there is none or it cannot be opened (as `ls` reads it). */
-private fun readStateDb(main: Main): StateDatabase? {
+// Read-only state.db, or null when there is none or it cannot be opened (as `ls` reads it).
+private fun openReadOnlyStateDb(main: Main): StateDatabase? {
     val dbFile = main.providerConfigDir().resolve("state.db")
     if (!Files.exists(dbFile)) return null
     return runCatching { StateDatabase(dbFile, readOnly = true).also { it.initialize() } }.getOrNull()
 }
 
-/** The member [key] of a reply, as text; null when absent or JSON null. */
-private fun JsonObject.member(key: String): String? =
+// The member [key] of a verdict, as text; null when absent or JSON null.
+private fun JsonObject.textMember(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
 
-/** The member [key] of a reply, as its literal spelling ("1" for a number); null when absent or JSON null. */
-private fun JsonObject.primitive(key: String): String? =
+// The member [key] of a verdict, as its literal spelling ("1" for a number); null when absent or JSON null.
+private fun JsonObject.literalMember(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull && !it.isString }?.content
