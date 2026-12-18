@@ -42,7 +42,7 @@ The engine writes exactly one line to the helper's standard input and then close
   `<config base dir>/keyring.hello`). The engine does not read that file; it only names
   it, so the helper can find its wrapped key material.
 
-Two optional context members (gkrost/unidrive-cli#1544) tell the helper who is asking, so its platform
+Two optional context members (gkrost/universal-drive-core#1544) tell the helper who is asking, so its platform
 prompt can say so:
 
 ```json
