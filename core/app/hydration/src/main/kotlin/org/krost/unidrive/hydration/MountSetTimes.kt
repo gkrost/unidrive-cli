@@ -8,6 +8,7 @@ import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.RemoteConflictException
+import org.krost.unidrive.engine.CachePaths
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.ipc.ErrorReply
@@ -132,6 +133,7 @@ class MountSetTimes internal constructor(
             Asked.Refused(refusal(IpcErrorTokens.Conflict))
         } catch (e: Exception) {
             log.warn("set_times of '{}' failed at the provider: {}", LogPath.of(path), e.javaClass.simpleName)
+            log.debug("set_times of '{}' failed at the provider: {}", CachePaths.forLog(path), UrlRedaction.redact(e.message ?: e.javaClass.simpleName))
             Asked.Refused(ErrorReply(error = IpcErrorTokens.ProviderError.token, message = UrlRedaction.redact(e.message ?: e.javaClass.simpleName)).encode())
         }
 
