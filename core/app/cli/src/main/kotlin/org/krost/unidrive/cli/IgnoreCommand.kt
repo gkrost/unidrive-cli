@@ -109,7 +109,7 @@ class IgnoreCommand {
 /** A usage error exits 2 (as picocli's own usage errors do). */
 private const val USAGE_EXIT: Int = 2
 
-/** The path resolved for the check: where it lies on disk and its logical form (`/a/b`, the engine's). */
+/** The checked path as the engine asks it: the logical form (`/a/b`) of a path inside the profile's root. */
 private class CheckedPath(
     val logical: String,
 )
