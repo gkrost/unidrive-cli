@@ -28,8 +28,8 @@ internal class PassphraseSources(
     val env: (String) -> String? = System::getenv,
     val consolePresent: () -> Boolean = { System.console() != null },
     val consoleRead: (String) -> CharArray? = { prompt -> System.console()?.readPassword(prompt) },
-    val helper: (helperPath: Path, secretKind: String, keyring: Path) -> UnlockHelper.Result =
-        { path, kind, keyring -> UnlockHelper.run(path, kind, keyring) },
+    val helper: (helperPath: Path, secretKind: String, keyring: Path, profile: String?, origin: String?) -> UnlockHelper.Result =
+        { path, kind, keyring, profile, origin -> UnlockHelper.run(path, kind, keyring, profile, origin) },
     // The unlocked vault's copy of the secret, a fresh array the caller scrubs; null where the vault holds none.
     val vaultSecret: () -> CharArray? = { null },
     // Reads a systemd credential file; a seam so a file that vanishes or turns unreadable after the check is testable.
@@ -49,6 +49,8 @@ internal const val KEYRING_FILE_NAME = "keyring.hello"
  * (under `CREDENTIALS_DIRECTORY`), the unlocked vault's copy ([PassphraseSources.vaultSecret]), the unlock helper when [helperConfig] names one, then the
  * console prompt [prompt]. A helper `declined`/`unavailable`/`locked_out` falls through to the
  * console; every other helper outcome stops the chain and is refused with the helper's code.
+ * [profile] and [origin] are the unlock request's context members (#1544); the chain forwards to
+ * the helper exactly what the caller gave it — a command without a profile sends nothing.
  */
 internal fun resolvePassphrase(
     secretKind: String,
@@ -57,6 +59,8 @@ internal fun resolvePassphrase(
     configDir: Path,
     helperConfig: String?,
     prompt: String,
+    profile: String? = null,
+    origin: String? = null,
     sources: PassphraseSources = PassphraseSources(),
 ): PassphraseResolution {
     sources.env(envName)?.let { return PassphraseResolution.Secret(it.toCharArray()) }
@@ -92,7 +96,7 @@ internal fun resolvePassphrase(
                 consoleWasPresent = false,
             )
         }
-        when (val result = sources.helper(configured, secretKind, configDir.resolve(KEYRING_FILE_NAME))) {
+        when (val result = sources.helper(configured, secretKind, configDir.resolve(KEYRING_FILE_NAME), profile, origin)) {
             is UnlockHelper.Result.Secret -> return PassphraseResolution.Secret(result.chars)
             is UnlockHelper.Result.Soft -> helperDetail = "the unlock helper answered ${result.code}"
             is UnlockHelper.Result.Hard ->

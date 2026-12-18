@@ -51,7 +51,7 @@ internal fun Main.resolveDaemonVaultStart(
     if (!vault.exists()) {
         return DaemonVaultStart.Ready(emptyMap<String, Map<String, String>>().also { vaultDataCache = it })
     }
-    return when (val resolution = vaultPassphraseResolutionFor(general, vault.sealingMarked)) {
+    return when (val resolution = vaultPassphraseResolutionFor(general, vault.sealingMarked, profile)) {
         is PassphraseResolution.Secret ->
             DaemonVaultStart.Ready(readVaultForDaemon(vault, resolution.chars))
         is PassphraseResolution.Refused ->
@@ -77,10 +77,12 @@ internal fun Main.resolveDaemonVaultStart(
 }
 
 // vaultPassphraseResolution with the start's own [general]; the sources come from passphraseSourcesFactory, which a
-// test replaces to show that a headless start never reads a console.
+// test replaces to show that a headless start never reads a console. The start has a profile in hand, so the unlock
+// request names it and its origin (#1544); the name goes on the wire only when it is a valid profile name.
 private fun Main.vaultPassphraseResolutionFor(
     general: org.krost.unidrive.sync.RawGeneral,
     sealingMarked: Boolean,
+    profile: ProfileInfo,
 ): PassphraseResolution =
     resolvePassphrase(
         secretKind = "vault",
@@ -89,6 +91,8 @@ private fun Main.vaultPassphraseResolutionFor(
         configDir = baseConfigDir,
         helperConfig = general.unlock_helper,
         prompt = "Vault passphrase: ",
+        profile = profile.name,
+        origin = UnlockHelper.ORIGIN_DAEMON_START,
         sources = if (sealingMarked) passphraseSourcesFactory().withoutConsole() else passphraseSourcesFactory(),
     )
 

@@ -45,6 +45,38 @@ class UnlockHelperTest {
     }
 
     @Test
+    fun `a daemon start's request names the profile and the origin`() {
+        val line = UnlockHelper.requestLine("vault", keyring, profile = "work", origin = UnlockHelper.ORIGIN_DAEMON_START)
+        val request = Json.parseToJsonElement(line) as kotlinx.serialization.json.JsonObject
+        assertEquals(setOf("op", "secret", "keyring", "profile", "origin"), request.keys, "the daemon's form is exactly the five members")
+        assertEquals("work", (request.getValue("profile") as JsonPrimitive).content)
+        assertEquals("daemon_start", (request.getValue("origin") as JsonPrimitive).content)
+        assertEquals(keyring.toString(), (request.getValue("keyring") as JsonPrimitive).content)
+    }
+
+    @Test
+    fun `a request from a command without a profile keeps the three existing members`() {
+        val line = UnlockHelper.requestLine("xtra", keyring)
+        val request = Json.parseToJsonElement(line) as kotlinx.serialization.json.JsonObject
+        assertEquals(setOf("op", "secret", "keyring"), request.keys, "no profile in hand, no context member: the command path is unchanged")
+        assertEquals("xtra", (request.getValue("secret") as JsonPrimitive).content)
+    }
+
+    @Test
+    fun `a profile name that is not valid is never sent`() {
+        for (name in listOf("bad name", "", "a.b", "café", "con", "\n")) {
+            val request =
+                Json.parseToJsonElement(
+                    UnlockHelper.requestLine("vault", keyring, profile = name, origin = UnlockHelper.ORIGIN_DAEMON_START),
+                ) as kotlinx.serialization.json.JsonObject
+            assertEquals(setOf("op", "secret", "keyring", "origin"), request.keys, "[$name] drops only the profile member; the origin stays")
+        }
+        val valid =
+            Json.parseToJsonElement(UnlockHelper.requestLine("vault", keyring, profile = "Work-1_")) as kotlinx.serialization.json.JsonObject
+        assertEquals("Work-1_", (valid.getValue("profile") as JsonPrimitive).content, "letters, digits, hyphens and underscores pass")
+    }
+
+    @Test
     fun `a secret reply decodes the base64`() {
         val r = UnlockHelper.parse("""{"secret":"${Base64.getEncoder().encodeToString("unlocked!".toByteArray())}"}""".toByteArray())
         assertTrue(r is UnlockHelper.Result.Secret)

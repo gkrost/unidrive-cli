@@ -2,6 +2,7 @@ package org.krost.unidrive.cli
 
 import org.krost.unidrive.io.childProcessBuilder
 import org.krost.unidrive.io.ndjsonString
+import org.krost.unidrive.sync.isValidProfileName
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
@@ -20,6 +21,13 @@ internal object UnlockHelper {
     /** How long the helper may take (a Windows Hello prompt can sit unanswered for a while). */
     const val TIMEOUT_MS: Long = 60_000L
 
+    /**
+     * The `origin` token of a daemon that resolves the vault passphrase at its start (#1544): several
+     * daemons starting together each raise their own platform prompt, and the token lets the helper's
+     * prompt say which kind of ask it is. The only origin value today.
+     */
+    const val ORIGIN_DAEMON_START = "daemon_start"
+
     /** The soft error codes a helper may answer with: the passphrase chain falls through to the next step. */
     internal val SOFT_CODES = setOf("declined", "unavailable", "locked_out")
 
@@ -37,12 +45,25 @@ internal object UnlockHelper {
         data class Hard(val code: String) : Result()
     }
 
-    /** The request line for [secretKind] (`"vault"` or `"xtra"`) and the helper's keyring file. */
+    /**
+     * The request line for [secretKind] (`"vault"` or `"xtra"`) and the helper's keyring file. The context
+     * members (#1544) are optional and the caller's to give: [profile] names the profile that is asking and
+     * goes on the wire only when it is a valid profile name, [origin] is a fixed token ([ORIGIN_DAEMON_START]);
+     * a request from a command without a profile keeps the three members. A helper ignores members it does
+     * not know (docs/dev/specs/unlock-helper-protocol.md).
+     */
     internal fun requestLine(
         secretKind: String,
         keyring: Path,
+        profile: String? = null,
+        origin: String? = null,
     ): String =
-        """{"op":"unlock","secret":${ndjsonString(secretKind)},"keyring":${ndjsonString(keyring.toString())}}"""
+        buildString {
+            append("""{"op":"unlock","secret":${ndjsonString(secretKind)},"keyring":${ndjsonString(keyring.toString())}""")
+            profile?.takeIf { isValidProfileName(it) }?.let { append(""","profile":${ndjsonString(it)}""") }
+            origin?.let { append(""","origin":${ndjsonString(it)}""") }
+            append("}")
+        }
 
     /** What a `sign` run came back with: the raw signature bytes, or the code the guarded command is refused with. */
     internal sealed class SignResult {
@@ -111,12 +132,15 @@ internal object UnlockHelper {
     /**
      * Runs [helperPath] for [secretKind] and parses its reply. The caller has validated the path
      * (absolute, regular file); a failure to start, a timeout, a malformed reply or a hard error
-     * code is [Result.Hard] with the code the refusal names.
+     * code is [Result.Hard] with the code the refusal names. [profile] and [origin] are the request's
+     * optional context members (#1544), passed through to [requestLine].
      */
     fun run(
         helperPath: Path,
         secretKind: String,
         keyring: Path,
+        profile: String? = null,
+        origin: String? = null,
     ): Result {
         val process =
             try {
@@ -126,7 +150,7 @@ internal object UnlockHelper {
             }
         return try {
             process.outputStream.use { out ->
-                out.write((requestLine(secretKind, keyring) + "\n").toByteArray(Charsets.UTF_8))
+                out.write((requestLine(secretKind, keyring, profile, origin) + "\n").toByteArray(Charsets.UTF_8))
                 out.flush()
             }
             readReply(process)
