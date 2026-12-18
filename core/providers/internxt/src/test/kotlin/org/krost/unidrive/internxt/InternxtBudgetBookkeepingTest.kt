@@ -37,10 +37,10 @@ class InternxtBudgetBookkeepingTest {
 
     private val sites =
         listOf(
-            Site("createFile", Which.DRIVE) { createFile("b", "f", "p", "e", 1L, "txt") },
+            Site("createFile", Which.DRIVE) { createFile("b", "f", "p", 1L, "txt") },
             Site("replaceFile", Which.DRIVE) { replaceFile("u", 1L, "id") },
-            Site("createFoldersBatch", Which.DRIVE) { createFoldersBatch("p", listOf("a" to "ea")) },
-            Site("createFolder", Which.DRIVE) { createFolder("p", "n", "en") },
+            Site("createFoldersBatch", Which.DRIVE) { createFoldersBatch("p", listOf("a")) },
+            Site("createFolder", Which.DRIVE) { createFolder("p", "n") },
             Site("renameFile", Which.DRIVE) { renameFile("u", "n", "txt") },
             Site("renameFolder", Which.DRIVE) { renameFolder("u", "n") },
             Site("moveFile", Which.DRIVE) { moveFile("u", "d") },
