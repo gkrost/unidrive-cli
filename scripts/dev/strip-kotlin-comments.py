@@ -9,7 +9,14 @@ it holds a line break: a line break can end a Kotlin statement (`return` / `f()`
 Usage: strip-kotlin-comments.py FILE                    print the stripped form
        strip-kotlin-comments.py --ref REV PATH [PATH...]  compare each PATH against its version at REV; prints
                                                           "ok" or "CODE CHANGED" per path, exits 1 if any changed
+       strip-kotlin-comments.py --stats ROOT              print "<module> <comment lines>" per module under ROOT,
+                                                          sorted by module (the input of the comment ratchet)
+
+--stats counts the physical lines of main sources (ROOT/<module>/src/main/**/*.kt, a module being the path before
+`/src/main/`) that carry comment text: every line a `//` or `/* */` comment touches, a trailing comment and the blank
+or `*` lines inside a block comment included. A comment-looking text inside a string or char literal is no comment.
 """
+import os
 import subprocess
 import sys
 
@@ -73,27 +80,65 @@ def string_end(src: str, i: int) -> int:
     return n
 
 
-def strip(src: str) -> str:
-    parts, i, n = [], 0, len(src)  # (is_literal, text)
+def segments(src: str):
+    """Yields (kind, start, end) over [src]: kind is "literal", "comment" or "code" (one char per code segment)."""
+    i, n = 0, len(src)
     while i < n:
         c = src[i]
         if c == '"':
             j = string_end(src, i)
-            parts.append((True, src[i:j]))
+            yield "literal", i, j
         elif c == "'":
             j = char_end(src, i)
-            parts.append((True, src[i:j]))
+            yield "literal", i, j
         elif src.startswith("//", i):
             j = src.find("\n", i)
             j = n if j < 0 else j
-            parts.append((False, " "))
+            yield "comment", i, j
         elif src.startswith("/*", i):
             j = block_end(src, i)
-            parts.append((False, " "))
+            yield "comment", i, j
         else:
             j = i + 1
-            parts.append((False, c))
+            yield "code", i, j
         i = j
+
+
+def comment_lines(src: str) -> int:
+    """The number of physical lines of [src] that a comment touches."""
+    lines = set()
+    for kind, i, j in segments(src):
+        if kind == "comment":
+            first = src.count("\n", 0, i)
+            lines.update(range(first, first + src.count("\n", i, j) + 1))
+    return len(lines)
+
+
+def stats(root: str) -> dict:
+    """Comment lines of the main sources under [root], summed per module."""
+    result = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in ("build", ".gradle")]
+        here = dirpath.replace(os.sep, "/") + "/"
+        if "/src/main/" not in here:
+            continue
+        module = os.path.relpath(here[: here.index("/src/main/")], root).replace(os.sep, "/")
+        for name in filenames:
+            if name.endswith(".kt"):
+                with open(os.path.join(dirpath, name), encoding="utf-8") as f:
+                    result[module] = result.get(module, 0) + comment_lines(f.read())
+    return dict(sorted(result.items()))
+
+
+def strip(src: str) -> str:
+    parts = []  # (is_literal, text)
+    for kind, i, j in segments(src):
+        if kind == "literal":
+            parts.append((True, src[i:j]))
+        elif kind == "comment":
+            parts.append((False, " "))
+        else:
+            parts.append((False, src[i:j]))
     out, code = [], []
 
     def flush():
@@ -134,6 +179,10 @@ def main() -> int:
             print(f"{'ok' if same else 'CODE CHANGED'}: {path}")
             changed += not same
         return 1 if changed else 0
+    if len(sys.argv) == 3 and sys.argv[1] == "--stats":
+        for module, count in stats(sys.argv[2]).items():
+            print(f"{module} {count}")
+        return 0
     if len(sys.argv) != 2:
         print(__doc__.strip(), file=sys.stderr)
         return 2

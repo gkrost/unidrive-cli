@@ -1,0 +1,18 @@
+# Comment ratchet baseline (gkrost/universal-drive-core#1269). Comment lines per module, as counted by
+# scripts/dev/strip-kotlin-comments.py --stats (gradle/comment-ratchet.gradle.kts). A value here may only go down:
+# ./gradlew commentRatchetLower lowers it after a PR removed comments. Do not raise a value to make a PR pass;
+# say less in the code instead (policy: docs/audits/comment-density.md).
+app/cli 7274
+app/cli-spi 51
+app/core 3020
+app/engine-core 6238
+app/hydration 4951
+app/ipc-model 286
+app/sync 5739
+app/sync-tracking 793
+app/xtra 722
+providers/dropbox 318
+providers/internxt 4010
+providers/localfs 218
+providers/onedrive 1399
+providers/s3 401

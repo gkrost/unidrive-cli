@@ -1,6 +1,7 @@
 """Tests for strip-kotlin-comments.py. Run: python3 -m unittest discover -s scripts/dev -p 'test_*.py'"""
 import importlib.util
 import pathlib
+import tempfile
 import unittest
 
 _spec = importlib.util.spec_from_file_location(
@@ -69,6 +70,49 @@ class CodeChanged(unittest.TestCase):
     def test_a_lambda_in_a_template(self):
         src = 'val s = "${xs.map { it + 1 }}" + "%s"\n'
         self.differ(src % "a", src % "b")
+
+
+class CommentLines(unittest.TestCase):
+    """--stats: the physical lines a comment touches."""
+
+    def lines(self, src: str) -> int:
+        return skc.comment_lines(src)
+
+    def test_no_comment(self):
+        self.assertEqual(0, self.lines("val a = 1\n"))
+
+    def test_a_line_comment_and_a_trailing_comment(self):
+        self.assertEqual(2, self.lines("// a\nval a = 1 // b\nval b = 2\n"))
+
+    def test_a_block_comment_counts_every_line_it_spans_blank_ones_too(self):
+        self.assertEqual(5, self.lines("/**\n * Says what.\n *\n */\nfun f() = 1 /* x */\n"))
+
+    def test_a_block_comment_and_code_on_one_line_count_once(self):
+        self.assertEqual(1, self.lines("val a = /* x */ 1 /* y */ + 2\n"))
+
+    def test_comment_text_in_a_literal_is_no_comment(self):
+        self.assertEqual(0, self.lines('val u = "https://x.example/a"\nval q = \'/\'\nval r = """// not\n/* either */"""\n'))
+
+    def test_a_comment_in_a_template_expression_is_code_side(self):
+        # The template is part of the string literal, scanned as one: no comment lines are claimed for it.
+        self.assertEqual(0, self.lines('val s = "${f( /* a */ 1)}"\n'))
+
+    def test_stats_sums_main_sources_per_module_and_skips_tests_and_build(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = pathlib.Path(root)
+            files = {
+                "app/a/src/main/kotlin/p/A.kt": "// 1\nval a = 1\n",
+                "app/a/src/main/kotlin/p/B.kt": "/* 1\n2 */\n",
+                "app/a/src/test/kotlin/p/T.kt": "// test\n",
+                "app/a/build/generated/src/main/G.kt": "// generated\n",
+                "providers/b/src/main/kotlin/C.kt": "val c = 1\n",
+                "providers/d/src/main/kotlin/D.kt": "// d\n",
+            }
+            for rel, text in files.items():
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            self.assertEqual({"app/a": 3, "providers/b": 0, "providers/d": 1}, skc.stats(str(root)))
 
 
 if __name__ == "__main__":

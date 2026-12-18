@@ -322,6 +322,16 @@ jobs:
           cp "$RUNNER_TEMP/baseline-branch.txt" config/size-ratchet/baseline.txt
           exit $status
 
+      # gkrost/universal-drive-core#1269: the comment baseline only goes down, checked like the size baseline above.
+      - name: Comment ratchet against the base branch
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'baseline-raise')
+        working-directory: core
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          ./gradlew commentRatchet -PcommentRatchetBase=FETCH_HEAD --no-daemon
+
       # gkrost/unidrive-cli#419: a stable test that fails here left only its console line; the stack went to the
       # report, which nothing uploaded. Uploaded on failure only.
       - name: Upload test reports on failure
