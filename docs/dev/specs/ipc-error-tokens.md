@@ -40,6 +40,7 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `remote_object_missing` | `remote_object_missing: <payload>` (parameterised) |
 | `remote_incomplete` | `remote_incomplete: <payload>` (parameterised) |
 | `plan_limit` | `plan_limit: <payload>` (parameterised) |
+| `shared_item_read_only` | bare |
 | `not_found` | bare |
 | `paused` | bare |
 | `version_changed` | bare |

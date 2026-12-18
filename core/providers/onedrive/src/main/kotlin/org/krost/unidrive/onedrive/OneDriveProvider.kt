@@ -379,12 +379,11 @@ class OneDriveProvider(
     // nothing left to guard; cancellation is never absorbed here.
     private suspend fun fetchGuardETag(
         ifMatchETag: String?,
-        sharedId: String?,
         remotePath: String,
     ): String? =
         ifMatchETag
             ?: try {
-                (if (sharedId != null) graphApi.getItemById(sharedId) else itemAt(remotePath)).eTag
+                itemAt(remotePath).eTag
             } catch (e: CancellationException) {
                 throw e
             } catch (e: GraphApiException) {
@@ -399,6 +398,10 @@ class OneDriveProvider(
         ifMatchETag: String?,
         onProgress: ((Long, Long) -> Unit)?,
     ): CloudItem {
+        // gkrost/universal-drive-core#1588: an item that lives in another drive (a stored `shared:` id) is never written to: refused
+        // before any request, as the engine cannot see its remote state since #1527. Whatever the engine, a mirror pass or a mount
+        // write-back, offers, the local file stays as it is.
+        if (existingRemoteId != null && SharedItemId.isShared(existingRemoteId)) throw SharedItemReadOnlyException()
         rejectUnsupportedName(remotePath)
         val fileSize = source.length
         val fsInfo =
@@ -412,15 +415,13 @@ class OneDriveProvider(
         // A CREATE (existingRemoteId == null) uploads with "fail" so a pre-existing remote at
         // the path is never blind-overwritten (UD-366 data-loss); the create-collision is then
         // resolved by keeping BOTH below.
-        // A shared-with-me item is updated in place by its id, in the drive that holds it; there is no path to put it at.
-        val sharedId = existingRemoteId?.takeIf { SharedItemId.isShared(it) }
-        suspend fun put(conflictBehavior: String, etag: String? = null, target: String = remotePath, itemId: String? = null) =
+        suspend fun put(conflictBehavior: String, etag: String? = null, target: String = remotePath) =
             if (fileSize <= CHUNKED_UPLOAD_THRESHOLD) {
                 // archive#802: the body opens the file when the engine writes it, after the request waited in the pipeline,
                 // so the open — not a probe before it — is what retries a short lock (#1084: then streamed, review of #1115).
-                graphApi.uploadSimpleFrom(target, source, fsInfo, conflictBehavior, etag, itemId, open = { withLocalIoRetryBlocking { source.open(0) } })
+                graphApi.uploadSimpleFrom(target, source, fsInfo, conflictBehavior, etag, open = { withLocalIoRetryBlocking { source.open(0) } })
             } else {
-                graphApi.uploadLargeFileFrom(source, target, onProgress, fsInfo, conflictBehavior, etag, itemId)
+                graphApi.uploadLargeFileFrom(source, target, onProgress, fsInfo, conflictBehavior, etag)
             }
 
         // The drive refused the NAME as equal to a sibling's (a similar name; see [OneDriveServerNames]). Keep-both
@@ -468,16 +469,10 @@ class OneDriveProvider(
             // carried it, archive#113). Prefer the engine's PLAN-TIME eTag when supplied; otherwise
             // fall back to an at-upload-time fetch (closes the narrower fetch→PUT window, not the
             // engine's stale-view window — see archive#291 for the plan-time-persistence limitation).
-            val guardETag = fetchGuardETag(ifMatchETag, sharedId, remotePath)
+            val guardETag = fetchGuardETag(ifMatchETag, remotePath)
             return try {
-                if (sharedId != null) {
-                    put("replace", guardETag, itemId = sharedId).toCloudItem().copy(id = sharedId, path = remotePath)
-                } else {
-                    put("replace", guardETag).toCloudItem()
-                }
+                put("replace", guardETag).toCloudItem()
             } catch (e: GraphApiException) {
-                // A keep-both copy would land in the caller's own drive, not beside the shared item: the refusal stands.
-                if (e.statusCode == 412 && sharedId != null) throw e
                 if (e.statusCode == 412) {
                     // The remote already holds exactly these bytes: the change the 412 reports is this upload's own
                     // write (a chunked replace whose final answer was lost, retried under the plan-time eTag), or an

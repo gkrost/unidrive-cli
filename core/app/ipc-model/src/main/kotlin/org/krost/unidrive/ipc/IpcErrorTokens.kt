@@ -55,6 +55,8 @@ enum class IpcErrorTokens(
     RemoteObjectMissing("remote_object_missing", true),
     RemoteIncomplete("remote_incomplete", true),
     PlanLimit("plan_limit", true),
+    // gkrost/universal-drive-core#1588: an upload through a stored `shared:` id, refused before any request.
+    SharedItemReadOnly("shared_item_read_only", false),
 
     // section 7: the reads' state tokens and the paused gate.
     NotFound("not_found", false),
