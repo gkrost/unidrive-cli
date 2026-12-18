@@ -1,9 +1,14 @@
 package org.krost.unidrive.sync.ignore
 
 import org.junit.Assume
+import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.AclEntry
+import java.nio.file.attribute.AclEntryPermission
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.FileTime
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -86,6 +91,46 @@ class FileSystemIgnoreSourceTest {
             assertIs<RuleFileProbe.NotFollowed>(probe)
         } finally {
             outside.toFile().deleteRecursively()
+        }
+    }
+
+    // gkrost/universal-drive-core#1172: the status poll probes every cached folder's rule files each scan. On Windows the
+    // folder's ACL read (Files.isExecutable: GetFileSecurity twice and an AccessCheck) cost about 1 ms a folder on NTFS
+    // and about 100 ms over SMB; a name that is not there is told apart from a denied one without it.
+    @Test
+    fun anAbsentRuleFileInAFolderIsAnsweredWithoutReadingTheFolderAcl() {
+        Assume.assumeTrue("Windows", File.separatorChar == '\\')
+        root.resolve("a").createDirectories()
+        val src = FileSystemIgnoreSource(root)
+        var aclReads = 0
+        src.searchabilityAsked = { aclReads++ }
+        repeat(50) { assertEquals(RuleFileProbe.Absent, src.probe("a/.unidrive.ignore")) }
+        assertEquals(RuleFileProbe.Absent, src.probe("no/such/.unidrive.ignore"))
+        assertEquals(0, aclReads, "the folder's ACL was read for a rule file that is not there")
+    }
+
+    // The case the ACL read exists for stays: a rule file that cannot be told from absent is held back, not dropped.
+    @Test
+    fun aRuleFileInAFolderThatMayNotBeReadIsUnreadableNotAbsent() {
+        Assume.assumeTrue("Windows", File.separatorChar == '\\')
+        write("locked/.unidrive.ignore", "*\n")
+        val file = root.resolve("locked/.unidrive.ignore")
+        // The owner may read neither the file's attributes nor the folder's listing (which would grant them too).
+        val restores =
+            listOf(file to listOf(AclEntryPermission.READ_DATA, AclEntryPermission.READ_ATTRIBUTES), file.parent to listOf(AclEntryPermission.READ_DATA))
+                .map { (path, denied) ->
+                    val view = Files.getFileAttributeView(path, AclFileAttributeView::class.java)
+                    Assume.assumeTrue("an ACL view", view != null)
+                    val original = view.acl
+                    val deny = AclEntry.newBuilder().setType(AclEntryType.DENY).setPrincipal(view.owner).setPermissions(denied.toSet()).build()
+                    view.acl = listOf(deny) + original
+                    ({ view.acl = original })
+                }
+        try {
+            Assume.assumeTrue("the deny denies here", runCatching { Files.readAttributes(file, "basic:size") }.isFailure)
+            assertIs<RuleFileProbe.Unreadable>(FileSystemIgnoreSource(root).probe("locked/.unidrive.ignore"))
+        } finally {
+            restores.asReversed().forEach { it() } // the folder first: the file's own restore reads its attributes
         }
     }
 
