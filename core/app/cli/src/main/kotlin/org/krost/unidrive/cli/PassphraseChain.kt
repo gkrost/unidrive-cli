@@ -1,6 +1,9 @@
 package org.krost.unidrive.cli
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.PASSPHRASE_ENVS
+import org.krost.unidrive.io.VAULT_PASSPHRASE_ENV
+import org.krost.unidrive.io.XTRA_PASSPHRASE_ENV
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -28,8 +31,8 @@ internal class PassphraseSources(
     val env: (String) -> String? = System::getenv,
     val consolePresent: () -> Boolean = { System.console() != null },
     val consoleRead: (String) -> CharArray? = { prompt -> System.console()?.readPassword(prompt) },
-    val helper: (helperPath: Path, secretKind: String, keyring: Path, profile: String?, origin: String?) -> UnlockHelper.Result =
-        { path, kind, keyring, profile, origin -> UnlockHelper.run(path, kind, keyring, profile, origin) },
+    val helper: (helperPath: Path, secretKind: String, keyring: Path, context: UnlockHelper.RequestContext?) -> UnlockHelper.Result =
+        { path, kind, keyring, context -> UnlockHelper.run(path, kind, keyring, context) },
     // The unlocked vault's copy of the secret, a fresh array the caller scrubs; null where the vault holds none.
     val vaultSecret: () -> CharArray? = { null },
     // Reads a systemd credential file; a seam so a file that vanishes or turns unreadable after the check is testable.
@@ -45,27 +48,44 @@ internal class PassphraseSources(
 internal const val KEYRING_FILE_NAME = "keyring.hello"
 
 /**
- * Resolves one passphrase, in order: [envName], the systemd credential file [credentialName]
- * (under `CREDENTIALS_DIRECTORY`), the unlocked vault's copy ([PassphraseSources.vaultSecret]), the unlock helper when [helperConfig] names one, then the
- * console prompt [prompt]. A helper `declined`/`unavailable`/`locked_out` falls through to the
- * console; every other helper outcome stops the chain and is refused with the helper's code.
- * [profile] and [origin] are the unlock request's context members (#1544); the chain forwards to
+ * Which secret the chain resolves (issue#796): its [kind] on the helper wire (`"vault"` or `"xtra"`),
+ * the environment variable [envName] and the systemd credential file name [credentialName] of the
+ * chain's first two sources — the three members every caller passes as one unit.
+ */
+internal data class PassphraseSecret(
+    val kind: String,
+    val envName: String,
+    val credentialName: String,
+) {
+    companion object {
+        /** The vault passphrase (`vault.enc`). */
+        val VAULT = PassphraseSecret("vault", VAULT_PASSPHRASE_ENV, FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS)
+
+        /** The X-tra passphrase (`xtra.key`). */
+        val XTRA = PassphraseSecret("xtra", XTRA_PASSPHRASE_ENV, FrozenNames.SYSTEMD_CREDENTIAL_XTRA_PASS)
+    }
+}
+
+/**
+ * Resolves one passphrase for [secret], in order: its environment variable ([PassphraseSecret.envName]),
+ * the systemd credential file ([PassphraseSecret.credentialName], under `CREDENTIALS_DIRECTORY`), the
+ * unlocked vault's copy ([PassphraseSources.vaultSecret]), the unlock helper when [helperConfig] names
+ * one, then the console prompt [prompt]. A helper `declined`/`unavailable`/`locked_out` falls through to
+ * the console; every other helper outcome stops the chain and is refused with the helper's code.
+ * [context] is the unlock request's context members (#1544); the chain forwards to
  * the helper exactly what the caller gave it — a command without a profile sends nothing.
  */
 internal fun resolvePassphrase(
-    secretKind: String,
-    envName: String,
-    credentialName: String,
+    secret: PassphraseSecret,
     configDir: Path,
     helperConfig: String?,
     prompt: String,
-    profile: String? = null,
-    origin: String? = null,
+    context: UnlockHelper.RequestContext? = null,
     sources: PassphraseSources = PassphraseSources(),
 ): PassphraseResolution {
-    sources.env(envName)?.let { return PassphraseResolution.Secret(it.toCharArray()) }
+    sources.env(secret.envName)?.let { return PassphraseResolution.Secret(it.toCharArray()) }
     sources.env("CREDENTIALS_DIRECTORY")?.let { dir ->
-        val credential = Path.of(dir).resolve(credentialName)
+        val credential = Path.of(dir).resolve(secret.credentialName)
         if (Files.isRegularFile(credential)) {
             return PassphraseResolution.Secret(sources.readCredential(credential).trimEnd('\r', '\n').toCharArray())
         }
@@ -96,7 +116,7 @@ internal fun resolvePassphrase(
                 consoleWasPresent = false,
             )
         }
-        when (val result = sources.helper(configured, secretKind, configDir.resolve(KEYRING_FILE_NAME), profile, origin)) {
+        when (val result = sources.helper(configured, secret.kind, configDir.resolve(KEYRING_FILE_NAME), context)) {
             is UnlockHelper.Result.Secret -> return PassphraseResolution.Secret(result.chars)
             is UnlockHelper.Result.Soft -> helperDetail = "the unlock helper answered ${result.code}"
             is UnlockHelper.Result.Hard ->
@@ -117,7 +137,7 @@ internal fun resolvePassphrase(
     val prefix = helperDetail?.let { "$it and " } ?: ""
     return PassphraseResolution.Refused(
         "${prefix}no passphrase source is available (an environment variable, a systemd credential " +
-            "named $credentialName, [general] unlock_helper, or an attached console)",
+            "named ${secret.credentialName}, [general] unlock_helper, or an attached console)",
         consoleWasPresent = false,
     )
 }

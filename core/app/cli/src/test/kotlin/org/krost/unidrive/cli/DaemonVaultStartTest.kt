@@ -106,7 +106,7 @@ class DaemonVaultStartTest {
         val helperPath = dir.resolve("helper.exe")
         Files.writeString(helperPath, "binary")
         setPosixPermissionsIfSupported(helperPath)
-        val contextSeen = arrayOf<Pair<String?, String?>?>(null)
+        val contextSeen = arrayOf<UnlockHelper.RequestContext?>(null)
         val main =
             main().apply {
                 passphraseSourcesFactory = {
@@ -114,8 +114,8 @@ class DaemonVaultStartTest {
                         env = { null },
                         consolePresent = { false },
                         consoleRead = { null },
-                        helper = { _, _, _, profile, origin ->
-                            contextSeen[0] = profile to origin
+                        helper = { _, _, _, context ->
+                            contextSeen[0] = context
                             UnlockHelper.Result.Secret(pass.toCharArray())
                         },
                     )
@@ -123,6 +123,10 @@ class DaemonVaultStartTest {
             }
         val start = main.resolveDaemonVaultStart(ProfileInfo("work", "localfs", dir.resolve("work"), null), RawGeneral(unlock_helper = helperPath.toString()))
         assertIs<DaemonVaultStart.Ready>(start)
-        assertEquals("work" to UnlockHelper.ORIGIN_DAEMON_START, contextSeen[0], "the start names its profile and the daemon_start origin")
+        assertEquals(
+            UnlockHelper.RequestContext(profile = "work", origin = UnlockHelper.ORIGIN_DAEMON_START),
+            contextSeen[0],
+            "the start names its profile and the daemon_start origin",
+        )
     }
 }

@@ -46,22 +46,31 @@ internal object UnlockHelper {
     }
 
     /**
+     * The unlock request's optional context members (#1544): [profile] names the profile that is asking,
+     * [origin] is a fixed token ([ORIGIN_DAEMON_START]). A request from a command without a profile is
+     * null, and keeps the three members.
+     */
+    internal data class RequestContext(
+        val profile: String? = null,
+        val origin: String? = null,
+    )
+
+    /**
      * The request line for [secretKind] (`"vault"` or `"xtra"`) and the helper's keyring file. The context
-     * members (#1544) are optional and the caller's to give: [profile] names the profile that is asking and
-     * goes on the wire only when it is a valid profile name, [origin] is a fixed token ([ORIGIN_DAEMON_START]);
-     * a request from a command without a profile keeps the three members. A helper ignores members it does
-     * not know (docs/dev/specs/unlock-helper-protocol.md).
+     * members (#1544) are optional and the caller's to give: [RequestContext.profile] goes on the wire only
+     * when it is a valid profile name, [RequestContext.origin] is a fixed token; a request from a command
+     * without a profile keeps the three members. A helper ignores members it does not know
+     * (docs/dev/specs/unlock-helper-protocol.md).
      */
     internal fun requestLine(
         secretKind: String,
         keyring: Path,
-        profile: String? = null,
-        origin: String? = null,
+        context: RequestContext? = null,
     ): String =
         buildString {
             append("""{"op":"unlock","secret":${ndjsonString(secretKind)},"keyring":${ndjsonString(keyring.toString())}""")
-            profile?.takeIf { isValidProfileName(it) }?.let { append(""","profile":${ndjsonString(it)}""") }
-            origin?.let { append(""","origin":${ndjsonString(it)}""") }
+            context?.profile?.takeIf { isValidProfileName(it) }?.let { append(""","profile":${ndjsonString(it)}""") }
+            context?.origin?.let { append(""","origin":${ndjsonString(it)}""") }
             append("}")
         }
 
@@ -132,15 +141,14 @@ internal object UnlockHelper {
     /**
      * Runs [helperPath] for [secretKind] and parses its reply. The caller has validated the path
      * (absolute, regular file); a failure to start, a timeout, a malformed reply or a hard error
-     * code is [Result.Hard] with the code the refusal names. [profile] and [origin] are the request's
-     * optional context members (#1544), passed through to [requestLine].
+     * code is [Result.Hard] with the code the refusal names. [context] is the request's optional
+     * context members (#1544), passed through to [requestLine].
      */
     fun run(
         helperPath: Path,
         secretKind: String,
         keyring: Path,
-        profile: String? = null,
-        origin: String? = null,
+        context: RequestContext? = null,
     ): Result {
         val process =
             try {
@@ -150,7 +158,7 @@ internal object UnlockHelper {
             }
         return try {
             process.outputStream.use { out ->
-                out.write((requestLine(secretKind, keyring, profile, origin) + "\n").toByteArray(Charsets.UTF_8))
+                out.write((requestLine(secretKind, keyring, context) + "\n").toByteArray(Charsets.UTF_8))
                 out.flush()
             }
             readReply(process)

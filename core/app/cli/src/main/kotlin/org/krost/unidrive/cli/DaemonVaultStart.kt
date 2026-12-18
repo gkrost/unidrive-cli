@@ -7,7 +7,6 @@ import org.krost.unidrive.sync.ConfigSecrets
 import org.krost.unidrive.sync.ProfileInfo
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.Vault
-import org.krost.unidrive.io.VAULT_PASSPHRASE_ENV
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -27,9 +26,7 @@ private val vaultStartLog = LoggerFactory.getLogger("org.krost.unidrive.cli.Daem
 /** The vault passphrase through the chain (env → systemd credential → unlock helper → console, issue#796). */
 internal fun Main.vaultPassphraseResolution(): PassphraseResolution =
     resolvePassphrase(
-        secretKind = "vault",
-        envName = VAULT_PASSPHRASE_ENV,
-        credentialName = FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS,
+        secret = PassphraseSecret.VAULT,
         configDir = baseConfigDir,
         helperConfig = rawGeneral().unlock_helper,
         prompt = "Vault passphrase: ",
@@ -85,14 +82,11 @@ private fun Main.vaultPassphraseResolutionFor(
     profile: ProfileInfo,
 ): PassphraseResolution =
     resolvePassphrase(
-        secretKind = "vault",
-        envName = VAULT_PASSPHRASE_ENV,
-        credentialName = FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS,
+        secret = PassphraseSecret.VAULT,
         configDir = baseConfigDir,
         helperConfig = general.unlock_helper,
         prompt = "Vault passphrase: ",
-        profile = profile.name,
-        origin = UnlockHelper.ORIGIN_DAEMON_START,
+        context = UnlockHelper.RequestContext(profile = profile.name, origin = UnlockHelper.ORIGIN_DAEMON_START),
         sources = if (sealingMarked) passphraseSourcesFactory().withoutConsole() else passphraseSourcesFactory(),
     )
 
