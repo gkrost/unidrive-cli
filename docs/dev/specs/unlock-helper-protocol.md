@@ -56,9 +56,10 @@ prompt can say so:
   member out.
 - `origin` is a fixed token for why the engine asks: `daemon_start` when a daemon resolves the
   vault passphrase at its start (several daemons starting together each raise their own prompt;
-  the token lets the helper tell that ask apart). No other value exists today. Unlike `profile`,
-  the origin does not depend on the profile name and is sent on its own when the name does not
-  validate.
+  the token lets the helper tell that ask apart). No other value exists today. The engine sends an
+  origin only from its fixed token set; a value it does not know is dropped, so no display text
+  crosses the wire in this member either. Unlike `profile`, the origin does not depend on the
+  profile name and is sent on its own when the name does not validate.
 
 A helper ignores request members it does not know: the engine may add members, and a helper that
 rejects unknown members would fail every unlock. The engine never sends display text — the helper

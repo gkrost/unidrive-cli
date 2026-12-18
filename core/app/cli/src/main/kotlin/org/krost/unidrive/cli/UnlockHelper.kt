@@ -28,6 +28,9 @@ internal object UnlockHelper {
      */
     const val ORIGIN_DAEMON_START = "daemon_start"
 
+    /** The origin tokens the request may carry (#1544); a value outside the set is dropped, never sent as free text. */
+    internal val ORIGINS = setOf(ORIGIN_DAEMON_START)
+
     /** The soft error codes a helper may answer with: the passphrase chain falls through to the next step. */
     internal val SOFT_CODES = setOf("declined", "unavailable", "locked_out")
 
@@ -58,7 +61,8 @@ internal object UnlockHelper {
     /**
      * The request line for [secretKind] (`"vault"` or `"xtra"`) and the helper's keyring file. The context
      * members (#1544) are optional and the caller's to give: [RequestContext.profile] goes on the wire only
-     * when it is a valid profile name, [RequestContext.origin] is a fixed token; a request from a command
+     * when it is a valid profile name, [RequestContext.origin] is a fixed token ([ORIGINS]; a value outside
+     * the set is dropped); a request from a command
      * without a profile keeps the three members. A helper ignores members it does not know
      * (docs/dev/specs/unlock-helper-protocol.md).
      */
@@ -70,7 +74,7 @@ internal object UnlockHelper {
         buildString {
             append("""{"op":"unlock","secret":${ndjsonString(secretKind)},"keyring":${ndjsonString(keyring.toString())}""")
             context?.profile?.takeIf { isValidProfileName(it) }?.let { append(""","profile":${ndjsonString(it)}""") }
-            context?.origin?.let { append(""","origin":${ndjsonString(it)}""") }
+            context?.origin?.takeIf { it in ORIGINS }?.let { append(""","origin":${ndjsonString(it)}""") }
             append("}")
         }
 

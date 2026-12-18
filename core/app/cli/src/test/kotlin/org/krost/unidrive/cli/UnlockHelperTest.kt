@@ -88,6 +88,21 @@ class UnlockHelperTest {
     }
 
     @Test
+    fun `an origin that is not a fixed token is never sent`() {
+        for (text in listOf("show this text", "daemon_start ", "")) {
+            val request =
+                Json.parseToJsonElement(
+                    UnlockHelper.requestLine(
+                        "vault",
+                        keyring,
+                        context = UnlockHelper.RequestContext(profile = "work", origin = text),
+                    ),
+                ) as kotlinx.serialization.json.JsonObject
+            assertEquals(setOf("op", "secret", "keyring", "profile"), request.keys, "[$text] drops the origin member; the profile is judged on its own")
+        }
+    }
+
+    @Test
     fun `a secret reply decodes the base64`() {
         val r = UnlockHelper.parse("""{"secret":"${Base64.getEncoder().encodeToString("unlocked!".toByteArray())}"}""".toByteArray())
         assertTrue(r is UnlockHelper.Result.Secret)
@@ -178,6 +193,24 @@ class UnlockHelperTest {
         // The child environment carried neither passphrase variable (#785): the fake's verdict file
         // names what it saw of both, and the good case is both empty.
         assertEquals(",", Files.readString(verdict).trim(), "UNIDRIVE_VAULT_PASS and UNIDRIVE_XTRA_PASS, both empty")
+    }
+
+    @Test
+    fun `a live fake helper sees the context members on the request line`() {
+        assumeFalse(Os.isWindows())
+        val verdict = dir.resolve("request-line.txt")
+        val r =
+            UnlockHelper.run(
+                fake("record", verdict),
+                "vault",
+                keyring,
+                context = UnlockHelper.RequestContext(profile = "work", origin = UnlockHelper.ORIGIN_DAEMON_START),
+            )
+        assertTrue(r is UnlockHelper.Result.Secret, "the fake answers a secret")
+        val request = Json.parseToJsonElement(Files.readString(verdict)) as kotlinx.serialization.json.JsonObject
+        assertEquals(setOf("op", "secret", "keyring", "profile", "origin"), request.keys, "run puts the context on the wire")
+        assertEquals("work", (request.getValue("profile") as JsonPrimitive).content)
+        assertEquals("daemon_start", (request.getValue("origin") as JsonPrimitive).content)
     }
 
     @Test
@@ -278,7 +311,7 @@ private class OpenStdoutProcess(
  * The fake helper: reads the request line, answers one reply per [args] — a secret, a decline, a
  * witness mismatch, or garbage. When a verdict file path is given, it records what it saw of the
  * two passphrase environment variables (comma-joined), so a test can pin that a helper child never
- * inherits them (#785).
+ * inherits them (#785); in the `record` mode it records the request line itself instead.
  */
 object FakeUnlockHelper {
     @JvmStatic
@@ -299,10 +332,14 @@ object FakeUnlockHelper {
         // The fake answers on the shape it advertises; a wrong request is a refusal either way.
         require(request.startsWith("{\"op\":\"unlock\"")) { "unexpected request: $request" }
         args.getOrNull(1)?.let { verdict ->
-            Files.writeString(
-                Path.of(verdict),
-                PASSPHRASE_ENVS.joinToString(",") { env -> System.getenv(env) ?: "" },
-            )
+            if (args.firstOrNull() == "record") {
+                Files.writeString(Path.of(verdict), request)
+            } else {
+                Files.writeString(
+                    Path.of(verdict),
+                    PASSPHRASE_ENVS.joinToString(",") { env -> System.getenv(env) ?: "" },
+                )
+            }
         }
         when (args.firstOrNull()) {
             "decline" -> println("""{"error":"declined"}""")
