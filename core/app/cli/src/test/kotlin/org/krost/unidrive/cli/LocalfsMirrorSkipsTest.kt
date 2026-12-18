@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
 import org.krost.unidrive.io.LinkedEntries
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.localfs.LocalFsProvider
 import org.krost.unidrive.sync.LocalScanner
 import org.krost.unidrive.sync.ProgressReporter
@@ -97,7 +98,7 @@ class LocalfsMirrorSkipsTest {
         }
         assertEquals(
             1,
-            first.warnings.count { it.contains("surrogate") },
+            first.warnings.count { it.startsWith("Skipping local file ") && !it.contains("lone-") },
             "the first sync warns once: ${first.warnings}",
         )
     }
@@ -115,7 +116,7 @@ class LocalfsMirrorSkipsTest {
         assertEquals(listOf("ordinary.txt"), localNames(), "nothing under the surrogate name is written locally")
         assertEquals("theirs", Files.readString(remote.resolve(name)), "the cloud copy is left alone")
         assertEquals(null, db.getEntry("/$name"), "no row is kept under the name")
-        assertEquals(1, first.warnings.count { it.contains("surrogate") }, "the first sync warns once: ${first.warnings}")
+        assertEquals(1, first.warnings.count { it.startsWith("Skipping cloud item ") && !it.contains("lone-") }, "the first sync warns once: ${first.warnings}")
         for ((i, run) in listOf(first, second).withIndex()) {
             assertEquals(0, run.failed, "sync ${i + 1} has no failed action: ${run.warnings}")
             assertFalse(run.actions.containsKey("DeleteLocal"), "sync ${i + 1} plans no del-local: ${run.actions}")
@@ -178,7 +179,7 @@ class LocalfsMirrorSkipsTest {
         }
         assertEquals(
             1,
-            first.warnings.count { it.contains("deps") },
+            first.warnings.count { it.contains(LogPath.of("/deps")) && !it.contains("deps/") },
             "the first sync warns once about the link: ${first.warnings}",
         )
     }
