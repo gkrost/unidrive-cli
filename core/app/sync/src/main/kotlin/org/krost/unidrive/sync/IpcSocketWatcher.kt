@@ -3,6 +3,7 @@ package org.krost.unidrive.sync
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.OwnerOnly
 import org.slf4j.LoggerFactory
 import java.io.IOException
@@ -74,16 +75,16 @@ internal class IpcSocketWatcher(
             checks++
             if (isClosing() || isOurs()) {
                 if (reported && !isClosing()) {
-                    log.info("IPC: the socket file {} is there again", socketPath)
+                    LogPath.info(log, "IPC: the socket file {} is there again", LogPath.hashed(socketPath))
                     reported = false
                 }
                 continue
             }
             if (!reported) {
-                log.warn("IPC: the socket file {} is gone or replaced; no client can reach this daemon until it is bound again", socketPath)
+                LogPath.warn(log, "IPC: the socket file {} is gone or replaced; no client can reach this daemon until it is bound again", LogPath.hashed(socketPath))
             }
             val failure = rebindOrFailure() ?: continue
-            if (!reported) log.error("IPC: could not bind the socket file {} again: {}; trying again every {} ms", socketPath, failure.toString(), intervalMs)
+            if (!reported) LogPath.error(log, "IPC: could not bind the socket file {} again: {}; trying again every {} ms", LogPath.hashed(socketPath), LogPath.atDebug(failure.toString()), intervalMs)
             reported = true
         }
     }
@@ -93,7 +94,7 @@ internal class IpcSocketWatcher(
         try {
             if (rebind()) {
                 rebinds++
-                log.info("IPC: bound the socket file {} again (rebind #{}); open connections were not touched", socketPath, rebinds)
+                LogPath.info(log, "IPC: bound the socket file {} again (rebind #{}); open connections were not touched", LogPath.hashed(socketPath), rebinds)
             }
             return null
         } catch (e: IOException) {
@@ -126,7 +127,7 @@ internal class IpcSocketWatcher(
             next.bind(UnixDomainSocketAddress.of(socketPath))
             bound = fileIdentity(socketPath)
             val restricted = OwnerOnly.restrictFile(socketPath)
-            if (!restricted.restricted) log.warn("IPC: could not restrict the permissions of {}: {}", socketPath, restricted)
+            if (!restricted.restricted) LogPath.warn(log, "IPC: could not restrict the permissions of {}: {}", LogPath.hashed(socketPath), LogPath.atDebug(restricted))
             meta?.let { runCatching { Files.writeString(IpcSocketFiles.metaPathFor(socketPath), it) } }
             installed = install(next)
         } finally {

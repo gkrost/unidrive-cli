@@ -89,7 +89,7 @@ public object OwnerOnlyAtomicWrite {
                 try {
                     move(tmp, target, true)
                 } catch (_: AtomicMoveNotSupportedException) {
-                    log.warn("Filesystem rejected ATOMIC_MOVE at {} — falling back to non-atomic replace", target)
+                    LogPath.warn(log, "Filesystem rejected ATOMIC_MOVE at {} — falling back to non-atomic replace", LogPath.hashed(target))
                     move(tmp, target, false)
                 }
             }

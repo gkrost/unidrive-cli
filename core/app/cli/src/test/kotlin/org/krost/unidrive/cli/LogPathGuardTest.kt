@@ -24,6 +24,7 @@ class LogPathGuardTest {
             class X {
                 fun a() {
                     log.warn("x {}", path)
+                    LogPath.error(log, "z {}", LogPath.hashed(remotePath), file)
                     log.error(
                         "y {}",
                         remotePath,
@@ -37,7 +38,7 @@ class LogPathGuardTest {
             }
             """.trimIndent()
         val findings = scanFixture("m/src/main/kotlin/X.kt", source)
-        assertEquals(7, findings.size, findings.toString())
+        assertEquals(8, findings.size, findings.toString())
     }
 
     @Test
@@ -47,6 +48,8 @@ class LogPathGuardTest {
             class X {
                 fun a() {
                     log.warn("x {}", LogPath.of(path))
+                    LogPath.warn(log, "x {} {}", LogPath.hashed(path), LogPath.atDebug(e.message))
+                    LogPath.info(fileLog, "x {}", LogPath.hashed(remotePath))
                     log.warn("x {} -> {}", LogPath.of(path), LogPath.of(remotePath))
                     log.warn("folded {} in {}", LogPath.of(paths.fold("") { acc, path -> acc + path }), LogPath.of(dir))
                     log.warn("failed: {}", e.message)
@@ -153,7 +156,8 @@ class LogPathGuardTest {
             findings(relative, Files.readString(root.resolve(relative)))
         }
 
-    private val callStart = Regex("""(?:\b\w*(?:[Ll]og|[Ll]ogger|LOG)|getLogger\([^)]*\))\.(warn|error|info)\(""")
+    // `LogPath.warn(log, format, ...)` (and error, info) is a call too: its arguments are checked like those of `log.warn`.
+    private val callStart = Regex("""(?:\b\w*(?:[Ll]og|[Ll]ogger|LOG)|getLogger\([^)]*\)|\bLogPath)\.(warn|error|info)\(""")
     private val identifier = Regex("""\b[A-Za-z_][A-Za-z0-9_]*\b""")
     private val camelBoundary = Regex("""_|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])""")
     private val pathComponents = setOf("path", "dir", "file", "folder", "root", "target", "trigger")
@@ -175,7 +179,8 @@ class LogPathGuardTest {
             val lineStart = text.lastIndexOf('\n', m.range.first) + 1
             if (text.substring(lineStart, m.range.first).trimStart().let { it.startsWith("*") || it.startsWith("//") }) return@mapNotNull null
             val (end, code) = callBody(text, m.range.last + 1)
-            if (!arguments(code).any { argument -> namesPath(argument) && "LogPath." !in argument }) return@mapNotNull null
+            val helper = text.startsWith("LogPath.", m.range.first)
+            if (!arguments(code).drop(if (helper) 1 else 0).any { argument -> namesPath(argument) && "LogPath." !in argument }) return@mapNotNull null
             "$relative|" + text.substring(m.range.first, end).replace(Regex("""\s+"""), " ")
         }.toList()
 

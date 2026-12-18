@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.engineKey
 import org.slf4j.LoggerFactory
 import java.io.IOException
@@ -60,19 +61,19 @@ internal object FileInTheWay {
         val proven =
             runCatching { guard.bytesProvablyInCloud(relativePath, file) }
                 .getOrElse { e ->
-                    log.warn("Cannot tell whether {} is in the cloud ({}: {}); keeping a copy", relativePath, e.javaClass.simpleName, e.message)
+                    LogPath.warn(log, "Cannot tell whether {} is in the cloud ({}: {}); keeping a copy", LogPath.hashed(relativePath), e.javaClass.simpleName, LogPath.atDebug(e.message))
                     false
                 }
         if (proven) {
-            log.info("Replacing {} with the remote's folder: its bytes are in the cloud", relativePath)
+            LogPath.info(log, "Replacing {} with the remote's folder: its bytes are in the cloud", LogPath.hashed(relativePath))
             Files.delete(file)
         } else {
             val copy = keepAside(file, relativePath, move)
             val copyRelativePath = relativeTo(root, copy)
-            log.warn("{} was a file where the remote has a folder; its bytes are kept as {}", relativePath, copyRelativePath)
+            LogPath.warn(log, "{} was a file where the remote has a folder; its bytes are kept as {}", LogPath.hashed(relativePath), LogPath.hashed(copyRelativePath))
             runCatching { onKeptAside?.invoke(relativePath, copyRelativePath) }
                 .onFailure { e ->
-                    log.warn("Could not record the conflict copy {}: {}: {}", copyRelativePath, e.javaClass.simpleName, e.message)
+                    LogPath.warn(log, "Could not record the conflict copy {}: {}: {}", LogPath.hashed(copyRelativePath), e.javaClass.simpleName, LogPath.atDebug(e.message))
                 }
         }
         Files.createDirectories(file)

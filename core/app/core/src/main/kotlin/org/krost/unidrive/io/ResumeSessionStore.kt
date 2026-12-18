@@ -44,7 +44,7 @@ class ResumeSessionStore<T : Any>(
             quarantine(cause)
             return emptyMap()
         }
-        val root = try {
+        val stored = try {
             json.parseToJsonElement(text).jsonObject
         } catch (cause: kotlinx.serialization.SerializationException) {
             quarantine(cause)
@@ -54,13 +54,14 @@ class ResumeSessionStore<T : Any>(
             return emptyMap()
         }
         // One damaged entry is dropped, not the whole store.
-        val map = root.mapNotNull { (path, element) ->
+        val map = stored.mapNotNull { (path, element) ->
             runCatching { json.decodeFromJsonElement(serializer, element) }.getOrNull()?.let { path to it }
         }.toMap()
-        if (map.size < root.size)
-            log.warn(
+        if (map.size < stored.size)
+            LogPath.warn(
+                log,
                 "upload session store {}: {} of {} entr{} unreadable and dropped (a session the provider no longer has answers not_found; the next upload starts over)",
-                storeFile, root.size - map.size, root.size, if (root.size - map.size == 1) "y" else "ies",
+                LogPath.hashed(storeFile), stored.size - map.size, stored.size, if (stored.size - map.size == 1) "y" else "ies",
             )
         return map
     }
@@ -80,9 +81,10 @@ class ResumeSessionStore<T : Any>(
     private fun quarantine(cause: Throwable) {
         val aside = storeFile.resolveSibling("$fileName.torn-${System.currentTimeMillis()}")
         val moved = runCatching { Files.move(storeFile, aside) }.isSuccess
-        log.warn(
+        LogPath.warn(
+            log,
             "upload session store {} is unreadable ({}) and {} as {}; the resumable sessions it held are lost and the next upload starts over",
-            storeFile, cause.javaClass.simpleName, if (moved) "is moved aside" else "could not be moved aside", aside,
+            LogPath.hashed(storeFile), cause.javaClass.simpleName, if (moved) "is moved aside" else "could not be moved aside", LogPath.hashed(aside),
         )
     }
 
