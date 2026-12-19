@@ -54,6 +54,7 @@ import org.krost.unidrive.http.writeStagedDownload
 import org.krost.unidrive.http.writeStagedDownloadHashing
 import org.krost.unidrive.s3.SigV4Signer.Companion.uriEncode
 import org.w3c.dom.Element
+import java.math.BigDecimal
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -832,8 +833,15 @@ class S3Api(
 
         fun md5Hex(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(bytes))
 
-        /** `x-amz-meta-mtime` as rclone writes it: seconds since the epoch, with a fraction. */
-        fun epochText(instant: Instant): String = "${instant.epochSecond}.${"%09d".format(instant.nano)}"
+        /**
+         * `x-amz-meta-mtime` as rclone writes it: seconds since the epoch, with a fraction. The value is one signed decimal,
+         * as [parseEpoch] reads it, so before 1970 the positive nanosecond adjustment is added, not appended (-1 ms is
+         * `-0.001000000`); the digits are ASCII in every locale (#1604).
+         */
+        fun epochText(instant: Instant): String =
+            BigDecimal.valueOf(instant.epochSecond).add(BigDecimal.valueOf(instant.nano.toLong(), NANO_SCALE)).toPlainString()
+
+        private const val NANO_SCALE = 9
 
         private fun parseEpoch(text: String): Instant? =
             text.trim().toBigDecimalOrNull()?.let {
