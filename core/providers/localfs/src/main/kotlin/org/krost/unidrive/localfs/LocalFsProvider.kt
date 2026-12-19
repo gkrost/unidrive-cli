@@ -463,7 +463,9 @@ class LocalFsProvider(
             // No COPY_ATTRIBUTES: it stamps the source's — possibly years old — mtime onto the staging file
             // at the end of the copy, and the stale-staging sweep judges by mtime age. The source's mtime
             // goes onto the placed file after the placement (writeDurably), never onto the staging file.
-            Files.copy(from, staging, StandardCopyOption.REPLACE_EXISTING)
+            // #1600: a stream copy, not Files.copy(Path, Path): on Windows that is CopyFileEx, which stamps the source's
+            // last-write time onto the staging file whatever the options, and a concurrent sweep then deletes it.
+            Files.newInputStream(from).use { Files.copy(it, staging, StandardCopyOption.REPLACE_EXISTING) }
         }
 
     // [copyDurably] for any writer of the staging sibling: fill writes the staging file, finalMtime is
