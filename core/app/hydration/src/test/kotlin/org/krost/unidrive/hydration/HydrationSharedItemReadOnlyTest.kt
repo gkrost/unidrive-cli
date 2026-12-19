@@ -5,6 +5,10 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import org.krost.unidrive.SharedItemReadOnlyException
+import org.krost.unidrive.telemetry.HistoryQuery
+import org.krost.unidrive.telemetry.TransferHistory
+import org.krost.unidrive.telemetry.TransferResult
+import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -21,9 +25,12 @@ import kotlin.test.assertTrue
 class HydrationSharedItemReadOnlyTest {
     private val path = "/Shared/f.txt"
 
-    private fun env(scope: kotlinx.coroutines.CoroutineScope) =
-        HydrationTestEnv(
+    private fun env(
+        scope: kotlinx.coroutines.CoroutineScope,
+        history: TransferHistory? = null,
+    ) = HydrationTestEnv(
             recoveryUploadScope = scope,
+            history = history,
             maxUploadAttempts = 3,
             uploadRetryDelaysMs = listOf(1L, 1L),
             exhaustedRetryDelaysMs = listOf(60_000L, 120_000L),
@@ -95,5 +102,31 @@ class HydrationSharedItemReadOnlyTest {
 
             Files.writeString(cache, "edited again")
             assertNull(env.hydration.refusedEarlier(path, cache), "changed bytes are not answered from the refusal of the old ones")
+        }
+
+    // The history row's error_class is the client's key for this refusal (gkrost/unidrive-windows#1965 maps it in
+    // EngineTokens.HistoryClasses to shared_item_read_only, TerminalShown). Renaming the exception class silently turns the
+    // client's history row back into a bounded retry; change both sides together.
+    @Test
+    fun `the history row of a shared_item_read_only refusal names SharedItemReadOnlyException and repeats add no row`() =
+        runTest {
+            val dir = TestScratch.directory("ud-hydration-shared-read-only-history")
+            val history = TransferHistory.open("p1", dir.resolve("history.db"))
+            try {
+                val env = env(this, history)
+                env.syncEngine.failUploadsWith(1_000, SharedItemReadOnlyException())
+                env.hydration.openForWrite("conn1", "h1", path, env.syncEngine.resolveCachePath(path))
+                advanceUntilIdle()
+                env.hydration.openForWrite("conn1", "recovery-2", path, env.syncEngine.resolveCachePath(path))
+                advanceUntilIdle()
+
+                assertTrue(history.flush())
+                val rows = history.openReader().use { it.query(HistoryQuery(results = setOf(TransferResult.FAILED), limit = HistoryQuery.MAX_LIMIT)).rows }
+                assertEquals(listOf("SharedItemReadOnlyException"), rows.map { it.errorClass }, "one failed row, keyed by the exception's class name")
+                assertEquals(SharedItemReadOnlyException::class.simpleName, rows.single().errorClass)
+            } finally {
+                history.close()
+                runCatching { dir.toFile().deleteRecursively() }
+            }
         }
 }
