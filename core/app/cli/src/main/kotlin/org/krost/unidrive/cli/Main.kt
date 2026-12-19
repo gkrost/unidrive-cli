@@ -56,6 +56,7 @@ import java.nio.file.Paths
         UnpinCommand::class,
         QuotaCommand::class,
         LogCommand::class,
+        IgnoreCommand::class,
         ProfileCommand::class,
         VaultCommand::class,
         XtraCommand::class,
