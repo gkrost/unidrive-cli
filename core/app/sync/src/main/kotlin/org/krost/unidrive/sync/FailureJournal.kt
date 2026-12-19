@@ -64,6 +64,7 @@ private fun warnOnce(
     e: Exception,
 ) {
     if (journalWarned.add(journalKey(path))) {
+        // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
         journalLog.warn("#742: the {} {} cannot be written ({}); further write errors on it are not reported until it recovers", what, path, e.toString())
     }
 }

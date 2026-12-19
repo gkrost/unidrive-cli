@@ -145,6 +145,33 @@ class ConflictTransfersInPassTwoTest {
             assertTrue(attempts.get() < n, "the conflicts after the cap were not attempted: ${attempts.get()} of $n")
         }
 
+    // #1161: the stop reason is the engine's own text ("Stopping sync after N consecutive failures"), no path: it stays
+    // on the ERROR line; only the last action's path is hashed.
+    @Test
+    fun `the stop at the consecutive-failure cap names its reason on the ERROR line and the path by its hash`() =
+        runTest {
+            val logger = org.slf4j.LoggerFactory.getLogger(SyncEngine::class.java) as ch.qos.logback.classic.Logger
+            val appender = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            try {
+                val n = SyncEngine.CONSECUTIVE_SYNC_FAILURE_HARD_CAP + 10
+                val engine = engine()
+                manyConflictsPlanned(engine, (1..n).map { "/c$it.txt" })
+                provider.beforeDownload = { throw org.krost.unidrive.ProviderException("upstream down") }
+
+                runCatching { engine.syncOnce() }
+
+                val stop =
+                    appender.list.single {
+                        it.level == ch.qos.logback.classic.Level.ERROR && it.formattedMessage.startsWith("Stopping sync pass: ")
+                    }.formattedMessage
+                assertTrue("consecutive failures (last on " in stop, "the reason is on the ERROR line: $stop")
+                assertTrue("/c" !in stop, "the path is hashed: $stop")
+            } finally {
+                logger.detachAppender(appender)
+            }
+        }
+
     @Test
     fun `deferred conflict failures with successes between them do not stop the pass`() =
         runTest {

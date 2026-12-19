@@ -1240,7 +1240,7 @@ open class SyncEngine(
         val reconciledActionsNamed =
             reconciledActionsAll.filterNot { a ->
                 val issue = loneSurrogatePathIssue(a.path) ?: return@filterNot false
-                if (loneSurrogateWarned.add(a.path)) log.warn("Skipping cloud item {}: {}", a.path, issue)
+                if (loneSurrogateWarned.add(a.path)) LogPath.warn(log, "Skipping cloud item {}: {}", LogPath.hashed(a.path), LogPath.atDebug(issue))
                 true
             }
         // archive#503 review: a name the local scan refused as an NFC clash (archive#491) is out of sync in BOTH directions. The scan
@@ -1597,29 +1597,21 @@ open class SyncEngine(
                             failedMoveSources.add(action.fromPath)
                             failedMoveSources.add(action.path)
                         }
-                        // archive#530: one WARN line with the item, the class and the message (the
+                        // archive#530: one WARN line with the item, the class and the message at DEBUG (the
                         // console appender's threshold is WARN — a throwable here printed the
                         // full JVM stack trace for every expected per-file failure); the
                         // stack trace lives on a DEBUG event, which the file appender takes
                         // and the console drops. UD-203: requestIdSuffix(e) renders
                         // ` requestId=<id>` when the caught exception is a ProviderException
                         // with a non-null id, empty string otherwise.
-                        log.warn(
-                            "Action failed for {} ({} consecutive): {}: {}{}",
-                            action.path,
+                        LogPath.warn(
+                            log, "Action failed for {} ({} consecutive): {}: {}{}",
+                            LogPath.hashed(action.path),
                             consecutiveFailures,
                             e.javaClass.simpleName,
-                            e.message,
+                            LogPath.atDebug(e.message),
                             org.krost.unidrive.requestIdSuffix(e),
-                        )
-                        log.debug(
-                            "Action failed for {} ({} consecutive): {}: {}{}",
-                            action.path,
-                            consecutiveFailures,
-                            e.javaClass.simpleName,
-                            e.message,
-                            org.krost.unidrive.requestIdSuffix(e),
-                            e,
+                            LogPath.atDebug(e),
                         )
                         reporter.onWarning("Failed: ${action.path} - ${e.message}")
                         logFailure(action, e)
@@ -1635,12 +1627,12 @@ open class SyncEngine(
                         // CONSECUTIVE_SYNC_FAILURE_HARD_CAP, far above the 3-in-a-row
                         // threshold that was firing on transient provider 500s.
                         if (consecutiveFailures >= CONSECUTIVE_SYNC_FAILURE_HARD_CAP) {
-                            log.error(
-                                "Stopping sync pass: {} consecutive action failures " +
+                            LogPath.error(
+                                log, "Stopping sync pass: {} consecutive action failures " +
                                     "(last: {} on {}) — treating as upstream outage",
                                 consecutiveFailures,
                                 e.javaClass.simpleName,
-                                action.path,
+                                LogPath.hashed(action.path),
                             )
                             throw ProviderException(
                                 "Stopping sync after $consecutiveFailures consecutive failures",
@@ -1730,7 +1722,7 @@ open class SyncEngine(
                                                 },
                                                 failed = {
                                                     if (action in bytesInPassTwo && deferredStreak.failed()) {
-                                                        log.error("Stopping sync pass: {} (last on {}) — treating as upstream outage", deferredStreak.failure?.message, action.path)
+                                                        LogPath.error(log, "Stopping sync pass: {} (last on {}) — treating as upstream outage", deferredStreak.failure?.message, LogPath.hashed(action.path))
                                                         this@coroutineScope.cancel()
                                                     }
                                                 },
@@ -1881,7 +1873,7 @@ open class SyncEngine(
                 if (isRemoteNotFound(e)) {
                     log.debug("Remote directory already gone, nothing to reap: {}", dir)
                 } else {
-                    log.warn("Failed to reap empty remote directory {}: {}", dir, e.message)
+                    LogPath.warn(log, "Failed to reap empty remote directory {}: {}", LogPath.hashed(dir), LogPath.atDebug(e.message))
                 }
             }
         }
@@ -1965,7 +1957,7 @@ open class SyncEngine(
                     else -> actionLabel(action)
                 }
         if (upload != null && uploadsHeldForRemoteSpace) {
-            log.info("Upload of {} deferred: the cloud storage is full; it is retried on the next pass", action.path)
+            LogPath.info(log, "Upload of {} deferred: the cloud storage is full; it is retried on the next pass", LogPath.hashed(action.path))
             settled()
             return
         }
@@ -1983,7 +1975,7 @@ open class SyncEngine(
             settled()
         } catch (e: AuthenticationException) {
             // UD-253: include exception class + full stack.
-            log.error("Authentication failed during {} of {}: {}: {}", what, action.path, e.javaClass.simpleName, e.message, e)
+            LogPath.error(log, "Authentication failed during {} of {}: {}: {}", what, LogPath.hashed(action.path), e.javaClass.simpleName, LogPath.atDebug(e.message), LogPath.atDebug(e))
             download?.let { restoreToPlaceholder(it.path, it.remoteItem) }
             transferFailures.incrementAndGet()
             settled()
@@ -2137,16 +2129,16 @@ open class SyncEngine(
         } catch (e: AuthenticationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("ignore rule file {} cannot be downloaded before the plan ({}): its folder waits for it", path, e.toString())
+            LogPath.warn(log, "ignore rule file {} cannot be downloaded before the plan ({}): its folder waits for it", LogPath.hashed(path), LogPath.atDebug(e.toString()))
             return false
         }
         if (!offLoop { HashVerifier.verify(local, item.hash, provider.hashAlgorithm()) }) {
             // Not the cloud's copy: it is not read as the rules, and what was here before is put back. The plan downloads it again.
             previous.restore(db, path, local)
-            log.warn("ignore rule file {} does not match the cloud copy after its download: its folder waits for it", path)
+            LogPath.warn(log, "ignore rule file {} does not match the cloud copy after its download: its folder waits for it", LogPath.hashed(path))
             return false
         }
-        log.info("ignore rule file {} downloaded before the plan, so its rules apply in this pass ({} bytes)", path, item.size)
+        LogPath.info(log, "ignore rule file {} downloaded before the plan, so its rules apply in this pass ({} bytes)", LogPath.hashed(path), item.size)
         return true
     }
 
@@ -2556,7 +2548,7 @@ open class SyncEngine(
                             val surrogateIssue = loneSurrogatePathIssue(item.resolved.path)
                             if (surrogateIssue != null) {
                                 unreachable.ids.add(item.originalId)
-                                if (loneSurrogateWarned.add(item.resolved.path)) log.warn("Skipping cloud item {}: {}", item.resolved.path, surrogateIssue)
+                                if (loneSurrogateWarned.add(item.resolved.path)) LogPath.warn(log, "Skipping cloud item {}: {}", LogPath.hashed(item.resolved.path), LogPath.atDebug(surrogateIssue))
                                 continue
                             }
                             // archive#401: single admit into the gather map. The page slice carries the key's winner only when
@@ -2732,7 +2724,7 @@ open class SyncEngine(
         // handlePermanentDownloadFailure sets, so the reconciler's recovery loop skips it
         // thereafter (Reconciler.kt) — rather than re-attempting an impossible create forever.
         localNameIssue(action.path)?.let { issue ->
-            log.warn("Cannot represent '{}' on the local filesystem ({}) — quarantining row", action.path, issue)
+            LogPath.warn(log, "Cannot represent '{}' on the local filesystem ({}) — quarantining row", LogPath.hashed(action.path), LogPath.atDebug(issue))
             reporter.onWarning("Permanent failure: ${action.path} - cannot represent on the local filesystem: $issue")
             val remoteId = action.remoteItem.id
             if (remoteId.isNotEmpty()) {
@@ -3381,7 +3373,7 @@ open class SyncEngine(
         mtime: Long,
         size: Long,
     ): SyncEntry {
-        log.warn("Upload of {} refused: the cloud item changed since the plan; the provider kept both as {}", path, result.path)
+        LogPath.warn(log, "Upload of {} refused: the cloud item changed since the plan; the provider kept both as {}", LogPath.hashed(path), LogPath.hashed(result.path))
         return row.copy(localMtime = mtime, localSize = size, localHash = null, lastSynced = Instant.now())
     }
 
@@ -3401,11 +3393,11 @@ open class SyncEngine(
         val current = currentItemOrNull(remotePath)
         if (current == null || current.isFolder || current.deleted) throw refusal
         if (holdsLocalBytes(current, localPath)) {
-            log.info("Upload of {} refused: the cloud holds the same bytes already; adopted", action.path)
+            LogPath.info(log, "Upload of {} refused: the cloud holds the same bytes already; adopted", LogPath.hashed(action.path))
             applyCreatePlaceholder(SyncAction.CreatePlaceholder(action.path, current, shouldHydrate = false))
             return
         }
-        log.warn("Upload of {} refused: the cloud item changed since the plan; keeping both", action.path)
+        LogPath.warn(log, "Upload of {} refused: the cloud item changed since the plan; keeping both", LogPath.hashed(action.path))
         val localState = if (action.remoteId == null) ChangeState.NEW else ChangeState.MODIFIED
         applyConflict(
             SyncAction.Conflict(action.path, localState, ChangeState.MODIFIED, current, conflictPolicyFor(conflictOverrides, action.path, conflictPolicy)),
@@ -3544,7 +3536,7 @@ open class SyncEngine(
             // archive#424: the source is gone and the destination is already there: the item was moved already
             // (by its folder's move, or by hand). Its bytes (hydrated content, or a local edit not yet
             // uploaded) are the user's: never recreate a placeholder over them. Update the rows only.
-            log.info("Move of {} -> {}: already at the destination, rows updated only", action.fromPath, action.path)
+            LogPath.info(log, "Move of {} -> {}: already at the destination, rows updated only", LogPath.hashed(action.fromPath), LogPath.hashed(action.path))
         } else {
             // Suppress both old and new paths to avoid echo events from the move
             withEchoSuppression(action.fromPath) {
@@ -3712,9 +3704,9 @@ open class SyncEngine(
         val keptLocalEdit =
             if (row != null && row.isFolder) {
                 if (folderHoldsEditSinceScan(action.path) || keptEditUnder(action.path)) {
-                    log.warn(
-                        "Not deleting {}: a file below it was edited after the scan planned its delete; the delete is retried on the next sync",
-                        action.path,
+                    LogPath.warn(
+                        log, "Not deleting {}: a file below it was edited after the scan planned its delete; the delete is retried on the next sync",
+                        LogPath.hashed(action.path),
                     )
                     reporter.onWarning("Skipped delete of ${action.path}: a file in it was edited after the scan")
                     // The cursor will not replay this tombstone; the row remembers the delete the way a
@@ -3742,9 +3734,9 @@ open class SyncEngine(
             val unreported = firstUnreportedLocalEntry(syncRoot, action.path, trackedRowsUnder(action.path), ::skippedByScan)
             if (unreported != null) {
                 if (unreported == action.path) {
-                    log.warn("Not deleting {}: the folder cannot be walked; the delete is retried on the next sync", action.path)
+                    LogPath.warn(log, "Not deleting {}: the folder cannot be walked; the delete is retried on the next sync", LogPath.hashed(action.path))
                 } else {
-                    log.warn("Not deleting {}: {} below it is not tracked; the delete is retried on the next sync", action.path, unreported)
+                    LogPath.warn(log, "Not deleting {}: {} below it is not tracked; the delete is retried on the next sync", LogPath.hashed(action.path), LogPath.hashed(unreported))
                 }
                 reporter.onWarning("Skipped delete of ${action.path}: it holds content the plan does not track")
                 rememberUnappliedRemoteChange(action)
@@ -3864,7 +3856,7 @@ open class SyncEngine(
         val blockedBy =
             failedMoveSources.firstOrNull { it == action.path || it.startsWith(action.path + "/") }
                 ?: return false
-        log.warn("Not deleting {}: the move of {} out of it failed; both are retried on the next sync", action.path, blockedBy)
+        LogPath.warn(log, "Not deleting {}: the move of {} out of it failed; both are retried on the next sync", LogPath.hashed(action.path), LogPath.hashed(blockedBy))
         reporter.onWarning("Skipped delete of ${action.path}: moving $blockedBy out of it failed")
         return true
     }
@@ -3961,10 +3953,10 @@ open class SyncEngine(
                 throw e
             } catch (e: Exception) {
                 if (isRemoteNotFound(e)) return false
-                log.warn("Not deleting {}: its live content cannot be listed ({}); the delete is retried on the next sync", remoteFolder, e.message)
+                LogPath.warn(log, "Not deleting {}: its live content cannot be listed ({}); the delete is retried on the next sync", LogPath.hashed(remoteFolder), LogPath.atDebug(e.message))
                 return true
             } ?: return false
-        log.warn("Not deleting {}: {} below it is not tracked and unchanged; the folder is left to the empty-directory check", remoteFolder, unproven)
+        LogPath.warn(log, "Not deleting {}: {} below it is not tracked and unchanged; the folder is left to the empty-directory check", LogPath.hashed(remoteFolder), LogPath.hashed(unproven))
         reporter.onWarning("Skipped delete of $remoteFolder: it holds content the sync does not track")
         return true
     }
@@ -4028,9 +4020,9 @@ open class SyncEngine(
                 parentUuid = existing.parentId,
             ),
         )
-        log.info(
-            "#116 fast-bootstrap: adopted existing remote folder {} (remoteId={}) instead of mkdir",
-            action.path,
+        LogPath.info(
+            log, "#116 fast-bootstrap: adopted existing remote folder {} (remoteId={}) instead of mkdir",
+            LogPath.hashed(action.path),
             existing.id,
         )
         auditLog?.emit(
@@ -4116,9 +4108,9 @@ open class SyncEngine(
                         null
                     }
                 if (existing != null) {
-                    log.info(
-                        "#531: adopted existing remote folder {} (remoteId={}) instead of mkdir",
-                        action.path,
+                    LogPath.info(
+                        log, "#531: adopted existing remote folder {} (remoteId={}) instead of mkdir",
+                        LogPath.hashed(action.path),
                         existing.id,
                     )
                     auditLog?.emit(
@@ -4216,10 +4208,10 @@ open class SyncEngine(
                         // provider would reject the child with "parent not found".
                         val parent = parentOfTracked(action.path, failedPaths)
                         if (parent != null) {
-                            log.warn(
-                                "Skipping create-folder {} — parent create failed ({})",
-                                action.path,
-                                parent,
+                            LogPath.warn(
+                                log, "Skipping create-folder {} — parent create failed ({})",
+                                LogPath.hashed(action.path),
+                                LogPath.hashed(parent),
                             )
                             failedPaths.add(normalizeTrackedPath(action.path))
                             failures.incrementAndGet()
@@ -4251,20 +4243,13 @@ open class SyncEngine(
                             failures.incrementAndGet()
                             passOneFailures.incrementAndGet()
                             // archive#530: one WARN line, the stack trace at DEBUG.
-                            log.warn(
-                                "Action failed for {}: {}: {}{}",
-                                action.path,
+                            LogPath.warn(
+                                log, "Action failed for {}: {}: {}{}",
+                                LogPath.hashed(action.path),
                                 e.javaClass.simpleName,
-                                e.message,
+                                LogPath.atDebug(e.message),
                                 org.krost.unidrive.requestIdSuffix(e),
-                            )
-                            log.debug(
-                                "Action failed for {}: {}: {}{}",
-                                action.path,
-                                e.javaClass.simpleName,
-                                e.message,
-                                org.krost.unidrive.requestIdSuffix(e),
-                                e,
+                                LogPath.atDebug(e),
                             )
                             reporter.onWarning("Failed: ${action.path} - ${e.message}")
                             logFailure(action, e)
@@ -4301,7 +4286,7 @@ open class SyncEngine(
 
     // Internal for the refused-case-collision test.
     internal suspend fun applyConflict(action: SyncAction.Conflict) {
-        log.warn("Conflict on ${action.path}: local=${action.localState}, remote=${action.remoteState}")
+        LogPath.warn(log, "Conflict on {}: local={}, remote={}", LogPath.hashed(action.path), action.localState, action.remoteState)
 
         // The reconciler refuses a case collision (two local paths that differ only by case) as a
         // conflict with local NEW, remote unchanged and no remote item. Nothing is transferred under
@@ -4396,7 +4381,7 @@ open class SyncEngine(
                 } catch (e: AuthenticationException) {
                     throw e
                 } catch (e: Exception) {
-                    log.warn("Conflict copy {} was kept locally but not uploaded yet: {}", keptCopyPath, e.message)
+                    LogPath.warn(log, "Conflict copy {} was kept locally but not uploaded yet: {}", LogPath.hashed(keptCopyPath), LogPath.atDebug(e.message))
                 }
             }
         } else if (action.localState == ChangeState.DELETED && action.remoteItem != null) {
@@ -4776,12 +4761,12 @@ open class SyncEngine(
                 }
             val previous = db.pendingLocalMarkAt(path)
             val attempt = if (previous != null && PendingLocal.base(previous) == mark) PendingLocal.attempts(previous) + 1 else 1
-            if (attempt == maxPendingAttempts) log.warn("{} failed {} times; it is not retried again", action.path, attempt)
+            if (attempt == maxPendingAttempts) LogPath.warn(log, "{} failed {} times; it is not retried again", LogPath.hashed(action.path), attempt)
             if (!db.setPendingLocal(path, PendingLocal.withAttempts(mark, attempt))) {
-                log.warn("Could not mark {} for a later retry: no alive row", action.path)
+                LogPath.warn(log, "Could not mark {} for a later retry: no alive row", LogPath.hashed(action.path))
             }
         } catch (e: Exception) {
-            log.warn("Could not mark {} for a later retry: {}: {}", action.path, e.javaClass.simpleName, e.message)
+            LogPath.warn(log, "Could not mark {} for a later retry: {}: {}", LogPath.hashed(action.path), e.javaClass.simpleName, LogPath.atDebug(e.message))
         }
     }
 
@@ -4798,7 +4783,7 @@ open class SyncEngine(
                     ?: entryFromCloudItem(item, path, isHydrated = false),
             )
         } catch (e: Exception) {
-            log.warn("Could not mark {} as waiting for its content: {}: {}", path, e.javaClass.simpleName, e.message)
+            LogPath.warn(log, "Could not mark {} as waiting for its content: {}: {}", LogPath.hashed(path), e.javaClass.simpleName, LogPath.atDebug(e.message))
         }
     }
 
@@ -4818,11 +4803,11 @@ open class SyncEngine(
             return wroteStub
         } catch (e: Exception) {
             // UD-253: class name + throwable for diagnostics.
-            log.warn(
-                "Could not restore placeholder for {} after cancel: {}: {}",
-                remotePath,
+            LogPath.warn(
+                log, "Could not restore placeholder for {} after cancel: {}: {}",
+                LogPath.hashed(remotePath),
                 e.javaClass.simpleName,
-                e.message,
+                LogPath.atDebug(e.message),
                 e,
             )
             return false
@@ -4849,11 +4834,11 @@ open class SyncEngine(
                 ?: entryFromCloudItem(item, remotePath, isHydrated = false).copy(localMtime = null, localSize = null)
             db.upsertEntry(next)
         } catch (e: Exception) {
-            log.warn(
-                "Could not restore the row of {} after a failed download: {}: {}",
-                remotePath,
+            LogPath.warn(
+                log, "Could not restore the row of {} after a failed download: {}: {}",
+                LogPath.hashed(remotePath),
                 e.javaClass.simpleName,
-                e.message,
+                LogPath.atDebug(e.message),
             )
         }
     }
@@ -4928,10 +4913,10 @@ open class SyncEngine(
                     kept.add(action)
                 } else {
                     skipped++
-                    log.warn(
-                        "UD-264: skipping del-remote for {} — top-level '{}' has never had a hydrated descendant",
-                        action.path,
-                        top,
+                    LogPath.warn(
+                        log, "UD-264: skipping del-remote for {} — top-level '{}' has never had a hydrated descendant",
+                        LogPath.hashed(action.path),
+                        LogPath.hashed(top),
                     )
                 }
             }
@@ -4981,7 +4966,7 @@ open class SyncEngine(
         remoteId: String?,
     ): Boolean {
         val reason = provider.existingNameIssue(path) ?: return false
-        log.warn("Not materialising '{}': the official clients would not accept the name ({}) — quarantining row", path, reason)
+        LogPath.warn(log, "Not materialising '{}': the official clients would not accept the name ({}) — quarantining row", LogPath.hashed(path), LogPath.atDebug(reason))
         reporter.onWarning("Quarantined: ${path} - ${reason}")
         if (!remoteId.isNullOrEmpty()) {
             db.setDownloadQuarantine(remoteId, Instant.now())

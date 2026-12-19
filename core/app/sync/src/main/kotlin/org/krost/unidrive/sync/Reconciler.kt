@@ -1,6 +1,7 @@
 package org.krost.unidrive.sync
 
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.engineKey
 import org.krost.unidrive.ScanHeartbeat
 import org.krost.unidrive.engine.DuplicateNames
@@ -867,11 +868,11 @@ class Reconciler(
             if (remotePaths.isEmpty() || Files.isDirectory(resolveLocal(path))) continue
             actions.removeAll { it.path in remotePaths && it is SyncAction.DownloadContent }
             refuseLocalNew(actions, path)
-            log.warn(
-                "#309: {} and {} differ only in case, and neither is tracked: one name where case folds; " +
+            LogPath.warn(
+                log, "#309: {} and {} differ only in case, and neither is tracked: one name where case folds; " +
                     "nothing transferred, resolve the conflict by renaming one of them",
-                path,
-                remotePaths.joinToString(),
+                LogPath.hashed(path),
+                LogPath.hashedList(remotePaths.toList()),
             )
         }
     }
@@ -908,7 +909,7 @@ class Reconciler(
         if (dropped.isEmpty()) return
         actions.removeAll(dropped.toSet())
         for (a in dropped) {
-            log.warn("#309: {} not downloaded: a new local file holds the same name in another case", a.path)
+            LogPath.warn(log, "#309: {} not downloaded: a new local file holds the same name in another case", LogPath.hashed(a.path))
         }
     }
 
@@ -1370,7 +1371,7 @@ class Reconciler(
             iterator.set(SyncAction.CreateRemoteFolder(action.path, remoteTarget = aliasTarget(alias, action.path)))
         }
         if (kept.isNotEmpty()) {
-            log.warn("Not deleting {} local folder(s) the remote deleted: they hold local files the scan never reported, e.g. {}", kept.size, kept.first())
+            LogPath.warn(log, "Not deleting {} local folder(s) the remote deleted: they hold local files the scan never reported, e.g. {}", kept.size, LogPath.hashed(kept.first()))
         }
     }
 
@@ -1387,10 +1388,10 @@ class Reconciler(
             match
         }
         if (dropped.isNotEmpty()) {
-            log.warn(
-                "Dropped {} DeleteRemote action(s) for unhydrated folder rows: {}",
+            LogPath.warn(
+                log, "Dropped {} DeleteRemote action(s) for unhydrated folder rows: {}",
                 dropped.size,
-                dropped.take(5).joinToString(",") + if (dropped.size > 5) ",… (${dropped.size - 5} more)" else "",
+                LogPath.hashedList(dropped.take(5), if (dropped.size > 5) ",… (${dropped.size - 5} more)" else ""),
             )
         }
         return dropped
@@ -1416,10 +1417,10 @@ class Reconciler(
         val held = folderDeletes.filter { it.path in holders }
         if (held.isEmpty()) return
         actions.removeAll(held.toSet())
-        log.warn(
-            "Dropped {} DeleteRemote action(s) for folders the plan still fetches content under: {}",
+        LogPath.warn(
+            log, "Dropped {} DeleteRemote action(s) for folders the plan still fetches content under: {}",
             held.size,
-            held.joinToString(",") { it.path },
+            LogPath.hashedList(held.map { it.path }),
         )
     }
 
@@ -1443,21 +1444,21 @@ class Reconciler(
             }
         if (held.isEmpty()) return
         actions.removeAll(held.toSet())
-        log.warn(
-            "Dropped {} DeleteRemote action(s) for folders holding live content the plan does not delete: {}",
+        LogPath.warn(
+            log, "Dropped {} DeleteRemote action(s) for folders holding live content the plan does not delete: {}",
             held.size,
-            held.joinToString(",") { it.path },
+            LogPath.hashedList(held.map { it.path }),
         )
     }
 
     private fun dropScopedAncestorRemoteDeletes(actions: MutableList<SyncAction>, syncPaths: List<String>) {
         val dropped = dropScopedAncestorRemoteDeletesOf(actions, syncPaths)
         if (dropped.isNotEmpty()) {
-            log.warn(
-                "Dropped {} DeleteRemote action(s) for ancestors of the sync scope ({}): {}",
+            LogPath.warn(
+                log, "Dropped {} DeleteRemote action(s) for ancestors of the sync scope ({}): {}",
                 dropped.size,
-                syncPaths.joinToString(","),
-                dropped.take(5).joinToString(",") + if (dropped.size > 5) ",… (${dropped.size - 5} more)" else "",
+                LogPath.hashedList(syncPaths),
+                LogPath.hashedList(dropped.take(5), if (dropped.size > 5) ",… (${dropped.size - 5} more)" else ""),
             )
         }
     }
@@ -1727,7 +1728,7 @@ class Reconciler(
         try {
             !Files.exists(resolveLocal(path), java.nio.file.LinkOption.NOFOLLOW_LINKS)
         } catch (_: SecurityException) {
-            log.warn("Not deleting {} locally: the path resolves outside the sync root", path)
+            LogPath.warn(log, "Not deleting {} locally: the path resolves outside the sync root", LogPath.hashed(path))
             true
         } catch (_: java.nio.file.InvalidPathException) {
             false

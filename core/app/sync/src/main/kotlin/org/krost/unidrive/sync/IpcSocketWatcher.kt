@@ -74,15 +74,18 @@ internal class IpcSocketWatcher(
             checks++
             if (isClosing() || isOurs()) {
                 if (reported && !isClosing()) {
+                    // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
                     log.info("IPC: the socket file {} is there again", socketPath)
                     reported = false
                 }
                 continue
             }
             if (!reported) {
+                // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
                 log.warn("IPC: the socket file {} is gone or replaced; no client can reach this daemon until it is bound again", socketPath)
             }
             val failure = rebindOrFailure() ?: continue
+            // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
             if (!reported) log.error("IPC: could not bind the socket file {} again: {}; trying again every {} ms", socketPath, failure.toString(), intervalMs)
             reported = true
         }
@@ -93,6 +96,7 @@ internal class IpcSocketWatcher(
         try {
             if (rebind()) {
                 rebinds++
+                // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
                 log.info("IPC: bound the socket file {} again (rebind #{}); open connections were not touched", socketPath, rebinds)
             }
             return null
@@ -126,6 +130,7 @@ internal class IpcSocketWatcher(
             next.bind(UnixDomainSocketAddress.of(socketPath))
             bound = fileIdentity(socketPath)
             val restricted = OwnerOnly.restrictFile(socketPath)
+            // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
             if (!restricted.restricted) log.warn("IPC: could not restrict the permissions of {}: {}", socketPath, restricted)
             meta?.let { runCatching { Files.writeString(IpcSocketFiles.metaPathFor(socketPath), it) } }
             installed = install(next)
