@@ -182,6 +182,7 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
 
 ### Storage
 - `ls` — list a remote folder (no recursion; `--live` forces a provider query, which can lag behind recent writes: see [Which view does `ls` show?](#which-view-does-ls-show))
+- `ignore check` — ask the upload ignore rules about one path of the profile's root: whether it is kept local (an ignore rule, the account rules, the built-in defaults or an `exclude_patterns` entry) and which rule file and line decided; `--json` prints the `ignore.explain` verdict as one JSON object. With the daemon running the answer is its own; without one the rules are read where the profile keeps them ([ignore rules](docs/user/ignore.md))
 - `get` — download file content (hydrate). On a mount profile the daemon fetches it into its cache (started first if it is not running); `get <folder>` fetches each file below it once
 - `pin / unpin` — add or remove an eager-download rule (glob pattern). On a mount profile the daemon keeps the matching files in its cache and downloads them at once (started first if it is not running); a pin past the cache budget warns. `unpin` with no daemon running removes the rule without starting one
 - `free` — dehydrate to sparse markers. On a mount profile the daemon drops its cache copy; a file that is open or transferring exits 75 and keeps it

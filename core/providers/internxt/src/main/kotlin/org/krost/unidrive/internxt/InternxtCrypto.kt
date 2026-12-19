@@ -58,7 +58,8 @@ open class InternxtCrypto {
      * Encrypt a filename using AES-256-GCM with PBKDF2-SHA512 key derivation.
      * Output: base64(salt[64] || iv[16] || authTag[16] || ciphertext)
      */
-    fun encryptName(
+    // open so a counting subclass can assert a create path derives no name key (#1440).
+    open fun encryptName(
         plaintext: String,
         password: String,
         salt: ByteArray = ByteArray(SALT_SIZE).also { random.nextBytes(it) },
