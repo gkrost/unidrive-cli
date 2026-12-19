@@ -1658,7 +1658,7 @@ open class SyncEngine(
             // files; settle each through the single-item path, into the transaction the commit below keeps.
             runCatching { batchedDeletes.settlePending(sequentialActions, ::settleDispatchedDelete) }.onFailure { e.addSuppressed(it) }
             runCatching { db.commitBatch() }.onSuccess { batchCommitted = true }.onFailure { e.addSuppressed(it) }
-            if (e !is kotlinx.coroutines.CancellationException && remoteDeletedPaths.isNotEmpty()) afterRemoteDeletes() // #1319: the deletes the pass sent before it stopped changed the account's usage all the same; a cancelled pass fires nothing (a stop is no event)
+            if (!e.isCancellation() && remoteDeletedPaths.isNotEmpty()) afterRemoteDeletes() // #1319: the deletes the pass sent before it stopped changed the account's usage all the same; a cancelled pass fires nothing (a stop is no event)
             throw e
         } finally {
             // An Error (out of memory, stack overflow), or a commit that failed, rolls the transaction back.
