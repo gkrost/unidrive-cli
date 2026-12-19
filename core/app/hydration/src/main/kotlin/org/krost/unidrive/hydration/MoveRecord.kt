@@ -31,14 +31,16 @@ internal object MoveRecord {
         moved: CloudItem,
         heldBefore: CloudItem?,
     ) {
-        if (before == null || moved.isFolder) return
+        if (before == null) return
         // The destination row is read and written in one transaction: no other writer replaces it in between.
         db.batch {
             val row = db.getEntry(newPath) ?: return@batch
-            val taken = recorded(before, row, moved, heldBefore)
-            val rekeyed = rekeys(before, row, moved) && db.rekeyAlive(row.path, row.remoteId.orEmpty(), moved.id)
-            val written = if (rekeyed) (taken ?: row).copy(remoteId = moved.id) else taken
-            written?.let { db.upsertEntry(it.stampedLocal(), keepMarks = true) } // #849: every move followed here is the engine's own
+            // #849: every move followed here is the engine's own. gkrost/unidrive-cli#1597: a folder's too, and a file's that takes
+            // nothing from the answer: a listing that began before this stamp does not move the row back (LocalMoves).
+            val taken = if (moved.isFolder) null else recorded(before, row, moved, heldBefore)
+            val rekeyed = !moved.isFolder && rekeys(before, row, moved) && db.rekeyAlive(row.path, row.remoteId.orEmpty(), moved.id)
+            val written = (taken ?: row).let { if (rekeyed) it.copy(remoteId = moved.id) else it }
+            db.upsertEntry(written.stampedLocal(), keepMarks = true)
         }
     }
 
