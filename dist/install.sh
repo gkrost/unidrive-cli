@@ -243,7 +243,7 @@ echo "  ${INSTALL_BIN}/unidrive"
     printf '[general]\ndefault_profile = "train"\n\n[providers.train]\ntype = "localfs"\nmode = "mirror"\nsync_root = "%s"\nroot_path = "%s"\n' \
         "${TRAIN_DIR}/sync" "${TRAIN_DIR}/remote" > "${TRAIN_DIR}/cfg/config.toml" &&
     { timeout 120 "${INSTALL_BIN}/unidrive" -c "${TRAIN_DIR}/cfg" sync --dry-run >/dev/null 2>&1 </dev/null || true; }
-) || echo "WARNING: startup-cache training failed; the first real unidrive command trains the cache instead" >&2
+) || echo "WARNING: startup-cache training failed; the first real command trains the cache instead" >&2
 
 # Log directory
 mkdir -p "${LOG_DIR}"
