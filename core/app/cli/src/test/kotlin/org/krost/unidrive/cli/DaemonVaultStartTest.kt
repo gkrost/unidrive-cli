@@ -4,6 +4,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.krost.unidrive.io.setPosixPermissionsIfSupported
+import org.krost.unidrive.sync.ProfileInfo
+import org.krost.unidrive.sync.RawGeneral
 import org.krost.unidrive.sync.Vault
 import java.nio.file.Files
 import java.nio.file.Path
@@ -94,5 +97,36 @@ class DaemonVaultStartTest {
             }
         val e = assertFailsWith<LifecycleError> { main.openVaultForSealedConfig() }
         assertEquals("vault_decrypt_failed", e.token)
+    }
+
+    // #1544: the daemon start tells the helper who is asking, so the platform prompt can say so.
+    @Test
+    fun `a daemon start sends the profile and the daemon_start origin to the helper`() {
+        Vault(dir.resolve("vault.enc")).init(pass.toCharArray())
+        val helperPath = dir.resolve("helper.exe")
+        Files.writeString(helperPath, "binary")
+        setPosixPermissionsIfSupported(helperPath)
+        val contextSeen = arrayOf<UnlockHelper.RequestContext?>(null)
+        val main =
+            main().apply {
+                passphraseSourcesFactory = {
+                    PassphraseSources(
+                        env = { null },
+                        consolePresent = { false },
+                        consoleRead = { null },
+                        helper = { _, _, _, context ->
+                            contextSeen[0] = context
+                            UnlockHelper.Result.Secret(pass.toCharArray())
+                        },
+                    )
+                }
+            }
+        val start = main.resolveDaemonVaultStart(ProfileInfo("work", "localfs", dir.resolve("work"), null), RawGeneral(unlock_helper = helperPath.toString()))
+        assertIs<DaemonVaultStart.Ready>(start)
+        assertEquals(
+            UnlockHelper.RequestContext(profile = "work", origin = UnlockHelper.ORIGIN_DAEMON_START),
+            contextSeen[0],
+            "the start names its profile and the daemon_start origin",
+        )
     }
 }

@@ -223,6 +223,18 @@ class CliPresenceAttachTest {
     }
 
     @Test
+    fun `a profile without an anchor is presence_not_enrolled and the guarded request is not sent`() {
+        val daemon = daemon(PresencePolicy.DESTRUCTIVE)
+        Files.delete(daemon.endpoint.tokenDir.resolve(PresenceProofs.ANCHOR_FILE))
+
+        val refused = refusal { sendAuthLogout(daemon.endpoint, force = false) }
+
+        assertEquals("presence_not_enrolled", refused.token)
+        assertTrue(received.isEmpty(), received.toString())
+        assertEquals(0, challenges.get(), "the challenge is not asked when no anchor is enrolled")
+    }
+
+    @Test
     fun `a signature that does not verify against the anchor is presence_invalid and nothing is sent`() {
         val daemon = daemon(PresencePolicy.ADMIN)
         val other = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()

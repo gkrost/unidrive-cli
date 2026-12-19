@@ -23,17 +23,17 @@ class PassphraseChainTest {
     private fun chain(
         env: Map<String, String> = emptyMap(),
         helperValue: String? = null,
-        helper: (Path, String, Path) -> UnlockHelper.Result = { _, _, _ -> UnlockHelper.Result.Hard("unused") },
+        helper: (Path, String, Path, UnlockHelper.RequestContext?) -> UnlockHelper.Result = { _, _, _, _ -> UnlockHelper.Result.Hard("unused") },
         consolePassword: CharArray? = "typed-pass".toCharArray(),
         consolePresent: Boolean = true,
+        context: UnlockHelper.RequestContext? = null,
     ): PassphraseResolution =
         resolvePassphrase(
-            secretKind = "vault",
-            envName = "UNIDRIVE_VAULT_PASS",
-            credentialName = "unidrive-vault-pass",
+            secret = PassphraseSecret("vault", "UNIDRIVE_VAULT_PASS", "unidrive-vault-pass"),
             configDir = dir,
             helperConfig = helperValue,
             prompt = "Vault passphrase: ",
+            context = context,
             sources = PassphraseSources(
                 env = { env[it] },
                 consolePresent = { consolePresent },
@@ -55,9 +55,7 @@ class PassphraseChainTest {
         Files.writeString(credDir.resolve("unidrive-vault-pass"), "systemd-pass\n")
         val r =
             resolvePassphrase(
-                secretKind = "vault",
-                envName = "UNIDRIVE_VAULT_PASS",
-                credentialName = "unidrive-vault-pass",
+                secret = PassphraseSecret("vault", "UNIDRIVE_VAULT_PASS", "unidrive-vault-pass"),
                 configDir = dir,
                 helperConfig = null,
                 prompt = "Vault passphrase: ",
@@ -77,7 +75,7 @@ class PassphraseChainTest {
         setPosixPermissionsIfSupported(helperPath)
         val keyringSeen = arrayOf<Path?>(null)
         val kindSeen = arrayOf<String?>(null)
-        val r = chain(helperValue = helperPath.toString(), helper = { _, kind, keyring ->
+        val r = chain(helperValue = helperPath.toString(), helper = { _, kind, keyring, _ ->
             kindSeen[0] = kind
             keyringSeen[0] = keyring
             UnlockHelper.Result.Secret("helper-pass".toCharArray())
@@ -89,11 +87,44 @@ class PassphraseChainTest {
     }
 
     @Test
+    fun `the chain passes the profile and the origin to the helper`() {
+        val helperPath = dir.resolve("helper.exe")
+        Files.writeString(helperPath, "binary")
+        setPosixPermissionsIfSupported(helperPath)
+        val contextSeen = arrayOf<UnlockHelper.RequestContext?>(null)
+        val withContext =
+            chain(
+                helperValue = helperPath.toString(),
+                context = UnlockHelper.RequestContext(profile = "work", origin = UnlockHelper.ORIGIN_DAEMON_START),
+                helper = { _, _, _, context ->
+                    contextSeen[0] = context
+                    UnlockHelper.Result.Secret("helper-pass".toCharArray())
+                },
+            )
+        assertTrue(withContext is PassphraseResolution.Secret)
+        assertEquals(
+            UnlockHelper.RequestContext(profile = "work", origin = UnlockHelper.ORIGIN_DAEMON_START),
+            contextSeen[0],
+            "the profile and the origin the caller handed in reach the helper",
+        )
+        // The other side of the same forwarding invariant: no context in hand, none invented.
+        val without = chain(
+            helperValue = helperPath.toString(),
+            helper = { _, _, _, context ->
+                contextSeen[0] = context
+                UnlockHelper.Result.Secret("helper-pass".toCharArray())
+            },
+        )
+        assertTrue(without is PassphraseResolution.Secret)
+        assertEquals(null, contextSeen[0])
+    }
+
+    @Test
     fun `a helper soft code falls through to the console`() {
         val helperPath = dir.resolve("helper.exe")
         Files.writeString(helperPath, "binary")
         setPosixPermissionsIfSupported(helperPath)
-        val r = chain(helperValue = helperPath.toString(), helper = { _, _, _ -> UnlockHelper.Result.Soft("declined") })
+        val r = chain(helperValue = helperPath.toString(), helper = { _, _, _, _ -> UnlockHelper.Result.Soft("declined") })
         assertTrue(r is PassphraseResolution.Secret, "the console answers after the decline")
         assertEquals("typed-pass", String(r.chars))
     }
@@ -103,7 +134,7 @@ class PassphraseChainTest {
         val helperPath = dir.resolve("helper.exe")
         Files.writeString(helperPath, "binary")
         setPosixPermissionsIfSupported(helperPath)
-        val r = chain(helperValue = helperPath.toString(), helper = { _, _, _ -> UnlockHelper.Result.Soft("locked_out") }, consolePresent = false)
+        val r = chain(helperValue = helperPath.toString(), helper = { _, _, _, _ -> UnlockHelper.Result.Soft("locked_out") }, consolePresent = false)
         assertTrue(r is PassphraseResolution.Refused)
         assertTrue(r.detail.contains("locked_out"), "the helper's reason is in the message")
         assertFalse(r.consoleWasPresent)
@@ -114,7 +145,7 @@ class PassphraseChainTest {
         val helperPath = dir.resolve("helper.exe")
         Files.writeString(helperPath, "binary")
         setPosixPermissionsIfSupported(helperPath)
-        val r = chain(helperValue = helperPath.toString(), helper = { _, _, _ -> UnlockHelper.Result.Hard("witness_mismatch") })
+        val r = chain(helperValue = helperPath.toString(), helper = { _, _, _, _ -> UnlockHelper.Result.Hard("witness_mismatch") })
         assertTrue(r is PassphraseResolution.Refused)
         assertTrue(r.detail.contains("witness_mismatch"))
     }

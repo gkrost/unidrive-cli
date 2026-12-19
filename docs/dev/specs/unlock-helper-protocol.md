@@ -42,6 +42,29 @@ The engine writes exactly one line to the helper's standard input and then close
   `<config base dir>/keyring.hello`). The engine does not read that file; it only names
   it, so the helper can find its wrapped key material.
 
+Two optional context members (gkrost/universal-drive-core#1544) tell the helper who is asking, so its platform
+prompt can say so:
+
+```json
+{"op":"unlock","secret":"vault","keyring":"<path>","profile":"<name>","origin":"daemon_start"}
+```
+
+- `profile` is the profile that is asking. The engine sends it only when it has a profile in hand
+  and the name is a valid profile name (a TOML bare key of letters, digits, hyphens and
+  underscores, not a reserved Windows device name — the rule `isValidProfileName` enforces). A
+  request from a command that has no profile in hand, and a name that does not validate, leave the
+  member out.
+- `origin` is a fixed token for why the engine asks: `daemon_start` when a daemon resolves the
+  vault passphrase at its start (several daemons starting together each raise their own prompt;
+  the token lets the helper tell that ask apart). No other value exists today. The engine sends an
+  origin only from its fixed token set; a value it does not know is dropped, so no display text
+  crosses the wire in this member either. Unlike `profile`, the origin does not depend on the
+  profile name and is sent on its own when the name does not validate.
+
+A helper ignores request members it does not know: the engine may add members, and a helper that
+rejects unknown members would fail every unlock. The engine never sends display text — the helper
+words the prompt from these members.
+
 The line is UTF-8 and ends with `\n`. The engine strips both passphrase environment
 variables from the helper's environment (`childProcessBuilder`).
 
