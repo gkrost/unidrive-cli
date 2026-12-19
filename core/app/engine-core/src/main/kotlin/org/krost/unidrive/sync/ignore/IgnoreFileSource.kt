@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync.ignore
 
+import org.krost.unidrive.io.WindowsPathPresence
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -102,16 +103,36 @@ class FileSystemIgnoreSource(
      * told from absent because its directory cannot be searched is left to the attribute read, which reports
      * it as unreadable: on POSIX [File.canExecute] is that search permission, on Windows only [Files.isExecutable]
      * asks the ACL (the java.io answer there is an attribute guess, true for every existing path).
+     *
+     * gkrost/universal-drive-core#1172: on Windows the ACL read costs `GetFileSecurity` twice and an `AccessCheck` per
+     * folder (about 1 ms on NTFS, about 100 ms over SMB), paid by every cached folder at each scan of the status poll.
+     * And it asks the wrong question there: Windows hides a name by denying its attributes (and the folder's listing),
+     * not by denying traverse, so a rule file the user may not read passed it as absent. Windows' own error code tells
+     * the cases apart, so it is asked first: "not found" is absent, any other error goes to the attribute read (an
+     * access denied is unreadable), and only a name that is there (a dangling link) or a failed call asks as before.
      */
     private fun absentWithoutThrowing(file: Path): Boolean {
+        when (presence?.invoke(file)) {
+            WindowsPathPresence.Answer.ABSENT -> return true
+            WindowsPathPresence.Answer.OTHER -> return false
+            WindowsPathPresence.Answer.PRESENT, WindowsPathPresence.Answer.UNASKED, null -> Unit
+        }
         val parent = file.parent ?: root
         return when {
             file.toFile().exists() -> false
             !parent.toFile().isDirectory -> true
-            File.separatorChar == '\\' -> Files.isExecutable(parent)
-            else -> parent.toFile().canExecute()
+            else -> {
+                searchabilityAsked?.invoke(parent)
+                if (File.separatorChar == '\\') Files.isExecutable(parent) else parent.toFile().canExecute()
+            }
         }
     }
+
+    // How a name's presence is asked first: Windows' own answer there, nothing elsewhere. A test seam too (#1172).
+    internal var presence: ((Path) -> WindowsPathPresence.Answer)? = if (File.separatorChar == '\\') WindowsPathPresence::of else null
+
+    // A test seam: told each time a folder's search permission is asked to tell an absent rule file from a hidden one (#1172).
+    internal var searchabilityAsked: ((Path) -> Unit)? = null
 
     override fun read(
         path: String,

@@ -216,9 +216,44 @@ the scope are refused (§7).
   (gkrost/unidrive-cli#949; `contract_level` 19) on an engine that takes
   the field; an older engine ignores the member, so a client that needs the
   time kept checks the capability.
-  This field rides a write only; a time-only change on a file that is
-  already in sync has no verb here (a client waits for the next write or a
-  later contract to carry it).
+  This field rides a write only.
+- **A time set after the upload (`hydration.set_times`, #968; `contract_level` 39).**
+  A time that changes on a file that is already in sync (`utime`, Explorer's
+  properties, a sync tool fixing times) is sent on its own, write class:
+
+  ```
+  hydration.set_times {path, mtime_ms}          -> {"ok":true,"mtime_ms":<the time the cloud now holds>}
+  ```
+
+  The engine sets the time in the cloud without sending the bytes again, guarded by
+  the write token of the version the row records, and records the item the provider
+  answers, so its next listing reads as no change and the next `hydration.list` /
+  `hydration.stat` lists that time (`mtime_ms` and `remote_modified_ms`; `changed_by`
+  is `local`); subscribers get `view_invalidated` for the path. The reply's `mtime_ms`
+  is the time the cloud now holds, which can differ from the time asked: OneDrive keeps
+  whole seconds, and S3 lists the copy's own Last-Modified (a listing carries no user
+  metadata, #875; `x-amz-meta-mtime` holds the time asked, for other tools and a HEAD).
+  A row that already holds the time answers it without asking the provider, where the
+  listing carries the time set (OneDrive); on S3 the row holds Last-Modified, so the
+  provider is asked and copies nothing when `x-amz-meta-mtime` holds the time already.
+  Requests run one at a time. Providers: OneDrive PATCHes the item's `fileSystemInfo`
+  (`If-Match` the recorded eTag); S3 copies the object onto itself with the new
+  `x-amz-meta-mtime` (`x-amz-metadata-directive: REPLACE`, `x-amz-copy-source-if-match`;
+  its other metadata, content headers, storage class and SSE-S3 encryption named again), one server-side
+  request; an object above the 5 GiB single-copy limit or encrypted with a KMS or
+  customer key answers `unsupported` untouched. Every other provider, and an X-tra
+  profile, answers `unsupported` (Internxt until its own time update is wired).
+  `daemon.status` lists `hydration.set_times` in `capabilities` only where the provider
+  changes a time in place; a client sends the verb only then, and keeps open_write's
+  `mtime_ms` for a time that changes with the content.
+  Refusals, each with nothing changed: `missing_path`, `invalid_path`,
+  `missing_mtime_ms`, `invalid_mtime_ms` (the rule above), `paused`, `unknown_path`,
+  `path_is_folder`, `read_only`, `excluded`, `busy` (the bytes are not in the cloud yet,
+  the cache copy holds an unsynced edit, or an upload of the path is queued or running:
+  that upload carries the cache copy's time), `unsupported` (nothing is uploaded again),
+  `conflict` (the cloud holds another version than the row records; the next listing
+  brings it), `provider_error` with the redacted `message`. A mirror profile answers
+  `wrong_mode`.
 
 ### 3.2 Overwrite (save of an existing file)
 
@@ -1278,25 +1313,28 @@ The token list, with each token's wire form, is generated from the engine's regi
 | `path_exists` | create, mkdir without `parents`, a refused name | row already exists (EEXIST) |
 | `new_path_exists` | rename | destination exists and replace was not asked, or it was asked and the destination or the source is a folder (replace overwrites a file with a file only); also when the provider refuses the move with HTTP 409 (the name is taken in the cloud although no row stood at it), where an older engine answered the provider's free text |
 | `old_path_not_found` / `new_parent_not_found` | rename | row/parent missing |
-| `path_is_folder` / `path_is_file` | unlink/rmdir/open_write_begin | wrong kind |
+| `path_is_folder` / `path_is_file` | unlink/rmdir/open_write_begin; set_times (a folder) | wrong kind |
+| `unsupported` | set_times | the provider cannot change a file's time in place, or not this file's (S3 above the single-copy limit or with a KMS or customer key); nothing was changed and nothing is uploaded again (section 3.1) |
+| `missing_mtime_ms` | set_times | no `mtime_ms` member (or it is null); nothing was changed (section 3.1) |
 | `missing_pattern` / `invalid_pattern` | pin, unpin | no `pattern` member; an empty one, or a glob the matcher cannot build |
 | `no_such_rule` | unpin | no pin rule with that pattern is stored; nothing was changed |
 | `path_is_file` | mkdir with `parents`, create and rename with `create_parents` | a file is at the path or above it (mkdir), or at or above the parent of the new path (create, rename); nothing was made below it (section 3.8) |
 | `not_empty` | rmdir | folder still has children (plain), or a file below holds bytes only this computer has (recursive, archive#1035) |
 | `permanent_unsupported` | unlink, rmdir | `"permanent":true` was asked (section 3.7) and the provider cannot delete for good (no permanent-delete capability); nothing was touched |
-| `conflict` | open_write | base_etag no longer matches the row |
+| `conflict` | open_write; set_times | base_etag no longer matches the row; for set_times the cloud holds another version than the row records (section 3.1) |
 | `invalid_path` | open_write (`cache_path`) | the cache path lies outside the profile's hydration cache folder, or is not a valid local path; refused before anything is queued |
-| `invalid_mtime_ms` | open_write | `mtime_ms` is present but not a whole number, or lies outside the years 0001 to 9999 UTC (`-62135596800000` to `253402300799999`; section 3.1); refused before anything is changed or queued |
+| `invalid_mtime_ms` | open_write, set_times | `mtime_ms` is present but not a whole number, or lies outside the years 0001 to 9999 UTC (`-62135596800000` to `253402300799999`; section 3.1); refused before anything is changed or queued |
 | `outside_scope` | create, mkdir, rename (both ends), open_write_begin | path outside the profile's sync_path set |
-| `read_only` | create, mkdir, unlink, rmdir, rename (either end), open_write_begin, open_write | the path is the trash or the backups root or lies below it (section 4.1), or is the root of a view or lies below it (section 4.2); nothing was touched or queued |
-| `busy` | dehydrate, replace-rename, unlink, rmdir; async open_read | an upload is in flight on that path (unlink, dehydrate), below it (rmdir), or on the source or destination of a replace-rename; nothing was touched, retry once the upload's `completed` event has arrived. An `open_read` with `"async":true` answers it when an async read under the same handle id is still pending on that connection: retry after its `completed` |
+| `read_only` | create, mkdir, unlink, rmdir, rename (either end), open_write_begin, open_write, set_times | the path is the trash or the backups root or lies below it (section 4.1), or is the root of a view or lies below it (section 4.2); nothing was touched or queued |
+| `busy` | dehydrate, replace-rename, unlink, rmdir; async open_read; set_times (section 3.1) | an upload is in flight on that path (unlink, dehydrate), below it (rmdir), or on the source or destination of a replace-rename; nothing was touched, retry once the upload's `completed` event has arrived. An `open_read` with `"async":true` answers it when an async read under the same handle id is still pending on that connection: retry after its `completed` |
 | `invalid_async` | open_read | the `async` member is there but is not a flag (`true`, `false`, or those words quoted; `hydration.open_read_async`); nothing was read |
 | `invalid_stream` | open_read | the `stream` member is there but is not a flag, or is true without `"async":true` (`hydration.open_read_stream`); nothing was read |
 | `name_clash` | create, mkdir, open_write, open_write_begin, rename, unlink, rmdir | the path names a name, or a folder above it, by another Unicode spelling (composed / decomposed) than the one a client used for it first (kept in state.db across restarts, section 3.9); both are one row and one cloud path, so the second would overwrite or delete the first. Nothing was touched or queued. The reply names the other spelling (`sibling`) and, when the NFC spelling is refused because the decomposed twin holds unsynced bytes, `"reason":"unsynced_bytes"`. `sibling` and `reason` are contract level 18 (`field:hydration.name_clash.sibling`, `field:hydration.name_clash.reason`); pinned by `hydration.create.ndjson`. Section 3.9 |
-| `excluded` | completed event, rename | keep-local name, never uploaded; a rename of a row that has a cloud copy onto such a name is refused with it (the row and the remote are untouched, `HydrationImpl.rename`) |
+| `excluded` | completed event, rename, set_times | keep-local name, never uploaded; a rename of a row that has a cloud copy onto such a name is refused with it (the row and the remote are untouched, `HydrationImpl.rename`) |
 | `cancelled` | completed event; open_read, hydrate (and their `failed` / `completed` events) | upload aborted by hydration.cancel; a wait for a download ended by hydration.cancel or by the connection closing (section 5): not a failure, the entry shows no `error`. Pinned by `events/failed-cancelled.ndjson` and `events/completed-download-cancelled.ndjson` |
 | `similar_name[: <sibling>]` | failed and completed events, `hydration.list` (`blocked`) | the drive compares the entry's name as equal to a sibling's and refused it under its own name and under a server name; the local file is kept, nothing is retried. `: <sibling>` names the conflicting sibling when known. OneDrive also answers it, without a server name, for a name it folds onto a sibling's by case, NFKC, zero-width characters or an emoji variation selector (`Straße.txt` beside `STRASSE.txt`; gkrost/unidrive-cli#950, owner decision 2026-11-26): the drive would keep the file as `STRASSE 1.txt`, the engine refuses it instead and never renames. A 409 on a create whose parent lists no sibling of exactly that name is refused the same way, with no `: <sibling>` when no sibling can be named |
 | `name_incompatible: <rule>` | create, mkdir, rename (the new name); failed and completed events of an upload, `hydration.list` (`blocked`) | the profile asks for names the provider's official clients accept (Internxt: `internxt_strict_names = true`) and this name, or a folder above it, breaks one of their rules. `<rule>` is one of `empty`, `separator`, `control_character`, `windows_character`, `leading_whitespace`, `trailing_whitespace`, `trailing_dot`, `device_name`, `too_long_utf16`, `too_long_utf8`. The verbs answer it before anything is changed or asked of the drive, and before the host's file-system rules of a new name, so the answer is the same on every platform (the request checks of `invalid_path`, a control character or a segment over 255 UTF-16 units, still come first); an upload that reaches the provider with such a name is refused before any request, not retried, and its row is blocked like `similar_name`. A client matches the token up to `": "`. Absent with the key off |
+| `shared_item_read_only` | failed and completed events of an upload | the file's row carries a stored `shared:` id (an item in another user's drive, kept since the shared listing was retired, gkrost/universal-drive-core#1527). The provider refuses the upload before sending any request, the same on a mirror pass and on a mount write-back; the local file and the cache copy are kept, the row is kept, nothing is retried, and the same bytes are not offered again (a changed file is refused again). Bare token |
 | `name_collides_after_normalisation` | `hydration.list` (`blocked`), `daemon.status` (`uploads.blocked`) | a client refused to upload the file because another file of its folder is the same name after NFC (`hydration.refuse_name`, section 3.9); the file stays local, nothing is retried until the client clears it |
 | `blocked_by_parent: <path>` | failed and completed events, `hydration.list` (`blocked`) | a folder above the entry was refused by name and exists only in this mount; no request was made for the entry |
 | `parent_gone: <path>` | failed and completed events of an upload (`retry_scheduled:false`) | the folder the file goes into is gone in the cloud (trashed or deleted elsewhere, often before the drive's change feed reports it): the provider listed the folder above `<path>` successfully and `<path>` was not in it. `<path>` is the first folder of the file's path that was not found (the file's own folder or one above it). A listing that failed is never this. The upload is not retried; the same bytes are not sent again at a daemon start or a resubmission (a resubmission is answered with the same token without a request); new content of the file is. The bytes stay in the cache, the row shows the failure (`error` in `hydration.list`). A client shows the file as failed because its folder was deleted in the cloud, and keeps the local copy. A client matches the token up to `": "`; one that does not know the token sees a failed upload that is not retried, as before the token existed. Pinned by `events/failed-parent-gone.ndjson` and `events/completed-parent-gone.ndjson` |
@@ -1306,7 +1344,7 @@ The token list, with each token's wire form, is generated from the engine's regi
 | `unsupported_object: <reason>` | open_read, hydrate (and their `failed` / `completed` events) | the object exists, but this client cannot read it as stored: it is stored in several parts or its encryption index is malformed. The file is not gone. `<reason>` is short and names no file; a client matches the token up to `": "` |
 | `remote_object_missing: <reason>` | open_read, hydrate (and their `failed` / `completed` events) | the drive lists the file, but its stored cloud object is absent, so no download can succeed. The local bytes are kept; the file is not a deleted one. A client matches the token up to `": "` |
 | `remote_incomplete: got <stored> of <declared> bytes` | open_read, hydrate (and their `failed` / `completed` events) | the stored cloud copy is of a different size than the drive reports (shorter, a truncated upload, or longer; `<stored>` may then exceed `<declared>`), so no download can produce the file the drive describes; the file is not gone. The daemon remembers the refusal per cloud object for the run (about an hour, see unidrive-daemon-design.md §4.3, `remote_incomplete`): a repeat of the request is answered with the same token and the same numbers without asking the cloud again. A client should not retry in a loop; the answer changes only when the cloud copy changes |
-| `paused` | open_read, hydrate (and their `failed` / `completed` events) | the daemon is paused (`daemon.pause`, unidrive-daemon-design.md §4.7) and the file is not in the cache: nothing was started and nothing waits. A file already in the cache is still served. The client asks the user whether to lift the pause, calls `daemon.resume` and sends the request again |
+| `paused` | open_read, hydrate (and their `failed` / `completed` events); set_times | the daemon is paused (`daemon.pause`, unidrive-daemon-design.md §4.7) and the file is not in the cache: nothing was started and nothing waits. A file already in the cache is still served. The client asks the user whether to lift the pause, calls `daemon.resume` and sends the request again |
 | `version_changed` | open_read (streamed; its `failed` / `completed` events) | the download of a read that asked to stream (`"stream":true`) started over after bytes of its staging file were readable: what the client read may belong to another attempt. The client dehydrates what it served and opens the file again; nothing is retried silently (#1407) |
 | `invalid_path` | every verb with a path | a `.` or `..` segment, a control character, an empty segment other than that of a leading or trailing slash, or a segment over 255 UTF-16 units; a new name the host's file system cannot hold (create, mkdir, rename); a path whose cache file would lie outside the profile's hydration cache folder. Refused before anything is changed |
 | `invalid_handle_id` | open_read, open_write, open_write_begin, create | the client named a handle id with the prefix `dh-` of the ids the daemon issues (section 2); nothing was opened |
@@ -1318,7 +1356,7 @@ The token list, with each token's wire form, is generated from the engine's regi
 | `invalid_cursor` / `invalid_limit` | hydration.list | a paged listing's `cursor` is not one the engine handed out for that folder, or its `limit` is not a whole number in `1..10000` (section 3.9, `hydration.list_paging`); nothing was listed |
 | `unknown_verb` / `missing_verb` | any | request-level refusal (startup-safe) |
 | `vault_locked` | any documented verb outside the locked phase's eight, on a daemon that started locked (section 1); `vault.internxt_password.set` / `.clear` while the vault is locked | the daemon waits for `vault.unlock`; nothing was done. Since contract level 35 (capability `vault-locked:v1`, gkrost/unidrive-cli#1329); an older locked daemon answered `unknown_verb`. A client says the daemon is locked and offers the unlock; it never reads this as "too old" |
-| `provider_error` | refresh.run and sync.enumerate's `done` event, trash.list, trash.restore, trash.empty, trash.purge, share.create | the provider's own code failed or answered unusably; since contract level 31 (capability `error.tokens:v1`, gkrost/unidrive-cli#266) the redacted text rides in the reply's `message` member and never in `error` — a client that does not know the token retry-bounds it, as it did the free text. The engine log keeps the text |
+| `provider_error` | set_times; refresh.run and sync.enumerate's `done` event, trash.list, trash.restore, trash.empty, trash.purge, share.create | the provider's own code failed or answered unusably; since contract level 31 (capability `error.tokens:v1`, gkrost/unidrive-cli#266) the redacted text rides in the reply's `message` member and never in `error` — a client that does not know the token retry-bounds it, as it did the free text. The engine log keeps the text |
 | `sweep_required` | `hydration.unlink`, `hydration.rmdir` (section 3.7, 3.11) | under `[general] require_presence = "destructive"`, a delete marked `sweep_total` without a `sweep_id`: the release of a held delete needs the sweep token (`deletes.sweep_begin` under a presence proof). Nothing was deleted. An unmarked delete is never refused this way |
 | `sweep_unknown` | `deletes.sweep_add`, `deletes.sweep_cancel`, and a delete that carries a `sweep_id` | no live sweep with that id (never was, already cancelled or dropped, expired after its quiet window, or not resumed after a restart). Nothing was deleted. Pinned by `sessions/presence-delete-sweep.ndjson` |
 | `sweep_not_sealed` | a delete that carries a `sweep_id` | the sweep's approved list has not fully arrived (or failed its hash check), so nothing is approved yet. Nothing was deleted |

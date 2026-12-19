@@ -10,9 +10,9 @@ import kotlin.test.assertTrue
 /**
  * Keeps a WARN, ERROR or INFO call from naming a path in clear: a call in a main source file whose arguments (outside
  * the words of its string literals) mention an identifier with a path-like camelCase component (`path`, `dir`, `file`,
- * `folder`, `root`, `target`, `trigger`, or the bare word `name`) must pass the path through `LogPath`, or be listed in
- * `log-path-guard-baseline.txt`. The baseline holds the sites of today and only
- * shrinks: a listed site that was converted or removed must be taken out of the list.
+ * `folder`, `root`, `target` or `trigger`), or the bare word `name`, must pass the path through `LogPath`, or be listed
+ * in `log-path-guard-baseline.txt`. The baseline holds the sites of today and only shrinks: a listed site that was
+ * converted or removed must be taken out of the list.
  */
 class LogPathGuardTest {
     private val scratch = TestScratch.directory("log-path-guard")
@@ -24,6 +24,7 @@ class LogPathGuardTest {
             class X {
                 fun a() {
                     log.warn("x {}", path)
+                    LogPath.error(log, "z {}", LogPath.hashed(remotePath), file)
                     log.error(
                         "y {}",
                         remotePath,
@@ -33,11 +34,30 @@ class LogPathGuardTest {
                     log.info("loaded {}", syncRoot)
                     log.info("watching {}", item.targetFolder)
                     log.warn("d {}", triggerPath)
+                    log.warn("u {}", ROOT_DIR)
+                    log.warn("a {}", URLPath)
+                    log.warn("v {}", v2Folder)
+                    log.warn("p {} {}", profile, pathless)
                 }
             }
             """.trimIndent()
         val findings = scanFixture("m/src/main/kotlin/X.kt", source)
-        assertEquals(7, findings.size, findings.toString())
+        assertEquals(
+            listOf(
+                "m/src/main/kotlin/X.kt|log.warn(\"x {}\", path)",
+                "m/src/main/kotlin/X.kt|LogPath.error(log, \"z {}\", LogPath.hashed(remotePath), file)",
+                "m/src/main/kotlin/X.kt|log.error( \"y {}\", remotePath, )",
+                "m/src/main/kotlin/X.kt|log.warn(\"inline ${'$'}{file.fileName} gone\")",
+                "m/src/main/kotlin/X.kt|log.warn(\"short ${'$'}dir gone\")",
+                "m/src/main/kotlin/X.kt|log.info(\"loaded {}\", syncRoot)",
+                "m/src/main/kotlin/X.kt|log.info(\"watching {}\", item.targetFolder)",
+                "m/src/main/kotlin/X.kt|log.warn(\"d {}\", triggerPath)",
+                "m/src/main/kotlin/X.kt|log.warn(\"u {}\", ROOT_DIR)",
+                "m/src/main/kotlin/X.kt|log.warn(\"a {}\", URLPath)",
+                "m/src/main/kotlin/X.kt|log.warn(\"v {}\", v2Folder)",
+            ),
+            findings,
+        )
     }
 
     @Test
@@ -47,6 +67,8 @@ class LogPathGuardTest {
             class X {
                 fun a() {
                     log.warn("x {}", LogPath.of(path))
+                    LogPath.warn(log, "x {} {}", LogPath.hashed(path), LogPath.atDebug(e.message))
+                    LogPath.info(fileLog, "x {}", LogPath.hashed(remotePath))
                     log.warn("x {} -> {}", LogPath.of(path), LogPath.of(remotePath))
                     log.warn("folded {} in {}", LogPath.of(paths.fold("") { acc, path -> acc + path }), LogPath.of(dir))
                     log.warn("failed: {}", e.message)
@@ -153,7 +175,8 @@ class LogPathGuardTest {
             findings(relative, Files.readString(root.resolve(relative)))
         }
 
-    private val callStart = Regex("""(?:\b\w*(?:[Ll]og|[Ll]ogger|LOG)|getLogger\([^)]*\))\.(warn|error|info)\(""")
+    // `LogPath.warn(log, format, ...)` (and error, info) is a call too: its arguments are checked like those of `log.warn`.
+    private val callStart = Regex("""(?:\b\w*(?:[Ll]og|[Ll]ogger|LOG)|getLogger\([^)]*\)|\bLogPath)\.(warn|error|info)\(""")
     private val identifier = Regex("""\b[A-Za-z_][A-Za-z0-9_]*\b""")
     private val camelBoundary = Regex("""_|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])""")
     private val pathComponents = setOf("path", "dir", "file", "folder", "root", "target", "trigger")
@@ -175,7 +198,8 @@ class LogPathGuardTest {
             val lineStart = text.lastIndexOf('\n', m.range.first) + 1
             if (text.substring(lineStart, m.range.first).trimStart().let { it.startsWith("*") || it.startsWith("//") }) return@mapNotNull null
             val (end, code) = callBody(text, m.range.last + 1)
-            if (!arguments(code).any { argument -> namesPath(argument) && "LogPath." !in argument }) return@mapNotNull null
+            val helper = text.startsWith("LogPath.", m.range.first)
+            if (!arguments(code).drop(if (helper) 1 else 0).any { argument -> namesPath(argument) && "LogPath." !in argument }) return@mapNotNull null
             "$relative|" + text.substring(m.range.first, end).replace(Regex("""\s+"""), " ")
         }.toList()
 

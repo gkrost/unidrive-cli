@@ -3,6 +3,7 @@ package org.krost.unidrive.sync
 import org.krost.unidrive.engine.localNameIssue
 import org.krost.unidrive.HashAlgorithm
 import org.krost.unidrive.ScanHeartbeat
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.model.ChangeState
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.io.LinkedEntries
@@ -118,11 +119,11 @@ class LocalScanner(
             blockedPaths.addAll(members)
             blockedKeys.add(nfcPath)
             val names = members.map { it.fileName.toString() }.sorted()
-            log.warn(
-                "Local path collision at {}: {} are the same name for the cloud (Unicode normalisation, #491); " +
+            LogPath.warn(
+                log, "Local path collision at {}: {} are the same name for the cloud (Unicode normalisation, #491); " +
                     "neither is synced - rename one",
-                nfcPath,
-                if (names.size == 2) "${names[0]} and ${names[1]}" else names.joinToString(", "),
+                LogPath.hashed(nfcPath),
+                LogPath.hashedList(names),
             )
         }
     }
@@ -158,11 +159,11 @@ class LocalScanner(
                     .takeWhile { it != root && it.startsWith(root) }
                     .any { Files.isRegularFile(it) }
             if (!underFile) {
-                log.warn(
-                    "Cannot tell whether {} still exists ({}: {}); its row is kept",
-                    relativePath,
+                LogPath.warn(
+                    log, "Cannot tell whether {} still exists ({}: {}); its row is kept",
+                    LogPath.hashed(relativePath),
                     e.javaClass.simpleName,
-                    e.message,
+                    LogPath.atDebug(e.message),
                 )
             }
             underFile
@@ -258,7 +259,7 @@ class LocalScanner(
                     localNameIssue(relativePath)?.let { reason ->
                         skipped++
                         skippedKeys.add(relativePath)
-                        log.warn("Skipping local file {}: {}", relativePath, reason)
+                        LogPath.warn(log, "Skipping local file {}: {}", LogPath.hashed(relativePath), LogPath.atDebug(reason))
                         return FileVisitResult.CONTINUE
                     }
                     // gkrost/unidrive-cli#583: the walk does not follow links, so a symbolic link to a folder reaches
@@ -268,7 +269,7 @@ class LocalScanner(
                         skipped++
                         skippedKeys.add(relativePath)
                         unreadable.add(relativePath)
-                        log.warn("Skipping linked folder {}: it is a symbolic link to a folder", relativePath)
+                        LogPath.warn(log, "Skipping linked folder {}: it is a symbolic link to a folder", LogPath.hashed(relativePath))
                         return FileVisitResult.CONTINUE
                     }
                     // The walk supplies the link's own attributes, while upload opens its target. Compare and record
@@ -280,7 +281,7 @@ class LocalScanner(
                             } catch (e: IOException) {
                                 skipped++
                                 unreadable.add(relativePath)
-                                log.warn("Skipping unreadable file link {} ({}: {})", relativePath, e.javaClass.simpleName, e.message)
+                                LogPath.warn(log, "Skipping unreadable file link {} ({}: {})", LogPath.hashed(relativePath), e.javaClass.simpleName, LogPath.atDebug(e.message))
                                 return FileVisitResult.CONTINUE
                             }
                         } else {
@@ -289,7 +290,7 @@ class LocalScanner(
                     if (attrs.isSymbolicLink && !fileAttrs.isRegularFile) {
                         skipped++
                         unreadable.add(relativePath)
-                        log.warn("Skipping file link {}: its target is not a regular file", relativePath)
+                        LogPath.warn(log, "Skipping file link {}: its target is not a regular file", LogPath.hashed(relativePath))
                         return FileVisitResult.CONTINUE
                     }
                     seenPaths.add(relativePath)
@@ -420,7 +421,7 @@ class LocalScanner(
                         skipped++
                         skippedKeys.add(relativePath.removeSuffix("/"))
                         unreadable.add(relativePath.removeSuffix("/"))
-                        log.warn("Skipping linked folder {}: it leads outside the sync root", relativePath)
+                        LogPath.warn(log, "Skipping linked folder {}: it leads outside the sync root", LogPath.hashed(relativePath))
                         return FileVisitResult.SKIP_SUBTREE
                     }
                     refuseNfcTwins(dir)
@@ -449,11 +450,11 @@ class LocalScanner(
                     skipped++
                     val relativePath = PathNormalizer.nfc(engineKey(syncRoot.relativize(file)))
                     unreadable.add(relativePath.removeSuffix("/"))
-                    log.warn(
-                        "Skipping unreadable file {} ({}: {})",
-                        file,
+                    LogPath.warn(
+                        log, "Skipping unreadable file {} ({}: {})",
+                        LogPath.hashed(file),
                         exc.javaClass.simpleName,
-                        exc.message,
+                        LogPath.atDebug(exc.message),
                     )
                     return FileVisitResult.CONTINUE
                 }
@@ -473,7 +474,7 @@ class LocalScanner(
                     // an extended-length path or a Linux tool) threw here and aborted the whole scan.
                     // Skip it with the walk's own warning shape and leave the row exactly as it is.
                     if (localNameIssue(entry.path) != null) {
-                        log.warn("Skipping local file {}: the name cannot be represented on this filesystem", entry.path)
+                        LogPath.warn(log, "Skipping local file {}: the name cannot be represented on this filesystem", LogPath.hashed(entry.path))
                         continue
                     }
                     val localPath = safeResolveLocal(syncRoot, entry.path)

@@ -108,6 +108,17 @@ class XtraEncryptedProvider(
             "X-tra encrypts this profile's content on the client — a share link would serve ciphertext its readers cannot open",
         )
 
+    // #968: the inner provider would change the stored object's time and answer the ciphertext's item (its size and hash),
+    // which the engine must not record for the plaintext; a time set after the upload rides the next upload here.
+    override fun capabilities(): Set<Capability> = inner.capabilities() - Capability.SetModifiedTime
+
+    override suspend fun setModifiedTime(
+        remoteId: String,
+        remotePath: String,
+        modified: java.time.Instant,
+        ifMatch: String?,
+    ): CapabilityResult<CloudItem> = CapabilityResult.Unsupported(Capability.SetModifiedTime, "X-tra does not change a stored object's time in place")
+
     override suspend fun upload(
         localPath: Path,
         remotePath: String,

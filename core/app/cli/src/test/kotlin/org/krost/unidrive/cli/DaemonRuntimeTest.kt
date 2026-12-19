@@ -606,6 +606,8 @@ class DaemonRuntimeTest {
                     // gkrost/universal-drive-core#1450: the pin rules; an empty state, so the pin matches nothing and the unpin finds it.
                     """{"verb":"hydration.pin","pattern":"startup/*"}""",
                     """{"verb":"hydration.unpin","pattern":"startup/*"}""",
+                    // #968: answered (unknown_path: the empty state has no row), never unknown_verb.
+                    """{"verb":"hydration.set_times","path":"/startup/a.txt","mtime_ms":0}""",
                     // issue#796: the vault verbs are registered on every daemon; this runtime has no
                     // vault.enc, so both answer vault_absent (still a reply).
                     """{"verb":"vault.unlock","passphrase":"x"}""",

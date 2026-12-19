@@ -138,7 +138,7 @@ internal fun dedupeExitCode(e: LifecycleError): Int = if (e.token == "mirror_pro
 /**
  * `dedupe --apply`: moves the members the [keepText] rule does not keep to the provider's trash, by their ids, through
  * [CloudProvider.deleteById]; never a permanent delete. Refused (a [LifecycleError], nothing changed) for a profile that
- * is not a mount, for a provider whose delete does not trash, and while a daemon or any other unidrive process holds
+ * is not a mount, for a provider whose delete does not trash, and while a daemon or any other Universal Drive process holds
  * the profile; the profile lock is held from the plan to the last delete. Each set's folder is listed again right
  * before acting: a member that is gone or changed since state.db recorded it (another id, name, size, time or token)
  * is skipped, and nothing of a set is trashed when the member to keep changed. A failed delete is reported and the
@@ -206,7 +206,7 @@ private fun trashRefusal(target: ProfileTarget): LifecycleError? =
         )
     }
 
-/** Not while a daemon (or any other unidrive process) holds the profile: its rows and mount view are its own. */
+/** Not while a daemon (or any other Universal Drive process) holds the profile: its rows and mount view are its own. */
 private fun holderRefusal(target: ProfileTarget): LifecycleError? =
     when (ProfileRemover.holderOf(target.profileDir, DedupeHooks.socketPath(target.name))) {
         ProfileRemover.Holder.DAEMON ->
@@ -216,7 +216,7 @@ private fun holderRefusal(target: ProfileTarget): LifecycleError? =
                     "dedupe --apply again. Nothing was changed.",
             )
         ProfileRemover.Holder.OTHER ->
-            LifecycleError("profile_in_use", "profile '${target.name}' is in use by another unidrive process; nothing was changed")
+            LifecycleError("profile_in_use", "profile '${target.name}' is in use by another Universal Drive process; nothing was changed")
         ProfileRemover.Holder.NONE -> null
     }
 

@@ -220,8 +220,9 @@ class LocalFsProvider(
      * The walk's item for [path], or null when it is not to be listed. A plain file or directory reached by the walk
      * lies in a directory already proved to be within the root, so it is within the root too: no real-path check. A
      * plain file is built from the walk's [attrs] alone. A directory reads its attributes afresh: on Windows the walk
-     * takes them from the parent's listing, where NTFS updates a directory's modification time late. Only a link or a
-     * reparse point (a Windows junction reads as "other") pays the real-path check, as before.
+     * takes them from the parent's listing, where NTFS updates a directory's modification time late. That is one read
+     * (gkrost/universal-drive-core#1172): the walk already knows it is a directory, so no second call asks again. Only a
+     * link or a reparse point (a Windows junction reads as "other") pays the real-path check, as before.
      */
     private fun walkedItem(
         path: Path,
@@ -234,7 +235,7 @@ class LocalFsProvider(
         if (isUploadStagingName(norm.fileName.toString()) && plain && attrs.isRegularFile) return null
         return when {
             plain && attrs.isRegularFile -> toItem(norm, false, attrs)
-            plain -> toItem(norm)
+            plain -> toItem(norm, true, Files.readAttributes(norm, BasicFileAttributes::class.java))
             !withinRoot(norm, realRoot) -> null
             else -> toItem(norm)
         }
@@ -463,7 +464,9 @@ class LocalFsProvider(
             // No COPY_ATTRIBUTES: it stamps the source's — possibly years old — mtime onto the staging file
             // at the end of the copy, and the stale-staging sweep judges by mtime age. The source's mtime
             // goes onto the placed file after the placement (writeDurably), never onto the staging file.
-            Files.copy(from, staging, StandardCopyOption.REPLACE_EXISTING)
+            // #1600: a stream copy, not Files.copy(Path, Path): on Windows that is CopyFileEx, which stamps the source's
+            // last-write time onto the staging file whatever the options, and a concurrent sweep then deletes it.
+            Files.newInputStream(from).use { Files.copy(it, staging, StandardCopyOption.REPLACE_EXISTING) }
         }
 
     // [copyDurably] for any writer of the staging sibling: fill writes the staging file, finalMtime is

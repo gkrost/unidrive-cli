@@ -106,6 +106,7 @@ class AuditLog(
             throw e // a cancelled pass stops; a diary write must not keep it alive (the #778 helper's rule)
         } catch (e: Exception) {
             if (writeErrorWarned.add(auditFile)) {
+                // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
                 log.warn(
                     "UD-113: the audit log {} cannot be written ({}); further write errors on it are not reported until it recovers",
                     auditFile,

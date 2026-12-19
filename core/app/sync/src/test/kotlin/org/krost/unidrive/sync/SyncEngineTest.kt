@@ -2629,7 +2629,7 @@ class SyncEngineTest {
             val warns = engineWarnsDuring { engineWithDirection(SyncDirection.BIDIRECTIONAL).syncOnce(dryRun = false) }
 
             assertTrue(
-                warns.any { it.startsWith("Failed to reap empty remote directory /dir") },
+                warns.any { it.startsWith("Failed to reap empty remote directory ${LogPath.of("/dir")}") },
                 "a genuine failure must still be a WARN; got $warns",
             )
         }

@@ -159,6 +159,17 @@ class ReadOnlyTrashProvider(
         return inner.createFolders(paths)
     }
 
+    // #968: a time change is a write; the namespaces refuse it like the others.
+    override suspend fun setModifiedTime(
+        remoteId: String,
+        remotePath: String,
+        modified: java.time.Instant,
+        ifMatch: String?,
+    ): org.krost.unidrive.CapabilityResult<CloudItem> {
+        refuse(remotePath, remoteId)
+        return inner.setModifiedTime(remoteId, remotePath, modified, ifMatch)
+    }
+
     override suspend fun move(
         fromPath: String,
         toPath: String,

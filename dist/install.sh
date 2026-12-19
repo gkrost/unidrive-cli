@@ -73,7 +73,7 @@ else
     CLI_JAR="$(resolve_jar "${REPO_ROOT}/core/app/cli/build/libs" "unidrive")"
 
     if [[ -z "${CLI_JAR}" ]]; then
-        echo "ERROR: unidrive CLI JAR not found in core/app/cli/build/libs/" >&2
+        echo "ERROR: Universal Drive CLI JAR not found in core/app/cli/build/libs/" >&2
         echo "Build it first:" >&2
         echo "  (cd core && ./gradlew :app:cli:shadowJar -q)" >&2
         exit 1
@@ -139,7 +139,7 @@ for cand in "${UNIDRIVE_JAVA:-}" "$(command -v java || true)" /usr/lib/jvm/*/bin
     fi
 done
 if [[ "${java_ok}" == "0" ]]; then
-    echo "WARNING: no Java 25+ runtime found; unidrive will not start until one is installed" >&2
+    echo "WARNING: no Java 25+ runtime found; Universal Drive will not start until one is installed" >&2
     echo "         (Debian/Ubuntu: sudo apt install openjdk-25-jre-headless) or UNIDRIVE_JAVA is set." >&2
 fi
 
@@ -243,7 +243,7 @@ echo "  ${INSTALL_BIN}/unidrive"
     printf '[general]\ndefault_profile = "train"\n\n[providers.train]\ntype = "localfs"\nmode = "mirror"\nsync_root = "%s"\nroot_path = "%s"\n' \
         "${TRAIN_DIR}/sync" "${TRAIN_DIR}/remote" > "${TRAIN_DIR}/cfg/config.toml" &&
     { timeout 120 "${INSTALL_BIN}/unidrive" -c "${TRAIN_DIR}/cfg" sync --dry-run >/dev/null 2>&1 </dev/null || true; }
-) || echo "WARNING: startup-cache training failed; the first real unidrive command trains the cache instead" >&2
+) || echo "WARNING: startup-cache training failed; the first real command trains the cache instead" >&2
 
 # Log directory
 mkdir -p "${LOG_DIR}"

@@ -12,7 +12,9 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.PermanentDownloadFailureException
+import org.krost.unidrive.PermanentUploadFailureException
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.SharedItemReadOnlyException
 import java.net.URLDecoder
 import java.nio.file.Files
 import java.nio.file.Path
@@ -294,66 +296,64 @@ class SharedWithMeAddressingTest {
             assertTrue(requests.none { it.method.value == "PATCH" }, "requests were $requests")
         }
 
+    // gkrost/universal-drive-core#1588: the engine no longer sees the other drive's state (#1527), so an upload through a stored
+    // shared id is refused before any request, with a stable token; nothing is written to someone else's drive.
     @Test
-    fun `a small update of a shared file replaces it in place in the remote drive and keeps the shared id`() =
+    fun `an update of a shared file is refused with shared_item_read_only before any request`() =
         runTest {
             for (shape in shapes) {
                 val id = storedFileId(shape)
-                val requests = mutableListOf<Recorded>()
-                val engine =
-                    MockEngine { request ->
-                        val path = decodedPath(request)
-                        requests += Recorded(request.method, path, bodyOf(request), mapOf("If-Match" to (request.headers[HttpHeaders.IfMatch] ?: "")))
-                        // The drive answers with the item's own id, not the shared one.
-                        respond(
-                            """{"id":"${shape.fileItemId}","name":"f.bin","size":5,"eTag":"etag-now","file":{}}""",
-                            HttpStatusCode.OK,
-                            jsonHeaders,
-                        )
-                    }
-                val provider = providerWith(engine)
-                val local = tempDir().resolve("f.bin").also { Files.write(it, "world".toByteArray()) }
+                for ((name, size) in listOf("small.bin" to 5, "big.bin" to 4 * 1024 * 1024 + 1)) {
+                    val requests = mutableListOf<Recorded>()
+                    val engine =
+                        MockEngine { request ->
+                            requests += Recorded(request.method, decodedPath(request), "", emptyMap())
+                            respond("""{"id":"${shape.fileItemId}","name":"$name","size":1,"eTag":"e1","file":{}}""", HttpStatusCode.OK, jsonHeaders)
+                        }
+                    val provider = providerWith(engine)
+                    val local = tempDir().resolve(name).also { Files.write(it, ByteArray(size)) }
 
-                val uploaded = provider.upload(local, "/Shared/f.bin", existingRemoteId = id)
+                    val refused = assertFailsWith<SharedItemReadOnlyException>("${shape.name} $name") { provider.upload(local, "/Shared/$name", existingRemoteId = id) }
 
-                val itemPath = "/v1.0/drives/${shape.fileDriveId}/items/${shape.fileItemId}"
-                val put = requests.single { it.method == HttpMethod.Put }
-                assertEquals("$itemPath/content", put.path, shape.name)
-                assertEquals("etag-now", put.headers["If-Match"], "${shape.name}: the update is guarded by the item's eTag")
-                assertEquals(listOf(itemPath), requests.filter { it.method.value == "PATCH" }.map { it.path }, shape.name)
-                assertTrue(requests.none { it.path.contains("/me/drive") }, "${shape.name}: requests were $requests")
-                assertEquals(id, uploaded.id, shape.name)
-                assertEquals("/Shared/f.bin", uploaded.path, shape.name)
+                    assertEquals("shared_item_read_only", refused.message, "${shape.name} $name")
+                    assertEquals(SharedItemReadOnlyException.REASON, "shared_item_read_only")
+                    val permanent: PermanentUploadFailureException = refused // permanent: no retry ladder
+                    assertEquals("shared_item_read_only", permanent.message)
+                    assertTrue(requests.isEmpty(), "${shape.name} $name: requests were $requests")
+                    assertEquals(size.toLong(), Files.size(local), "the local file is left as it is")
+                }
             }
         }
 
     @Test
-    fun `a large update of a shared file opens its upload session in the remote drive`() =
+    fun `a shared id of the earlier single-part shape is refused as read-only too, without a request`() =
         runTest {
-            val shape = shapes[1]
-            val id = storedFileId(shape)
+            val requests = mutableListOf<Recorded>()
+            val provider = providerWith(MockEngine { request -> requests += Recorded(request.method, decodedPath(request), "", emptyMap()); respond("{}", HttpStatusCode.OK, jsonHeaders) })
+            val local = tempDir().resolve("f.bin").also { Files.write(it, "world".toByteArray()) }
+
+            assertFailsWith<SharedItemReadOnlyException> { provider.upload(local, "/Shared/f.bin", existingRemoteId = "shared:LEGACYID") }
+
+            assertTrue(requests.isEmpty(), "requests were $requests")
+        }
+
+    @Test
+    fun `a plain update of the same shape still uploads in the own drive`() =
+        runTest {
             val requests = mutableListOf<Recorded>()
             val engine =
                 MockEngine { request ->
-                    val path = decodedPath(request)
-                    requests += Recorded(request.method, path, "", emptyMap())
-                    when {
-                        path.endsWith("/createUploadSession") ->
-                            respond("""{"uploadUrl":"https://upload.example/session-1","expirationDateTime":"2099-01-01T00:00:00Z"}""", HttpStatusCode.OK, jsonHeaders)
-                        request.url.host == "upload.example" ->
-                            respond("""{"id":"${shape.fileItemId}","name":"big.bin","size":4194305,"file":{}}""", HttpStatusCode.OK, jsonHeaders)
-                        else -> respond("""{"id":"${shape.fileItemId}","name":"big.bin","size":1,"eTag":"e1","file":{}}""", HttpStatusCode.OK, jsonHeaders)
-                    }
+                    requests += Recorded(request.method, decodedPath(request), "", emptyMap())
+                    respond("""{"id":"ITEM1","name":"f.bin","size":5,"eTag":"etag-now","file":{}}""", HttpStatusCode.OK, jsonHeaders)
                 }
             val provider = providerWith(engine)
-            val local = tempDir().resolve("big.bin").also { Files.write(it, ByteArray(4 * 1024 * 1024 + 1)) }
+            val local = tempDir().resolve("f.bin").also { Files.write(it, "world".toByteArray()) }
 
-            val uploaded = provider.upload(local, "/Shared/big.bin", existingRemoteId = id)
+            val uploaded = provider.upload(local, "/Docs/f.bin", existingRemoteId = "ITEM1")
 
-            val session = requests.single { it.path.endsWith("/createUploadSession") }
-            assertEquals("/v1.0/drives/${shape.fileDriveId}/items/${shape.fileItemId}/createUploadSession", session.path)
-            assertTrue(requests.none { it.path.contains("/me/drive") }, "requests were $requests")
-            assertEquals(id, uploaded.id)
+            assertEquals("ITEM1", uploaded.id)
+            assertTrue(requests.any { it.method == HttpMethod.Put }, "requests were $requests")
+            assertTrue(requests.none { it.path.contains("/drives/") }, "requests were $requests")
         }
 
     @Test

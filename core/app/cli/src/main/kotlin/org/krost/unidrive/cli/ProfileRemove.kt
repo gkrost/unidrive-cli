@@ -75,7 +75,7 @@ internal class RemoveGuard(
  * as kept. Nothing it returns or throws carries a secret, only names and counts.
  */
 internal object ProfileRemover {
-    /** Who holds a profile: nobody, a daemon (the socket answers or the lock says so), or another unidrive process. Shared by `logout`. */
+    /** Who holds a profile: nobody, a daemon (the socket answers or the lock says so), or another Universal Drive process. Shared by `logout`. */
     internal enum class Holder { NONE, DAEMON, OTHER }
 
     /** What [remove] did. */
@@ -126,7 +126,7 @@ internal object ProfileRemover {
         stop: Boolean,
     ) {
         if (holder == Holder.OTHER) {
-            throw LifecycleError("profile_in_use", "profile '$name' is in use by another unidrive process; stop it first")
+            throw LifecycleError("profile_in_use", "profile '$name' is in use by another Universal Drive process; stop it first")
         }
         if (holder == Holder.DAEMON && !stop) {
             throw LifecycleError("daemon_running", "a daemon is running for profile '$name'; stop it first, or run again with --stop")
@@ -211,7 +211,7 @@ internal object ProfileRemover {
         }
     }
 
-    /** Who holds [profileDir]: nobody, a daemon (shared with `logout`, which hands a sign-out to it), or another unidrive process. */
+    /** Who holds [profileDir]: nobody, a daemon (shared with `logout`, which hands a sign-out to it), or another Universal Drive process. */
     internal fun holderOf(
         profileDir: Path,
         socket: Path,
@@ -281,7 +281,7 @@ internal object ProfileRemover {
         val dirExists = Files.isDirectory(profileDir)
         val guarded = dirExists && guard.tryLock(ProcessLock.Mode.SYNC)
         if (dirExists && !guarded) {
-            throw LifecycleError("profile_in_use", "profile '$name' was taken by another unidrive process; nothing was removed")
+            throw LifecycleError("profile_in_use", "profile '$name' was taken by another Universal Drive process; nothing was removed")
         }
 
         val warnings = mutableListOf<String>()

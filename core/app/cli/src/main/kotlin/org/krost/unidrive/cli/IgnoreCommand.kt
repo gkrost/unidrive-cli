@@ -24,6 +24,7 @@ import picocli.CommandLine.Parameters
 import picocli.CommandLine.ParentCommand
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.concurrent.Callable
@@ -33,9 +34,10 @@ import java.util.concurrent.Callable
  * not. The answer is the `ignore.explain` reply in its own shape — `excluded`, `ignored`, `layer`, the deciding rule's
  * `file`, `line` and `pattern`, `decided_at`, `reason` and `exclude_pattern` — because it is that reply: with a daemon
  * the command sends the read verb and prints what it answers, without one it runs the same [IgnoreRpcHandler] over the
- * rules where this profile keeps them. A path outside the profile's root is refused (`outside_profile`, a usage error);
- * `is_dir` comes from the file system when the path exists. An `exclude_patterns` match is `excluded` beside an
- * `exclude_pattern`, never a layer.
+ * rules where this profile keeps them. A path outside the profile's root is refused (`outside_profile`, a usage error),
+ * as is one this file system cannot parse (`invalid_path`); `is_dir` comes from the file system when the path exists,
+ * else (without a daemon) from state.db's row. An `exclude_patterns` match is `excluded` beside an `exclude_pattern`,
+ * never a layer.
  */
 @Command(
     name = "ignore",
@@ -111,23 +113,37 @@ class IgnoreCommand {
 /** A usage error exits 2 (as picocli's own usage errors do). */
 internal const val USAGE_EXIT: Int = 2
 
-// [rawPath] under [root] as the engine's logical path; outside the root is a usage refusal, for the command answers
-// one profile only and a verdict for another tree would be about rules the profile never reads.
-private fun logicalPathInsideProfileRoot(
+// A path of the profile's root: the engine's logical path and the local path it names.
+private class RootPath(
+    val logical: String,
+    val local: Path,
+)
+
+// [rawPath] under [root]; outside the root is a usage refusal, for the command answers one profile only and a verdict
+// for another tree would be about rules the profile never reads. A spelling this file system cannot parse (a NUL, or
+// `|` on Windows) is the caller's mistake too. The root may be named through a link while the path comes physical (a
+// working directory inside the link resolves to it), or the other way round: lexically first, then by real paths.
+private fun pathInsideProfileRoot(
     root: Path,
     rawPath: String,
-): String {
+): RootPath {
+    val local =
+        try {
+            Paths.get(rawPath).toAbsolutePath().normalize()
+        } catch (e: InvalidPathException) {
+            throw LifecycleError("invalid_path", "the path cannot be read as a local path: ${e.reason}", e, exitCode = USAGE_EXIT)
+        }
     val base = root.toAbsolutePath().normalize()
-    val local = Paths.get(rawPath).toAbsolutePath().normalize()
-    if (!local.startsWith(base)) {
+    val (from, to) = if (local.startsWith(base)) base to local else realPathOf(base) to realPathOf(local)
+    if (!to.startsWith(from)) {
         throw LifecycleError(
             "outside_profile",
             "'$rawPath' is outside the profile's root ($base); ignore check answers for the paths of one profile",
             exitCode = USAGE_EXIT,
         )
     }
-    val relative = base.relativize(local).toString().replace('\\', '/')
-    return if (relative.isEmpty()) "/" else "/$relative"
+    val relative = from.relativize(to).toString().replace('\\', '/')
+    return RootPath(if (relative.isEmpty()) "/" else "/$relative", local)
 }
 
 /**
@@ -146,6 +162,7 @@ internal class IgnoreCheckAnswer(
         val file = verdict.textMember("file")
         val line = verdict.literalMember("line")
         val excluded = verdict.textMember("excluded") == "true"
+        val ignored = verdict.textMember("ignored") == "true"
         val reason = verdict.textMember("reason")
         val where =
             when {
@@ -156,12 +173,12 @@ internal class IgnoreCheckAnswer(
         return when {
             !excluded && pattern == null -> "$path: not ignored"
             !excluded -> "$path: not ignored (\"$pattern\" in $where decides)"
+            !ignored -> "$path: kept local by the exclude pattern \"${verdict.textMember("exclude_pattern")}\""
             reason != null -> "$path: kept local (the rule file $file cannot be read: $reason)"
-            pattern != null -> {
+            else -> {
                 val matched = verdict.textMember("decided_at")?.takeIf { it != path }?.let { ", matched $it" } ?: ""
                 "$path: ignored by \"$pattern\" ($where$matched)"
             }
-            else -> "$path: kept local by the exclude pattern \"${verdict.textMember("exclude_pattern")}\""
         }
     }
 }
@@ -179,9 +196,11 @@ private fun ignoreCheckAnswer(
             exitCode = main.MODE_REFUSAL_EXIT,
         )
     }
-    val logical = logicalPathInsideProfileRoot(profile.syncRoot, rawPath)
-    // A path that exists on disk says what it is; a missing one is asked as a file (the verb's default).
-    val isDir = Files.isDirectory(Paths.get(rawPath).toAbsolutePath().normalize())
+    val asked = pathInsideProfileRoot(profile.syncRoot, rawPath)
+    val logical = asked.logical
+    // A path that exists on disk says what it is; a missing one is asked as a file (the verb's default) unless the
+    // rows know it as a folder (the daemonless route).
+    val isDir = Files.isDirectory(asked.local)
     val socket = IgnoreCommand.Hooks.socketPath(profile.name)
     if (daemonHoldsLock(main.providerConfigDir()) && Files.exists(socket)) {
         return verdictFromDaemon(IpcEndpoint(socket, main.providerConfigDir(), profile.name), profile.name, logical, isDir)
@@ -224,13 +243,18 @@ private fun notAnswering(profileName: String): LifecycleError =
         "the profile's daemon holds the profile but does not answer; check it with `unidrive -p $profileName daemon status`",
     )
 
-// A refusal of the verdict handler (invalid_path, ...): a path the engine cannot ask about — a usage error.
-private fun throwHandlerRefusal(json: JsonObject): Nothing =
-    throw LifecycleError(
-        json.textMember("error") ?: "unknown",
-        "the path cannot be asked about: ${json.textMember("error")}",
-        exitCode = USAGE_EXIT,
-    )
+// The verdict handler's refusals of the request itself: a path the engine cannot ask about — a usage error.
+private val REQUEST_REFUSALS = setOf("missing_path", "invalid_path", "invalid_is_dir")
+
+// A refusal in place of a verdict. The handler's request refusals exit 2; anything else a daemon answers (a verb it
+// does not serve, ...) is a failure, exit 1, with the daemon's own token.
+private fun throwHandlerRefusal(json: JsonObject): Nothing {
+    val error = json.textMember("error") ?: "unknown"
+    if (error in REQUEST_REFUSALS) {
+        throw LifecycleError(error, "the path cannot be asked about: $error", exitCode = USAGE_EXIT)
+    }
+    throw LifecycleError(error, "the daemon refused the question: $error")
+}
 
 // No daemon: the same handler the daemon's verb runs, over the rules where this profile keeps them — a mirror reads
 // them from its sync root, a mount from its hydration cache and kept copies, with state.db saying which rule files the
@@ -273,7 +297,7 @@ private fun verdictFromLocalRules(
         val request =
             buildJsonObject {
                 put("path", logical)
-                put("is_dir", isDir)
+                put("is_dir", isDir || db?.getEntry(logical)?.isFolder == true)
             }.toString()
         val json =
             handler.explain(request).asJsonObjectOrNull()

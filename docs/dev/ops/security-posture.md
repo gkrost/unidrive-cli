@@ -4,7 +4,7 @@ Read-only advisory audit of the repository's GitHub security configuration, take
 after the repo became public. **No GitHub setting and no code were changed.** This
 document is recommendations only; acting on any item is a deliberate, separate decision.
 
-This repo is a public, JVM (Kotlin) Gradle multi-module project: the UniDrive sync
+This repo is a public, JVM (Kotlin) Gradle multi-module project: the Universal Drive sync
 core plus daemon, CLI, and provider modules (OneDrive, Internxt). It talks to cloud
 providers over OAuth/HTTP and therefore handles credentials and tokens — integration
 tests can run against real provider tokens, gated by `UNIDRIVE_INTEGRATION_TESTS`.

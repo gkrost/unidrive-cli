@@ -223,11 +223,22 @@ class S3Api(
     }
 
     /** The object at [key], or null when there is none. */
-    suspend fun head(key: String): S3Object? {
+    suspend fun head(key: String): S3Object? = headKeeping(key)?.first
+
+    /**
+     * [head], with the headers a copy of the object onto itself must send again to keep it as it is (#968): its user metadata
+     * (`x-amz-meta-*`, names lower-cased), its content headers, its storage class and its SSE-S3 encryption; a REPLACE copy
+     * keeps none of them.
+     */
+    suspend fun headKeeping(key: String): Pair<S3Object, Map<String, String>>? {
         S3Keys.requireAddressable(key)
         val response = send(HttpMethod.Head, key)
         if (response.status.value == 404) return null
         requireOk(response)
+        val kept =
+            response.headers.entries().mapNotNull { (name, values) ->
+                name.lowercase().takeIf { it.startsWith("x-amz-meta-") || it in SELF_COPY_HEADERS }?.let { it to values.first() }
+            }.toMap()
         return S3Object(
             key = key,
             etag = response.headers["ETag"]?.trim('"'),
@@ -239,7 +250,7 @@ class S3Api(
                 response.headers["x-amz-server-side-encryption-customer-algorithm"] != null,
             encryptionKnown = true,
             proofSha256 = response.headers["x-amz-meta-" + FrozenNames.S3_SHA256_METADATA_KEY],
-        )
+        ) to kept
     }
 
     // ── content ──
@@ -506,6 +517,28 @@ class S3Api(
         val root = xml(requireOk(response).bodyAsText())
         if (root.tagName == "Error") throw S3Exception("S3 copy of '$sourceKey' failed: ${root.text("Message")}", 200, root.text("Code") ?: "")
         return root.text("ETag")?.trim('"')
+    }
+
+    /**
+     * Copies [key] onto itself with [headers] in place of its metadata (`x-amz-metadata-directive: REPLACE`, #968): one
+     * server-side request, no bytes sent. While [ifMatch] is given, only the version it names is copied
+     * (`x-amz-copy-source-if-match`; a 412 is a [RemoteConflictException]). [contentType] rides on the empty body, where the
+     * client keeps that header. Answers the copy's ETag and Last-Modified (whole seconds), each null when the answer has none.
+     */
+    suspend fun copyOntoItself(
+        key: String,
+        ifMatch: String?,
+        headers: Map<String, String>,
+        contentType: io.ktor.http.ContentType?,
+    ): Pair<String?, Instant?> {
+        S3Keys.requireAddressable(key)
+        val copyHeaders =
+            headers + mapOf("x-amz-copy-source" to copySource(key), "x-amz-metadata-directive" to "REPLACE") +
+                listOfNotNull(ifMatch?.let { "x-amz-copy-source-if-match" to "\"$it\"" })
+        val body = contentType?.let { type -> { io.ktor.http.content.ByteArrayContent(ByteArray(0), type) } }
+        val root = xml(requireOk(send(HttpMethod.Put, key, emptyList(), copyHeaders, body = body), "copy").bodyAsText())
+        if (root.tagName == "Error") throw S3Exception("S3 copy of '$key' onto itself failed: ${root.text("Message")}", 200, root.text("Code") ?: "")
+        return root.text("ETag")?.trim('"') to root.text("LastModified")?.let(::parseIso)
     }
 
     /** Deletes [key]; a key that is not there is deleted already. */
@@ -805,6 +838,15 @@ class S3Api(
 
     companion object {
         const val MTIME_HEADER = "x-amz-meta-mtime"
+
+        // The headers of an object besides its user metadata that a copy onto itself with REPLACE must name again (#968).
+        // Content-Type is among them; it rides on the request's body ([copyOntoItself]). The SSE-S3 encryption too: a copy
+        // that names none takes the bucket's default, which may be none (a KMS or customer key is refused before the copy).
+        private val SELF_COPY_HEADERS =
+            setOf(
+                "content-type", "content-encoding", "content-disposition", "content-language", "cache-control", "expires", "x-amz-storage-class",
+                "x-amz-website-redirect-location", "x-amz-server-side-encryption",
+            )
         const val MAX_BATCH_DELETE = 1000
         const val MAX_CONCURRENCY = 16
         private const val MAX_ATTEMPTS = 5

@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * on the main thread, and halts as soon as the last hook returns. `sync` had two hooks: one released the profile lock,
  * the other (under --watch) stopped the watcher and closed the IPC server and state.db. Neither waited for the pass,
  * so state.db was closed under writes still in flight (a transfer that had finished went unrecorded, and the next pass
- * saw it as a change again), and the lock could be gone before the database was closed: another unidrive process could
+ * saw it as a change again), and the lock could be gone before the database was closed: another Universal Drive process could
  * take the profile while this one still wrote.
  *
  * The hook now does it in one order, the shape of [DaemonRuntime.shutdownAndWait]:

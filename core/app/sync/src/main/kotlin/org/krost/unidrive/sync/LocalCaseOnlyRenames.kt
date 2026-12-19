@@ -1,6 +1,7 @@
 package org.krost.unidrive.sync
 
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.model.ChangeState
 import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
@@ -63,7 +64,7 @@ internal class LocalCaseOnlyRenames(
                 (a.path == path && a.isLocalCreate()) || (a.path == row.path && a is SyncAction.DeleteRemote)
             }
             actions.add(SyncAction.MoveRemote(path, row.path, row.remoteId!!, remoteTarget = remoteTarget(path)))
-            log.info("#309: {} renamed to {} only in case: one remote move", row.path, path)
+            LogPath.info(log, "#309: {} renamed to {} only in case: one remote move", LogPath.hashed(row.path), LogPath.hashed(path))
         }
         return covered
     }

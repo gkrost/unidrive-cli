@@ -579,6 +579,33 @@ class XtraEncryptedProviderTest {
         assertTrue(answer.reason.contains("X-tra"), answer.reason)
     }
 
+    // #968: the inner provider would answer the ciphertext's item for a time change; the layer neither lists the capability
+    // nor hands the change on, so the time rides the next upload.
+    @Test
+    fun `a time change is unsupported and never reaches the stored object`() {
+        val tmpDir = TestScratch.directory("xtra-provider-test")
+        var reached = false
+        val supporting = object : CloudProvider by FakeCloudProvider() {
+            override fun capabilities(): Set<org.krost.unidrive.Capability> = setOf(org.krost.unidrive.Capability.SetModifiedTime)
+
+            override suspend fun setModifiedTime(
+                remoteId: String,
+                remotePath: String,
+                modified: java.time.Instant,
+                ifMatch: String?,
+            ): CapabilityResult<org.krost.unidrive.CloudItem> {
+                reached = true
+                error("not reached")
+            }
+        }
+        val xtra = provider(supporting, keys(tmpDir))
+
+        val answer = kotlinx.coroutines.runBlocking { xtra.setModifiedTime("id", "/a.txt", java.time.Instant.EPOCH, null) }
+        assertTrue(answer is CapabilityResult.Unsupported, "$answer")
+        assertTrue(org.krost.unidrive.Capability.SetModifiedTime !in xtra.capabilities())
+        assertTrue(!reached)
+    }
+
     // ── The age-v1 algorithm (xtra_algorithm = "age-v1", AgeV1Strategy) through the same decorator ──
 
     // An age-v1 profile owns no RSA material at all: no key file is generated here, none may be demanded —

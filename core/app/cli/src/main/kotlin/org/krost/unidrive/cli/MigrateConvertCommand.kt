@@ -385,7 +385,7 @@ internal object LegacyConversion {
                 }
             }
             is LockPidReadResult.Malformed -> {
-                System.err.println("Error: the profile lock sidecar is malformed ('${lock.raw.take(60)}') — remove it after checking no unidrive process runs for this profile.")
+                System.err.println("Error: the profile lock sidecar is malformed ('${lock.raw.take(60)}') — remove it after checking no Universal Drive process runs for this profile.")
                 return 1
             }
             LockPidReadResult.Absent -> Unit
