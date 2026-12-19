@@ -113,6 +113,7 @@ class HydrationErrorTest {
             is HydrationError.BlockedByParent -> "blocked_by_parent"
             is HydrationError.ParentGone -> "parent_gone"
             is HydrationError.PlanLimit -> "plan_limit"
+            HydrationError.SharedItemReadOnly -> "shared_item_read_only"
             is HydrationError.SpaceDeferred -> "space_deferred"
             HydrationError.Paused -> "paused"
             HydrationError.VersionChanged -> "version_changed"
@@ -137,6 +138,12 @@ class HydrationErrorTest {
         assertEquals(HydrationError.PlanLimit("upgrade your plan"), HydrationError.PlanLimit.parse("plan_limit: upgrade your plan"))
         assertEquals(HydrationError.PlanLimit(null), HydrationError.PlanLimit.parse("plan_limit"))
         assertEquals(null, HydrationError.PlanLimit.parse("plan_limits"))
+    }
+
+    @Test
+    fun `shared item read only carries the stable bare shared_item_read_only token`() {
+        assertEquals("shared_item_read_only", HydrationError.SharedItemReadOnly.message)
+        assertEquals("shared_item_read_only", HydrationError.SharedItemReadOnly.toWire().error)
     }
 
     // The trash namespace is read-only: every verb that would write answers this, and list says it beforehand.

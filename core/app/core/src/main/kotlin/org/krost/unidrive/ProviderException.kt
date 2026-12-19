@@ -159,6 +159,22 @@ open class PermanentUploadFailureException(
 ) : ProviderException(message, cause, requestId)
 
 /**
+ * gkrost/universal-drive-core#1588: the upload would write to an item that lives in someone else's drive (OneDrive: the
+ * existing remote id is a stored `shared:` id). The engine no longer enumerates shared items (#1527), so it cannot see their
+ * remote state, and a stored shared row is never uploaded to or deleted. Refused before any request is sent, with the stable
+ * token [REASON] (also the exception's message, so the mirror's stored refusal and the log carry exactly the token); the local
+ * file stays as it is. Permanent for the content: no retry ladder, and the same bytes are not offered again.
+ */
+open class SharedItemReadOnlyException(
+    message: String = REASON,
+) : PermanentUploadFailureException(message) {
+    companion object {
+        /** The stable token of this refusal: the stored refusal's reason and the wire token of the mount. */
+        const val REASON = "shared_item_read_only"
+    }
+}
+
+/**
  * #1352: the provider refuses the upload because the shard URL it would use is not https — the server's
  * property, not the bytes'. The engine stamps it with the retry deadline a plan-limit refusal gets, so it
  * lifts without a change of the file once the server serves https again.

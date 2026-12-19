@@ -1418,7 +1418,7 @@ class HydrationImpl(
         val err = refusalError(e)
         val reason = if (err is HydrationError.Generic) e.message ?: "refused" else err.message
         refusalStamp(cachePath)?.let { stamp ->
-            val retryAt = if (err is HydrationError.ParentGone) Long.MAX_VALUE else System.currentTimeMillis() + UPLOAD_REFUSAL_RETRY_AFTER_MS
+            val retryAt = if (err is HydrationError.ParentGone || err is HydrationError.SharedItemReadOnly) Long.MAX_VALUE else System.currentTimeMillis() + UPLOAD_REFUSAL_RETRY_AFTER_MS
             runCatching { stateDb.markUploadRefused(path, "$stamp|$retryAt|$reason", keepCloudBaseline = true) }
         }
         stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
