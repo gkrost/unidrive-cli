@@ -278,7 +278,7 @@ class InternxtApiServiceTest {
     fun `UD-368 createFoldersBatch rejects more than 5 items (server cap)`() =
         kotlinx.coroutines.test.runTest {
             val service = mkService()
-            val tooMany = (1..6).map { "name-$it" to "enc-$it" }
+            val tooMany = (1..6).map { "name-$it" }
             try {
                 service.createFoldersBatch("parent-uuid", tooMany)
                 kotlin.test.fail("expected IllegalArgumentException")
@@ -580,7 +580,7 @@ class InternxtApiServiceTest {
 
             assertEquals(0L, budget.currentSpacingMs(), "pre-call: steady-state fast path")
             try {
-                service.createFolder("parent-uuid", "name", "encrypted-name")
+                service.createFolder("parent-uuid", "name")
                 kotlin.test.fail("expected InternxtApiException 503")
             } catch (e: InternxtApiException) {
                 assertEquals(503, e.statusCode)
@@ -1104,7 +1104,7 @@ class InternxtApiServiceTest {
                     httpClient = io.ktor.client.HttpClient(engine),
                 )
 
-            val folder = service.createFolder("parent-uuid", "name", "encrypted-name")
+            val folder = service.createFolder("parent-uuid", "name")
 
             assertEquals("folder-uuid", folder.uuid, "post-refresh replay returns the 200 payload")
             assertEquals(2, httpCallCount.get(), "exactly two HTTP attempts: original 401 + replayed 200")
