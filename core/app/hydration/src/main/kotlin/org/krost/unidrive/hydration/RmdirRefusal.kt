@@ -5,6 +5,8 @@ import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.FolderNotEmptyException
 import org.krost.unidrive.engine.RemoteErrors
+import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.EntryStatus
 import org.krost.unidrive.sync.model.SyncEntry
@@ -55,6 +57,34 @@ internal fun unobservedChild(
     if (row == null) UnobservedChildException.UNOBSERVED else UnobservedChildException.CHANGED,
     child.path,
 )
+
+// gkrost/universal-drive-core#1385 proposal 2: the refusal of a listed [child] the rows do not account for ([unobservedChild]).
+// A live child that holds no row under any status had no end to its refusal: no later delta delivers an item whose change was
+// delivered once and not adopted (an abandoned upload session's empty placeholder), so each retry met the same listing. It gets
+// its row here, as the scan writes one, and the delete still refuses: the client has not seen the child, and the #717 window
+// (the row is indexed after the folder's last whole listing) keeps refusing until the client lists the folder again. The
+// delete it sends after that listing compares the child with its row and completes. Only where a whole listing of the folder
+// is on record: without one the window has nothing to compare the row with, and the next delete would take the child unseen;
+// the refusal then stands as before, and the client's first whole listing of the folder arms the window. A child with a row
+// (changed, or held DELETED or TRASHED) is refused as before.
+internal fun refusedChild(
+    child: CloudItem,
+    row: SyncEntry?,
+    siblings: List<CloudItem>,
+    folderPath: String,
+    db: StateDatabase,
+    folders: LiveFolderList,
+    log: Logger,
+): UnobservedChildException {
+    val rowless = row == null && db.recovery.getEntryByRemoteIdAnyStatus(child.id) == null
+    val windowArmed = folders.lastWholeListing(PathNormalizer.nfc(folderPath)) != null
+    if (rowless && windowArmed && folders.indexUnobserved(child, siblings)) {
+        val line = "#1385: {} is live in the cloud and held no row; it has one now, and a fresh whole listing of {} lets the folder delete through"
+        log.info(line, LogPath.of(child.path), LogPath.of(folderPath))
+        log.debug(line, child.path, folderPath)
+    }
+    return unobservedChild(child, row)
+}
 
 // gkrost/unidrive-cli#717: the window between a client's comparison of the folder's cloud contents with the engine's
 // listing and the rmdir that comparison blesses. A row in [rowsBelow] that a delta indexed after [listedAt] — when
