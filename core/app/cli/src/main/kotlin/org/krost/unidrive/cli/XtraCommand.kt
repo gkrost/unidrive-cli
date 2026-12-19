@@ -711,7 +711,7 @@ private fun configuredRootHolding(
 }
 
 // The real path of the deepest existing ancestor plus the rest, which is how Files.createDirectories will follow it.
-private fun realPathOf(path: java.nio.file.Path): java.nio.file.Path {
+internal fun realPathOf(path: java.nio.file.Path): java.nio.file.Path {
     val absolute = path.toAbsolutePath()
     var existing: java.nio.file.Path? = absolute
     while (existing != null && !Files.exists(existing)) existing = existing.parent
