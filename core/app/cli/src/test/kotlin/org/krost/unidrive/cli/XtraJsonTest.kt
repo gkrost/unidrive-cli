@@ -258,6 +258,17 @@ class XtraJsonTest {
     }
 
     @Test
+    fun export_for_a_profile_without_an_anchor_is_presence_refused_with_reason_presence_not_enrolled() {
+        writeConfig("destructive", helper = true)
+        presence.mustNotBeCalled()
+        XtraSymmetricKeyStore(symKey).generate(pass.toCharArray())
+        assertEquals(1, run("xtra", "export-key", "--json", "--output", backup.toString()))
+        val obj = assertRefused("presence_refused")
+        assertEquals(JsonPrimitive("presence_not_enrolled"), obj["reason"])
+        assertFalse(Files.exists(backup.resolve("xtra-sym.key")))
+    }
+
+    @Test
     fun export_refuses_an_algorithm_that_has_its_own_verb() {
         assertEquals(1, run("xtra", "export-key", "--json", "--algorithm", "age-v1", "--output", backup.toString()))
         assertRefused("invalid_request")
