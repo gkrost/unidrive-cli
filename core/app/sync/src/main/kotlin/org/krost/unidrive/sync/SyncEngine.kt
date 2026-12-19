@@ -1722,7 +1722,7 @@ open class SyncEngine(
                                                 },
                                                 failed = {
                                                     if (action in bytesInPassTwo && deferredStreak.failed()) {
-                                                        LogPath.error(log, "Stopping sync pass: {} (last on {}) — treating as upstream outage", LogPath.atDebug(deferredStreak.failure?.message), LogPath.hashed(action.path))
+                                                        LogPath.error(log, "Stopping sync pass: {} (last on {}) — treating as upstream outage", deferredStreak.failure?.message, LogPath.hashed(action.path))
                                                         this@coroutineScope.cancel()
                                                     }
                                                 },
