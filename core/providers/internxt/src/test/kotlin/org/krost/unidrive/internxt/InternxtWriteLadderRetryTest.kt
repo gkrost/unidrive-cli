@@ -189,7 +189,7 @@ class InternxtWriteLadderRetryTest {
                 }
             val api = service(engine)
             try {
-                val folder = api.createFolder("parent-uuid", "Ladder", "enc-name")
+                val folder = api.createFolder("parent-uuid", "Ladder")
                 assertEquals("folder-new", folder.uuid)
                 assertEquals(3, requests.get(), "both 5xx were retried")
             } finally {
@@ -258,7 +258,7 @@ class InternxtWriteLadderRetryTest {
                     }
                 val api = service(engine)
                 try {
-                    val e = assertFailsWith<InternxtApiException> { api.createFolder("parent-uuid", "Ladder", "enc-name") }
+                    val e = assertFailsWith<InternxtApiException> { api.createFolder("parent-uuid", "Ladder") }
                     assertEquals(status.value, e.statusCode, "$status surfaces as itself")
                     assertEquals(1, requests.get(), "$status is answered once, never retried")
                 } finally {
@@ -288,7 +288,7 @@ class InternxtWriteLadderRetryTest {
                 }
             val api = service(engine)
             try {
-                val folders = api.createFoldersBatch("parent-uuid", listOf("B1" to "enc-1", "B2" to "enc-2"))
+                val folders = api.createFoldersBatch("parent-uuid", listOf("B1", "B2"))
                 assertEquals(listOf("folder-b1", "folder-b2"), folders.map { it.uuid })
                 assertEquals(2, requests.get(), "the batch was retried once")
             } finally {
