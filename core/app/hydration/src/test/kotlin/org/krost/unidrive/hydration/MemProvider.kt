@@ -201,6 +201,13 @@ internal class MemProvider : CloudProvider {
         items.remove(remotePath)
     }
 
+    // When set, a delete by id goes by the key the id names, as S3's does (its id is the object's key), not by the path.
+    @Volatile var deleteByKeyId = false
+
+    override suspend fun deleteById(remoteId: String, remotePath: String) {
+        delete(if (deleteByKeyId) remoteId.removePrefix("id-") else remotePath)
+    }
+
     // When set, createFolder throws it.
     @Volatile var createFolderFailure: Exception? = null
 
