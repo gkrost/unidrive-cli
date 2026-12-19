@@ -7,7 +7,6 @@ import org.krost.unidrive.sync.ConfigSecrets
 import org.krost.unidrive.sync.ProfileInfo
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.Vault
-import org.krost.unidrive.io.VAULT_PASSPHRASE_ENV
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -27,9 +26,7 @@ private val vaultStartLog = LoggerFactory.getLogger("org.krost.unidrive.cli.Daem
 /** The vault passphrase through the chain (env → systemd credential → unlock helper → console, issue#796). */
 internal fun Main.vaultPassphraseResolution(): PassphraseResolution =
     resolvePassphrase(
-        secretKind = "vault",
-        envName = VAULT_PASSPHRASE_ENV,
-        credentialName = FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS,
+        secret = PassphraseSecret.VAULT,
         configDir = baseConfigDir,
         helperConfig = rawGeneral().unlock_helper,
         prompt = "Vault passphrase: ",
@@ -51,7 +48,7 @@ internal fun Main.resolveDaemonVaultStart(
     if (!vault.exists()) {
         return DaemonVaultStart.Ready(emptyMap<String, Map<String, String>>().also { vaultDataCache = it })
     }
-    return when (val resolution = vaultPassphraseResolutionFor(general, vault.sealingMarked)) {
+    return when (val resolution = vaultPassphraseResolutionFor(general, vault.sealingMarked, profile)) {
         is PassphraseResolution.Secret ->
             DaemonVaultStart.Ready(readVaultForDaemon(vault, resolution.chars))
         is PassphraseResolution.Refused ->
@@ -77,18 +74,19 @@ internal fun Main.resolveDaemonVaultStart(
 }
 
 // vaultPassphraseResolution with the start's own [general]; the sources come from passphraseSourcesFactory, which a
-// test replaces to show that a headless start never reads a console.
+// test replaces to show that a headless start never reads a console. The start has a profile in hand, so the unlock
+// request names it and its origin (#1544); the name goes on the wire only when it is a valid profile name.
 private fun Main.vaultPassphraseResolutionFor(
     general: org.krost.unidrive.sync.RawGeneral,
     sealingMarked: Boolean,
+    profile: ProfileInfo,
 ): PassphraseResolution =
     resolvePassphrase(
-        secretKind = "vault",
-        envName = VAULT_PASSPHRASE_ENV,
-        credentialName = FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS,
+        secret = PassphraseSecret.VAULT,
         configDir = baseConfigDir,
         helperConfig = general.unlock_helper,
         prompt = "Vault passphrase: ",
+        context = UnlockHelper.RequestContext(profile = profile.name, origin = UnlockHelper.ORIGIN_DAEMON_START),
         sources = if (sealingMarked) passphraseSourcesFactory().withoutConsole() else passphraseSourcesFactory(),
     )
 
