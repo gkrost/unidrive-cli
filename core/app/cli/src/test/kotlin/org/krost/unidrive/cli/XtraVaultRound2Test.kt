@@ -139,7 +139,7 @@ class XtraVaultRound2Test {
         val credentials = Files.createDirectory(dir.resolve("credentials"))
         Files.writeString(credentials.resolve("unidrive-xtra-pass"), "from-credential\n")
         val calls = mutableListOf<String>()
-        val recordingHelper: (Path, String, Path) -> UnlockHelper.Result = { _, kind, _ ->
+        val recordingHelper: (Path, String, Path, UnlockHelper.RequestContext?) -> UnlockHelper.Result = { _, kind, _, _ ->
             calls += kind
             UnlockHelper.Result.Secret(vaultPass.copyOf())
         }

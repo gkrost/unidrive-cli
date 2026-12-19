@@ -175,12 +175,14 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
   ([spec](docs/dev/specs/ipc-authentication.md), section 4a). The CLI has the unlock helper (`[general] unlock_helper`)
   sign a proof and attaches it to the guarded requests it sends; `profile remove`, `trash purge --remote`, the X-tra key
   exports, `relocate --delete-source` and `vault change-passphrase` ask for one under either setting. Without a proof the command is
-  refused (`presence_unavailable`, `presence_declined` or `presence_invalid`) and nothing is sent.
+  refused (`presence_unavailable`, `presence_declined` or `presence_invalid`) and nothing is sent; a profile with no presence
+  anchor enrolled is refused `presence_not_enrolled` instead (set one up, or turn `require_presence` off).
 - `mount` — start the Linux FUSE co-daemon for a profile ([`unidrive-mount-linux`](https://github.com/gkrost/unidrive-mount-linux)); needs a running `daemon run`
 - `migrate` — one-time conversion of a legacy profile to a fixed mirror or mount mode ([independent-profiles](docs/adr/independent-profiles.md)): `inventory` (read-only dry run), `convert --mode mount|mirror`, and `upload-quarantined` for the files a mount conversion set aside
 
 ### Storage
 - `ls` — list a remote folder (no recursion; `--live` forces a provider query, which can lag behind recent writes: see [Which view does `ls` show?](#which-view-does-ls-show))
+- `ignore check` — ask the upload ignore rules about one path of the profile's root: whether it is kept local (an ignore rule, the account rules, the built-in defaults or an `exclude_patterns` entry) and which rule file and line decided; `--json` prints the `ignore.explain` verdict as one JSON object. With the daemon running the answer is its own; without one the rules are read where the profile keeps them ([ignore rules](docs/user/ignore.md))
 - `get` — download file content (hydrate). On a mount profile the daemon fetches it into its cache (started first if it is not running); `get <folder>` fetches each file below it once
 - `pin / unpin` — add or remove an eager-download rule (glob pattern). On a mount profile the daemon keeps the matching files in its cache and downloads them at once (started first if it is not running); a pin past the cache budget warns. `unpin` with no daemon running removes the rule without starting one
 - `free` — dehydrate to sparse markers. On a mount profile the daemon drops its cache copy; a file that is open or transferring exits 75 and keeps it

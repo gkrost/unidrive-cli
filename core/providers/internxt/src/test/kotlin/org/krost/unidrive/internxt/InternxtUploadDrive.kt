@@ -30,6 +30,7 @@ internal fun rootedInternxtProvider(
     engine: MockEngine,
     keepOverwritten: Boolean = false,
     smallUploadMaxBytes: Long = SMALL_UPLOAD_MAX_BYTES,
+    crypto: InternxtCrypto = InternxtCrypto(),
     tune: (InternxtConfig) -> InternxtConfig = { it },
 ): InternxtProvider {
     val payload = Base64.getUrlEncoder().withoutPadding().encodeToString("""{"exp":9999999999}""".toByteArray())
@@ -46,6 +47,7 @@ internal fun rootedInternxtProvider(
                 bridgeUserId = "bridge-secret",
                 bucket = "6928426c1a2316b856c9ab81",
             ),
+        crypto = crypto,
         smallUploadMaxBytes = smallUploadMaxBytes,
     )
 }

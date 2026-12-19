@@ -70,14 +70,13 @@ internal suspend fun createFolderPastTrashLag(
     api: InternxtApiService,
     parentUuid: String,
     name: String,
-    encryptedName: String,
     log: org.slf4j.Logger,
     ambiguous: (Int) -> Nothing,
 ): InternxtFolder {
     var attempt = 0
     while (true) {
         try {
-            return api.createFolder(parentUuid, name, encryptedName)
+            return api.createFolder(parentUuid, name)
         } catch (e: InternxtApiException) {
             if (e.statusCode != 409) throw e
             // UD-317: the child name is sanitised before matching; a trashed twin is never adopted.
