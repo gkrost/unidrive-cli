@@ -51,7 +51,7 @@ internal class CliExtensionRegistrarImpl(
         cmdName: String,
     ): String? {
         if (!parent.subcommands.containsKey(cmdName)) return null
-        return ownership[qualify(parent, cmdName)] ?: "unidrive (built-in)"
+        return ownership[qualify(parent, cmdName)] ?: "Universal Drive (built-in)"
     }
 
     private fun qualify(

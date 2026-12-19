@@ -193,7 +193,7 @@ internal object LegacyInventory {
             val report = classify(inputs, lockFacts, rows)
             if (!hold.stillFree()) {
                 return Outcome.Refused(
-                    "A unidrive process started for profile '${inputs.profileName}' during the inventory, so the report " +
+                    "A Universal Drive process started for profile '${inputs.profileName}' during the inventory, so the report " +
                         "would not be consistent. Nothing was changed; stop it and run the inventory again.",
                 )
             }
@@ -211,7 +211,7 @@ internal object LegacyInventory {
             when (holder?.mode) {
                 ProcessLock.Mode.DAEMON -> "`unidrive daemon`"
                 ProcessLock.Mode.SYNC -> "`unidrive sync`"
-                null -> "another unidrive process"
+                null -> "another Universal Drive process"
             }
         val pid = holder?.let { " (PID ${it.pid})" } ?: ""
         val stop =

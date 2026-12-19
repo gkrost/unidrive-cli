@@ -89,7 +89,7 @@ What the provider does:
 
 ## Vendor limits and signals
 
-**Published** = in the linked Microsoft documentation (limits are defaults that Microsoft may change). **Observed** = seen in unidrive runs, not documented by the vendor.
+**Published** = in the linked Microsoft documentation (limits are defaults that Microsoft may change). **Observed** = seen in Universal Drive runs, not documented by the vendor.
 
 Throttling:
 
@@ -107,7 +107,7 @@ Client identity:
 
 Uploads:
 
-- Published: a simple `PUT` takes files up to 250 MB. The switch to an upload session at 4 MiB (`OneDriveProvider.upload`) is unidrive's choice for resumability, not a Graph limit.
+- Published: a simple `PUT` takes files up to 250 MB. The switch to an upload session at 4 MiB (`OneDriveProvider.upload`) is Universal Drive's choice for resumability, not a Graph limit.
 - Published, upload sessions ([createUploadSession](https://learn.microsoft.com/en-us/graph/api/driveitem-createuploadsession)): fragments go in order; every fragment but the last is a multiple of 320 KiB (other sizes can fail the commit after the last byte) and under 60 MiB; 5 to 10 MiB is the recommended size. Do not send `Authorization` on the `PUT` to `uploadUrl` (it can answer 401). Retry 5xx and dropped connections with exponential backoff; limit retries for other errors. 404 means the session is gone: start over. 416 means the fragment was already received: `GET` the session for the missing ranges (`nextExpectedRanges` may list several ranges and is not a fragment-size hint). A session that sees no fragment before `expirationDateTime` is discarded; each fragment extends it. A name conflict can surface only on the last fragment.
 
 Listing and delta ([delta](https://learn.microsoft.com/en-us/graph/api/driveitem-delta)):

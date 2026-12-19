@@ -21,7 +21,7 @@ internal fun lockContentionLines(
             holder?.mode == ProcessLock.Mode.DAEMON ->
                 "Profile '$profile' is currently in use by `unidrive daemon`"
             holder != null && holder.mode == null && holder.rawMode != null ->
-                "Profile '$profile' is held by an unidrive process running in " +
+                "Profile '$profile' is held by a Universal Drive process running in " +
                     "unknown mode '${holder.rawMode}' (this binary may be older than the holder)"
             else ->
                 "Another unidrive process is using profile '$profile'"

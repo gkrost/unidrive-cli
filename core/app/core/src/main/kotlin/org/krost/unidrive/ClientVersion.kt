@@ -1,7 +1,7 @@
 package org.krost.unidrive
 
 /**
- * The version of the running UniDrive build, announced once by the program's `main` so that provider modules, which do not
+ * The version of the running Universal Drive build, announced once by the program's `main` so that provider modules, which do not
  * see the build's generated `BuildInfo`, can tell a provider truthfully which build is talking to it.
  *
  * An embedding host that is not this `main` can call [announce] itself, before it creates its first provider; otherwise

@@ -1,6 +1,6 @@
 # Engine log
 
-Several unidrive processes can run at once (a daemon per profile, `sync --watch`, one-shot commands), and a logback rolling
+Several Universal Drive processes can run at once (a daemon per profile, `sync --watch`, one-shot commands), and a logback rolling
 file is not safe for more than one writing process (gkrost/unidrive-cli#897: a process that rolls can replace the rolled
 file of another, and the lines of the replaced file are in no file). So no rolling file has two writers:
 
