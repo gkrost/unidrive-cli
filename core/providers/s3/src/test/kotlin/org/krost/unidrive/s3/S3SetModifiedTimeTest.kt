@@ -54,6 +54,22 @@ class S3SetModifiedTimeTest {
         }
 
     @Test
+    fun `a time 1 ms before 1970 set twice is written as the instant it is and copied once`() =
+        runTest {
+            // #1604: the mtime was written -1.999000000 for -1 ms and read back as -1999 ms, so a repeat copied again.
+            val fake = FakeS3()
+            fake.put("a.txt", "the bytes", meta = mapOf("mtime" to "1.000000000"))
+            val s3 = provider(fake)
+            val beforeEpoch = Instant.ofEpochMilli(-1)
+
+            val first = assertIs<CapabilityResult.Success<org.krost.unidrive.CloudItem>>(s3.setModifiedTime("a.txt", "/a.txt", beforeEpoch, ifMatch = fake.objects.getValue("a.txt").etag)).value
+            assertEquals("-0.001000000", fake.objects.getValue("a.txt").meta["mtime"])
+            s3.setModifiedTime("a.txt", "/a.txt", beforeEpoch, ifMatch = first.version)
+
+            assertEquals(1, copies(fake), "the second request reads back the time it set and copies nothing")
+        }
+
+    @Test
     fun `the object is copied onto itself with the new mtime and keeps its bytes, metadata and content type`() =
         runTest {
             val fake = FakeS3()
