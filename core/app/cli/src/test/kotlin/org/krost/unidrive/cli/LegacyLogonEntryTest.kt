@@ -2,12 +2,14 @@ package org.krost.unidrive.cli
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.HexFormat
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.testing.TestScratch
 
 /** Runs against a temp dir only: the real Startup folder and %LOCALAPPDATA%\unidrive are never touched. */
@@ -42,6 +44,41 @@ class LegacyLogonEntryTest {
                 "if \"%exit_code%\"==\"78\" exit /b 78\r\n" +
                 "timeout /t 30 /nobreak >nul\r\n" +
                 "goto loop\r\n"
+
+        // #1480: the same two files as the hex of their bytes, which a sed or IDE rename of "unidrive" cannot rewrite.
+        // The files are on users' disks; if these pins go, a rename of the matched names makes the cleanup keep them.
+        const val DEPLOYED_VBS_HEX =
+            "536574207773203d204372656174654f626a6563742822575363726970742e5368656c6c22290d0a77732e52756e2022" +
+                "22222220262022433a5c5c55736572735c5c616c6963655c5c417070446174615c5c4c6f63616c5c5c756e6964726976" +
+                "655c5c756e6964726976652d77617463682e636d6422202620222222222c20302c2046616c73650d0a"
+
+        const val DEPLOYED_WATCH_HEX =
+            "406563686f206f66660d0a3a6c6f6f700d0a706f7765727368656c6c202d4e6f50726f66696c65202d45786563757469" +
+                "6f6e506f6c69637920427970617373202d46696c652022433a5c55736572735c616c6963655c417070446174615c4c6f" +
+                "63616c5c756e6964726976655c756e6964726976652e70733122206175746f73746172740d0a69662065786973742022" +
+                "433a5c55736572735c616c6963655c417070446174615c4c6f63616c5c756e6964726976655c73746f702220280d0a20" +
+                "20202064656c2022433a5c55736572735c616c6963655c417070446174615c4c6f63616c5c756e6964726976655c7374" +
+                "6f70220d0a2020202065786974202f6220300d0a290d0a7365742022657869745f636f64653d254552524f524c455645" +
+                "4c25220d0a6966202225657869745f636f646525223d3d223738222065786974202f622037380d0a74696d656f757420" +
+                "2f74203330202f6e6f627265616b203e6e756c0d0a676f746f206c6f6f700d0a"
+    }
+
+    @Test
+    fun `the vbs an earlier deploy wrote, pinned by its bytes, is still recognised and removed`() {
+        val vbs = dir.resolve(FrozenNames.LEGACY_STARTUP_VBS)
+        Files.write(vbs, HexFormat.of().parseHex(DEPLOYED_VBS_HEX))
+
+        assertEquals(LegacyLogonEntry.Outcome.REMOVED, LegacyLogonEntry.removeFromStartup(dir))
+        assertFalse(Files.exists(vbs))
+    }
+
+    @Test
+    fun `the restart loop an earlier deploy wrote, pinned by its bytes, is still recognised and removed`() {
+        val watch = dir.resolve(FrozenNames.LEGACY_WATCH_CMD)
+        Files.write(watch, HexFormat.of().parseHex(DEPLOYED_WATCH_HEX))
+
+        assertEquals(LegacyLogonEntry.Outcome.REMOVED, LegacyLogonEntry.removeWatchWrapper(dir))
+        assertFalse(Files.exists(watch))
     }
 
     @Test
