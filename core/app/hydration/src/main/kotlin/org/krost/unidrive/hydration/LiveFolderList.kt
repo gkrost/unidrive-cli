@@ -147,16 +147,20 @@ internal class LiveFolderList(
     /**
      * gkrost/universal-drive-core#1385 proposal 2: [child], a live item of the listing [siblings] that holds no row, gets its row as
      * the scan would write it (the scan's merge on the items it would admit, a pending upload's row left alone). False when the
-     * scan would not admit it here (out of scope, an unaccepted path, a twin of its name): the scan places it then.
+     * scan would not admit it here (out of scope, an unaccepted path, a twin of its name: a sibling of the same NFC name, or of
+     * the same name but for case where the profile folds case) or the merge wrote nothing: the scan places it then.
      */
     fun indexUnobserved(
         child: CloudItem,
         siblings: List<CloudItem>,
     ): Boolean {
-        val (changes, withheld) = admitted(siblings.filter { it.path == child.path }, child.path.substringBeforeLast('/', ""))
-        if (withheld || changes.isEmpty()) return false
-        db.batch { gather.updateRemoteEntries(changes, gather.canonicalToLocalTop(changes), changes, keepPendingUploads = true) }
-        return true
+        val path = PathNormalizer.nfc(child.path)
+        val key = gather.gatherKey(path)
+        val namesakes = siblings.filter { gather.gatherKey(PathNormalizer.nfc(it.path)) == key }
+        val (changes, withheld) = admitted(namesakes, path.substringBeforeLast('/', ""))
+        if (withheld || changes.values.singleOrNull()?.id != child.id) return false
+        val merge = db.batch { gather.updateRemoteEntries(changes, gather.canonicalToLocalTop(changes), changes, keepPendingUploads = true) }
+        return merge.changedPaths.isNotEmpty()
     }
 
     @Suppress("TooGenericExceptionCaught") // only a not-found answer is absence; whatever else the provider throws fails the list

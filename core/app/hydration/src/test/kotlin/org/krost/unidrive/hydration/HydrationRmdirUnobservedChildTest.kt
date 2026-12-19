@@ -8,6 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 /**
  * gkrost/universal-drive-core#1385 proposal 2: a live child the folder delete's own listing names, with no row anywhere (the
@@ -76,5 +77,76 @@ class HydrationRmdirUnobservedChildTest {
 
         assertEquals("/R/u2.bin", again.child)
         assertNotNull(env.provider.items["/R/u2.bin"], "the child nobody saw is still in the cloud")
+    }
+
+    // The scan places two live items whose names are one name in NFC as twins under decorated names; the folder delete's
+    // listing must not let either take the plain row. Both listing orders: the twin that comes first is the one refused.
+    @Test
+    fun `a folder delete indexes neither of two NFC twins when the composed one is listed first`() = runTest {
+        assertNeitherTwinIndexed(listOf(COMPOSED, DECOMPOSED))
+    }
+
+    @Test
+    fun `a folder delete indexes neither of two NFC twins when the decomposed one is listed first`() = runTest {
+        assertNeitherTwinIndexed(listOf(DECOMPOSED, COMPOSED))
+    }
+
+    private suspend fun kotlinx.coroutines.test.TestScope.assertNeitherTwinIndexed(order: List<String>) {
+        val env = Env()
+        env.provider.seedFolder("/R")
+        env.mount.enumerateRemoteIntoState(reset = false)
+        val hydration = HydrationImpl(env.engine, env.db, recoveryUploadScope = this)
+        assertEquals(true, assertIs<ListResult.Ok>(hydration.list("/R")).complete, "precondition: the folder was listed whole")
+        for (name in order) env.provider.seed("/R/$name", ByteArray(0))
+
+        val refused = assertIs<RmdirResult.NotEmpty>(hydration.rmdir("/R", recursive = true))
+
+        assertEquals(UnobservedChildException.UNOBSERVED, refused.reason)
+        assertNull(env.db.getEntry("/R/$COMPOSED"), "no twin holds the plain row")
+        for (name in order) assertNull(env.db.recovery.getEntryByRemoteIdAnyStatus("id-/R/$name"), "no row for the twin $name")
+    }
+
+    // The provider spells the folder decomposed in its items' paths (it answers the listing of the folder's NFC path, as a
+    // provider that lists by id does); the scan keys them in NFC. The child is indexed all the same, and the delete after
+    // the client's next listing completes.
+    @Test
+    fun `a folder delete gives a rowless child its row below a folder the provider spells decomposed`() = runTest {
+        val env = Env()
+        env.provider.seedFolder("/$COMPOSED")
+        env.mount.enumerateRemoteIntoState(reset = false)
+        val hydration = HydrationImpl(env.engine, env.db, recoveryUploadScope = this)
+        assertEquals(true, assertIs<ListResult.Ok>(hydration.list("/$COMPOSED")).complete, "precondition: the folder was listed whole")
+        env.provider.seed("/$DECOMPOSED/u2.bin", ByteArray(0))
+        env.provider.listOverride = listOf(env.provider.items.getValue("/$DECOMPOSED/u2.bin"))
+
+        val refused = assertIs<RmdirResult.NotEmpty>(hydration.rmdir("/$COMPOSED", recursive = true))
+        assertEquals(UnobservedChildException.UNOBSERVED, refused.reason)
+        assertEquals("id-/$DECOMPOSED/u2.bin", assertNotNull(env.db.getEntry("/$COMPOSED/u2.bin"), "the refusal gave the child its row").remoteId)
+
+        assertIs<ListResult.Ok>(hydration.list("/$COMPOSED"))
+        assertEquals(RmdirResult.Ok, hydration.rmdir("/$COMPOSED", recursive = true))
+    }
+
+    // Where the profile folds case, a name that differs from a tracked sibling's only in case is that sibling's twin to the
+    // scan, which places it under a decorated name; the folder delete does not write it at its plain name.
+    @Test
+    fun `a folder delete does not index a child whose name a tracked sibling holds in another case`() = runTest {
+        val env = Env()
+        env.provider.seedFolder("/R")
+        env.provider.seed("/R/A.txt", ByteArray(1))
+        env.mount.enumerateRemoteIntoState(reset = false)
+        val hydration = HydrationImpl(env.engine, env.db, recoveryUploadScope = this)
+        assertEquals(true, assertIs<ListResult.Ok>(hydration.list("/R")).complete, "precondition: the folder was listed whole")
+        env.provider.seed("/R/a.txt", ByteArray(0))
+
+        val refused = assertIs<RmdirResult.NotEmpty>(hydration.rmdir("/R", recursive = true))
+
+        assertEquals("/R/a.txt", refused.child)
+        assertNull(env.db.recovery.getEntryByRemoteIdAnyStatus("id-/R/a.txt"), "the case twin got no row at its plain name")
+    }
+
+    private companion object {
+        const val COMPOSED = "caf\u00e9"
+        const val DECOMPOSED = "cafe\u0301"
     }
 }
