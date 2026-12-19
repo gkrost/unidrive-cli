@@ -233,8 +233,10 @@ the scope are refused (§7).
   is the time the cloud now holds, which can differ from the time asked: OneDrive keeps
   whole seconds, and S3 lists the copy's own Last-Modified (a listing carries no user
   metadata, #875; `x-amz-meta-mtime` holds the time asked, for other tools and a HEAD).
-  A row that already holds the time answers it without asking the provider. Requests run
-  one at a time. Providers: OneDrive PATCHes the item's `fileSystemInfo`
+  A row that already holds the time answers it without asking the provider, where the
+  listing carries the time set (OneDrive); on S3 the row holds Last-Modified, so the
+  provider is asked and copies nothing when `x-amz-meta-mtime` holds the time already.
+  Requests run one at a time. Providers: OneDrive PATCHes the item's `fileSystemInfo`
   (`If-Match` the recorded eTag); S3 copies the object onto itself with the new
   `x-amz-meta-mtime` (`x-amz-metadata-directive: REPLACE`, `x-amz-copy-source-if-match`;
   its other metadata, content headers and storage class named again), one server-side

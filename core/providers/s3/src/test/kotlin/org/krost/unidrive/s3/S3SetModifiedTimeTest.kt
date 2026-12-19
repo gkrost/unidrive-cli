@@ -33,6 +33,27 @@ class S3SetModifiedTimeTest {
     }
 
     @Test
+    fun `the listing's time is not the time it sets, so the caller asks the provider`() {
+        // A listing carries Last-Modified, not x-amz-meta-mtime (#875): a row holding the time asked proves nothing.
+        assertEquals(false, provider(FakeS3()).listsTheModifiedTimeItSets)
+    }
+
+    @Test
+    fun `an object whose Last-Modified is the time asked but whose mtime is another is copied once`() =
+        runTest {
+            val fake = FakeS3()
+            fake.put("a.txt", "the bytes", meta = mapOf("mtime" to "1.000000000"))
+            val listed = fake.objects.getValue("a.txt").lastModified
+            val s3 = provider(fake)
+
+            val first = assertIs<CapabilityResult.Success<org.krost.unidrive.CloudItem>>(s3.setModifiedTime("a.txt", "/a.txt", listed, ifMatch = fake.objects.getValue("a.txt").etag)).value
+            assertEquals(S3Api.epochText(listed), fake.objects.getValue("a.txt").meta["mtime"])
+            s3.setModifiedTime("a.txt", "/a.txt", listed, ifMatch = first.version)
+
+            assertEquals(1, copies(fake), "the second request finds the time set and copies nothing")
+        }
+
+    @Test
     fun `the object is copied onto itself with the new mtime and keeps its bytes, metadata and content type`() =
         runTest {
             val fake = FakeS3()

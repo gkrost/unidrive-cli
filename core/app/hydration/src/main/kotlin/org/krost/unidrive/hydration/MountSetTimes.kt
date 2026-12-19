@@ -35,7 +35,8 @@ import java.time.Instant
  * Replies:
  *   {"ok":true,"mtime_ms":M}   M is the time the cloud now holds (what hydration.list lists): a provider rounds it (OneDrive to
  *                              the second) and S3 lists the copy's own Last-Modified (#875). A row that already holds the time
- *                              answers it without asking the provider.
+ *                              answers it without asking the provider, where the listing carries the time set
+ *                              ([CloudProvider.listsTheModifiedTimeItSets]; not S3, whose provider compares the time it holds).
  *   refusals (nothing was changed): missing_path, invalid_path, missing_mtime_ms, invalid_mtime_ms (not a whole number in the
  *   years 0001-9999 UTC, as open_write's), paused, unknown_path (no live row), path_is_folder, read_only (a read-only
  *   namespace), excluded, busy (the file's bytes are not in the cloud yet or an upload of it is pending: the upload carries
@@ -84,7 +85,8 @@ class MountSetTimes internal constructor(
         if (paused()) return refusal(IpcErrorTokens.Paused)
         val row = db.getEntry(path) ?: return refusal(IpcErrorTokens.UnknownPath)
         refusalOf(path, row)?.let { return refusal(it) }
-        if (row.remoteModified?.toEpochMilli() == mtimeMs) return SetTimesReply(mtimeMs = mtimeMs).encode()
+        // Only where the listing carries the time set: S3's row holds Last-Modified, not x-amz-meta-mtime (its provider compares).
+        if (provider.listsTheModifiedTimeItSets && row.remoteModified?.toEpochMilli() == mtimeMs) return SetTimesReply(mtimeMs = mtimeMs).encode()
         val item =
             when (val answer = ask(path, row, mtimeMs)) {
                 is Asked.Changed -> answer.item
