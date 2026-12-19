@@ -186,7 +186,7 @@ internal fun removeRemote(
     val socket = RmHooks.socketPath(target.name)
     return when (ProfileRemover.holderOf(target.profileDir, socket)) {
         ProfileRemover.Holder.OTHER ->
-            throw LifecycleError("profile_in_use", "profile '${target.name}' is in use by another unidrive process; nothing was deleted")
+            throw LifecycleError("profile_in_use", "profile '${target.name}' is in use by another Universal Drive process; nothing was deleted")
         ProfileRemover.Holder.DAEMON ->
             removeViaDaemon(IpcEndpoint(socket, target.profileDir, target.name), path, request, deletedAs)
         ProfileRemover.Holder.NONE ->

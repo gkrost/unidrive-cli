@@ -307,7 +307,7 @@ Falsification table:
 | `del-local /foo`  | yes | **BUG** — would delete locally for a cloud-absence that isn't real |
 | `download /foo`   | no  | SUSPICIOUS — delta saw a path the oracle didn't (timing window or stale view) |
 | `upload /foo`     | yes (different content) | COLLISION — worth surfacing |
-| any for `/foo` only in unidrive's root | n/a | pure-local untracked, expected (Amendment 2) |
+| any for `/foo` only in Universal Drive's root | n/a | pure-local untracked, expected (Amendment 2) |
 
 Usage:
 

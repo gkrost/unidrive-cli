@@ -193,7 +193,7 @@ class PendingCommand {
                 throw LifecycleError("daemon_running", "a daemon is running for profile '${profile.name}'; stop it first")
             }
             if (holder == ProfileRemover.Holder.OTHER) {
-                throw LifecycleError("profile_in_use", "profile '${profile.name}' is in use by another unidrive process; stop it first")
+                throw LifecycleError("profile_in_use", "profile '${profile.name}' is in use by another Universal Drive process; stop it first")
             }
         }
 

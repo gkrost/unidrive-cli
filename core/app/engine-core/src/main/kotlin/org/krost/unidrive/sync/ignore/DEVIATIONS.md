@@ -40,7 +40,7 @@ Every example the documentation will advertise (IG-6) must be a case in `09-docs
    produces. The harness therefore creates real directories and asks about them without the slash. The matcher's own
    API takes `isDir`, or a trailing `/` on the path as the same thing.
 2. **`IgnoreOptions.normalizeNfc` (off by default).** git compares bytes (outside macOS), so an NFC rule does not
-   match an NFD name. UniDrive names are NFC-canonical, so a caller can turn the option on: rule text and queried
+   match an NFD name. Universal Drive names are NFC-canonical, so a caller can turn the option on: rule text and queried
    paths are NFC-normalised first. The oracle pins it exactly: results equal git's on NFC-normalised inputs. With
    the option off, NFC and NFD names are different names, as in git.
 3. **Paths must be canonical**: relative, `/`-separated, no leading slash, no `.`, `..` or `//` components. git

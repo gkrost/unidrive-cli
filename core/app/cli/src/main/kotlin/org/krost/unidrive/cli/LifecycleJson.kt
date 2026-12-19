@@ -195,7 +195,7 @@ private fun profileInUse(
         when (holder) {
             ProcessLock.Mode.DAEMON -> "a running daemon"
             ProcessLock.Mode.SYNC -> "a running sync"
-            else -> "another unidrive process"
+            else -> "another Universal Drive process"
         }
     return LifecycleError("profile_in_use", "profile '${target.name}' is in use by $by; stop it first")
 }

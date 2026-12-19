@@ -625,7 +625,7 @@ open class Main : Runnable {
 
     /**
      * Acquire the per-profile process lock in SYNC mode. Returns the lock on
-     * success. If another unidrive process holds the lock, prints [lockContentionLines]
+     * success. If another Universal Drive process holds the lock, prints [lockContentionLines]
      * and exits with code 1.
      */
     fun acquireProfileLock(): org.krost.unidrive.sync.ProcessLock {
