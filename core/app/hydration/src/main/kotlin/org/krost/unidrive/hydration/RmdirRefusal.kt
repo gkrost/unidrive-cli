@@ -5,6 +5,7 @@ import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.FolderNotEmptyException
 import org.krost.unidrive.engine.RemoteErrors
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.EntryStatus
@@ -78,11 +79,9 @@ internal fun refusedChild(
     val rowless = row == null && db.recovery.getEntryByRemoteIdAnyStatus(child.id) == null
     val windowArmed = folders.lastWholeListing(PathNormalizer.nfc(folderPath)) != null
     if (rowless && windowArmed && folders.indexUnobserved(child, siblings)) {
-        log.info(
-            "#1385: {} is live in the cloud and held no row; it has one now, and a fresh whole listing of {} lets the folder delete through",
-            child.path,
-            folderPath,
-        )
+        val line = "#1385: {} is live in the cloud and held no row; it has one now, and a fresh whole listing of {} lets the folder delete through"
+        log.info(line, LogPath.of(child.path), LogPath.of(folderPath))
+        log.debug(line, child.path, folderPath)
     }
     return unobservedChild(child, row)
 }
