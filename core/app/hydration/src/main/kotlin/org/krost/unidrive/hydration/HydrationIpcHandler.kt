@@ -413,9 +413,6 @@ class HydrationIpcHandler(
         // gkrost/unidrive-cli#437: how many events (progress not counted, it is never replayed) a `since_seq` subscribe can catch up on.
         const val REPLAY_CAPACITY = 1024
 
-        // The longest name NTFS and the common Linux file systems hold, in UTF-16 units.
-        private const val MAX_SEGMENT_UTF16_UNITS = 255
-
         // The prefix of every write-handle id the daemon issues, then the run's random part and a counter: dh-<12 hex>-<n>.
         const val ISSUED_HANDLE_PREFIX = "dh-"
         private const val INVALID_HANDLE_ID = "invalid_handle_id"
@@ -938,25 +935,9 @@ class HydrationIpcHandler(
 
     private suspend fun folderRowAt(nfcPath: String): Boolean = (hydration.stat(nfcPath) as? StatResult.Ok)?.entry?.isFolder == true
 
-    // The validation of a LOGICAL path at the IPC boundary, for every verb that takes one.
-    // A path is a list of names separated by '/'; a `.` or `..` segment, a control
-    // character (NUL included), an empty segment other than that of a leading or trailing
-    // slash ("/a//b", "//a") or a segment longer than 255 UTF-16 units (no supported file
-    // system holds a longer name) throws [InvalidLogicalPath], which [handle] answers with
-    // invalid_path before the verb runs. "", "/" and "/a/" stay accepted. DEL is a legal
-    // name character on NTFS and POSIX file systems and stays accepted. A name the host's
-    // file system cannot hold is the verb's own check (mkdir, create and rename refuse it in
-    // HydrationImpl).
-    private fun requireLogicalPath(path: String): String {
-        val segments = path.split('/')
-        for ((i, segment) in segments.withIndex()) {
-            val emptyInside = segment.isEmpty() && i != 0 && i != segments.lastIndex
-            if (emptyInside || segment == "." || segment == ".." || segment.length > MAX_SEGMENT_UTF16_UNITS || segment.any { it < ' ' }) {
-                throw InvalidLogicalPath()
-            }
-        }
-        return path
-    }
+    // The validation of a LOGICAL path at the IPC boundary, for every verb that takes one ([isLogicalPath]): a path it
+    // refuses throws [InvalidLogicalPath], which [handle] answers with invalid_path before the verb runs.
+    private fun requireLogicalPath(path: String): String = if (isLogicalPath(path)) path else throw InvalidLogicalPath()
 
     // No stack trace: it is a refusal, answered on the wire.
     private class InvalidLogicalPath : RuntimeException(null, null, false, false)

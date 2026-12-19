@@ -18,6 +18,18 @@ data class LastSyncedReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
+/**
+ * hydration.set_times's success (#968): [mtimeMs] is the time the cloud now holds for the file, which the next hydration.list
+ * lists. It can differ from the time asked: a provider rounds it (OneDrive to the second), and S3 lists the copy's own time.
+ */
+@Serializable
+data class SetTimesReply(
+    @EncodeDefault val ok: Boolean = true,
+    @SerialName("mtime_ms") val mtimeMs: Long,
+) : IpcLine {
+    override fun encode(): String = IpcWire.encode(serializer(), this)
+}
+
 /** hydration.matches_local's success: `same` and `differs` name the [method] that decided, `unknown` the [reason] it could not. */
 @Serializable
 data class MatchesLocalReply(

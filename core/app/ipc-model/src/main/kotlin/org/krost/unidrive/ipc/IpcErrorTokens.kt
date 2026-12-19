@@ -55,6 +55,8 @@ enum class IpcErrorTokens(
     RemoteObjectMissing("remote_object_missing", true),
     RemoteIncomplete("remote_incomplete", true),
     PlanLimit("plan_limit", true),
+    // gkrost/universal-drive-core#1588: an upload through a stored `shared:` id, refused before any request.
+    SharedItemReadOnly("shared_item_read_only", false),
 
     // section 7: the reads' state tokens and the paused gate.
     NotFound("not_found", false),
@@ -105,6 +107,9 @@ enum class IpcErrorTokens(
     MissingPattern("missing_pattern", false),
     InvalidPattern("invalid_pattern", false),
     NoSuchRule("no_such_rule", false),
+
+    // hydration.set_times (#968): the request names no time to set.
+    MissingMtimeMs("missing_mtime_ms", false),
 
     // The generic answer where the provider's own code failed: the redacted text is `message` (level 31).
     ProviderError("provider_error", false),

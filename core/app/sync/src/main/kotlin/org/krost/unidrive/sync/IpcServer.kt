@@ -408,6 +408,7 @@ class IpcServer(
         // ACL on Windows), for parity with its owner-only folder (defaultSocketPath). The folder is
         // what keeps others out, so a failure here is logged rather than fatal.
         val restricted = OwnerOnly.restrictFile(socketPath)
+        // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
         if (!restricted.restricted) log.warn("IPC: could not restrict the permissions of {}: {}", socketPath, restricted)
         serverChannel = server
 

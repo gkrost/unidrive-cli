@@ -270,6 +270,11 @@ class IpcContractLevelTest {
                 // younger than 30 s, and answers daemon.status's `quota` object with `from_cache`; the snapshot it fetches is the
                 // one daemon.status serves. The capability is listed where the provider reports an account quota.
                 setOf("verb:quota.refresh", "capability:quota.refresh:v1"),
+                // 39 (#968; owner 2026-12-17: #968, #1324 and #1413 item 1 ship at this level with one raise, each adding its
+                // own entries here): `hydration.set_times {path, mtime_ms}` (write class) sets a file's modification time in the
+                // cloud without an upload and records it, so the next hydration.list lists it; the capability is listed where the
+                // provider changes a time in place (OneDrive, S3), and elsewhere the verb answers `unsupported`.
+                setOf("verb:hydration.set_times", "capability:hydration.set_times"),
             )
     }
 }

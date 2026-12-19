@@ -1,6 +1,7 @@
 package org.krost.unidrive.sync
 
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.model.ChangeState
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.PendingLocal
@@ -86,14 +87,14 @@ internal class UnappliedRemoteChanges(
                 actions.removeAll { it is SyncAction.DownloadContent && it.path == entry.path }
                 actions.add(SyncAction.DownloadContent(entry.path, rowItem(entry)))
             }
-            log.warn(
-                "The move of {} to {} failed {} times; fetching the renamed item instead",
-                fromPath,
-                entry.path,
+            LogPath.warn(
+                log, "The move of {} to {} failed {} times; fetching the renamed item instead",
+                LogPath.hashed(fromPath),
+                LogPath.hashed(entry.path),
                 PendingLocal.attempts(mark),
             )
         } else {
-            log.warn("Giving up on the unapplied remote change of {}: it failed {} times", entry.path, PendingLocal.attempts(mark))
+            LogPath.warn(log, "Giving up on the unapplied remote change of {}: it failed {} times", LogPath.hashed(entry.path), PendingLocal.attempts(mark))
         }
     }
 

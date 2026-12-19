@@ -97,7 +97,7 @@ class S3Provider(
     // #268: a key names one object.
     override val allowsDuplicateNames: Boolean get() = false
 
-    override fun capabilities(): Set<Capability> = setOf(Capability.Delta, Capability.Share, Capability.VerifyItem, Capability.PermanentDelete, Capability.BatchDelete, Capability.ImplicitFolders)
+    override fun capabilities(): Set<Capability> = setOf(Capability.Delta, Capability.Share, Capability.VerifyItem, Capability.PermanentDelete, Capability.BatchDelete, Capability.ImplicitFolders, Capability.SetModifiedTime)
 
     override fun hashAlgorithm(): HashAlgorithm = HashAlgorithm.Md5Hex
 
@@ -905,6 +905,16 @@ class S3Provider(
             throw e
         }
     }
+
+    // #968: a listing carries the service's Last-Modified, not the writable `x-amz-meta-mtime` (#875); setObjectTime compares that one itself.
+    override val listsSettableTime: Boolean get() = false
+
+    // #968: a copy of the object onto itself with the new `x-amz-meta-mtime` (S3SetTimes.kt); the item is the next listing's.
+    override suspend fun setModifiedTime(remoteId: String, remotePath: String, modified: Instant, ifMatch: String?): CapabilityResult<CloudItem> =
+        when (val set = api.setObjectTime(keyOf(remotePath), remotePath, modified, ifMatch)) {
+            is S3TimeSet.Done -> CapabilityResult.Success(fileItem(set.obj))
+            is S3TimeSet.Refused -> CapabilityResult.Unsupported(Capability.SetModifiedTime, "S3 cannot change this object's time in place: ${set.why}")
+        }
 
     // ── sharing ──
 

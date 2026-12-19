@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import org.krost.unidrive.sync.model.ChangeState
 import org.krost.unidrive.sync.model.SyncEntry
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
@@ -99,7 +100,13 @@ class LocalScannerNfcCollisionTest {
         val w = warns()
         assertEquals(1, w.size, "exactly one WARN per pass")
         val msg = w.single().formattedMessage
-        assertTrue(msg.contains("/$composed") && msg.contains(decomposed), msg)
+        assertTrue(msg.contains(LogPath.of("/$composed")), msg)
+        assertTrue(msg.contains(LogPath.of(composed)) && msg.contains(LogPath.of(decomposed)), msg)
+        assertTrue(!msg.contains(decomposed) && !msg.contains(composed), "the WARN names no file in clear: $msg")
+        assertTrue(
+            appender.list.any { it.level == Level.DEBUG && it.formattedMessage.contains("/$composed") && it.formattedMessage.contains(decomposed) },
+            "the clear names are on the DEBUG line beside it",
+        )
         assertTrue(msg.contains("#491") && msg.contains("neither is synced"), msg)
         assertEquals("composed", Files.readString(syncRoot.resolve(composed)))
         assertEquals("decomposed", Files.readString(syncRoot.resolve(decomposed)))

@@ -121,6 +121,13 @@ class HandlerReplyRoundTripTest {
         )
     }
 
+    // #968: hydration.set_times answers the time the cloud now holds, or a plain refusal.
+    @Test
+    fun set_times_replies_round_trip_byte_for_byte() {
+        roundTrip("hydration.set_times") { plainRefusal(it) ?: SetTimesReply.serializer() }
+        assertEquals("""{"ok":true,"mtime_ms":1588748889000}""", SetTimesReply(mtimeMs = 1_588_748_889_000L).encode())
+    }
+
     @Test
     fun scope_get_and_set_replies_round_trip_byte_for_byte() {
         roundTrip("scope.get") { plainRefusal(it) ?: ScopeGetReply.serializer() }
