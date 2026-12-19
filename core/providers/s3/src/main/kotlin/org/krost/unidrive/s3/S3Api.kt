@@ -226,7 +226,8 @@ class S3Api(
 
     /**
      * [head], with the headers a copy of the object onto itself must send again to keep it as it is (#968): its user metadata
-     * (`x-amz-meta-*`, names lower-cased), its content headers and its storage class; a REPLACE copy keeps none of them.
+     * (`x-amz-meta-*`, names lower-cased), its content headers, its storage class and its SSE-S3 encryption; a REPLACE copy
+     * keeps none of them.
      */
     suspend fun headKeeping(key: String): Pair<S3Object, Map<String, String>>? {
         S3Keys.requireAddressable(key)
@@ -838,9 +839,13 @@ class S3Api(
         const val MTIME_HEADER = "x-amz-meta-mtime"
 
         // The headers of an object besides its user metadata that a copy onto itself with REPLACE must name again (#968).
-        // Content-Type is among them; it rides on the request's body ([copyOntoItself]).
+        // Content-Type is among them; it rides on the request's body ([copyOntoItself]). The SSE-S3 encryption too: a copy
+        // that names none takes the bucket's default, which may be none (a KMS or customer key is refused before the copy).
         private val SELF_COPY_HEADERS =
-            setOf("content-type", "content-encoding", "content-disposition", "content-language", "cache-control", "expires", "x-amz-storage-class", "x-amz-website-redirect-location")
+            setOf(
+                "content-type", "content-encoding", "content-disposition", "content-language", "cache-control", "expires", "x-amz-storage-class",
+                "x-amz-website-redirect-location", "x-amz-server-side-encryption",
+            )
         const val MAX_BATCH_DELETE = 1000
         const val MAX_CONCURRENCY = 16
         private const val MAX_ATTEMPTS = 5

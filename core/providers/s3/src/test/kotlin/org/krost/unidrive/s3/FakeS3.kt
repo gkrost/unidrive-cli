@@ -203,7 +203,8 @@ class FakeS3(
 
     // CopyObject. Like S3: `x-amz-metadata-directive: REPLACE` takes the request's metadata and Content-Type in place of the
     // source's; a copy onto itself that replaces nothing is refused (400 InvalidRequest); `x-amz-copy-source-if-match` naming
-    // another ETag is 412. The answer names the copy's ETag and Last-Modified.
+    // another ETag is 412. The copy is encrypted as the request's `x-amz-server-side-encryption` says, else not (a bucket
+    // without default encryption). The answer names the copy's ETag and Last-Modified.
     private fun MockRequestHandleScope.copy(r: Request): HttpResponseData {
         val sourceKey = copySourceKey(r)
         val replace = r.headers["x-amz-metadata-directive"] == "REPLACE"
@@ -217,6 +218,7 @@ class FakeS3(
                     source.bytes, source.size, source.etag,
                     if (replace) meta(r) else source.meta,
                     nextTime(),
+                    sse = r.headers["x-amz-server-side-encryption"],
                     contentType = if (replace) r.headers["content-type"] else source.contentType,
                 ).also { objects[r.key!!] = it }
             }

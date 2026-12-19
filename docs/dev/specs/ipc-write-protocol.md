@@ -239,7 +239,7 @@ the scope are refused (§7).
   Requests run one at a time. Providers: OneDrive PATCHes the item's `fileSystemInfo`
   (`If-Match` the recorded eTag); S3 copies the object onto itself with the new
   `x-amz-meta-mtime` (`x-amz-metadata-directive: REPLACE`, `x-amz-copy-source-if-match`;
-  its other metadata, content headers and storage class named again), one server-side
+  its other metadata, content headers, storage class and SSE-S3 encryption named again), one server-side
   request; an object above the 5 GiB single-copy limit or encrypted with a KMS or
   customer key answers `unsupported` untouched. Every other provider, and an X-tra
   profile, answers `unsupported` (Internxt until its own time update is wired).

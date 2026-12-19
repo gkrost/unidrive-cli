@@ -125,6 +125,21 @@ class S3SetModifiedTimeTest {
         }
 
     @Test
+    fun `an object encrypted with the bucket's own key stays encrypted after the copy`() =
+        runTest {
+            // A REPLACE copy takes the bucket's default encryption unless it names one; a bucket without a default would
+            // store the copy unencrypted.
+            val fake = FakeS3()
+            fake.put("a.txt", "the bytes")
+            fake.objects["a.txt"] = fake.objects.getValue("a.txt").let { FakeS3.Obj(it.bytes, it.size, it.etag, it.meta, it.lastModified, sse = "AES256") }
+
+            assertIs<CapabilityResult.Success<org.krost.unidrive.CloudItem>>(provider(fake).setModifiedTime("a.txt", "/a.txt", time, ifMatch = null))
+
+            assertEquals(1, copies(fake))
+            assertEquals("AES256", fake.objects.getValue("a.txt").sse)
+        }
+
+    @Test
     fun `an object encrypted with a KMS key answers unsupported and is not touched`() =
         runTest {
             val fake = FakeS3()
