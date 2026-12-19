@@ -5,7 +5,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcEndpoint
 import org.krost.unidrive.sync.IpcServer
@@ -13,7 +12,6 @@ import org.krost.unidrive.sync.ProcessLock
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.Vault
-import org.krost.unidrive.io.VAULT_PASSPHRASE_ENV
 import org.krost.unidrive.sync.isValidProfileName
 import org.krost.unidrive.sync.removeProfileSection
 import org.krost.unidrive.sync.setDefaultProfile
@@ -563,9 +561,7 @@ private fun vaultPassphraseFor(
         null
     } else {
         resolvePassphrase(
-            secretKind = "vault",
-            envName = VAULT_PASSPHRASE_ENV,
-            credentialName = FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS,
+            secret = PassphraseSecret.VAULT,
             configDir = configDir,
             helperConfig = raw.general.unlock_helper,
             prompt = "Vault passphrase: ",
