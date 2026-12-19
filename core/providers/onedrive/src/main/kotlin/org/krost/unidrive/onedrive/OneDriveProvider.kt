@@ -80,6 +80,7 @@ class OneDriveProvider(
             Capability.FastBootstrap,
             Capability.PermanentDelete,
             Capability.RemoteTrashRestore,
+            Capability.SetModifiedTime,
         )
 
     // #267: the stored token only; the browser sign-in is signIn's.
@@ -1009,6 +1010,14 @@ class OneDriveProvider(
         val leaf = folder.name ?: throw ProviderException("The OneDrive folder '${folder.id}' has no name")
         return if (parentPath == "/") "/$leaf" else "$parentPath/$leaf"
     }
+
+    // #968: the time set after an upload, one PATCH of fileSystemInfo (OneDriveSetTimes.kt); the caller's path and id stand.
+    override suspend fun setModifiedTime(
+        remoteId: String,
+        remotePath: String,
+        modified: Instant,
+        ifMatch: String?,
+    ): CapabilityResult<CloudItem> = CapabilityResult.Success(graphApi.patchModifiedTime(remoteId, modified, ifMatch).toCloudItem().copy(id = remoteId, path = remotePath))
 
     // [resolvedParentPath]: the parent folder's path, for an item that came without parentReference.path (see [placed]).
     private fun DriveItem.toCloudItem(resolvedParentPath: String? = null): CloudItem {

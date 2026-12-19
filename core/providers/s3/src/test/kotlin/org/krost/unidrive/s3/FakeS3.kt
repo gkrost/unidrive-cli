@@ -33,6 +33,8 @@ class FakeS3(
         /** `x-amz-server-side-encryption` a HEAD answers with (a listing does not carry it). */
         val sse: String? = null,
         val sseCustomer: String? = null,
+        /** The `Content-Type` a HEAD answers with, when set (#968: a copy onto itself must send it again). */
+        val contentType: String? = null,
     )
 
     class Request(
@@ -145,7 +147,9 @@ class FakeS3(
                     request.method,
                     key,
                     request.url.parameters.entries().associate { it.key to it.value.first() },
-                    request.headers.entries().associate { it.key.lowercase() to it.value.first() },
+                    // The engine keeps Content-Type on the body, not among the headers.
+                    request.headers.entries().associate { it.key.lowercase() to it.value.first() } +
+                        listOfNotNull(request.body.contentType?.let { "content-type" to it.toString() }),
                     request.body.toByteArray(),
                     request.url.encodedPath,
                 )
@@ -167,11 +171,7 @@ class FakeS3(
             r.method == HttpMethod.Get && r.key == null && q["list-type"] == "2" -> list(q)
             r.method == HttpMethod.Post && r.key == null && "delete" in q -> deleteMany(r.body)
             "uploads" in q || "uploadId" in q -> multipart(r)
-            r.method == HttpMethod.Put && r.headers["x-amz-copy-source"] != null -> {
-                val source = objects[copySourceKey(r)] ?: return error(404, "NoSuchKey")
-                objects[r.key!!] = Obj(source.bytes, source.size, source.etag, source.meta, nextTime())
-                xml("<CopyObjectResult><ETag>\"${source.etag}\"</ETag></CopyObjectResult>")
-            }
+            r.method == HttpMethod.Put && r.headers["x-amz-copy-source"] != null -> copy(r)
             r.method == HttpMethod.Put -> put(r)
             r.method == HttpMethod.Head -> {
                 onHead?.invoke(r.key!!, headCount.incrementAndGet())
@@ -181,6 +181,7 @@ class FakeS3(
                         obj.etag?.let { "ETag" to listOf("\"$it\"") },
                         "Content-Length" to listOf(obj.size.toString()),
                         "Last-Modified" to listOf(DateTimeFormatter.RFC_1123_DATE_TIME.format(obj.lastModified.atZone(ZoneOffset.UTC))),
+                        obj.contentType?.let { "Content-Type" to listOf(it) },
                     ) + obj.meta.map { "x-amz-meta-${it.key}" to listOf(it.value) } +
                     listOfNotNull(
                         obj.sse?.let { "x-amz-server-side-encryption" to listOf(it) },
@@ -198,6 +199,30 @@ class FakeS3(
             }
             else -> error(400, "Unsupported ${request.method.value}")
         }
+    }
+
+    // CopyObject. Like S3: `x-amz-metadata-directive: REPLACE` takes the request's metadata and Content-Type in place of the
+    // source's; a copy onto itself that replaces nothing is refused (400 InvalidRequest); `x-amz-copy-source-if-match` naming
+    // another ETag is 412. The copy is encrypted as the request's `x-amz-server-side-encryption` says, else not (a bucket
+    // without default encryption). The answer names the copy's ETag and Last-Modified.
+    private fun MockRequestHandleScope.copy(r: Request): HttpResponseData {
+        val sourceKey = copySourceKey(r)
+        val replace = r.headers["x-amz-metadata-directive"] == "REPLACE"
+        if (sourceKey == r.key && !replace) return error(400, "InvalidRequest")
+        val stored =
+            synchronized(writeLock) {
+                val source = objects[sourceKey] ?: return error(404, "NoSuchKey")
+                val ifMatch = r.headers["x-amz-copy-source-if-match"]?.trim('"')
+                if (ifMatch != null && source.etag != ifMatch) return error(412, "PreconditionFailed")
+                Obj(
+                    source.bytes, source.size, source.etag,
+                    if (replace) meta(r) else source.meta,
+                    nextTime(),
+                    sse = r.headers["x-amz-server-side-encryption"],
+                    contentType = if (replace) r.headers["content-type"] else source.contentType,
+                ).also { objects[r.key!!] = it }
+            }
+        return xml("<CopyObjectResult><LastModified>${stored.lastModified}</LastModified><ETag>\"${stored.etag}\"</ETag></CopyObjectResult>")
     }
 
     private fun MockRequestHandleScope.put(r: Request): HttpResponseData {

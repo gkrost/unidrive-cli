@@ -108,6 +108,9 @@ enum class IpcErrorTokens(
     InvalidPattern("invalid_pattern", false),
     NoSuchRule("no_such_rule", false),
 
+    // hydration.set_times (#968): the request names no time to set.
+    MissingMtimeMs("missing_mtime_ms", false),
+
     // The generic answer where the provider's own code failed: the redacted text is `message` (level 31).
     ProviderError("provider_error", false),
 

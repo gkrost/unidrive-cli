@@ -293,6 +293,8 @@ class IpcAuth(
                     // hydration.pin / hydration.unpin (gkrost/universal-drive-core#1450): store or drop a pin rule, set is_pinned and
                     // download what it matches: writes to state.db and the cache on the owner's say-so.
                     "hydration.pin", "hydration.unpin",
+                    // hydration.set_times (#968): changes a file's time in the cloud and in state.db on the owner's say-so.
+                    "hydration.set_times",
                 ).forEach { put(it, VerbClass.WRITE) }
                 listOf("daemon.shutdown", "daemon.pause", "daemon.resume", "refresh.run", "auth.logout").forEach { put(it, VerbClass.ADMIN) }
                 // The sign-in steps carry a password or a code in their body: owner-only (full scope), like auth.logout. auth.check carries nothing
