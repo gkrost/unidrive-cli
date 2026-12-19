@@ -4,17 +4,21 @@
 //                           - a module's comment lines exceed its baseline value,
 //                           - a module with comments is not in the baseline (a new module is a new entry, recorded
 //                             deliberately),
-//                           - with -PcommentRatchetBase=<git ref>: a baseline value is higher than the ref's
-//                             (the baseline only goes down; a PR that raises it shows up here).
+//                           - with -PcommentRatchetBase=<git ref>: a module has more comment lines than at the ref, or a
+//                             baseline value is higher than the ref's or added (the baseline only goes down). CI passes
+//                             the commit the pull request merges into; locally pass `git merge-base HEAD origin/main`.
+//                             The ref's counts judge a change by what it adds itself, so the slack a cleanup left under
+//                             the baseline cannot be spent twice by changes that each pass alone. A ref git cannot
+//                             resolve fails; a ref without a baseline (before the ratchet) skips only that comparison.
 //                         A module under its baseline passes and says so: lower the baseline with commentRatchetLower.
 //   commentRatchetLower   rewrites config/comment-ratchet/baseline.txt DOWN only: lowers every value that shrank,
 //                         never raises or adds one.
 //   commentRatchetRecord  seeds the baseline: adds the modules it lacks at their current count, keeps the smaller of
 //                         a recorded and the current value.
 //
-// The count is `scripts/dev/strip-kotlin-comments.py --stats core`: the physical lines of a module's main sources that
-// a // or /* */ comment touches (see the script). A cleanup PR that removes comments lowers it; the policy is
-// docs/audits/comment-density.md. Needs python3 (python on Windows) on the PATH, as the CI runners have.
+// The count and the check are `scripts/dev/strip-kotlin-comments.py` (--stats, --check; tests beside it): the physical
+// lines of a module's main sources that a // or /* */ comment touches. A cleanup PR that removes comments lowers it; the
+// policy is docs/audits/comment-density.md. Needs python3 (python on Windows) on the PATH, as the CI runners have.
 val commentRatchetBaseline = layout.projectDirectory.file("config/comment-ratchet/baseline.txt").asFile
 val commentRatchetScript = rootDir.parentFile.resolve("scripts/dev/strip-kotlin-comments.py")
 
@@ -24,22 +28,32 @@ fun commentRatchetParse(text: String): Map<String, Int> =
         it.substring(0, at).trim() to it.substring(at + 1).toInt()
     }.toSortedMap()
 
+val commentRatchetPython: List<String> by lazy {
+    // A Windows "python3" App Execution Alias stub exits non-zero without running anything: try the next name. Probed
+    // apart from the script, so that the script's own failure is reported as such and not as a missing python.
+    listOf(listOf("python3"), listOf("python"), listOf("py", "-3")).firstOrNull { python ->
+        try {
+            val proc = ProcessBuilder(python + listOf("-I", "-c", "pass")).redirectErrorStream(true).start()
+            proc.inputStream.readAllBytes()
+            proc.waitFor() == 0
+        } catch (_: java.io.IOException) {
+            false
+        }
+    } ?: throw GradleException("commentRatchet: no working python3 found (tried python3, python, py -3); the ratchet counts comments with ${commentRatchetScript.name}")
+}
+
+/** Runs the script with [args]; returns its exit code and its output (stdout and stderr). */
+fun commentRatchetRun(args: List<String>): Pair<Int, String> {
+    val proc = ProcessBuilder(commentRatchetPython + listOf("-I", commentRatchetScript.absolutePath) + args)
+        .directory(projectDir).redirectErrorStream(true).start()
+    val out = proc.inputStream.bufferedReader().readText()
+    return proc.waitFor() to out.trimEnd()
+}
+
 fun commentRatchetMeasure(): Map<String, Int> {
-    val candidates = listOf(listOf("python3"), listOf("python"), listOf("py", "-3"))
-    for (python in candidates) {
-        val proc =
-            try {
-                ProcessBuilder(python + listOf("-I", commentRatchetScript.absolutePath, "--stats", projectDir.absolutePath)).start()
-            } catch (_: java.io.IOException) {
-                continue
-            }
-        val out = proc.inputStream.bufferedReader().readText()
-        val err = proc.errorStream.bufferedReader().readText()
-        if (proc.waitFor() == 0) return commentRatchetParse(out)
-        // A Windows "python3" App Execution Alias stub exits non-zero without running anything: try the next name.
-        logger.info("commentRatchet: ${python.joinToString(" ")} failed: ${err.take(200)}")
-    }
-    throw GradleException("commentRatchet: no working python3 found (tried python3, python, py -3); the ratchet counts comments with ${commentRatchetScript.name}")
+    val (code, out) = commentRatchetRun(listOf("--stats", projectDir.absolutePath))
+    if (code != 0) throw GradleException("commentRatchet: ${commentRatchetScript.name} --stats failed (exit $code):\n$out")
+    return commentRatchetParse(out)
 }
 
 fun commentRatchetWrite(values: Map<String, Int>) {
@@ -49,46 +63,14 @@ fun commentRatchetWrite(values: Map<String, Int>) {
 
 tasks.register("commentRatchet") {
     group = "verification"
-    description = "Fails when a module's comment lines grow past config/comment-ratchet/baseline.txt."
+    description = "Fails when a module's comment lines grow past config/comment-ratchet/baseline.txt, or past -PcommentRatchetBase."
     doLast {
-        val base = commentRatchetParse(commentRatchetBaseline.readText())
-        val now = commentRatchetMeasure()
-        val problems = mutableListOf<String>()
-        for ((module, count) in now) {
-            val recorded = base[module]
-            when {
-                recorded == null && count > 0 ->
-                    problems += "$module has $count comment lines and is not in the baseline: record it deliberately (./gradlew commentRatchetRecord)"
-                recorded != null && count > recorded -> problems += "$module grew: $count comment lines, baseline $recorded (+${count - recorded})"
-            }
-        }
         val baseRef = providers.gradleProperty("commentRatchetBase").orNull
-        if (baseRef != null) {
-            val rel = commentRatchetBaseline.relativeTo(rootDir.parentFile).invariantSeparatorsPath
-            val proc = ProcessBuilder("git", "show", "$baseRef:$rel").directory(rootDir).redirectErrorStream(true).start()
-            val old = proc.inputStream.bufferedReader().readText()
-            if (proc.waitFor() == 0) {
-                val oldMap = commentRatchetParse(old)
-                for ((module, v) in oldMap) {
-                    val cur = base[module]
-                    if (cur != null && cur > v) problems += "baseline raised for $module: $v at $baseRef, $cur here (the baseline only goes down)"
-                }
-                for (module in base.keys - oldMap.keys) problems += "baseline gained $module (the baseline only goes down)"
-            } else {
-                logger.warn("commentRatchet: no baseline at $baseRef, comparison skipped")
-            }
-        }
-        val shrunk = base.filter { (k, v) -> (now[k] ?: 0) < v }
-        if (shrunk.isNotEmpty()) {
-            logger.lifecycle(
-                "commentRatchet: ${shrunk.size} modules are under their baseline (${shrunk.keys.joinToString(", ")}); " +
-                    "run ./gradlew commentRatchetLower and commit config/comment-ratchet/baseline.txt to lock the gain in.",
-            )
-        }
-        if (problems.isNotEmpty()) {
-            throw GradleException("Comment ratchet (gkrost/universal-drive-core#1269):\n  " + problems.joinToString("\n  "))
-        }
-        logger.lifecycle("commentRatchet: ${base.size} baselined modules, none grew.")
+        val args = listOf("--check", commentRatchetBaseline.absolutePath, projectDir.absolutePath) +
+            (baseRef?.let { listOf("--base", it) } ?: emptyList())
+        val (code, out) = commentRatchetRun(args)
+        if (code != 0) throw GradleException(out)
+        logger.lifecycle(out)
     }
 }
 
