@@ -30,9 +30,12 @@ internal object MoveRecord {
         moved: CloudItem,
         heldBefore: CloudItem?,
     ) {
-        if (before == null || moved.isFolder) return
+        if (before == null) return
         val row = db.getEntry(newPath) ?: return
-        recorded(before, row, moved, heldBefore)?.let { db.upsertEntry(it.stampedLocal(), keepMarks = true) } // #849: every move followed here is the engine's own
+        // #849: every move followed here is the engine's own. gkrost/unidrive-cli#1597: a folder's too, and a file's that takes nothing
+        // from the answer: a listing that began before this stamp does not move the row back (LocalMoves).
+        val taken = if (moved.isFolder) null else recorded(before, row, moved, heldBefore)
+        db.upsertEntry((taken ?: row).stampedLocal(), keepMarks = true)
     }
 
     // The row at the move's destination ([row]) with what it takes from [moved]; null when it takes nothing.
