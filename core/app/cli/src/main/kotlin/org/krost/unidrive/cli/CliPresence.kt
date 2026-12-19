@@ -35,7 +35,8 @@ internal object CliPresenceHooks {
 
 /**
  * The presence proof of a guarded CLI command: a fresh nonce, the daemon's message format signed by the unlock helper and
- * verified against the stored anchor. Refusals: `presence_declined`, `presence_unavailable`, `presence_invalid`.
+ * verified against the stored anchor. Refusals: `presence_declined`, `presence_unavailable`, `presence_not_enrolled`
+ * (no anchor is enrolled for the profile), `presence_invalid`.
  */
 internal object CliPresence {
     /**
@@ -148,7 +149,10 @@ internal object CliPresence {
         UnlockHelper.checkConfigured(helper)?.let { unavailable("the unlock helper failed: ${it.code}") }
         val key =
             PresenceProofs.loadAnchor(anchorDir.resolve(PresenceProofs.ANCHOR_FILE))
-                ?: unavailable("no presence anchor is enrolled for profile '$profile'")
+                ?: throw LifecycleError(
+                    "presence_not_enrolled",
+                    "this command needs a presence proof (require_presence), and no presence anchor is enrolled for profile '$profile'",
+                )
         return Anchor(key, helper)
     }
 

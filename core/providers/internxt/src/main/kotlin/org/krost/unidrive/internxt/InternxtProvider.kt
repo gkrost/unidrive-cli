@@ -572,7 +572,6 @@ class InternxtProvider(
         val size: Long,
         val bucketEntryId: String,
         val modificationTime: java.time.Instant?,
-        val mnemonic: String,
     )
 
     // UD-366 keep-both: land the local content under a conflict-suffixed name, reusing the
@@ -588,15 +587,12 @@ class InternxtProvider(
         var conflictResult: org.krost.unidrive.internxt.model.InternxtFile? = null
         for (counter in 1..MAX_KEEP_OVERWRITTEN_RETRIES) {
             val conflictPlainName = conflictName(create.plainName, today, counter, create.ext, strict = config.strictNames)
-            val conflictEncryptedName =
-                crypto.encryptName(conflictPlainName, "${create.mnemonic}-${create.folderUuid}")
             try {
                 conflictResult =
                     api.createFile(
                         bucket = create.bucket,
                         folderUuid = create.folderUuid,
                         plainName = conflictPlainName,
-                        encryptedName = conflictEncryptedName,
                         size = create.size,
                         type = create.ext,
                         fileId = create.bucketEntryId,
@@ -2201,14 +2197,12 @@ class InternxtProvider(
             // A create, or the create that follows the archive rename of a replace: the same answers to a 409 and to a
             // lost response. A replace whose create had landed would otherwise fail with the prior content already
             // archived, and its retry would archive the archive.
-            val encryptedName = crypto.encryptName(plainName, "${creds.mnemonic}-$parentUuid")
             val created =
                 try {
                     api.createFile(
                         bucket = bucket,
                         folderUuid = parentUuid,
                         plainName = plainName,
-                        encryptedName = encryptedName,
                         size = fileSize,
                         type = ext,
                         fileId = bucketEntry.id,
@@ -2286,7 +2280,6 @@ class InternxtProvider(
                                     size = fileSize,
                                     bucketEntryId = bucketEntry.id,
                                     modificationTime = localMtime,
-                                    mnemonic = creds.mnemonic,
                                 ),
                             )
                         }
@@ -2413,7 +2406,6 @@ class InternxtProvider(
                 bucket = bucket,
                 folderUuid = parentUuid,
                 plainName = name,
-                encryptedName = crypto.encryptName(name, "${creds.mnemonic}-$parentUuid"),
                 size = 0L,
                 type = ext,
                 fileId = null,
@@ -2882,10 +2874,8 @@ class InternxtProvider(
         val parentPath = "/" + segments.dropLast(1).joinToString("/")
         val name = segments.last()
         val parentUuid = resolveFolder(parentPath)
-        val creds = authService.getValidCredentials()
-        val encryptedName = crypto.encryptName(name, "${creds.mnemonic}-$parentUuid")
         // A 409 adopts the one live folder of the name; two are ambiguous (#747), and one this provider trashed is waited out (E3).
-        val folder = createFolderPastTrashLag(api, parentUuid, name, encryptedName, log) { throwAmbiguous(it, name, parentPath) }
+        val folder = createFolderPastTrashLag(api, parentUuid, name, log) { throwAmbiguous(it, name, parentPath) }
         // UD-357: cache the new folder's UUID so the next resolveFolder call
         // doesn't race Internxt's read-after-write inconsistency on listing.
         // Use sanitizeName(name) so the lookup key matches what resolveFolder
@@ -2925,14 +2915,9 @@ class InternxtProvider(
 
         for ((parentPath, group) in byParent) {
             val parentUuid = resolveFolder(parentPath)
-            val creds = authService.getValidCredentials()
             // Chunk against the server's 5-item cap.
             for (chunk in group.chunked(5)) {
-                val items =
-                    chunk.map { idx ->
-                        val encryptedName = crypto.encryptName(idx.name, "${creds.mnemonic}-$parentUuid")
-                        idx.name to encryptedName
-                    }
+                val items = chunk.map { it.name }
                 try {
                     val created = api.createFoldersBatch(parentUuid, items)
                     require(created.size == chunk.size) {

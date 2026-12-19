@@ -2,8 +2,6 @@ package org.krost.unidrive.cli
 
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.FrozenNames
-import org.krost.unidrive.io.XTRA_PASSPHRASE_ENV
-import org.krost.unidrive.io.VAULT_PASSPHRASE_ENV
 import org.krost.unidrive.sync.RawProvider
 import org.krost.unidrive.sync.Vault
 import org.krost.unidrive.xtra.AgeV1Strategy
@@ -115,9 +113,7 @@ internal fun Main.xtraPassphrase(reason: String = XTRA_PASSPHRASE_PROFILE_REASON
 
 internal fun Main.xtraPassphrase(sources: PassphraseSources, reason: String = XTRA_PASSPHRASE_PROFILE_REASON): CharArray =
     when (val resolution = resolvePassphrase(
-        secretKind = "xtra",
-        envName = XTRA_PASSPHRASE_ENV,
-        credentialName = FrozenNames.SYSTEMD_CREDENTIAL_XTRA_PASS,
+        secret = PassphraseSecret.XTRA,
         configDir = baseConfigDir,
         helperConfig = rawGeneral().unlock_helper,
         prompt = "X-tra passphrase: ",
@@ -197,9 +193,7 @@ private fun Main.loadVaultForXtra(sources: PassphraseSources) {
 private fun Main.vaultPassphraseNoPrompt(sources: PassphraseSources): CharArray? =
     (
         resolvePassphrase(
-            secretKind = "vault",
-            envName = VAULT_PASSPHRASE_ENV,
-            credentialName = FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS,
+            secret = PassphraseSecret.VAULT,
             configDir = baseConfigDir,
             helperConfig = rawGeneral().unlock_helper,
             prompt = "Vault passphrase: ",

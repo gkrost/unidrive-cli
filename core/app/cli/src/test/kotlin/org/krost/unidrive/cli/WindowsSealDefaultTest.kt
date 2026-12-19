@@ -142,7 +142,7 @@ class WindowsSealDefaultTest {
         env = { asked.env += it; null },
         consolePresent = { console != null },
         consoleRead = { asked.consoleRead++; console },
-        helper = { _, _, _ -> asked.helper++; helperAnswer() },
+        helper = { _, _, _, _ -> asked.helper++; helperAnswer() },
     )
 
     /** A command process that opens the vault through the unlock helper, as a CLI command run by the client does. */

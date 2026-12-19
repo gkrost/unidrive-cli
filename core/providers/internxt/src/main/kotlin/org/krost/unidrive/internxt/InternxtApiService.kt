@@ -943,7 +943,6 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         bucket: String,
         folderUuid: String,
         plainName: String,
-        encryptedName: String,
         size: Long,
         type: String?,
         fileId: String? = null,
@@ -959,7 +958,6 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                                 put("bucket", kotlinx.serialization.json.JsonPrimitive(bucket))
                                 put("folderUuid", kotlinx.serialization.json.JsonPrimitive(folderUuid))
                                 put("plainName", kotlinx.serialization.json.JsonPrimitive(plainName))
-                                put("name", kotlinx.serialization.json.JsonPrimitive(encryptedName))
                                 put("size", kotlinx.serialization.json.JsonPrimitive(size))
                                 put("encryptVersion", kotlinx.serialization.json.JsonPrimitive("03-aes"))
                                 if (type != null) put("type", kotlinx.serialization.json.JsonPrimitive(type))
@@ -1039,13 +1037,12 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
      * `{message, existentFolders: [string]}` (names, not UUIDs). Caller is responsible for
      * the 409-recovery dance — there is no per-item partial-success path on the wire.
      *
-     * Note: the bulk DTO documents `plainName` only per item; the existing single-folder
-     * `createFolder` also sends `name` (encrypted) as an undocumented field that the server
-     * accepts. We mirror that here for parity, even though the spec is silent.
+     * Note: the bulk DTO documents `plainName` only per item; no encrypted `name` is sent
+     * (#1440 item 1: the official CLI and SDK send `plainName` only).
      */
     suspend fun createFoldersBatch(
         parentUuid: String,
-        items: List<Pair<String, String>>,
+        items: List<String>,
     ): List<InternxtFolder> {
         require(items.isNotEmpty()) { "createFoldersBatch requires at least one item" }
         require(items.size <= 5) { "POST /folders bulk form is server-capped at 5; got ${items.size}" }
@@ -1061,11 +1058,10 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                                 put(
                                     "folders",
                                     kotlinx.serialization.json.buildJsonArray {
-                                        items.forEach { (plainName, encryptedName) ->
+                                        items.forEach { plainName ->
                                             add(
                                                 kotlinx.serialization.json.buildJsonObject {
                                                     put("plainName", kotlinx.serialization.json.JsonPrimitive(plainName))
-                                                    put("name", kotlinx.serialization.json.JsonPrimitive(encryptedName))
                                                 },
                                             )
                                         }
@@ -1109,7 +1105,6 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
     suspend fun createFolder(
         parentUuid: String,
         plainName: String,
-        encryptedName: String,
     ): InternxtFolder =
         // A 500/502/504 may follow a create the server already committed; the retry is reconciled by
         // createFolderPastTrashLag, which adopts the one live folder of the name on 409 (#1209).
@@ -1121,7 +1116,6 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                             kotlinx.serialization.json.buildJsonObject {
                                 put("parentFolderUuid", kotlinx.serialization.json.JsonPrimitive(parentUuid))
                                 put("plainName", kotlinx.serialization.json.JsonPrimitive(plainName))
-                                put("name", kotlinx.serialization.json.JsonPrimitive(encryptedName))
                             }
                         val response =
                             httpClient.post("$baseUrl/folders") {
