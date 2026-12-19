@@ -82,23 +82,26 @@ public object LogPath {
     public fun of(path: String): String = hash(current().key, path)
 
     /** A log argument that names a path: its hash on the line of the level, the clear text on the DEBUG line beside it. */
-    public fun hashed(path: Any?): Any = LogArgument(path) { of(path.toString()) }
+    public fun hashed(path: Any?): Any = LogArgument({ path }) { of(path.toString()) }
 
-    /** The same for a list of paths: each is hashed on the line, the list is joined by commas, [suffix] follows it. */
+    /**
+     * The same for a list of paths: each is hashed on the line, the list is joined by commas, [suffix] follows it. Each
+     * text is made only for a line that goes out, so a long list costs nothing at a level that is off.
+     */
     public fun hashedList(
         paths: Collection<Any?>,
         suffix: String = "",
-    ): Any = LogArgument(paths.joinToString(",") + suffix) { paths.joinToString(",") { of(it.toString()) } + suffix }
+    ): Any = LogArgument({ paths.joinToString(",") + suffix }) { paths.joinToString(",") { of(it.toString()) } + suffix }
 
     /** A log argument that stays off the line of the level, such as an exception's message: "(at DEBUG)" there. */
-    public fun atDebug(detail: Any?): Any = LogArgument(detail) { AT_DEBUG }
+    public fun atDebug(detail: Any?): Any = LogArgument({ detail }) { AT_DEBUG }
 
     public fun warn(
         log: Logger,
         format: String,
         vararg arguments: Any?,
     ) {
-        log.warn(format, *onLine(arguments))
+        if (log.isWarnEnabled) log.warn(format, *onLine(arguments))
         debugBeside(log, format, arguments)
     }
 
@@ -107,7 +110,7 @@ public object LogPath {
         format: String,
         vararg arguments: Any?,
     ) {
-        log.error(format, *onLine(arguments))
+        if (log.isErrorEnabled) log.error(format, *onLine(arguments))
         debugBeside(log, format, arguments)
     }
 
@@ -116,7 +119,7 @@ public object LogPath {
         format: String,
         vararg arguments: Any?,
     ) {
-        log.info(format, *onLine(arguments))
+        if (log.isInfoEnabled) log.info(format, *onLine(arguments))
         debugBeside(log, format, arguments)
     }
 
@@ -135,7 +138,7 @@ public object LogPath {
         arguments: Array<out Any?>,
     ) {
         if (!log.isDebugEnabled) return
-        log.debug(format, *Array(arguments.size) { i -> arguments[i].let { if (it is LogArgument) it.clear else it } })
+        log.debug(format, *Array(arguments.size) { i -> arguments[i].let { if (it is LogArgument) it.clear() else it } })
     }
 
     /**
@@ -248,7 +251,7 @@ private const val HASH_CHARS = 12
 private const val ALGORITHM = "HmacSHA256"
 
 private class LogArgument(
-    val clear: Any?,
+    val clear: () -> Any?,
     val onLine: () -> Any?,
 )
 

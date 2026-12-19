@@ -99,4 +99,49 @@ class LogPathLinesTest {
         assertEquals("x ${LogPath.of("null")} (at DEBUG)", lines(Level.WARN).single().formattedMessage)
         assertEquals("x null null", lines(Level.DEBUG).single().formattedMessage)
     }
+
+    // A list whose walks are counted: each joinToString over it is one iterator() call.
+    private class CountingList(
+        private val items: List<String>,
+    ) : AbstractCollection<String>() {
+        var walks = 0
+        override val size: Int get() = items.size
+
+        override fun iterator(): Iterator<String> {
+            walks++
+            return items.iterator()
+        }
+    }
+
+    @Test
+    fun `a list of paths is walked once for the warn when debug is off`() {
+        logger.level = Level.INFO
+        val paths = CountingList(listOf("/a", "/b"))
+
+        LogPath.warn(logger, "held {}", LogPath.hashedList(paths))
+
+        assertEquals("held ${LogPath.of("/a")},${LogPath.of("/b")}", lines(Level.WARN).single().formattedMessage)
+        assertEquals(1, paths.walks, "the clear list is not joined for a DEBUG line that is off")
+    }
+
+    @Test
+    fun `a list of paths is not walked when its level and debug are off`() {
+        logger.level = Level.OFF
+        val paths = CountingList(listOf("/a", "/b"))
+
+        LogPath.error(logger, "held {}", LogPath.hashedList(paths))
+        LogPath.warn(logger, "held {}", LogPath.hashedList(paths))
+        LogPath.info(logger, "held {}", LogPath.hashedList(paths))
+
+        assertEquals(0, appender.list.size)
+        assertEquals(0, paths.walks, "no text is made for a line that does not go out")
+    }
+
+    @Test
+    fun `a list of paths at debug names each path in clear and the suffix`() {
+        LogPath.warn(logger, "held {}", LogPath.hashedList(listOf("/a", "/b"), ",… (3 more)"))
+
+        assertEquals("held ${LogPath.of("/a")},${LogPath.of("/b")},… (3 more)", lines(Level.WARN).single().formattedMessage)
+        assertEquals("held /a,/b,… (3 more)", lines(Level.DEBUG).single().formattedMessage)
+    }
 }
