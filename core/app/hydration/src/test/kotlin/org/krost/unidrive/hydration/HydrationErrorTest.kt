@@ -140,13 +140,13 @@ class HydrationErrorTest {
         assertEquals(null, HydrationError.PlanLimit.parse("plan_limits"))
     }
 
-    // The trash namespace is read-only: every verb that would write answers this, and list says it beforehand.
     @Test
     fun `shared item read only carries the stable bare shared_item_read_only token`() {
         assertEquals("shared_item_read_only", HydrationError.SharedItemReadOnly.message)
         assertEquals("shared_item_read_only", HydrationError.SharedItemReadOnly.toWire().error)
     }
 
+    // The trash namespace is read-only: every verb that would write answers this, and list says it beforehand.
     @Test
     fun `read only carries the stable read_only wire token`() {
         assertEquals("read_only", HydrationError.ReadOnly.message)

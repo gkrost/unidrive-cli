@@ -9,6 +9,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -76,5 +77,23 @@ class HydrationSharedItemReadOnlyTest {
             assertEquals(1, env.syncEngine.uploadAttempts())
             assertEquals("shared_item_read_only", events.filterIsInstance<HydrationEvent.Failed>().single().error.message)
             collector.cancel()
+        }
+
+    // The write path stores the refusal with a Long.MAX_VALUE deadline, so the restart test above stays green through the ordinary
+    // deadline check alone. This one pins the reason-based rule of [UploadRefusals.earlier]: a stored shared_item_read_only row is final
+    // even when its deadline lies in the past; only a user's history.retry asks again, and changed bytes are not answered from it.
+    @Test
+    fun `a shared_item_read_only row stored with a past deadline is still final and only a user retry asks again`() =
+        runTest {
+            val env = env(this)
+            val cache = env.syncEngine.resolveCachePath(path)
+            val stamp = "${Files.getLastModifiedTime(cache).toMillis()}|${Files.size(cache)}"
+            assertTrue(env.stateDb.markUploadRefused(path, "$stamp|1|shared_item_read_only"))
+
+            assertEquals("shared_item_read_only", env.hydration.refusedEarlier(path, cache), "an expired deadline does not make it eligible")
+            assertNull(env.hydration.refusedEarlier(path, cache, userRetry = true), "history.retry asks the provider again")
+
+            Files.writeString(cache, "edited again")
+            assertNull(env.hydration.refusedEarlier(path, cache), "changed bytes are not answered from the refusal of the old ones")
         }
 }
