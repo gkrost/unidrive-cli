@@ -65,17 +65,33 @@ tasks.register("commentRatchet") {
         val baseRef = providers.gradleProperty("commentRatchetBase").orNull
         if (baseRef != null) {
             val rel = commentRatchetBaseline.relativeTo(rootDir.parentFile).invariantSeparatorsPath
-            val proc = ProcessBuilder("git", "show", "$baseRef:$rel").directory(rootDir).redirectErrorStream(true).start()
-            val old = proc.inputStream.bufferedReader().readText()
-            if (proc.waitFor() == 0) {
-                val oldMap = commentRatchetParse(old)
-                for ((module, v) in oldMap) {
-                    val cur = base[module]
-                    if (cur != null && cur > v) problems += "baseline raised for $module: $v at $baseRef, $cur here (the baseline only goes down)"
-                }
-                for (module in base.keys - oldMap.keys) problems += "baseline gained $module (the baseline only goes down)"
+            fun git(vararg args: String): Pair<Int, String> {
+                val proc = ProcessBuilder(listOf("git") + args).directory(rootDir).redirectErrorStream(true).start()
+                val text = proc.inputStream.bufferedReader().readText()
+                return proc.waitFor() to text
+            }
+            // An unresolvable ref or a failed git call is an error, not a missing baseline: only a base commit that resolves
+            // and holds no baseline file yet (the commit before the ratchet landed) skips the comparison.
+            val (resolved, resolvedText) = git("rev-parse", "--verify", "--quiet", "$baseRef^{commit}")
+            if (resolved != 0) {
+                problems += "commentRatchetBase '$baseRef' does not resolve to a commit: ${resolvedText.trim().ifEmpty { "git rev-parse failed" }}"
             } else {
-                logger.warn("commentRatchet: no baseline at $baseRef, comparison skipped")
+                val (present, _) = git("cat-file", "-e", "$baseRef:$rel")
+                if (present != 0) {
+                    logger.warn("commentRatchet: no baseline at $baseRef (a commit from before the ratchet), comparison skipped")
+                } else {
+                    val (shown, old) = git("show", "$baseRef:$rel")
+                    if (shown != 0) {
+                        problems += "git show $baseRef:$rel failed: ${old.trim().take(200)}"
+                    } else {
+                        val oldMap = commentRatchetParse(old)
+                        for ((module, v) in oldMap) {
+                            val cur = base[module]
+                            if (cur != null && cur > v) problems += "baseline raised for $module: $v at $baseRef, $cur here (the baseline only goes down)"
+                        }
+                        for (module in base.keys - oldMap.keys) problems += "baseline gained $module (the baseline only goes down)"
+                    }
+                }
             }
         }
         val shrunk = base.filter { (k, v) -> (now[k] ?: 0) < v }
