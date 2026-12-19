@@ -153,7 +153,9 @@ internal class LiveFolderList(
         child: CloudItem,
         siblings: List<CloudItem>,
     ): Boolean {
-        val (changes, withheld) = admitted(siblings.filter { it.path == child.path }, child.path.substringBeforeLast('/', ""))
+        // By the NFC path the scan keys on: two live ids spelled café and cafe\u0301 are twins of one row, whichever comes first.
+        val path = PathNormalizer.nfc(child.path)
+        val (changes, withheld) = admitted(siblings.filter { PathNormalizer.nfc(it.path) == path }, path.substringBeforeLast('/', ""))
         if (withheld || changes.isEmpty()) return false
         db.batch { gather.updateRemoteEntries(changes, gather.canonicalToLocalTop(changes), changes, keepPendingUploads = true) }
         return true
@@ -205,12 +207,14 @@ internal class LiveFolderList(
         listed: List<CloudItem>,
         remoteFolder: String,
     ): Pair<Map<String, CloudItem>, Boolean> {
+        // The resolved item paths are NFC; the folder they are compared with must be too.
+        val folder = PathNormalizer.nfc(remoteFolder)
         val seen =
             listed
                 .asSequence()
                 .filter { !it.deleted && !it.trashed && !it.accessRevoked }
                 .mapNotNull(gather::resolveItemPath)
-                .filter { it.path.substringBeforeLast('/', "") == remoteFolder && gather.isTracked(it.path) }
+                .filter { it.path.substringBeforeLast('/', "") == folder && gather.isTracked(it.path) }
                 .toList()
         // Two items of one name: the scan places both under their decorated names, so neither is written here.
         val twinned = seen.groupingBy { it.path }.eachCount().filterValues { it > 1 }.keys
