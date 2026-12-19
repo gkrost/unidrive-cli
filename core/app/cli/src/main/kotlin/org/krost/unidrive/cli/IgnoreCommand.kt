@@ -131,7 +131,7 @@ private fun pathInsideProfileRoot(
         try {
             Paths.get(rawPath).toAbsolutePath().normalize()
         } catch (e: InvalidPathException) {
-            throw LifecycleError("invalid_path", "the path cannot be read as a local path: ${e.reason}", exitCode = USAGE_EXIT)
+            throw LifecycleError("invalid_path", "the path cannot be read as a local path: ${e.reason}", e, exitCode = USAGE_EXIT)
         }
     val base = root.toAbsolutePath().normalize()
     val (from, to) = if (local.startsWith(base)) base to local else realPathOf(base) to realPathOf(local)
