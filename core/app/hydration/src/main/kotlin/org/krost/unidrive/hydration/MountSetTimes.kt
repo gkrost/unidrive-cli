@@ -84,7 +84,7 @@ class MountSetTimes internal constructor(
         if (paused()) return refusal(IpcErrorTokens.Paused)
         val row = db.getEntry(path) ?: return refusal(IpcErrorTokens.UnknownPath)
         refusalOf(path, row)?.let { return refusal(it) }
-        if (row.remoteModified?.toEpochMilli() == mtimeMs) return SetTimesReply(mtimeMs = mtimeMs).encode()
+        if (provider.listsSettableTime && row.remoteModified?.toEpochMilli() == mtimeMs) return SetTimesReply(mtimeMs = mtimeMs).encode()
         val item =
             when (val answer = ask(path, row, mtimeMs)) {
                 is Asked.Changed -> answer.item

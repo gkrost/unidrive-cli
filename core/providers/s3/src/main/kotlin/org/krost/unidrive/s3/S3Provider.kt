@@ -906,6 +906,9 @@ class S3Provider(
         }
     }
 
+    // The listing carries the service's Last-Modified, not the writable `x-amz-meta-mtime`: setObjectTime compares that one itself.
+    override val listsSettableTime: Boolean get() = false
+
     // #968: a copy of the object onto itself with the new `x-amz-meta-mtime` (S3SetTimes.kt); the item is the next listing's.
     override suspend fun setModifiedTime(remoteId: String, remotePath: String, modified: Instant, ifMatch: String?): CapabilityResult<CloudItem> =
         when (val set = api.setObjectTime(keyOf(remotePath), remotePath, modified, ifMatch)) {

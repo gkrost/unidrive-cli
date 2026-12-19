@@ -35,6 +35,7 @@ class MountSetTimesTest {
             CapabilityResult.Success(CloudItem(id = id, name = path.substringAfterLast('/'), path = path, size = 5, isFolder = false, modified = modified, created = null, hash = "h", mimeType = null, version = "etag-after"))
         },
         private val inner: FakeCloudProvider = FakeCloudProvider(),
+        override val listsSettableTime: Boolean = true,
     ) : CloudProvider by inner {
         val calls = mutableListOf<Triple<String, Instant, String?>>()
 
@@ -116,6 +117,18 @@ class MountSetTimesTest {
 
             assertEquals("""{"ok":true,"mtime_ms":${recorded.toEpochMilli()}}""", setTimes(provider).handle(request("/a.txt", recorded.toEpochMilli())))
             assertTrue(provider.calls.isEmpty())
+        }
+
+    @Test
+    fun `a provider whose listing time is not the writable one is asked even when the row holds the time`() =
+        runBlocking {
+            row("/a.txt") // remoteModified = the service's time B; the writable metadata time may still be A
+            val provider = TimeProvider(listsSettableTime = false)
+
+            setTimes(provider).handle(request("/a.txt", recorded.toEpochMilli()))
+            assertEquals(1, provider.calls.size)
+            setTimes(provider).handle(request("/a.txt", recorded.toEpochMilli()))
+            assertEquals(2, provider.calls.size) // the provider's own check makes the repeat a no-op, not the handler's shortcut
         }
 
     @Test

@@ -484,6 +484,13 @@ interface CloudProvider {
      * this; the default answers [CapabilityResult.Unsupported], and a provider may answer it for one file it cannot change
      * in place (an S3 object above the single-copy limit, or one encrypted with a key the copy would need).
      */
+    /**
+     * Whether the time a listing reports is the one [setModifiedTime] writes. True for a provider whose listing time is the
+     * file's modification time (OneDrive); false when they are two fields (S3 lists the service's Last-Modified, but the
+     * writable time is `x-amz-meta-mtime`), so a caller never takes "the row already holds this time" for "the cloud does".
+     */
+    val listsSettableTime: Boolean get() = true
+
     suspend fun setModifiedTime(
         remoteId: String,
         remotePath: String,
