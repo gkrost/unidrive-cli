@@ -826,9 +826,11 @@ class GraphApiService(
         return if (fileSystemInfo != null) patchFileSystemInfo(itemId ?: item.id, fileSystemInfo) else item
     }
 
-    private suspend fun patchFileSystemInfo(
+    // #968: also the time set after an upload (OneDriveSetTimes.kt), guarded by the recorded eTag.
+    internal suspend fun patchFileSystemInfo(
         itemId: String,
         info: FileSystemInfo,
+        ifMatchETag: String? = null,
     ): DriveItem {
         val body =
             buildJsonObject {
@@ -840,6 +842,7 @@ class GraphApiService(
         val response =
             sendThrottled(itemUrl(itemId), HttpMethod.Patch) {
                 contentType(ContentType.Application.Json)
+                if (ifMatchETag != null) header(HttpHeaders.IfMatch, ifMatchETag)
                 setBody(body.toString())
             }
         requireSuccess(response, "fileSystemInfo PATCH")

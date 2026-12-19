@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.sync.rekeyAlive
 import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.Logger
 
@@ -31,9 +32,27 @@ internal object MoveRecord {
         heldBefore: CloudItem?,
     ) {
         if (before == null || moved.isFolder) return
-        val row = db.getEntry(newPath) ?: return
-        recorded(before, row, moved, heldBefore)?.let { db.upsertEntry(it.stampedLocal(), keepMarks = true) } // #849: every move followed here is the engine's own
+        // The destination row is read and written in one transaction: no other writer replaces it in between.
+        db.batch {
+            val row = db.getEntry(newPath) ?: return@batch
+            val taken = recorded(before, row, moved, heldBefore)
+            val rekeyed = rekeys(before, row, moved) && db.rekeyAlive(row.path, row.remoteId.orEmpty(), moved.id)
+            val written = if (rekeyed) (taken ?: row).copy(remoteId = moved.id) else taken
+            written?.let { db.upsertEntry(it.stampedLocal(), keepMarks = true) } // #849: every move followed here is the engine's own
+        }
     }
+
+    // gkrost/universal-drive-core#1587: whether the move gave the item a new id. A provider whose ids are its keys (S3: a move
+    // is a copy to the new key, then the old key's delete) answers the moved item under the new key's id, and the old id names
+    // nothing any more. A row left with it deleted that dead key on the next unlink (a success: the key is gone) while the
+    // object at the new key stayed, and the folder delete's listing then named it a child no row holds (`remote_unobserved`)
+    // until a poll indexed it. The row that moved ([row] still holds [before]'s id) takes the moved item's id, in place
+    // ([rekeyAlive]: its marks stay, and a tombstone that holds the new id from an earlier item at that key is replaced).
+    private fun rekeys(
+        before: SyncEntry,
+        row: SyncEntry,
+        moved: CloudItem,
+    ): Boolean = before.remoteId != null && row.remoteId == before.remoteId && moved.id != before.remoteId
 
     // The row at the move's destination ([row]) with what it takes from [moved]; null when it takes nothing.
     private fun recorded(

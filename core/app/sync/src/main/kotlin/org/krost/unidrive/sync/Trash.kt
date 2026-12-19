@@ -2,6 +2,7 @@ package org.krost.unidrive.sync
 
 import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.LinkedEntries
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.FileVisitResult
@@ -113,7 +114,7 @@ object Trash {
                     e.addSuppressed(cleanup)
                 }
             }
-            log.warn("Failed to trash {}: {}", path, e.message)
+            LogPath.warn(log, "Failed to trash {}: {}", LogPath.hashed(path), LogPath.atDebug(e.message))
             throw e
         }
     }

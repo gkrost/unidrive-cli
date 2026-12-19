@@ -12,6 +12,8 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import org.krost.unidrive.testing.TestScratch
 
 class InternxtProviderFactoryTest {
@@ -71,5 +73,15 @@ class InternxtProviderFactoryTest {
             .checkCredentialHealth(emptyMap(), profileDir)
 
         assertEquals(CredentialHealth.Missing("no entry", retryable = false), health)
+    }
+
+    // #1440 item 1: the creates send the plain name only and no create encrypts a name, so the provider's
+    // encryption line must not claim GCM-encrypted names.
+    @Test
+    fun `the encryption description does not claim encrypted names`() {
+        val encryption = factory.metadata.encryption
+
+        assertFalse("GCM" in encryption, "no name is encrypted any more: $encryption")
+        assertTrue("names in plain text" in encryption, "the line says the names are not encrypted: $encryption")
     }
 }

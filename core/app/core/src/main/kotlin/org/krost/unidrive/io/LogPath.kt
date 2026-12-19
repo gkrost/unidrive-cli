@@ -1,6 +1,7 @@
 package org.krost.unidrive.io
 
 import org.krost.unidrive.http.UrlRedaction
+import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
@@ -14,14 +15,19 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * How a cloud path is named in a WARN or ERROR line: a 12-hex-character HMAC-SHA256 of the path under a random key
+ * How a cloud path is named in a WARN, ERROR or INFO line: a 12-hex-character HMAC-SHA256 of the path under a random key
  * that is made on first use and lives owner-only in the config folder. The same path gives the same text within one
  * install, so lines about one file can be matched, and another install, or anyone without the key, cannot turn the text
  * back into a path or test a guess. A converted site logs the clear path at DEBUG beside its WARN.
  *
  * Without [use], or when the key file cannot be read or made, a key lives in memory for the process: the text is still
  * a hash, stable until the process ends. The clear path is never the fallback.
+ *
+ * [warn], [error] and [info] log a line whose arguments are marked by [hashed], [hashedList] or [atDebug]: the marked
+ * paths by their hash, a detail (an exception's message, which can carry a name) as "(at DEBUG)", and the same line
+ * with the clear values at DEBUG. They hand the arguments on to slf4j as varargs, so they spread them.
  */
+@Suppress("TooManyFunctions", "SpreadOperator")
 public object LogPath {
     private val log = LoggerFactory.getLogger(LogPath::class.java)
 
@@ -75,6 +81,66 @@ public object LogPath {
 
     public fun of(path: String): String = hash(current().key, path)
 
+    /** A log argument that names a path: its hash on the line of the level, the clear text on the DEBUG line beside it. */
+    public fun hashed(path: Any?): Any = LogArgument({ path }) { of(path.toString()) }
+
+    /**
+     * The same for a list of paths: each is hashed on the line, the list is joined by commas, [suffix] follows it. Each
+     * text is made only for a line that goes out, so a long list costs nothing at a level that is off.
+     */
+    public fun hashedList(
+        paths: Collection<Any?>,
+        suffix: String = "",
+    ): Any = LogArgument({ paths.joinToString(",") + suffix }) { paths.joinToString(",") { of(it.toString()) } + suffix }
+
+    /** A log argument that stays off the line of the level, such as an exception's message: "(at DEBUG)" there. */
+    public fun atDebug(detail: Any?): Any = LogArgument({ detail }) { AT_DEBUG }
+
+    public fun warn(
+        log: Logger,
+        format: String,
+        vararg arguments: Any?,
+    ) {
+        if (log.isWarnEnabled) log.warn(format, *onLine(arguments))
+        debugBeside(log, format, arguments)
+    }
+
+    public fun error(
+        log: Logger,
+        format: String,
+        vararg arguments: Any?,
+    ) {
+        if (log.isErrorEnabled) log.error(format, *onLine(arguments))
+        debugBeside(log, format, arguments)
+    }
+
+    public fun info(
+        log: Logger,
+        format: String,
+        vararg arguments: Any?,
+    ) {
+        if (log.isInfoEnabled) log.info(format, *onLine(arguments))
+        debugBeside(log, format, arguments)
+    }
+
+    private fun onLine(arguments: Array<out Any?>): Array<Any?> =
+        Array(arguments.size) { i ->
+            when (val a = arguments[i]) {
+                is LogArgument -> a.onLine()
+                else -> a
+            }
+        }
+
+    // A trailing atDebug(throwable) is the exception of the DEBUG line, so its trace is there and not on the other.
+    private fun debugBeside(
+        log: Logger,
+        format: String,
+        arguments: Array<out Any?>,
+    ) {
+        if (!log.isDebugEnabled) return
+        log.debug(format, *Array(arguments.size) { i -> arguments[i].let { if (it is LogArgument) it.clear() else it } })
+    }
+
     /**
      * Redacts URLs in [text] with no known-root match. If the sole match starts the text, hashes the whole text.
      * A later or repeated match is ambiguous and returns null. Use [of] when the input is a known path.
@@ -107,10 +173,10 @@ public object LogPath {
             if (!Files.getFileStore(keyFile).supportsFileAttributeView(PosixFileAttributeView::class.java)) return bytes
             if (Files.getPosixFilePermissions(keyFile) != OWNER_ONLY) {
                 Files.setPosixFilePermissions(keyFile, OWNER_ONLY)
-                log.warn("The path hash key {} was wider than owner-only; it was tightened", KEY_FILE)
+                log.warn("The path hash key log-path.key was wider than owner-only; it was tightened")
             }
         } catch (e: Exception) {
-            log.warn("The path hash key {} could not be tightened to owner-only ({})", KEY_FILE, e.javaClass.simpleName)
+            log.warn("The path hash key log-path.key could not be tightened to owner-only ({})", e.javaClass.simpleName)
         }
         return bytes
     }
@@ -152,7 +218,7 @@ public object LogPath {
                 if (!stillUnusable) return null // a key another start wrote meanwhile: keep it, adopt it
                 onRepairPhase?.invoke(RepairPhase.VERIFIED)
                 Files.move(repairTemp, keyFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-                log.warn("The path hash key {} did not hold a key; it was replaced", KEY_FILE)
+                log.warn("The path hash key log-path.key did not hold a key; it was replaced")
                 onRepairPhase?.invoke(RepairPhase.MOVED)
                 return readKey(keyFile) ?: key // adopt the key on disk; ours if no other start moved after us
             } catch (_: FileAlreadyExistsException) {
@@ -174,14 +240,20 @@ public object LogPath {
     }
 
     private fun fallback(why: String): ByteArray {
-        log.warn("The path hash key {} cannot be used ({}); hashes last until this process ends", KEY_FILE, why)
+        log.warn("The path hash key log-path.key cannot be used ({}); hashes last until this process ends", why)
         return processKey
     }
 }
 
+private const val AT_DEBUG = "(at DEBUG)"
 private const val KEY_BYTES = 32
 private const val HASH_CHARS = 12
 private const val ALGORITHM = "HmacSHA256"
+
+private class LogArgument(
+    val clear: () -> Any?,
+    val onLine: () -> Any?,
+)
 
 private val OWNER_ONLY = PosixFilePermissions.fromString("rw-------")
 

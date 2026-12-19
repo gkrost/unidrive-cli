@@ -59,6 +59,12 @@ sealed class Capability {
      */
     object BatchDelete : Capability()
 
+    /**
+     * The provider changes a file's modification time without sending its bytes again ([CloudProvider.setModifiedTime]):
+     * a time set after the upload reaches the cloud (#968). Without it the time rides an upload only.
+     */
+    object SetModifiedTime : Capability()
+
     /** The provider can list the view [kind] ([CloudProvider.listView]); one entry per kind it has. */
     data class View(
         val kind: ViewKind,

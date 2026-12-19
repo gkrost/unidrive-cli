@@ -10,6 +10,7 @@ import kotlinx.coroutines.slf4j.MDCContext
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.krost.unidrive.*
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
@@ -1118,8 +1119,12 @@ class CloudRelocatorTest {
             )
             val msg = warns.first().formattedMessage
             assertTrue(
-                msg.contains("/bad.txt"),
-                "WARN line must include the failing path; was: '$msg'",
+                msg.contains(LogPath.of("/bad.txt")) && !msg.contains("bad.txt"),
+                "WARN line must name the failing path by its hash; was: '$msg'",
+            )
+            assertTrue(
+                appender.list.any { it.level == Level.DEBUG && it.formattedMessage.contains("/bad.txt") },
+                "the clear path is on the DEBUG line beside it",
             )
             assertTrue(
                 msg.contains("RuntimeException"),

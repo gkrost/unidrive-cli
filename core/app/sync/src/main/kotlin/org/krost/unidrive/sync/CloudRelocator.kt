@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
@@ -220,10 +221,10 @@ class CloudRelocator(
         src: CloudItem,
         dst: CloudItem,
     ): String {
-        log.warn(
-            "Conflict at {}: source and target hold different content (hash {} vs {}, size {}); " +
+        LogPath.warn(
+            log, "Conflict at {}: source and target hold different content (hash {} vs {}, size {}); " +
                 "nothing was transferred and neither copy was changed",
-            newTarget,
+            LogPath.hashed(newTarget),
             src.hash,
             dst.hash,
             src.size,
@@ -237,10 +238,10 @@ class CloudRelocator(
         newTarget: String,
         src: CloudItem,
     ) {
-        log.warn(
-            "Skipping {}: matched by size only ({} bytes), no comparable hash to prove the content is equal; " +
+        LogPath.warn(
+            log, "Skipping {}: matched by size only ({} bytes), no comparable hash to prove the content is equal; " +
                 "its source copy will not be deleted by --delete-source",
-            newTarget,
+            LogPath.hashed(newTarget),
             src.size,
         )
     }
@@ -323,7 +324,7 @@ class CloudRelocator(
     private suspend fun createTargetFolder(path: String): Exception? =
         try {
             target.createFolder(path)
-            log.info("Created target folder {}", path)
+            LogPath.info(log, "Created target folder {}", LogPath.hashed(path))
             null
         } catch (e: CancellationException) {
             throw e
@@ -344,7 +345,7 @@ class CloudRelocator(
         report: suspend (MigrateEvent.Error) -> Unit,
     ): Boolean {
         val failure = createTargetFolder(targetFolder) ?: return true
-        log.warn("Could not create target folder {}: {}: {}", targetFolder, failure.javaClass.simpleName, failure.message)
+        LogPath.warn(log, "Could not create target folder {}: {}: {}", LogPath.hashed(targetFolder), failure.javaClass.simpleName, LogPath.atDebug(failure.message))
         errorCount.incrementAndGet()
         report(
             MigrateEvent.Error(
@@ -423,11 +424,11 @@ class CloudRelocator(
                 } catch (e: Exception) {
                     // UD-286: log class name + throwable so postmortem can
                     // distinguish IOException / WSAECONNABORTED / 503 / 404 / …
-                    log.warn(
-                        "targetIndex failed for '{}', its files are not transferred: {}: {}",
-                        path,
+                    LogPath.warn(
+                        log, "targetIndex failed for '{}', its files are not transferred: {}: {}",
+                        LogPath.hashed(path),
                         e.javaClass.simpleName,
-                        e.message,
+                        LogPath.atDebug(e.message),
                         e,
                     )
                     errorCount.incrementAndGet()
@@ -532,12 +533,12 @@ class CloudRelocator(
                                 outerScope.cancel(e)
                                 throw e
                             } catch (e: Exception) {
-                                log.warn(
-                                    "Failed to migrate {}: {}: {}",
-                                    newSource,
+                                LogPath.warn(
+                                    log, "Failed to migrate {}: {}: {}",
+                                    LogPath.hashed(newSource),
                                     e.javaClass.simpleName,
-                                    e.message,
-                                    e,
+                                    LogPath.atDebug(e.message),
+                                    LogPath.atDebug(e),
                                 )
                                 errorCount.incrementAndGet()
                                 emitMutex.withLock {
@@ -565,11 +566,11 @@ class CloudRelocator(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    log.warn(
-                        "Migration walk failed at {}: {}: {}",
-                        sourcePath,
+                    LogPath.warn(
+                        log, "Migration walk failed at {}: {}: {}",
+                        LogPath.hashed(sourcePath),
                         e.javaClass.simpleName,
-                        e.message,
+                        LogPath.atDebug(e.message),
                         e,
                     )
                     // gkrost/unidrive-cli#61: the walk itself failed, so the run is not clean — mark it
@@ -653,7 +654,7 @@ class CloudRelocator(
                                 if (runCatching { dir.toFile().deleteRecursively() }.getOrElse { false }) {
                                     deleted++
                                 } else {
-                                    gcLog.warn("UD-269: failed to delete stale relocate tempdir: {}", dir)
+                                    LogPath.warn(gcLog, "UD-269: failed to delete stale relocate tempdir: {}", LogPath.hashed(dir))
                                 }
                             }
                         }
