@@ -1,5 +1,5 @@
 # Sites that name a path in a WARN, ERROR or INFO line, as <file>|<call>. Only ever shrinks.
-# The app/sync and app/core entries below are local infrastructure paths (IPC socket, audit log, failure journal, credential file, upload-session store, user-dirs file): in clear on purpose, owner decision on #1161. Cloud paths are hashed.
+# The app/sync and app/core entries below are local infrastructure paths (IPC socket, audit log, failure journal, credential file, upload-session store, atomic-write target, user-dirs file): in clear on purpose, owner decision on #1161. Cloud paths are hashed.
 app/cli/src/main/kotlin/org/krost/unidrive/cli/ConfigSecretMigration.kt|log.info("Protected {} config secret field(s) at rest ({}; issue#786)", migrated.count, configPath.fileName)
 app/cli/src/main/kotlin/org/krost/unidrive/cli/CoroutineDebug.kt|log.info( "coroutine debug probes installed ({}=1); create {} in the profile folder to dump all coroutines", ENV_FLAG, TRIGGER_FILE_NAME, )
 app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt|log.info("daemon: could not move the corrupt state.db at {} aside: {}", dbPath, moveFailure.message)

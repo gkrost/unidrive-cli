@@ -53,7 +53,7 @@ class SyncEngineWarnContextTest {
     }
 
     @Test
-    fun `WARN on upload failure carries exception class and message, the throwable moves to DEBUG`() =
+    fun `WARN on upload failure carries the exception class, its message and the throwable move to DEBUG`() =
         runTest {
             val provider = FakeCloudProvider()
             // FakeCloudProvider throws ProviderException("Network timeout on upload")
