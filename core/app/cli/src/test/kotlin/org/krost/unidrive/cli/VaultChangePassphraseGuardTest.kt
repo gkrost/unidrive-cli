@@ -1,5 +1,8 @@
 package org.krost.unidrive.cli
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.krost.unidrive.sync.PresenceProofs
 import org.krost.unidrive.sync.Vault
 import org.krost.unidrive.testing.TestScratch
@@ -110,6 +113,21 @@ class VaultChangePassphraseGuardTest {
         initVault()
         assertEquals(1, rekey())
         assertTrue("presence_unavailable" in out.toString(Charsets.UTF_8), out.toString())
+        vault.read(pass.toCharArray())
+        assertFailsWith<AEADBadTagException> { vault.read(newPass.toCharArray()) }
+    }
+
+    @Test
+    fun a_rekey_json_refusal_for_a_profile_without_an_anchor_carries_presence_not_enrolled() {
+        writeConfig("destructive")
+        initVault()
+        Files.delete(dir.resolve("work").resolve(PresenceProofs.ANCHOR_FILE))
+        presence.mustNotBeCalled()
+        assertEquals(1, rekey())
+        val text = out.toString(Charsets.UTF_8).trim()
+        val obj = Json.parseToJsonElement(text.lines().last()).jsonObject
+        assertEquals(JsonPrimitive(false), obj["ok"], text)
+        assertEquals(JsonPrimitive("presence_not_enrolled"), obj["error"], text)
         vault.read(pass.toCharArray())
         assertFailsWith<AEADBadTagException> { vault.read(newPass.toCharArray()) }
     }
