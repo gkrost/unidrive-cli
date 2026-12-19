@@ -493,12 +493,12 @@ interface CloudProvider {
         CapabilityResult.Unsupported(Capability.SetModifiedTime, "Provider cannot change a file's modification time without an upload")
 
     /**
-     * Whether a listing's `modified` is the time [setModifiedTime] sets (#968): true where the provider lists the time it keeps
-     * for the client (OneDrive's `fileSystemInfo`). False where the listing carries another time (S3 lists Last-Modified, not
-     * `x-amz-meta-mtime`, #875): a recorded time equal to the one asked then says nothing about the time the cloud keeps, and
-     * the caller asks the provider, which compares the time it holds itself.
+     * Whether the time a listing reports is the one [setModifiedTime] writes (#968). True for a provider whose listing time is
+     * the file's modification time (OneDrive's `fileSystemInfo`); false when they are two fields (S3 lists the service's
+     * Last-Modified, but the writable time is `x-amz-meta-mtime`, #875), so a caller never takes "the row already holds this
+     * time" for "the cloud does": it asks the provider, which compares the time it holds itself.
      */
-    val listsTheModifiedTimeItSets: Boolean get() = true
+    val listsSettableTime: Boolean get() = true
 
     /** Generate a shareable link for a file/folder, expiring after [expiryHours]; 0 or less asks for a link without expiry. */
     suspend fun share(

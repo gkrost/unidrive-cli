@@ -35,7 +35,7 @@ class S3SetModifiedTimeTest {
     @Test
     fun `the listing's time is not the time it sets, so the caller asks the provider`() {
         // A listing carries Last-Modified, not x-amz-meta-mtime (#875): a row holding the time asked proves nothing.
-        assertEquals(false, provider(FakeS3()).listsTheModifiedTimeItSets)
+        assertEquals(false, provider(FakeS3()).listsSettableTime)
     }
 
     @Test

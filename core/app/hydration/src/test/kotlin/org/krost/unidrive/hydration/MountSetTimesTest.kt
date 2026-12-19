@@ -34,8 +34,8 @@ class MountSetTimesTest {
         val answer: suspend (remoteId: String, path: String, modified: Instant, ifMatch: String?) -> CapabilityResult<CloudItem> = { id, path, modified, _ ->
             CapabilityResult.Success(CloudItem(id = id, name = path.substringAfterLast('/'), path = path, size = 5, isFolder = false, modified = modified, created = null, hash = "h", mimeType = null, version = "etag-after"))
         },
-        override val listsTheModifiedTimeItSets: Boolean = true,
         private val inner: FakeCloudProvider = FakeCloudProvider(),
+        override val listsSettableTime: Boolean = true,
     ) : CloudProvider by inner {
         val calls = mutableListOf<Triple<String, Instant, String?>>()
 
@@ -120,16 +120,16 @@ class MountSetTimesTest {
         }
 
     @Test
-    fun `a provider whose listing carries another time is asked even when the row holds the time asked`() =
+    fun `a provider whose listing time is not the writable one is asked even when the row holds the time`() =
         runBlocking {
-            // S3: the row records Last-Modified while the time set is x-amz-meta-mtime, which may hold another time.
-            row("/a.txt")
-            val provider = TimeProvider(listsTheModifiedTimeItSets = false)
+            row("/a.txt") // remoteModified = the service's time B; the writable metadata time may still be A
+            val provider = TimeProvider(listsSettableTime = false)
 
             setTimes(provider).handle(request("/a.txt", recorded.toEpochMilli()))
-
             assertEquals<List<Triple<String, Instant, String?>>>(listOf(Triple("/a.txt", recorded, "etag-before")), provider.calls)
             assertEquals("etag-after", entry("/a.txt").remoteVersion, "the row records the item the provider answers")
+            setTimes(provider).handle(request("/a.txt", recorded.toEpochMilli()))
+            assertEquals(2, provider.calls.size) // the provider's own check makes the repeat a no-op, not the handler's shortcut
         }
 
     @Test
