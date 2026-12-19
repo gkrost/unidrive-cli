@@ -129,12 +129,21 @@ class RatchetError(Exception):
     pass
 
 
+OUTPUT_DIRS = ("build", ".gradle")
+
+
 def module_of(rel: str):
-    """The module of a path relative to ROOT ("app/a" for "app/a/src/main/kotlin/A.kt"), or None if no main source."""
-    if not rel.endswith(".kt") or {"build", ".gradle"} & set(rel.split("/")):
+    """The module of a path relative to ROOT ("app/a" for "app/a/src/main/kotlin/A.kt"), or None if no main source.
+
+    The first src/main of [rel] ends the module; a build output directory before it (build/generated/src/main) is no
+    main source, a package named build after it is."""
+    if not rel.endswith(".kt"):
         return None
-    at = ("/" + rel).find("/src/main/")
-    return None if at < 0 else (("/" + rel)[1:at] or ".")
+    parts = rel.split("/")
+    for i in range(len(parts) - 2):
+        if parts[i] == "src" and parts[i + 1] == "main":
+            return None if set(OUTPUT_DIRS) & set(parts[:i]) else ("/".join(parts[:i]) or ".")
+    return None
 
 
 def stats_of(files) -> dict:
@@ -152,7 +161,8 @@ def stats(root: str) -> dict:
 
     def files():
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d not in ("build", ".gradle")]
+            if "src" not in os.path.relpath(dirpath, root).split(os.sep):  # inside a source tree, build is a package
+                dirnames[:] = [d for d in dirnames if d not in OUTPUT_DIRS]
             for name in filenames:
                 path = os.path.join(dirpath, name)
                 rel = os.path.relpath(path, root).replace(os.sep, "/")

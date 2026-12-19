@@ -3,12 +3,12 @@ import contextlib
 import importlib.util
 import io
 import pathlib
+import sys
 import tempfile
 import unittest
 
-_spec = importlib.util.spec_from_file_location(
-    "strip_kotlin_comments", pathlib.Path(__file__).with_name("strip-kotlin-comments.py")
-)
+_script = pathlib.Path(__file__).with_name("strip-kotlin-comments.py")
+_spec = importlib.util.spec_from_file_location("strip_kotlin_comments", _script)
 skc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(skc)
 strip = skc.strip
@@ -115,6 +115,38 @@ class CommentLines(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
             self.assertEqual({"app/a": 3, "providers/b": 0, "providers/d": 1}, skc.stats(str(root)))
+
+
+class StatsPaths(unittest.TestCase):
+    """--stats: the module is the path before src/main RELATIVE to ROOT, and only build output is skipped."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        # A checkout whose ancestor is itself named src/main: the module must not be found up there.
+        self.core = pathlib.Path(self._tmp.name) / "src" / "main" / "checkout" / "core"
+        for rel, text in {
+            "app/cli/src/main/kotlin/Main.kt": "// one\nfun main() = Unit\n",
+            "app/cli/src/main/kotlin/build/Build.kt": "// a package named build\nval b = 1\n",
+            "app/cli/build/generated/src/main/kotlin/Gen.kt": "// generated\n",
+        }.items():
+            path = self.core / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def printed(self, root, cwd):
+        out = skc.subprocess.run(
+            [sys.executable, "-I", str(_script), "--stats", root], cwd=cwd, check=True, capture_output=True, text=True
+        ).stdout
+        return out
+
+    def test_an_absolute_root_under_a_src_main_ancestor_counts_the_module_and_its_build_package(self):
+        self.assertEqual("app/cli 2\n", self.printed(str(self.core), self._tmp.name))
+
+    def test_a_relative_root_counts_the_module_and_its_build_package(self):
+        self.assertEqual("app/cli 2\n", self.printed(".", str(self.core)))
 
 
 class RatchetCheck(unittest.TestCase):
