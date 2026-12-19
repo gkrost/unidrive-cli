@@ -1,0 +1,12 @@
+{"verb":"hydration.set_times","path":"/docs/a.txt","mtime_ms":1588748889000}
+{"ok":false,"error":"unknown_path"}
+{"verb":"hydration.set_times","mtime_ms":1588748889000}
+{"ok":false,"error":"missing_path"}
+{"verb":"hydration.set_times","path":"/docs/../a.txt","mtime_ms":1588748889000}
+{"ok":false,"error":"invalid_path"}
+{"verb":"hydration.set_times","path":"/docs/a.txt"}
+{"ok":false,"error":"missing_mtime_ms"}
+{"verb":"hydration.set_times","path":"/docs/a.txt","mtime_ms":"soon"}
+{"ok":false,"error":"invalid_mtime_ms"}
+{"verb":"hydration.set_times","path":"/docs/a.txt","mtime_ms":253402300800000}
+{"ok":false,"error":"invalid_mtime_ms"}

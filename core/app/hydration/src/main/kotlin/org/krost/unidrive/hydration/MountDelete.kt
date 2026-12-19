@@ -16,8 +16,8 @@ import java.time.Instant
 /**
  * The mount's remote delete ([MountEngine.deleteRemote]) and the folder guard in front of it, moved out of [MountEngine]
  * unchanged (gkrost/unidrive-cli#534: the size ratchet). [remotePathOf] is [MountEngine.remotePathOf]; [neverOnDrive] says a
- * folder row without a cloud id was refused by name or excluded, so it has no cloud copy; [lastWholeListing] is
- * [LiveFolderList.lastWholeListing].
+ * folder row without a cloud id was refused by name or excluded, so it has no cloud copy; [folders] answers when a folder was
+ * last listed whole ([LiveFolderList.lastWholeListing]) and gives an unobserved child its row (gkrost/universal-drive-core#1385).
  */
 internal class MountDelete(
     private val provider: CloudProvider,
@@ -25,7 +25,7 @@ internal class MountDelete(
     private val log: Logger,
     private val remotePathOf: (String, SyncEntry?) -> String,
     private val neverOnDrive: (String) -> Boolean,
-    private val lastWholeListing: (String) -> Instant?,
+    private val folders: LiveFolderList,
 ) {
     // #972: one window of deletes goes to CloudProvider.deleteMany where the provider has a batch of its own.
     private val window = if (Capability.BatchDelete in provider.capabilities()) DeleteCoalescer(provider::deleteMany) else null
@@ -173,7 +173,7 @@ internal class MountDelete(
         // gkrost/unidrive-cli#717: a row a delta indexed after a client was last told the folder whole is a child that
         // client's comparison of the folder's cloud contents with the engine's listing cannot have seen; it refuses
         // before any listing, like one the listing itself names.
-        refuseIndexedAfterWholeListing(below, lastWholeListing(PathNormalizer.nfc(folder.path)), folder.path, log)
+        refuseIndexedAfterWholeListing(below, folders.lastWholeListing(PathNormalizer.nfc(folder.path)), folder.path, log)
         // Read once, and only when a listed child has no row: the common delete never pays for the query.
         val ownDeletes by lazy {
             db.recovery.recentlyDeletedRemoteIds(Instant.now().minus(RemoteGather.LAGGING_LISTING_WINDOW))
@@ -194,7 +194,7 @@ internal class MountDelete(
             passedOver += lagging.size
             for (child in live) {
                 val row = observed[child.id]
-                if (differsFromObserved(child, row)) throw unobservedChild(child, row)
+                if (differsFromObserved(child, row)) throw refusedChild(child, row, children, folder.path, db, folders, log)
                 if (child.isFolder) pending.add(child.path)
             }
         }

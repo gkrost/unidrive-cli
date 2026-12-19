@@ -122,6 +122,14 @@ class CliPresenceTest {
     }
 
     @Test
+    fun an_anchor_file_without_an_rsa_key_is_presence_not_enrolled_as_the_daemon_reads_it() {
+        Files.writeString(dir.resolve("work").resolve(PresenceProofs.ANCHOR_FILE), "not-a-key\n")
+        val refused = refusal { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }
+        assertEquals("presence_not_enrolled", refused.token)
+        assertTrue(signed.isEmpty(), "the helper is not asked to sign without a usable anchor")
+    }
+
+    @Test
     fun a_policy_value_outside_the_three_is_refused_never_read_as_off() {
         writeConfig(policy = "sometimes")
         assertEquals("config_invalid", refusal { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }.token)

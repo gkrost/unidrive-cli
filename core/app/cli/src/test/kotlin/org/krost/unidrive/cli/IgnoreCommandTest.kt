@@ -12,6 +12,7 @@ import org.krost.unidrive.sync.ignore.IgnoreSettings
 import org.krost.unidrive.sync.ignore.UploadIgnore
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
+import org.junit.Assume.assumeTrue
 import picocli.CommandLine
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
@@ -311,6 +312,36 @@ class IgnoreCommandTest {
 
     // ── the daemon route ─────────────────────────────────────────────────────────
 
+    // A fake daemon holding the profile: the profile lock in daemon mode and a real authenticated IpcServer on a
+    // scratch socket, whose verbs [register] wires. [body] runs while it serves.
+    private fun withFakeDaemon(
+        p: Profile,
+        register: (org.krost.unidrive.sync.IpcServer) -> Unit,
+        body: () -> Unit,
+    ) {
+        val profileDir = Files.createDirectories(p.configDir.resolve("test"))
+        val lock = ProcessLock(profileDir.resolve(".lock"))
+        assertTrue(lock.tryLock(ProcessLock.Mode.DAEMON), "the test's fake daemon holds the profile")
+        val socket = TestScratch.directory("ignore-check-sock").resolve("test.sock")
+        val previousSocket = IgnoreCommand.Hooks.socketPath
+        IgnoreCommand.Hooks.socketPath = { socket }
+        val job = kotlinx.coroutines.Job()
+        val server = org.krost.unidrive.sync.IpcServer(socketPath = socket, auth = IpcAuth.issue(profileDir, "test", "test-engine"))
+        register(server)
+        try {
+            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                server.start(kotlinx.coroutines.CoroutineScope(kotlin.coroutines.coroutineContext + job))
+                body()
+            }
+        } finally {
+            IgnoreCommand.Hooks.socketPath = previousSocket
+            server.close()
+            job.cancel()
+            lock.unlock()
+            socket.parent.toFile().deleteRecursively()
+        }
+    }
+
     /**
      * With a daemon the answer is the daemon's own: the command sends `ignore.explain` over a read-scope connection and
      * prints what it answers. The fake daemon's rules differ from the sync root's (`dist/` there, `*.log` here), so a
@@ -322,12 +353,6 @@ class IgnoreCommandTest {
             Files.writeString(p.root.resolve(".unidrive.ignore"), "*.log\n")
             Files.createDirectories(p.root.resolve("proj"))
             Files.writeString(p.root.resolve("proj/app.log"), "x")
-            val profileDir = Files.createDirectories(p.configDir.resolve("test"))
-            val lock = ProcessLock(profileDir.resolve(".lock"))
-            assertTrue(lock.tryLock(ProcessLock.Mode.DAEMON), "the test's fake daemon holds the profile")
-            val socket = TestScratch.directory("ignore-check-sock").resolve("test.sock")
-            val previousSocket = IgnoreCommand.Hooks.socketPath
-            IgnoreCommand.Hooks.socketPath = { socket }
             class Recorded(
                 val scope: String?,
                 val request: String,
@@ -353,33 +378,144 @@ class IgnoreCommandTest {
                 IgnoreRpcHandler(
                     UploadIgnore(source, IgnoreSettings(honorGitignore = false)),
                 ) { null }
-            val job = kotlinx.coroutines.Job()
-            val server = org.krost.unidrive.sync.IpcServer(socketPath = socket, auth = IpcAuth.issue(profileDir, "test", "test-engine"))
-            server.registerHandler("ignore.explain") { conn, json ->
-                requests += Recorded(server.scopeOf(conn), json)
-                handler.explain(json)
-            }
-            try {
-                kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-                    server.start(kotlinx.coroutines.CoroutineScope(kotlin.coroutines.coroutineContext + job))
-                    val run = p.run(p.root.resolve("proj/app.log").toString(), "--json")
-                    assertEquals(0, run.exit, run.err)
-                    val v = verdict(run)
-                    assertEquals("false", v.str("ignored"), "the answer is the daemon's rules, not the sync root's")
-                    assertEquals("false", v.str("excluded"))
-                    val sent = requests.single()
-                    assertEquals("read", sent.scope, "a read verb needs no full-scope connection")
-                    val request = Json.parseToJsonElement(sent.request).jsonObject
-                    assertEquals("ignore.explain", request.str("verb"))
-                    assertEquals("/proj/app.log", request.str("path"), "the local path arrives in its logical form")
-                    assertEquals("false", request.str("is_dir"))
+            withFakeDaemon(p, register = { server ->
+                server.registerHandler("ignore.explain") { conn, json ->
+                    requests += Recorded(server.scopeOf(conn), json)
+                    handler.explain(json)
                 }
+            }) {
+                val run = p.run(p.root.resolve("proj/app.log").toString(), "--json")
+                assertEquals(0, run.exit, run.err)
+                val v = verdict(run)
+                assertEquals("false", v.str("ignored"), "the answer is the daemon's rules, not the sync root's")
+                assertEquals("false", v.str("excluded"))
+                val sent = requests.single()
+                assertEquals("read", sent.scope, "a read verb needs no full-scope connection")
+                val request = Json.parseToJsonElement(sent.request).jsonObject
+                assertEquals("ignore.explain", request.str("verb"))
+                assertEquals("/proj/app.log", request.str("path"), "the local path arrives in its logical form")
+                assertEquals("false", request.str("is_dir"))
+            }
+        }
+    }
+
+    // A refusal the daemon answers that is not about the path (here: a daemon that does not serve the verb) is a
+    // failure, exit 1 — exit 2 says the caller asked wrongly, and a script would stop retrying a fixable daemon.
+    @Test
+    fun `ignore check passes a daemon's own refusal on as a failure and not as a usage error`() {
+        withProfile { p ->
+            withFakeDaemon(p, register = {}) {
+                val json = p.run(p.root.resolve("a.txt").toString(), "--json")
+                assertEquals(1, json.exit, json.out)
+                assertEquals(1, json.out.trim().lines().size, "exactly one JSON object: ${json.out}")
+                assertEquals("false", verdict(json).str("ok"))
+                assertEquals("unknown_verb", verdict(json).str("error"), "the daemon's own token is passed on")
+
+                val human = p.run(p.root.resolve("a.txt").toString())
+                assertEquals(1, human.exit, human.err)
+                assertTrue(human.err.contains("unknown_verb"), human.err)
+            }
+        }
+    }
+
+    // A spelling this computer's file system cannot parse (a NUL anywhere; `|` and the like on Windows) is the
+    // caller's mistake as much as a path outside the profile: one usage refusal in both modes, before any daemon is asked.
+    @Test
+    fun `ignore check on a path this system cannot parse fails with a usage error and asks no daemon`() {
+        withProfile { p ->
+            val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
+            withFakeDaemon(p, register = { server ->
+                server.registerHandler("ignore.explain") { _, json ->
+                    requests += json
+                    """{"ok":false,"error":"invalid_path"}"""
+                }
+            }) {
+                val windows = System.getProperty("os.name").startsWith("Windows")
+                val unparseable = listOfNotNull("${p.root}/bad\u0000name", "${p.root}\\bad|name".takeIf { windows })
+                for (raw in unparseable) {
+                    val json = p.run(raw, "--json")
+                    assertEquals(2, json.exit, json.out + json.err)
+                    assertEquals(1, json.out.trim().lines().size, "exactly one JSON object: ${json.out}")
+                    assertEquals("false", verdict(json).str("ok"))
+                    assertEquals("invalid_path", verdict(json).str("error"))
+
+                    val human = p.run(raw)
+                    assertEquals(2, human.exit, human.err)
+                    assertEquals("", human.out)
+                    assertTrue(human.err.startsWith("ignore check: "), human.err)
+                }
+                assertEquals(emptyList(), requests.toList(), "an unparseable path never reaches the daemon")
+            }
+        }
+    }
+
+    // ── the console line and the path forms ──────────────────────────────────────
+
+    // A negation re-includes the path for the ignore rules, but an exclude_patterns entry still keeps it local: the
+    // line names the exclude pattern, never the negation as the rule that ignores it.
+    @Test
+    fun `ignore check says an exclude pattern keeps a path local that a negation re-includes`() {
+        withProfile(extraConfig = "exclude_patterns = [\"*.log\"]") { p ->
+            Files.writeString(p.root.resolve(".unidrive.ignore"), "!kept.log\n")
+            val json = verdict(p.run(p.root.resolve("kept.log").toString(), "--json"))
+            assertEquals("true", json.str("excluded"))
+            assertEquals("false", json.str("ignored"))
+            assertEquals("!kept.log", json.str("pattern"))
+
+            val human = p.run(p.root.resolve("kept.log").toString())
+            assertEquals(0, human.exit, human.err)
+            assertEquals("/kept.log: kept local by the exclude pattern \"*.log\"", human.out.trim())
+        }
+    }
+
+    // A sync root named through a link while the path comes in its physical spelling — what a working directory
+    // inside the link resolves to — is the same tree: answered, not refused as outside the profile.
+    @Test
+    fun `ignore check accepts the physical path of a sync root named through a link`() {
+        withProfile { p ->
+            val link = p.configDir.resolve("local-link")
+            assumeTrue("symbolic links are not available here", runCatching { Files.createSymbolicLink(link, p.root) }.isSuccess)
+            val config = p.configDir.resolve("config.toml")
+            fun toml(path: Path) = "\"" + path.toString().replace('\\', '/') + "\""
+            Files.writeString(config, Files.readString(config).replace("sync_root = ${toml(p.root)}", "sync_root = ${toml(link)}"))
+            Files.writeString(p.root.resolve(".unidrive.ignore"), "*.log\n")
+            for (spelling in listOf(p.root.resolve("app.log"), link.resolve("app.log"))) {
+                val run = p.run(spelling.toString(), "--json")
+                assertEquals(0, run.exit, run.out + run.err)
+                val v = verdict(run)
+                assertEquals("/app.log", v.str("path"), spelling.toString())
+                assertEquals("true", v.str("ignored"), spelling.toString())
+            }
+        }
+    }
+
+    // Without the daemon a mount's root is an empty folder, so a folder the cloud holds does not stat as one: the
+    // rows say what it is, and a directory-only rule applies to it as the daemon's listing would.
+    @Test
+    fun `ignore check on a mount asks a folder its rows know as a folder`() {
+        withProfile(mode = "mount") { p ->
+            val cacheRoot = TestScratch.directory("ignore-check-cache")
+            val previousCacheRoot = IgnoreCommand.Hooks.cacheRoot
+            IgnoreCommand.Hooks.cacheRoot = { cacheRoot }
+            try {
+                val cacheDir = Files.createDirectories(SyncEngine.hydrationCacheRoot(cacheRoot, "test"))
+                Files.writeString(cacheDir.resolve(".unidrive.ignore"), "build/\n")
+                val db = StateDatabase(Files.createDirectories(p.configDir.resolve("test")).resolve("state.db"))
+                db.initialize()
+                try {
+                    db.upsertEntry(cloudOnlyRow("/build").copy(isFolder = true))
+                } finally {
+                    db.close()
+                }
+                val json = p.run(p.root.resolve("build").toString(), "--json")
+                assertEquals(0, json.exit, json.err)
+                val v = verdict(json)
+                assertEquals("true", v.str("ignored"), "the row says /build is a folder, so build/ matches it")
+                assertEquals("build/", v.str("pattern"))
+                assertEquals("/build", v.str("decided_at"))
             } finally {
-                IgnoreCommand.Hooks.socketPath = previousSocket
-                server.close()
-                job.cancel()
-                lock.unlock()
-                socket.parent.toFile().deleteRecursively()
+                IgnoreCommand.Hooks.cacheRoot = previousCacheRoot
+                cacheRoot.toFile().deleteRecursively()
             }
         }
     }

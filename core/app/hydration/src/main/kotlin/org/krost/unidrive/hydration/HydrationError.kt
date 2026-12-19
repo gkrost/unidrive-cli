@@ -258,6 +258,15 @@ sealed interface HydrationError {
     }
 
     /**
+     * gkrost/universal-drive-core#1588: the upload would write to an item in someone else's drive (a row with a stored `shared:`
+     * id). Refused by the provider before any request; permanent for the content: not retried, not offered again in later rounds,
+     * not replayed at a start, and the bytes stay in the cache. Wire form: the STABLE token alone, `shared_item_read_only`.
+     */
+    data object SharedItemReadOnly : HydrationError {
+        override val message: String = SHARED_ITEM_READ_ONLY_TOKEN
+    }
+
+    /**
      * An upload the local staging volume (`local_space`) or the account's storage (`remote_space`) had no room for. The same
      * upload goes once space is freed, so it is deferred: not the retry ladder, and the same bytes are not sent again before the
      * refusal's deadline. Wire form: the STABLE token alone.
@@ -390,6 +399,9 @@ sealed interface HydrationError {
 
         /** Wire token prefix for [PlanLimit]; the provider's sentence, when known, follows after ": ". */
         const val PLAN_LIMIT_TOKEN = org.krost.unidrive.PlanLimitException.REASON
+
+        /** Wire token for [SharedItemReadOnly]. */
+        const val SHARED_ITEM_READ_ONLY_TOKEN = org.krost.unidrive.SharedItemReadOnlyException.REASON
 
         /** Wire token prefix for [BlockedByParent]. */
         const val BLOCKED_BY_PARENT_TOKEN = "blocked_by_parent"

@@ -556,7 +556,7 @@ private fun validPath(path: String): Boolean {
     for ((i, segment) in segments.withIndex()) {
         val emptyInside = segment.isEmpty() && i != 0 && i != segments.lastIndex
         if (emptyInside || segment == "." || segment == "..") return false
-        // The longest name NTFS and the common Linux file systems hold (HydrationIpcHandler.MAX_SEGMENT_UTF16_UNITS).
+        // The longest name NTFS and the common Linux file systems hold (MAX_SEGMENT_UTF16_UNITS, LogicalPaths.kt).
         if (segment.length > 255 || segment.any { it < ' ' }) return false
     }
     return true

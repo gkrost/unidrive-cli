@@ -114,6 +114,7 @@ fun parseUserDirsFile(path: Path): Map<String, String> {
                 key to basename
             }.toMap()
     } catch (e: Exception) {
+        // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
         LoggerFactory.getLogger("XdgUserDirs").warn("Could not parse user-dirs file {}: {}", path, e.message)
         emptyMap()
     }

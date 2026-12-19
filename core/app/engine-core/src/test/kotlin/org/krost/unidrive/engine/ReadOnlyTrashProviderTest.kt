@@ -54,6 +54,9 @@ class ReadOnlyTrashProviderTest {
             assertFailsWith<TrashReadOnlyException> { provider.move("/Papierkorb/Old/a.txt", "/Elsewhere/a.txt") }
             assertFailsWith<TrashReadOnlyException> { provider.move("/Live.txt", "/Papierkorb/Live.txt") }
             assertFailsWith<TrashReadOnlyException> { provider.moveById("f-in-trash", "/Papierkorb/Old/a.txt", "/Papierkorb/Old/b.txt") }
+            // #968: a time change is a write too, by path and by the id of an item placed there.
+            assertFailsWith<TrashReadOnlyException> { provider.setModifiedTime("x", "/Papierkorb/Old/a.txt", java.time.Instant.EPOCH, null) }
+            assertFailsWith<TrashReadOnlyException> { provider.setModifiedTime("f-in-trash", "/Old/a.txt", java.time.Instant.EPOCH, null) }
 
             assertEquals(emptyList(), inner.calls, "nothing reached the provider")
         }

@@ -475,6 +475,31 @@ interface CloudProvider {
      */
     suspend fun itemStateById(remoteId: String): ItemRemoteState = ItemRemoteState.Unknown
 
+    /**
+     * Sets the modification time of the file [remoteId] at [remotePath] to [modified] without sending its bytes again (#968),
+     * and answers the item as the provider now reports it: the time, write token and hash its next listing delivers, so
+     * the caller records exactly that and the listing reads as no change. [ifMatch] is the write token of the version the
+     * caller recorded; a provider refuses with [RemoteConflictException] when the cloud holds another version, so a time
+     * change never adopts content the caller has not seen. Providers that declare [Capability.SetModifiedTime] override
+     * this; the default answers [CapabilityResult.Unsupported], and a provider may answer it for one file it cannot change
+     * in place (an S3 object above the single-copy limit, or one encrypted with a key the copy would need).
+     */
+    suspend fun setModifiedTime(
+        remoteId: String,
+        remotePath: String,
+        modified: java.time.Instant,
+        ifMatch: String?,
+    ): CapabilityResult<CloudItem> =
+        CapabilityResult.Unsupported(Capability.SetModifiedTime, "Provider cannot change a file's modification time without an upload")
+
+    /**
+     * Whether the time a listing reports is the one [setModifiedTime] writes (#968). True for a provider whose listing time is
+     * the file's modification time (OneDrive's `fileSystemInfo`); false when they are two fields (S3 lists the service's
+     * Last-Modified, but the writable time is `x-amz-meta-mtime`, #875), so a caller never takes "the row already holds this
+     * time" for "the cloud does": it asks the provider, which compares the time it holds itself.
+     */
+    val listsSettableTime: Boolean get() = true
+
     /** Generate a shareable link for a file/folder, expiring after [expiryHours]; 0 or less asks for a link without expiry. */
     suspend fun share(
         path: String,

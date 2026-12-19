@@ -87,13 +87,13 @@ internal object ProfileStateResetter {
             ProfileRemover.Holder.DAEMON ->
                 throw LifecycleError("daemon_running", "a daemon is running for profile '$name'; stop it first; nothing was reset")
             ProfileRemover.Holder.OTHER ->
-                throw LifecycleError("profile_in_use", "profile '$name' is in use by another unidrive process; stop it first; nothing was reset")
+                throw LifecycleError("profile_in_use", "profile '$name' is in use by another Universal Drive process; stop it first; nothing was reset")
             ProfileRemover.Holder.NONE -> Unit
         }
         // From here on a racing start is refused by the lock this process holds.
         val guard = ProcessLock(profileDir.resolve(".lock"))
         if (!guard.tryLock(ProcessLock.Mode.SYNC)) {
-            throw LifecycleError("profile_in_use", "profile '$name' was taken by another unidrive process; nothing was reset")
+            throw LifecycleError("profile_in_use", "profile '$name' was taken by another Universal Drive process; nothing was reset")
         }
         try {
             return resetLocked(profileDir, name, all, confirm)

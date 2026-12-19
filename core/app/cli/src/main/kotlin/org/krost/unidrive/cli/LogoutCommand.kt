@@ -266,7 +266,7 @@ internal object LogoutHooks {
 /**
  * Signs [profileOption] (else `-p`, else the default profile) out.
  *
- * A profile held by another unidrive process is refused (`profile_in_use`). A running daemon performs the
+ * A profile held by another Universal Drive process is refused (`profile_in_use`). A running daemon performs the
  * sign-out itself over IPC (`auth.logout`, §4.10 of the daemon design): it refuses while uploads are pending
  * and keeps its sync state, so `--delete-state` is refused against it. A stopped profile is signed out here,
  * under the profile lock, with the same refusals (`uploads_pending`, `state_unreadable`) as `profile remove`.
@@ -282,7 +282,7 @@ internal fun logout(
     val socket = LogoutHooks.socketPath(target.name)
     when (ProfileRemover.holderOf(target.profileDir, socket)) {
         ProfileRemover.Holder.OTHER ->
-            throw LifecycleError("profile_in_use", "profile '${target.name}' is in use by another unidrive process; stop it first")
+            throw LifecycleError("profile_in_use", "profile '${target.name}' is in use by another Universal Drive process; stop it first")
 
         // The daemon hands out the sign-out; null means it stopped while it was asked and the
         // profile is free now — the local form below takes over.

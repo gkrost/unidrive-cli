@@ -10,6 +10,7 @@ import java.nio.file.Path
  *
  * - [errorOf] types a provider's permanent refusal of the request: `parent_gone` for a folder its walk
  *   proved gone (archive#580), `plan_limit` for an upload the plan does not allow (gkrost/unidrive-cli#145),
+ *   `shared_item_read_only` for an item in another drive (gkrost/universal-drive-core#1588),
  *   a typed space deferral, else the provider's own text.
  * - [earlier] reads the refusal remembered on the row: the provider refused exactly these bytes before,
  *   and asking again would be refused again (gkrost/unidrive-cli#951). A parent_gone refusal holds for
@@ -30,6 +31,7 @@ internal class UploadRefusals(private val impl: HydrationImpl) {
         when (e) {
             is org.krost.unidrive.ParentGoneException -> HydrationError.ParentGone(e.parent)
             is org.krost.unidrive.PlanLimitException -> HydrationError.PlanLimit(e.detail)
+            is org.krost.unidrive.SharedItemReadOnlyException -> HydrationError.SharedItemReadOnly
             is UploadDeferredForSpaceException -> HydrationError.SpaceDeferred(e.token)
             else -> HydrationError.Generic(e.message ?: "upload refused")
         }
@@ -38,6 +40,7 @@ internal class UploadRefusals(private val impl: HydrationImpl) {
     fun storedErrorOf(reason: String): HydrationError =
         HydrationError.ParentGone.parse(reason)
             ?: HydrationError.PlanLimit.parse(reason)
+            ?: HydrationError.SharedItemReadOnly.takeIf { reason == it.message }
             ?: HydrationError.SpaceDeferred.parse(reason)
             ?: HydrationError.Generic("refused earlier: $reason")
 
@@ -55,6 +58,8 @@ internal class UploadRefusals(private val impl: HydrationImpl) {
         // `<stamp>|parent_gone: /dir`), so the deadline parse below cannot make it eligible once after upgrade.
         val reason = if ('|' in detail) detail.substringAfter('|') else detail
         if (HydrationError.ParentGone.parse(reason) != null) return if (userRetry) null else reason
+        // gkrost/universal-drive-core#1588: the item stays in someone else's drive whatever the clock says, so this refusal never expires either.
+        if (reason == HydrationError.SHARED_ITEM_READ_ONLY_TOKEN) return if (userRetry) null else reason
         // Legacy non-parent_gone refusals have no deadline: make them eligible once after upgrade.
         val retryAt = detail.substringBefore('|').toLongOrNull() ?: return null
         return if (System.currentTimeMillis() < retryAt) reason else null

@@ -962,6 +962,12 @@ subprojects {
     tasks.matching { it.name == "check" }.configureEach { dependsOn(":sizeRatchet") }
 }
 
+// Comment ratchet (gkrost/universal-drive-core#1269): a module's comment lines may not grow. See the script.
+apply(from = "gradle/comment-ratchet.gradle.kts")
+subprojects {
+    tasks.matching { it.name == "check" }.configureEach { dependsOn(":commentRatchet") }
+}
+
 // Kotlin warnings are errors (gkrost/unidrive-cli#34), main and test compilation of every module.
 // To list the warnings a change adds: build with -PkotlinWarningsAsErrors=false (they print as `w: file:line`).
 subprojects {

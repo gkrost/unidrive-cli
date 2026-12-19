@@ -699,7 +699,7 @@ class ProfileRemoveCommand : Callable<Int> {
         "Reset the state of a stopped profile whose account was emptied or changed (gkrost/unidrive-cli#863): drops the " +
             "DELETED tombstones of state.db and rewrites it, and deletes scan-staging.db and history.db. " +
             "Works on the profile's own files only: no daemon is started, no cloud call is made, and the sync root " +
-            "and mount root are never touched. Refused while a daemon or another unidrive process holds the profile, " +
+            "and mount root are never touched. Refused while a daemon or another Universal Drive process holds the profile, " +
             "while uploads never reached the cloud, and while a rename, replace or upload operation is on record. " +
             "Reports rows and MB before and after for each file. " +
             "Unlike `refresh --reset`, which re-reads the cloud through the running daemon and keeps the files' size, " +

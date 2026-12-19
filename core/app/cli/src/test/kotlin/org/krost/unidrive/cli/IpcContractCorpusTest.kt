@@ -123,6 +123,8 @@ class IpcContractCorpusTest {
             "scope.get", "scope.set",
             // gkrost/universal-drive-core#1450: an empty state, so a pin matches nothing; before the vault lock.
             "hydration.pin", "hydration.unpin",
+            // #968: the refusal shapes; the empty state has no row to set a time on. sessions/set-times.ndjson has the rest.
+            "hydration.set_times",
             "metrics.query", "sync.subscribe", "refresh.run", "sync.enumerate",
             "history.list", "history.subscribe", "history.retry", "history.report", "ignore.explain", "share.create", "trash.restore", "trash.list", "trash.empty", "trash.purge",
             // #1319: the corpus daemon reports no account quota, so quota.refresh answers what daemon.status gives it: no `quota`.
@@ -243,7 +245,7 @@ class IpcContractCorpusTest {
                 if (verb == "daemon.status") replies += "${file.fileName}:${i + 2}" to lines[i + 1]
             }
         }
-        assertEquals(35, replies.size, "every daemon.status request in the corpus pins its reply")
+        assertEquals(36, replies.size, "every daemon.status request in the corpus pins its reply")
         val preAuth = replies.filter { "contract_level" !in it.second }
         assertEquals(2, preAuth.size, "the IpcAuth pre-auth minimal replies, a hand-built shape of their own: ${preAuth.map { it.first }}")
         // gkrost/unidrive-cli#1329: the locked start's shape (lockedDaemonStatusJson, no provider members) is hand-built too,
@@ -1066,16 +1068,39 @@ class IpcContractCorpusTest {
         }
     }
 
+    /**
+     * `sessions/set-times.ndjson` (#968): `hydration.set_times` on a live mount daemon whose provider changes a time in place:
+     * `daemon.status` lists the `hydration.set_times` capability at contract level 39, a file's time reaches the provider and
+     * the row holds it (the same time again answers at once), a folder is refused, a file the provider
+     * cannot change in place answers `unsupported` and one the cloud holds in another version `conflict`. The refusal shapes
+     * on an empty state are `hydration.set_times.ndjson`.
+     */
+    @Test
+    fun set_times_session_matches_corpus_over_live_socket() = runBlocking {
+        fun row(path: String, folder: Boolean = false) =
+            SyncEntry(
+                path = path, remoteId = "rid-${path.substringAfterLast('/')}", remoteHash = if (folder) null else "h-a", remoteSize = if (folder) 0 else 5,
+                remoteModified = Instant.ofEpochMilli(FIXED_REMOTE_MS), localMtime = null, localSize = null, isFolder = folder, isPinned = false,
+                isHydrated = false, lastSynced = Instant.ofEpochMilli(FIXED_MTIME_MS), remoteVersion = if (folder) null else "etag-a",
+            )
+        replayOneConnectionSession("set-times", "ipc-contract-set-times", rows = listOf(row("/docs", folder = true), row("/docs/a.txt"), row("/big.bin"), row("/moved.txt"))) {
+            StubProvider().apply { setsTimes = true }
+        }
+    }
+
     private suspend fun replayOneConnectionSession(
         session: String,
         scratch: String,
         // #1319: a provider that reports an account quota, on a fixed quota clock, so `fetched_at_ms` is the corpus's.
         quota: Boolean = false,
+        // #968: the rows state.db holds before the daemon starts.
+        rows: List<SyncEntry> = emptyList(),
         provider: () -> StubProvider,
     ) = coroutineScope {
         val pairs = loadSession(session)
         val tempDir = TestScratch.directory(scratch)
         val socketPath = tempDir.resolve("daemon.sock")
+        if (rows.isNotEmpty()) StateDatabase(tempDir.resolve("state.db")).also { it.initialize() }.let { db -> try { rows.forEach { db.upsertEntry(it) } } finally { db.close() } }
         val runtime = DaemonRuntime(
             profileMode = ProfileMode.MOUNT,
             profileName = "contract_profile",
@@ -2779,6 +2804,10 @@ class IpcContractCorpusTest {
         // #1319: what `quota()` answers or throws; with it the stub has a credential check, as the quota fetch asks one.
         private val quotaAnswer: (suspend () -> QuotaInfo)? = null,
     ) : CloudProvider {
+        // #968: the stub changes a time in place (Capability.SetModifiedTime): `/big.bin` answers unsupported, `/moved.txt` a
+        // conflict, every other file a new write token.
+        var setsTimes: Boolean = false
+
         // A drive of unique names (#268: the interface default is now twins possible).
         override val allowsDuplicateNames = false
 
@@ -2794,7 +2823,16 @@ class IpcContractCorpusTest {
             declared.map { Capability.View(it) }.toSet() +
                 (if (backups) setOf(Capability.Backups) else emptySet()) +
                 (if (shareLink != null) setOf(Capability.Share) else emptySet()) +
-                (if (trashItems != null) setOf(Capability.RemoteTrash, Capability.RemoteTrashRestore) else emptySet())
+                (if (trashItems != null) setOf(Capability.RemoteTrash, Capability.RemoteTrashRestore) else emptySet()) +
+                (if (setsTimes) setOf(Capability.SetModifiedTime) else emptySet())
+
+        override suspend fun setModifiedTime(remoteId: String, remotePath: String, modified: Instant, ifMatch: String?): CapabilityResult<CloudItem> =
+            when {
+                !setsTimes -> super.setModifiedTime(remoteId, remotePath, modified, ifMatch)
+                remotePath == "/big.bin" -> CapabilityResult.Unsupported(Capability.SetModifiedTime, "the stub cannot change this one in place")
+                remotePath == "/moved.txt" -> throw org.krost.unidrive.RemoteConflictException("the stub holds another version")
+                else -> CapabilityResult.Success(CloudItem(remoteId, remotePath.substringAfterLast('/'), remotePath, 5, false, modified, null, "h-a", null, version = "$ifMatch-2"))
+            }
 
         private val restoredTrash = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 

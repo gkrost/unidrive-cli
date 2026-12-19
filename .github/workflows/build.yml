@@ -322,6 +322,20 @@ jobs:
           cp "$RUNNER_TEMP/baseline-branch.txt" config/size-ratchet/baseline.txt
           exit $status
 
+      # gkrost/universal-drive-core#1269: the comment baseline only goes down, and a pull request may not add comment
+      # lines to a module (see core/gradle/comment-ratchet.gradle.kts). The base is the first parent of the merge commit
+      # checked out, not the base branch's tip: main can move during the run, and a pull request that landed meanwhile
+      # would be counted against this one. The python tests of the counter run first: the ratchet trusts its count.
+      - name: Comment ratchet against the base branch
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'baseline-raise')
+        working-directory: core
+        run: |
+          python3 -I -m unittest discover -s ../scripts/dev -p 'test_strip_kotlin_comments.py'
+          base=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)
+          [[ -n "$base" ]] || { echo "::error::HEAD has no parent to compare with"; exit 1; }
+          git fetch --no-tags --depth=1 origin "$base"
+          ./gradlew commentRatchet "-PcommentRatchetBase=$base" --no-daemon
+
       # gkrost/unidrive-cli#419: a stable test that fails here left only its console line; the stack went to the
       # report, which nothing uploaded. Uploaded on failure only.
       - name: Upload test reports on failure

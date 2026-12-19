@@ -11,7 +11,7 @@ sync_root = "~/Dropbox"
 client_id = "<app key>"
 ```
 
-unidrive does not ship a Dropbox app yet, so a profile names one:
+Universal Drive does not ship a Dropbox app yet, so a profile names one:
 - **App settings:** in the Dropbox App Console, create an app with scoped access (full Dropbox).
 - **Permissions:** `files.metadata.read/write`, `files.content.read/write`, `sharing.read/write` and `account_info.read`.
 - **Redirect URI:** `http://127.0.0.1:8080/callback` (the loopback IP, RFC 8252 section 7.3). An app registered earlier with `http://localhost:8080/callback` keeps working for one release with the profile key `oauth_redirect_host = "localhost"`.
