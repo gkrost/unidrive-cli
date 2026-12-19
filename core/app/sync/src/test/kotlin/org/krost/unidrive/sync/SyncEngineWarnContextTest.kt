@@ -4,14 +4,18 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.CloudItem
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -105,5 +109,68 @@ class SyncEngineWarnContextTest {
                 "#530: the stack trace must live on a DEBUG event for the failed item; " +
                     "got ${appender.list.filter { it.level.levelStr == "DEBUG" }.map { it.formattedMessage }}",
             )
+        }
+
+    private fun engine(provider: FakeCloudProvider) =
+        SyncEngine(
+            provider = provider,
+            db = db,
+            syncRoot = syncRoot,
+            conflictPolicy = ConflictPolicy.KEEP_BOTH,
+            reporter = ProgressReporter.Silent,
+        )
+
+    // #1161: the hashed WARN brings its own DEBUG line with the clear values; a second hand-written DEBUG line beside
+    // it would name the failure twice. One DEBUG line per failure, carrying the clear path and the trace.
+    private fun assertOneFailureDebugLine(clearPath: String) {
+        val warns = appender.list.filter { it.level.levelStr == "WARN" && it.formattedMessage.startsWith("Action failed for ") }
+        assertEquals(1, warns.size, "one failure WARN; got ${warns.map { it.formattedMessage }}")
+        assertFalse(clearPath in warns.single().formattedMessage, "the WARN names the path by its hash: ${warns.single().formattedMessage}")
+        val debugs = appender.list.filter { it.level.levelStr == "DEBUG" && it.formattedMessage.startsWith("Action failed for $clearPath") }
+        assertEquals(1, debugs.size, "one DEBUG line per failure; got ${debugs.map { it.formattedMessage }}")
+        assertNotNull(debugs.single().throwableProxy, "the DEBUG line carries the trace")
+    }
+
+    @Test
+    fun `a remote delete failure is named once at DEBUG, with the clear path and the trace`() =
+        runTest {
+            val provider = FakeCloudProvider()
+            provider.files["/gone.txt"] = ByteArray(5)
+            provider.deltaItems =
+                listOf(
+                    CloudItem(
+                        id = "id-gone",
+                        name = "gone.txt",
+                        path = "/gone.txt",
+                        size = 5,
+                        isFolder = false,
+                        modified = Instant.parse("2026-03-28T12:00:00Z"),
+                        created = Instant.parse("2026-03-28T10:00:00Z"),
+                        hash = "hash-gone",
+                        mimeType = "application/octet-stream",
+                    ),
+                )
+            provider.deltaCursor = "cursor-1"
+            engine(provider).syncOnce()
+            Files.delete(syncRoot.resolve("gone.txt"))
+            provider.deleteFailCount = 1
+            provider.deltaItems = emptyList()
+            provider.deltaCursor = "cursor-2"
+            appender.list.clear()
+
+            runCatching { engine(provider).syncOnce() }
+
+            assertOneFailureDebugLine("/gone.txt")
+        }
+
+    @Test
+    fun `a create-folder failure is named once at DEBUG, with the clear path and the trace`() =
+        runTest {
+            val provider = FakeCloudProvider().apply { createFolderFailPaths += "/newdir" }
+            Files.createDirectories(syncRoot.resolve("newdir"))
+
+            runCatching { engine(provider).syncOnce() }
+
+            assertOneFailureDebugLine("/newdir")
         }
 }

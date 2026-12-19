@@ -1597,7 +1597,7 @@ open class SyncEngine(
                             failedMoveSources.add(action.fromPath)
                             failedMoveSources.add(action.path)
                         }
-                        // archive#530: one WARN line with the item, the class and the message (the
+                        // archive#530: one WARN line with the item, the class and the message at DEBUG (the
                         // console appender's threshold is WARN — a throwable here printed the
                         // full JVM stack trace for every expected per-file failure); the
                         // stack trace lives on a DEBUG event, which the file appender takes
@@ -1611,15 +1611,7 @@ open class SyncEngine(
                             e.javaClass.simpleName,
                             LogPath.atDebug(e.message),
                             org.krost.unidrive.requestIdSuffix(e),
-                        )
-                        log.debug(
-                            "Action failed for {} ({} consecutive): {}: {}{}",
-                            action.path,
-                            consecutiveFailures,
-                            e.javaClass.simpleName,
-                            e.message,
-                            org.krost.unidrive.requestIdSuffix(e),
-                            e,
+                            LogPath.atDebug(e),
                         )
                         reporter.onWarning("Failed: ${action.path} - ${e.message}")
                         logFailure(action, e)
@@ -4257,14 +4249,7 @@ open class SyncEngine(
                                 e.javaClass.simpleName,
                                 LogPath.atDebug(e.message),
                                 org.krost.unidrive.requestIdSuffix(e),
-                            )
-                            log.debug(
-                                "Action failed for {}: {}: {}{}",
-                                action.path,
-                                e.javaClass.simpleName,
-                                e.message,
-                                org.krost.unidrive.requestIdSuffix(e),
-                                e,
+                                LogPath.atDebug(e),
                             )
                             reporter.onWarning("Failed: ${action.path} - ${e.message}")
                             logFailure(action, e)
