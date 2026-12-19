@@ -1,5 +1,6 @@
 package org.krost.unidrive.io
 
+import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
@@ -13,6 +14,13 @@ import kotlin.test.assertEquals
 /** gkrost/universal-drive-core#1172: one Win32 attribute read tells a name that is not there from one that cannot be read. */
 class WindowsPathPresenceTest {
     private fun onWindows() = System.getProperty("os.name").orEmpty().contains("Windows")
+
+    // Where kernel32 cannot be looked up, the call fails: the answer is UNASKED, never an exception.
+    @Test
+    fun `a call that cannot be made is unasked, not thrown`() {
+        assumeFalse("off Windows", onWindows())
+        assertEquals(WindowsPathPresence.Answer.UNASKED, WindowsPathPresence.of(TestScratch.directory("winpresence")))
+    }
 
     @Test
     fun `a file and a folder are present`() {

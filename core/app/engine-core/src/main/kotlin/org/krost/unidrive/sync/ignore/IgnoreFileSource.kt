@@ -112,23 +112,26 @@ class FileSystemIgnoreSource(
      * access denied is unreadable), and only a name that is there (a dangling link) or a failed call asks as before.
      */
     private fun absentWithoutThrowing(file: Path): Boolean {
-        if (File.separatorChar == '\\') {
-            when (WindowsPathPresence.of(file)) {
-                WindowsPathPresence.Answer.ABSENT -> return true
-                WindowsPathPresence.Answer.OTHER -> return false
-                WindowsPathPresence.Answer.PRESENT, WindowsPathPresence.Answer.UNASKED -> Unit
-            }
+        when (presence?.invoke(file)) {
+            WindowsPathPresence.Answer.ABSENT -> return true
+            WindowsPathPresence.Answer.OTHER -> return false
+            WindowsPathPresence.Answer.PRESENT, WindowsPathPresence.Answer.UNASKED, null -> Unit
         }
         val parent = file.parent ?: root
         return when {
             file.toFile().exists() -> false
             !parent.toFile().isDirectory -> true
-            File.separatorChar == '\\' -> searchabilityAsked?.invoke(parent).let { Files.isExecutable(parent) }
-            else -> parent.toFile().canExecute()
+            else -> {
+                searchabilityAsked?.invoke(parent)
+                if (File.separatorChar == '\\') Files.isExecutable(parent) else parent.toFile().canExecute()
+            }
         }
     }
 
-    // A test seam: told each time a folder's ACL is read to tell an absent rule file from a hidden one (#1172).
+    // How a name's presence is asked first: Windows' own answer there, nothing elsewhere. A test seam too (#1172).
+    internal var presence: ((Path) -> WindowsPathPresence.Answer)? = if (File.separatorChar == '\\') WindowsPathPresence::of else null
+
+    // A test seam: told each time a folder's search permission is asked to tell an absent rule file from a hidden one (#1172).
     internal var searchabilityAsked: ((Path) -> Unit)? = null
 
     override fun read(
