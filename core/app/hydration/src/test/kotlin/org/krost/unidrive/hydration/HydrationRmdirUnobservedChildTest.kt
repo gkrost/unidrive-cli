@@ -104,6 +104,7 @@ class HydrationRmdirUnobservedChildTest {
         assertEquals(UnobservedChildException.UNOBSERVED, refused.reason)
         assertNull(env.db.getEntry("/R/$COMPOSED"), "no twin holds the plain row")
         for (name in order) assertNull(env.db.recovery.getEntryByRemoteIdAnyStatus("id-/R/$name"), "no row for the twin $name")
+        assertEquals(2, order.count { env.provider.items.containsKey("/R/$it") }, "both twins are still in the cloud")
     }
 
     // The provider spells the folder decomposed in its items' paths (it answers the listing of the folder's NFC path, as a
