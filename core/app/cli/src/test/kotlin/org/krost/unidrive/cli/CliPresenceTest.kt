@@ -114,9 +114,11 @@ class CliPresenceTest {
     }
 
     @Test
-    fun a_profile_without_an_anchor_is_presence_unavailable() {
+    fun a_profile_without_an_anchor_is_refused_with_its_own_token() {
         Files.delete(dir.resolve("work").resolve(PresenceProofs.ANCHOR_FILE))
-        assertEquals("presence_unavailable", refusal { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }.token)
+        val refused = refusal { CliPresence.proofFor(dir, { "work" }, "profile.remove", params) }
+        assertEquals("presence_not_enrolled", refused.token)
+        assertTrue("work" in refused.message!!, refused.message)
     }
 
     @Test

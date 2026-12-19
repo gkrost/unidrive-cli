@@ -8,9 +8,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Keeps a WARN or ERROR call from naming a path in clear: a call in a main source file whose arguments (outside the
- * words of its string literals) mention `path`, `remotePath`, `localPath`, `name`, `file` or `dir` must pass the path
- * through `LogPath`, or be listed in `log-path-guard-baseline.txt`. The baseline holds the sites of today and only
+ * Keeps a WARN, ERROR or INFO call from naming a path in clear: a call in a main source file whose arguments (outside
+ * the words of its string literals) mention an identifier with a path-like camelCase component (`path`, `dir`, `file`,
+ * `folder`, `root`, `target`, `trigger`, or the bare word `name`) must pass the path through `LogPath`, or be listed in
+ * `log-path-guard-baseline.txt`. The baseline holds the sites of today and only
  * shrinks: a listed site that was converted or removed must be taken out of the list.
  */
 class LogPathGuardTest {
@@ -29,11 +30,14 @@ class LogPathGuardTest {
                     )
                     log.warn("inline ${'$'}{file.fileName} gone")
                     log.warn("short ${'$'}dir gone")
+                    log.info("loaded {}", syncRoot)
+                    log.info("watching {}", item.targetFolder)
+                    log.warn("d {}", triggerPath)
                 }
             }
             """.trimIndent()
         val findings = scanFixture("m/src/main/kotlin/X.kt", source)
-        assertEquals(4, findings.size, findings.toString())
+        assertEquals(7, findings.size, findings.toString())
     }
 
     @Test
@@ -49,6 +53,8 @@ class LogPathGuardTest {
                     log.warn("the path, name, file and dir words in a literal are only words")
                     // log.warn("x {}", path)
                     log.debug("x {}", path)
+                    log.info("{} items under {}", count, LogPath.of(syncRoot))
+                    log.info("paths, pathless and triggers are no components: {} {} {}", paths, pathless, triggers)
                     logWarn("x {}", path)
                 }
             }
@@ -87,7 +93,7 @@ class LogPathGuardTest {
         val unlisted = unlisted(scan(repositoryCore()), baseline())
         assertTrue(
             unlisted.isEmpty(),
-            "WARN/ERROR calls that name a path in clear: pass it through LogPath.of(...) and log the clear path at DEBUG.\n" +
+            "WARN, ERROR and INFO calls that name a path in clear: pass it through LogPath.of(...) and log the clear path at DEBUG.\n" +
                 unlisted.joinToString("\n"),
         )
     }
@@ -147,8 +153,17 @@ class LogPathGuardTest {
             findings(relative, Files.readString(root.resolve(relative)))
         }
 
-    private val callStart = Regex("""(?:\b\w*(?:[Ll]og|[Ll]ogger|LOG)|getLogger\([^)]*\))\.(warn|error)\(""")
-    private val pathWord = Regex("""\b(path|remotePath|localPath|name|file|dir)\b""")
+    private val callStart = Regex("""(?:\b\w*(?:[Ll]og|[Ll]ogger|LOG)|getLogger\([^)]*\))\.(warn|error|info)\(""")
+    private val identifier = Regex("""\b[A-Za-z_][A-Za-z0-9_]*\b""")
+    private val camelBoundary = Regex("""_|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])""")
+    private val pathComponents = setOf("path", "dir", "file", "folder", "root", "target", "trigger")
+
+    // An identifier names a path when one of its camelCase components is path-like (`remotePath`, `syncRoot`,
+    // `fileName`, `ROOT_DIR`), or it is the bare word `name`.
+    private fun namesPath(argument: String): Boolean =
+        identifier.findAll(argument).any { m ->
+            m.value == "name" || m.value.split(camelBoundary).any { it.lowercase() in pathComponents }
+        }
 
     // Entries are "<file>|<call with its white space collapsed>"; a call is one when an argument names a path that
     // the argument itself does not pass through LogPath, even if another argument is converted.
@@ -160,7 +175,7 @@ class LogPathGuardTest {
             val lineStart = text.lastIndexOf('\n', m.range.first) + 1
             if (text.substring(lineStart, m.range.first).trimStart().let { it.startsWith("*") || it.startsWith("//") }) return@mapNotNull null
             val (end, code) = callBody(text, m.range.last + 1)
-            if (!arguments(code).any { argument -> pathWord.containsMatchIn(argument) && "LogPath." !in argument }) return@mapNotNull null
+            if (!arguments(code).any { argument -> namesPath(argument) && "LogPath." !in argument }) return@mapNotNull null
             "$relative|" + text.substring(m.range.first, end).replace(Regex("""\s+"""), " ")
         }.toList()
 
